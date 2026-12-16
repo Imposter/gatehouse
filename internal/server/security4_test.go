@@ -172,8 +172,8 @@ func TestResetEndsPendingSecondStep(t *testing.T) {
 	owner := e.from("198.51.100.1")
 	owner.public("/api/v1/password/forgot", map[string]any{"email": "mfa3@example.com"})
 	reset := e.mail.waitFor(t, "mfa3@example.com", "Reset your password")
-	if st, _ := owner.public("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the owner's new password"}); st != 200 {
-		t.Fatal("reset")
+	if st, out := owner.public("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the owner's new password"}); st != 200 {
+		t.Fatalf("reset: %d %v", st, out)
 	}
 	if st, _ := atk.api("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": totpCode(secret, time.Now().Unix()/30+1)}); st == 200 {
 		t.Error("old-password second step completed after the reset")
@@ -216,16 +216,17 @@ func TestPlantedSessionCannotConfirmVerifyLink(t *testing.T) {
 	// browser can't stand in for the reader.
 	e.idp.mu.Lock()
 	prompt := e.idp.prompt
+	maxAge := e.idp.maxAge
 	e.idp.mu.Unlock()
-	if prompt != "login" {
-		t.Errorf("provider asked with prompt %q", prompt)
+	if prompt != "login" || maxAge != "0" {
+		t.Errorf("provider asked with prompt %q, max_age %q", prompt, maxAge)
 	}
 	// The sign-in alone confirms nothing: the page names the account and waits for a click.
 	if p := account(t, b)["profile"].(map[string]any); p["email_verified"] == true {
 		t.Error("confirmed without a click")
 	}
 	_, info = b.public("/api/v1/links/inspect", map[string]any{"token": tok})
-	if info["confirm"] != "session" || !strings.Contains(fmt.Sprint(info["account"]), "Mallory") {
+	if info["confirm"] != "session" || !strings.Contains(fmt.Sprint(info["account"]), "mallory@evil.test") {
 		t.Errorf("after the sign-in: %v", info)
 	}
 	if st, out := b.public("/api/v1/email/verify", map[string]any{"token": tok}); st != 200 {
@@ -236,23 +237,35 @@ func TestPlantedSessionCannotConfirmVerifyLink(t *testing.T) {
 	}
 }
 
-// F8: a forgot-password request doesn't keep an unusable sign-up from pruning, and a
-// sign-up that signed in is never pruned.
-func TestForgotDoesNotKeepSquat(t *testing.T) {
+// F8, review 6 H4: a fresh link keeps an unconfirmed sign-up for someone confirming late,
+// but links asked for again and again can't keep a squat past a hard age limit.
+func TestPruneFreshLinksAndHardLimit(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, accountsYAML)
 	b := e.browser()
 	id, csrf := b.loginPage(webReq())
-	b.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "squat@example.com", "password": strongPW})
-	uid := userID(t, e, "squat@example.com")
-	execDB(t, e, `UPDATE users SET created_at = created_at - 30*86400 WHERE id = ?`, uid)
-	execDB(t, e, `UPDATE email_tokens SET expires_at = expires_at - 30*86400 WHERE user_id = ?`, uid)
-	b.public("/api/v1/password/forgot", map[string]any{"email": "squat@example.com"})
-	if err := e.gh.Prune(context.Background()); err != nil {
-		t.Fatal(err)
+	b.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "late@example.com", "password": strongPW})
+	uid := userID(t, e, "late@example.com")
+	age := func(days int) {
+		execDB(t, e, `UPDATE users SET created_at = created_at - ? WHERE id = ?`, days*86400, uid)
+		execDB(t, e, `UPDATE email_tokens SET created_at = created_at - ?, expires_at = expires_at - ? WHERE user_id = ?`, days*86400, days*86400, uid)
 	}
-	if _, err := e.store.User(context.Background(), uid); err == nil {
-		t.Error("unusable sign-up kept by a reset link")
+	prune := func() bool {
+		if err := e.gh.Prune(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		_, err := e.store.User(context.Background(), uid)
+		return err == nil
+	}
+	age(12)
+	b.public("/api/v1/password/forgot", map[string]any{"email": "late@example.com"}) // just sent
+	if !prune() {
+		t.Fatal("a 12-day-old sign-up with a link sent just now was pruned")
+	}
+	age(60)
+	b.public("/api/v1/password/forgot", map[string]any{"email": "late@example.com"})
+	if prune() {
+		t.Error("links kept a sign-up past the hard age limit")
 	}
 }
 
@@ -341,4 +354,83 @@ func TestConfirmMailDoesNotStarveReset(t *testing.T) {
 	}
 	e.from("198.51.100.1").public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
 	e.mail.waitFor(t, "victim@example.com", "Reset your password")
+}
+
+// verifyByLoginSetup makes a provider account holding ceo@example.com unconfirmed (as on a
+// deployment that ran without SMTP), turns SMTP on and returns the browser and the token.
+func verifyByLoginSetup(t *testing.T, e *env) (*browser, string) {
+	t.Helper()
+	e.idp.setUser(fakeUser{Sub: "mallory-sub", Email: "mallory@evil.test", Name: "Chris E. Owner", Verified: true})
+	b := e.browser()
+	id, _ := b.loginPage(webReq())
+	_, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
+	b.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string))
+	csrf := account(t, b)["csrf"].(string)
+	if st, out := b.api("POST", "/api/v1/account/email", csrf, map[string]any{"email": "ceo@example.com"}); st != 200 {
+		t.Fatalf("email change without SMTP: %d %v", st, out)
+	}
+	e.gh.mailer = e.mail
+	b.api("POST", "/api/v1/account/email/resend", csrf, nil)
+	return b, linkToken(t, e.mail.waitFor(t, "ceo@example.com", "Confirm your email").Body)
+}
+
+// Review 6, H2: a provider that doesn't sign the person in afresh (an old auth_time)
+// confirms nothing; and the page labels the account by what the provider vouches for, not
+// by its self-chosen name.
+func TestStaleProviderSignInConfirmsNothing(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "local: {signup: open}\n")
+	b, tok := verifyByLoginSetup(t, e)
+	e.idp.mu.Lock()
+	e.idp.stale = true
+	e.idp.mu.Unlock()
+	_, out := b.public("/api/v1/email/verify/login", map[string]any{"token": tok})
+	u, _ := url.Parse(out["redirect"].(string))
+	_, ix := b.api("GET", "/api/v1/interactions/"+u.Query().Get("i"), "", nil)
+	b.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string))
+	if _, info := b.public("/api/v1/links/inspect", map[string]any{"token": tok}); info["confirm"] != "login" {
+		t.Errorf("after a stale provider sign-in: %v", info)
+	}
+	if st, _ := b.public("/api/v1/email/verify", map[string]any{"token": tok}); st == 200 {
+		t.Error("confirmed after a stale provider sign-in")
+	}
+}
+
+// Review 6, H1: a forgot-password request the mail limits refuse makes no link, so the
+// owner's working link keeps working.
+func TestDroppedForgotKeepsWorkingLink(t *testing.T) {
+	// Not parallel: it creates many accounts (see TestRefusedMailDoesNotCountForRecipient).
+	e := newEnv(t, accountsYAML, proxyYAML)
+	e.from("198.51.100.1").signup("victim@example.com")
+	e.from("198.51.100.1").public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
+	link := linkToken(t, e.mail.waitFor(t, "victim@example.com", "Reset your password").Body)
+	atk := e.from("203.0.113.66")
+	for i := range mailPerSourceHour {
+		addr := fmt.Sprintf("other%d@example.com", i)
+		e.from(fmt.Sprintf("198.51.%d.9", i)).signup(addr)
+		atk.public("/api/v1/password/forgot", map[string]any{"email": addr})
+	}
+	for range 3 {
+		atk.public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
+	}
+	if st, out := e.from("198.51.100.1").public("/api/v1/password/reset", map[string]any{"token": link, "password": "the owner's new password"}); st != 200 {
+		t.Errorf("the owner's link after refused requests: %d %v", st, out)
+	}
+}
+
+// Review 6, H3: "Someone has your password" goes out once per lock period, however many
+// locks someone with the password trips.
+func TestPasswordKnownOncePerPeriod(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, accountsYAML, proxyYAML)
+	setupTOTP(t, e, "198.51.100.1", "mfa6@example.com")
+	for n := range 3 {
+		codeGuesses(t, e, fmt.Sprintf("203.0.113.%d", n+1), "mfa6@example.com", 6, n*6)
+		lockPeriodPasses(t, e) // the throttle's period, not the notice's
+	}
+	e.mail.waitFor(t, "mfa6@example.com", "Someone has your password")
+	time.Sleep(200 * time.Millisecond)
+	if n := mailsAbout(e, "mfa6@example.com", "Someone has your password"); n != 1 {
+		t.Errorf("%d notices within one lock period", n)
+	}
 }

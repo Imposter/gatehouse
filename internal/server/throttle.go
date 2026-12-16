@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"sync"
+	"time"
 
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -78,10 +80,10 @@ func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
 }
 
 // passwordKnown tells the owner that someone with their password is guessing codes for the
-// second step. Locks start at most once a lock period per network, and security mail is
-// limited per hour, so this can't flood the owner.
+// second step, at most once a lock period per account, so whoever is guessing can't use it
+// to fill the owner's inbox or the security mail allowance.
 func (s *Server) passwordKnown(r *http.Request, u *store.User) {
-	if u.Email == "" {
+	if u.Email == "" || !s.notices.allow("password_known:"+u.ID, s.cfg.Local.Lockout.D()) {
 		return
 	}
 	s.sendMail(r, mailSecurity, u.Email, "Someone has your password",
@@ -108,4 +110,31 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) {
 	}
 	s.sendMail(r, mailSecurity, u.Email, "Many failed sign-in attempts",
 		"There were many wrong passwords or codes for your account today. If this wasn't you, someone may be guessing: consider changing your password, and adding a passkey or an authenticator app.")
+}
+
+// onceEvery lets an event through at most once per period per key (in memory).
+type onceEvery struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+func (o *onceEvery) allow(key string, period time.Duration) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	now := time.Now()
+	if o.last == nil {
+		o.last = map[string]time.Time{}
+	}
+	if len(o.last) > 10000 {
+		for k, t := range o.last {
+			if now.Sub(t) > 24*time.Hour {
+				delete(o.last, k)
+			}
+		}
+	}
+	if t, ok := o.last[key]; ok && now.Sub(t) < period {
+		return false
+	}
+	o.last[key] = now
+	return true
 }

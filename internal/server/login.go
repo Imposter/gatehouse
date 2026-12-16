@@ -63,8 +63,12 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		if ix.Params.ConfirmEmail != "" {
 			// Back to the confirmation page, which shows who signed in and confirms on a
 			// click. The browser keeps the link's token; this records the sign-in.
-			if err := s.store.PutChallenge(ctx, confirmKey(ix.Params.ConfirmEmail), user.ID, "confirm_link", []byte{}, 10*time.Minute); err != nil {
-				return "", err
+			// The record names this session: another session of the account can't use it.
+			// (The sign-in has happened either way; without the record the page just asks
+			// for a sign-in again.)
+			if err := s.store.PutChallenge(ctx, confirmKey(ix.Params.ConfirmEmail), user.ID, "confirm_link", []byte(sess.IDHash), 10*time.Minute); err != nil {
+				s.log.Error("recording a sign-in from an email link", "err", err)
+				return s.uiURL("account", nil), nil
 			}
 			return s.uiURL("verify", nil), nil
 		}

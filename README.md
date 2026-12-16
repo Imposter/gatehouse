@@ -109,7 +109,8 @@ docker compose up -d
 ```
 
 `compose.yaml` builds the image (UI build, then a static binary, then distroless, running as
-nonroot). It mounts `./gatehouse.yaml` read-only at `/etc/gatehouse/gatehouse.yaml` and keeps
+nonroot). The base images are pinned by digest, and the node and golang ones come from
+Google's Docker Hub mirror (`mirror.gcr.io`); Dependabot proposes new digests weekly. It mounts `./gatehouse.yaml` read-only at `/etc/gatehouse/gatehouse.yaml` and keeps
 data in the `gatehouse-data` volume at `/data`. The image sets `GATEHOUSE_DATA_DIR=/data`, which
 is used when the config has no `data_dir` (leave it out for Docker). Put every `${VAR}` the
 config uses in a `.env` file next to `compose.yaml`; compose passes it to the container. The
@@ -484,14 +485,18 @@ passkeys.
 - An account without a password (a provider sign-in) confirms an email-change link with its
   signed-in session, since the page names the account. For a confirmation link it signs in
   from the link first: a session already in the browser could have been put there by
-  someone else. That sign-in asks the provider for a fresh sign-in too (`prompt=login`),
-  and back on the page, which names the account that signed in, the person confirms with
-  a click.
+  someone else. That sign-in asks the provider for a fresh sign-in too (`prompt=login`,
+  `max_age=0`); if the provider's `auth_time` shows it didn't sign the person in within the
+  last 10 minutes, the sign-in confirms nothing. Back on the page, which names the account
+  by what its providers vouch for (each provider and the address it verified), the person
+  confirms with a click.
 - Email is limited per address and kind, an hour at a time: 10 reset links, 10 confirmation
-  and invite links, 10 security notices (locks, alerts, changes) and 2 unsolicited notices
-  ("you already have an account"). So mail someone else can cause never uses up the
-  owner's lock notice, and every reset mail counted was a working link sent to the owner.
-  Mail a request causes (all but security notices) is also limited to 20 an hour per
+  and invite links, 10 warnings (locks, alerts), 10 change notices (password, email or
+  sign-in methods changed) and 2 unsolicited notices ("you already have an account"). So
+  mail someone else can cause never uses up the owner's change notices, and every reset
+  mail counted was a working link sent to the owner. A link is made only once its mail is
+  allowed, so a refused request never replaces a link already sent.
+  Mail a request causes (all but warnings and change notices) is also limited to 20 an hour per
   network, whatever the recipients; mail refused by one limit counts against none. Dropped
   mail is logged and audited (`mail_dropped`).
 - That per-network budget is shared by everyone behind one address: an office or carrier
@@ -502,8 +507,9 @@ passkeys.
   again. A sign-in that got past the old password and waits for its second step ends too.
 - When `require_verified_email` is on, password sign-ups that were never usable are
   removed: never confirmed, never signed in, nothing attached (no session, grant, passkey
-  or linked provider), and no invite still valid. (Reset and confirmation links don't
-  count: they can be asked for again and again.) That happens a day after
+  or linked provider), and no invite still valid. Another link keeps it only while new (an
+  hour, for someone confirming late), and never past 30 days beyond that age: links can be
+  asked for again and again. That happens a day after
   `max(link_ttl, invite_ttl)`, so a pending invite is never removed.
 - **Without SMTP**, admins hand out links. `gatehouse users reset-link ID` (or
   `POST /admin/api/v1/users/{id}/reset-link`) returns a one-time set-password link.
@@ -525,7 +531,8 @@ so every guess that counted was checked, and a right one among them never locks 
 - Second-factor codes have their own budget: `max_failed_logins` for the whole account per
   `lockout`, wherever the guesses come from, known networks included. Whoever is guessing
   already has the password, so when a budget runs out (one network's, or the account's),
-  or a day's wrong codes reach the alert level, the owner is emailed to reset it.
+  or a day's wrong codes reach the alert level, the owner is emailed to reset it, at most
+  once per `lockout` period.
   Right passwords and codes don't count against the budget.
 - Guess counts are forgotten after a quiet `lockout` period. Wrong guesses are also counted
   per day (a fixed 24 hours from the first): the first time a day the count reaches ten
