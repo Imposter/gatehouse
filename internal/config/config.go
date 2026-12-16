@@ -416,7 +416,15 @@ func (c *Config) finish(baseDir string) error {
 	if !filepath.IsAbs(c.DataDir) {
 		c.DataDir = filepath.Join(baseDir, c.DataDir)
 	}
+	// database is a SQLite file (relative to the config file, like every path) or a
+	// PostgreSQL URL (postgres://user:pass@host/db?sslmode=verify-full).
 	def(&c.Database, filepath.Join(c.DataDir, "gatehouse.db"))
+	if strings.Contains(c.Database, "://") && !isDatabaseURL(c.Database) {
+		return fmt.Errorf("database: %q is neither a file path nor a postgres:// URL", redactURL(c.Database))
+	}
+	if !isDatabaseURL(c.Database) && c.Database != ":memory:" && !filepath.IsAbs(c.Database) {
+		c.Database = filepath.Join(baseDir, c.Database)
+	}
 	def(&c.Tokens.AccessTTL, Duration(10*time.Minute))
 	def(&c.Tokens.IDTokenTTL, Duration(10*time.Minute))
 	def(&c.Tokens.RefreshSliding, Duration(14*24*time.Hour))
@@ -748,4 +756,26 @@ func ValidateRedirectURI(raw string) error {
 		}
 	}
 	return nil
+}
+
+// isDatabaseURL reports a PostgreSQL connection URL (the store opens anything else as a
+// SQLite file).
+func isDatabaseURL(s string) bool {
+	return strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://")
+}
+
+// redactURL drops the password from a URL, for messages.
+func redactURL(s string) string {
+	if u, err := url.Parse(s); err == nil {
+		return u.Redacted()
+	}
+	return "(unparseable)"
+}
+
+// DatabaseKind is "postgres" for a PostgreSQL URL and "sqlite" for a file.
+func (c *Config) DatabaseKind() string {
+	if isDatabaseURL(c.Database) {
+		return "postgres"
+	}
+	return "sqlite"
 }

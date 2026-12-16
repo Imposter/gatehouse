@@ -10,6 +10,9 @@ issuer: https://auth.example.com
 listen: ":8080"
 data_dir: data                 # SQLite database, signing keys, secret.key. Leave out in Docker (uses /data)
 # database: data/gatehouse.db  # default <data_dir>/gatehouse.db
+# Or PostgreSQL, for several instances or a database you already run (put the password in an
+# environment variable and reference it with a dollar sign and braces, as for the secrets below):
+# database: postgres://gatehouse:PASSWORD@db.internal:5432/gatehouse?sslmode=verify-full
 # secret_key_file: data/secret.key   # encrypts TOTP secrets; generated if missing
 
 # When behind a reverse proxy, the proxies whose X-Forwarded-For is trusted (for rate limits

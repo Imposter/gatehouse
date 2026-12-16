@@ -81,8 +81,8 @@ and connected apps. Invites, sign-up and password reset by email.
 <td width="50%" valign="top">
 
 ### 📦 Small to run
-**One static binary** or a distroless image for amd64 and arm64. Keys are generated on first
-start. A CLI and an admin API manage users, grants and the **audit log**.
+**One static binary** or a distroless image for amd64 and arm64. **SQLite** by default,
+**PostgreSQL** for several instances. A CLI and an admin API manage users, grants and the **audit log**.
 
 </td>
 </tr>
@@ -122,8 +122,8 @@ CGO_ENABLED=0 go build -o gatehouse ./cmd/gatehouse   # the UI is embedded, so n
 ./gatehouse serve --config gatehouse.yaml
 ```
 
-On first start Gatehouse creates its data folder, the SQLite database, a signing key per
-algorithm and the key that encrypts TOTP secrets. Back up the folder.
+On first start Gatehouse creates its data folder, a signing key per algorithm, the key that
+encrypts TOTP secrets and the database schema. Back up the folder.
 
 ### TLS
 
@@ -248,8 +248,7 @@ docker build -t gatehouse .         # the image
 |---|---|
 | `cmd/gatehouse` | The CLI and server entry point |
 | `internal/server` | HTTP handlers: OAuth, OIDC, sign-in, accounts, admin API, themes |
-| `internal/store` | The SQLite store |
-| `internal/migrate` | Schema migrations as Go code, for SQLite and PostgreSQL |
+| `internal/store` | The GORM models, migrations and queries, for SQLite and PostgreSQL |
 | `internal/cimd` | Client ID Metadata Document fetching |
 | `verifier` | The Go package for resource servers |
 | `ui` | The React UI, with its build in `ui/dist` |
@@ -267,5 +266,5 @@ Gatehouse is released under the [MIT License](LICENSE).
 ---
 
 <div align="center">
-<sub>Built with Go, SQLite and React.</sub>
+<sub>Built with Go, GORM and React.</sub>
 </div>

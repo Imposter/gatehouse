@@ -7,14 +7,13 @@ import (
 	"net/http/httptest"
 
 	"context"
-	"database/sql"
 	"fmt"
-	"github.com/Imposter/gatehouse/internal/config"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Imposter/gatehouse/internal/config"
 )
 
 func mailsAbout(e *env, to, subject string) int {
@@ -304,13 +303,8 @@ func TestHostCookiePrefix(t *testing.T) {
 
 func countRows(t *testing.T, e *env, q string, args ...any) int {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(filepath.Dir(e.cfg.Database), "gh.db")+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
 	var n int
-	if err := db.QueryRow(q, args...).Scan(&n); err != nil {
+	if err := e.store.DB().Raw(q, args...).Scan(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 	return n

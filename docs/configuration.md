@@ -19,10 +19,30 @@ Gatehouse reads one YAML file. [`gatehouse.example.yaml`](../gatehouse.example.y
 |---|---|---|
 | `issuer` | required | The public URL. https, or http for localhost only. It may have a path (`https://example.com/auth`). Every endpoint lives under it. |
 | `listen` | `:8080` | |
-| `data_dir` | `data` | Holds the database, the keys and `secret.key`. |
-| `database` | `<data_dir>/gatehouse.db` | |
+| `data_dir` | `data` | Holds the SQLite database, the keys and `secret.key`. |
+| `database` | `<data_dir>/gatehouse.db` | A SQLite file, or a PostgreSQL URL such as `postgres://gatehouse:${DB_PASSWORD}@db.internal/gatehouse?sslmode=verify-full`. See [Databases](#databases). |
 | `secret_key_file` | `<data_dir>/secret.key` | Encrypts TOTP secrets. Generated if missing. Back it up with the database. |
 | `trusted_proxies` | none | CIDRs or addresses whose `X-Forwarded-For` is trusted. |
+
+## Databases
+
+Gatehouse runs on **SQLite** or **PostgreSQL** (13 or later). The schema is created on first
+start and upgraded on later ones, on either.
+
+- **SQLite** is the default: one file, `<data_dir>/gatehouse.db`, with no server to run.
+  It suits one Gatehouse instance. Back up the file with `secret.key`.
+- **PostgreSQL** suits running several instances behind a load balancer, or a database you
+  already back up and monitor. Set `database` to a URL. Put the password in an environment
+  variable (`${DB_PASSWORD}`), and use `sslmode=verify-full` for a server on another host.
+  The user needs to create tables in its schema the first time. To use a schema other than
+  `public`, add `search_path=<schema>` to the URL.
+
+```yaml
+database: postgres://gatehouse:${DB_PASSWORD}@db.internal:5432/gatehouse?sslmode=verify-full
+```
+
+`gatehouse check-config` says which kind of database a config uses. The CLI's admin commands
+use the same database, so they work from any host that can reach it.
 
 ## Upstreams
 

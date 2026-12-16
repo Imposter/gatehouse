@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -110,5 +111,30 @@ func TestValidateRedirectURI(t *testing.T) {
 		if err := ValidateRedirectURI(bad); err == nil {
 			t.Errorf("%s accepted", bad)
 		}
+	}
+}
+
+// database is a SQLite file relative to the config file, or a PostgreSQL URL kept as it is.
+func TestDatabaseSetting(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct{ value, want, kind string }{
+		{"", filepath.Join(dir, "data", "gatehouse.db"), "sqlite"},
+		{"db/gh.db", filepath.Join(dir, "db", "gh.db"), "sqlite"},
+		{"/var/lib/gh.db", "/var/lib/gh.db", "sqlite"},
+		{"postgres://gh:pw@db.internal/gatehouse?sslmode=verify-full", "postgres://gh:pw@db.internal/gatehouse?sslmode=verify-full", "postgres"},
+		{"postgresql://db.internal/gatehouse", "postgresql://db.internal/gatehouse", "postgres"},
+	} {
+		y := base
+		if tc.value != "" {
+			y += "database: " + tc.value + "\n"
+		}
+		c, err := Parse([]byte(y), dir)
+		if err != nil || c.Database != tc.want || c.DatabaseKind() != tc.kind {
+			t.Errorf("%q: %v %q %s", tc.value, err, c.Database, c.DatabaseKind())
+		}
+	}
+	_, err := Parse([]byte(base+"database: mysql://u:hunter2@h/db\n"), dir)
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("an unsupported URL: %v", err)
 	}
 }

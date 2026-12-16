@@ -71,7 +71,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("ok: issuer %s, %d upstream(s), %d client(s), %d resource(s)\n", cfg.Issuer, len(cfg.Upstreams), len(cfg.Clients), len(cfg.Resources))
+		fmt.Printf("ok: issuer %s, %s database, %d upstream(s), %d client(s), %d resource(s)\n", cfg.Issuer, cfg.DatabaseKind(), len(cfg.Upstreams), len(cfg.Clients), len(cfg.Resources))
 		return nil
 	case "keygen":
 		if len(rest) != 2 {

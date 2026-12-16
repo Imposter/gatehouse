@@ -1,6 +1,6 @@
 # Gatehouse CI on GitHub-hosted runners.
 #
-#   go     vet, gofmt and the test suite with the race detector (migrations on SQLite and PostgreSQL)
+#   go     vet, gofmt and the test suite with the race detector, once on SQLite and once on PostgreSQL
 #   ui     type-check and build the UI, and check the committed ui/dist matches the source
 #   image  build linux/amd64 and linux/arm64 (arm64 under QEMU) images and
 #          publish them to GHCR: main → :edge and :sha-<short>, tag vX.Y.Z → :X.Y.Z, :X.Y,
@@ -24,8 +24,9 @@ permissions:
 jobs:
   go:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # The schema migrations also run against PostgreSQL (internal/migrate).
+    timeout-minutes: 25
+    # The tests run once on SQLite and once on PostgreSQL (internal/store/storetest gives
+    # each test its own schema).
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:17-alpine
@@ -35,8 +36,6 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
-    env:
-      GATEHOUSE_TEST_POSTGRES: postgres://postgres:test@localhost:5432/gatehouse_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v6
@@ -48,8 +47,12 @@ jobs:
           if [ -n "$out" ]; then echo "::error::not gofmt'ed:"; echo "$out"; exit 1; fi
       - name: go vet
         run: go vet ./...
-      - name: Tests (race detector)
+      - name: Tests on SQLite (race detector)
         run: CGO_ENABLED=1 go test -race -count=1 ./...
+      - name: Tests on PostgreSQL (race detector)
+        env:
+          GATEHOUSE_TEST_POSTGRES: postgres://postgres:test@localhost:5432/gatehouse_test?sslmode=disable
+        run: CGO_ENABLED=1 go test -race -count=1 ./internal/store/... ./internal/server/...
 
   ui:
     runs-on: ubuntu-latest

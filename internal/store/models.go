@@ -1,0 +1,287 @@
+package store
+
+import "encoding/json"
+
+// The schema, as GORM models. A fresh database is created from these (see schema.go), and
+// every later change is a migration in schema.go. Table and column names match the schema
+// earlier versions built, so an existing database is used as it is.
+//
+// Times are Unix seconds. Every bearer secret (session ID, interaction ID, authorization
+// code, refresh token, email link) is stored only as its SHA-256 hash. Rows that belong to a
+// user reference users (id) and are deleted with the user.
+
+// ownedByUser is embedded in rows that belong to a user, for the cascading reference.
+type ownedByUser struct {
+	Owner *User `gorm:"foreignKey:UserID;references:ID;constraint:OnDelete:CASCADE" json:"-"`
+}
+
+type User struct {
+	ID            string `gorm:"column:id;primaryKey" json:"id"`
+	Upstream      string `gorm:"column:upstream;not null;uniqueIndex:users_upstream_upstream_sub,priority:1" json:"upstream"`
+	UpstreamSub   string `gorm:"column:upstream_sub;not null;uniqueIndex:users_upstream_upstream_sub,priority:2" json:"upstream_sub"`
+	Email         string `gorm:"column:email;not null;default:'';index:users_email" json:"email"`
+	EmailVerified bool   `gorm:"column:email_verified;not null;default:false" json:"email_verified"`
+	Name          string `gorm:"column:name;not null;default:''" json:"name"`
+	Picture       string `gorm:"column:picture;not null;default:''" json:"picture,omitempty"`
+	CreatedAt     int64  `gorm:"column:created_at;not null;autoCreateTime:false" json:"created_at"`
+	LastLoginAt   int64  `gorm:"column:last_login_at;not null" json:"last_login_at"`
+	Disabled      bool   `gorm:"column:disabled;not null;default:false" json:"disabled"`
+	// ProfileLocked: the user edited their profile, so upstream sign-ins don't overwrite it.
+	ProfileLocked bool `gorm:"column:profile_locked;not null;default:false" json:"-"`
+}
+
+func (User) TableName() string { return "users" }
+
+type Session struct {
+	IDHash     string `gorm:"column:id_hash;primaryKey" json:"id"`
+	UserID     string `gorm:"column:user_id;not null;index:sessions_user" json:"-"`
+	CSRF       string `gorm:"column:csrf;not null" json:"-"`
+	Upstream   string `gorm:"column:upstream;not null" json:"upstream"`
+	AuthTime   int64  `gorm:"column:auth_time;not null" json:"auth_time"`
+	CreatedAt  int64  `gorm:"column:created_at;not null;autoCreateTime:false" json:"created_at"`
+	LastSeenAt int64  `gorm:"column:last_seen_at;not null" json:"last_seen_at"`
+	ExpiresAt  int64  `gorm:"column:expires_at;not null" json:"expires_at"`
+	UserAgent  string `gorm:"column:user_agent;not null;default:''" json:"user_agent"`
+	IP         string `gorm:"column:ip;not null;default:''" json:"ip"`
+	RevokedAt  *int64 `gorm:"column:revoked_at" json:"-"`
+	AMR        string `gorm:"column:amr;not null;default:''" json:"amr"` // space-separated RFC 8176 methods: pwd otp hwk fed ...
+	ownedByUser
+}
+
+func (Session) TableName() string { return "sessions" }
+
+type Interaction struct {
+	IDHash            string     `gorm:"column:id_hash;primaryKey"`
+	Kind              string     `gorm:"column:kind;not null"` // "authorize" or "account"
+	Params            AuthParams `gorm:"column:params;not null;serializer:json;type:text"`
+	BrowserHash       string     `gorm:"column:browser_hash;not null"`
+	CSRF              string     `gorm:"column:csrf;not null"`
+	UpstreamID        string     `gorm:"column:upstream_id;not null;default:''"`
+	UpstreamStateHash string     `gorm:"column:upstream_state_hash;not null;default:'';index:interactions_state"`
+	UpstreamNonce     string     `gorm:"column:upstream_nonce;not null;default:''"`
+	UpstreamVerifier  string     `gorm:"column:upstream_verifier;not null;default:''"`
+	UserID            string     `gorm:"column:user_id;not null;default:''"`
+	SessionHash       string     `gorm:"column:session_hash;not null;default:''"`
+	PendingUserID     string     `gorm:"column:pending_user_id;not null;default:''"` // password accepted, second factor still to come
+	PendingAMR        string     `gorm:"column:pending_amr;not null;default:''"`
+	CreatedAt         int64      `gorm:"column:created_at;not null;autoCreateTime:false"`
+	ExpiresAt         int64      `gorm:"column:expires_at;not null"`
+	CompletedAt       *int64     `gorm:"column:completed_at"`
+}
+
+func (Interaction) TableName() string { return "interactions" }
+
+type AuthCode struct {
+	CodeHash      string   `gorm:"column:code_hash;primaryKey"`
+	ClientID      string   `gorm:"column:client_id;not null"`
+	UserID        string   `gorm:"column:user_id;not null"`
+	SessionHash   string   `gorm:"column:session_hash;not null"`
+	RedirectURI   string   `gorm:"column:redirect_uri;not null"`
+	CodeChallenge string   `gorm:"column:code_challenge;not null"`
+	Scopes        []string `gorm:"column:scopes;not null;serializer:json;type:text"`
+	Resource      string   `gorm:"column:resource;not null"`
+	Nonce         string   `gorm:"column:nonce;not null"`
+	AuthTime      int64    `gorm:"column:auth_time;not null"`
+	AMR           string   `gorm:"column:amr;not null;default:''"`
+	CreatedAt     int64    `gorm:"column:created_at;not null;autoCreateTime:false"`
+	ExpiresAt     int64    `gorm:"column:expires_at;not null"`
+	UsedAt        *int64   `gorm:"column:used_at"`
+	GrantID       string   `gorm:"column:grant_id;not null;default:''"`
+}
+
+func (AuthCode) TableName() string { return "auth_codes" }
+
+// Grant is one user's authorization of one client (for one resource): a refresh-token family.
+type Grant struct {
+	ID                string   `gorm:"column:id;primaryKey" json:"id"`
+	ClientID          string   `gorm:"column:client_id;not null;index:grants_client" json:"client_id"`
+	UserID            string   `gorm:"column:user_id;not null;index:grants_user" json:"user_id"`
+	Resource          string   `gorm:"column:resource;not null" json:"resource"`
+	Scopes            []string `gorm:"column:scopes;not null;serializer:json;type:text" json:"scopes"`
+	AuthTime          int64    `gorm:"column:auth_time;not null" json:"auth_time"`
+	CreatedAt         int64    `gorm:"column:created_at;not null;autoCreateTime:false" json:"created_at"`
+	LastUsedAt        int64    `gorm:"column:last_used_at;not null" json:"last_used_at"`
+	AbsoluteExpiresAt int64    `gorm:"column:absolute_expires_at;not null" json:"expires_at"`
+	RevokedAt         *int64   `gorm:"column:revoked_at" json:"revoked_at,omitempty"`
+	RevokedReason     string   `gorm:"column:revoked_reason;not null;default:''" json:"revoked_reason,omitempty"`
+	ownedByUser
+}
+
+func (Grant) TableName() string { return "grants" }
+
+type refreshToken struct {
+	TokenHash string `gorm:"column:token_hash;primaryKey"`
+	GrantID   string `gorm:"column:grant_id;not null;index:refresh_tokens_grant"`
+	CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+	ExpiresAt int64  `gorm:"column:expires_at;not null"`
+	UsedAt    *int64 `gorm:"column:used_at"`
+	Grant     *Grant `gorm:"foreignKey:GrantID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (refreshToken) TableName() string { return "refresh_tokens" }
+
+type consent struct {
+	UserID    string   `gorm:"column:user_id;primaryKey"`
+	ClientID  string   `gorm:"column:client_id;primaryKey"`
+	Resource  string   `gorm:"column:resource;primaryKey"`
+	Scopes    []string `gorm:"column:scopes;not null;serializer:json;type:text"`
+	GrantedAt int64    `gorm:"column:granted_at;not null"`
+	ownedByUser
+}
+
+func (consent) TableName() string { return "consents" }
+
+type DCRClient struct {
+	ClientID   string          `gorm:"column:client_id;primaryKey"`
+	SecretHash string          `gorm:"column:secret_hash;not null;default:''"`
+	Metadata   json.RawMessage `gorm:"column:metadata;not null;serializer:json;type:text"`
+	CreatedAt  int64           `gorm:"column:created_at;not null;autoCreateTime:false"`
+	UsedAt     *int64          `gorm:"column:used_at"`
+	// The network that registered the client, and its wider allocation (see CreateDCRClientCapped).
+	Source     string `gorm:"column:source;not null;default:''"`
+	SourceWide string `gorm:"column:source_wide;not null;default:''"`
+}
+
+func (DCRClient) TableName() string { return "dcr_clients" }
+
+type cimdCache struct {
+	ClientID  string `gorm:"column:client_id;primaryKey"`
+	Document  string `gorm:"column:document;not null"`
+	FetchedAt int64  `gorm:"column:fetched_at;not null"`
+	ExpiresAt int64  `gorm:"column:expires_at;not null"`
+}
+
+func (cimdCache) TableName() string { return "cimd_cache" }
+
+type auditRow struct {
+	ID       int64  `gorm:"column:id;primaryKey;autoIncrement"`
+	TS       int64  `gorm:"column:ts;not null;index:audit_ts"`
+	Event    string `gorm:"column:event;not null"`
+	ClientID string `gorm:"column:client_id;not null;default:''"`
+	UserID   string `gorm:"column:user_id;not null;default:''"`
+	Resource string `gorm:"column:resource;not null;default:''"`
+	GrantID  string `gorm:"column:grant_id;not null;default:''"`
+	IP       string `gorm:"column:ip;not null;default:''"`
+	Detail   string `gorm:"column:detail;not null;default:''"` // JSON, or empty
+}
+
+func (auditRow) TableName() string { return "audit" }
+
+// Identity is one upstream provider sign-in linked to a user. users.upstream/upstream_sub
+// stay as the identity the account was created with ("local" for password sign-ups).
+type Identity struct {
+	ID          string `gorm:"column:id;primaryKey" json:"id"`
+	UserID      string `gorm:"column:user_id;not null;index:identities_user" json:"-"`
+	Upstream    string `gorm:"column:upstream;not null;uniqueIndex:identities_upstream_upstream_sub,priority:1" json:"upstream"`
+	UpstreamSub string `gorm:"column:upstream_sub;not null;uniqueIndex:identities_upstream_upstream_sub,priority:2" json:"-"`
+	Email       string `gorm:"column:email;not null;default:''" json:"email,omitempty"`
+	CreatedAt   int64  `gorm:"column:created_at;not null;autoCreateTime:false" json:"created_at"`
+	LastLoginAt int64  `gorm:"column:last_login_at;not null" json:"last_login_at"`
+	ownedByUser
+}
+
+func (Identity) TableName() string { return "identities" }
+
+// password holds an Argon2id hash. (failed_count and locked_until are left from an earlier
+// lockout scheme and unused; login_throttle replaced them.)
+type password struct {
+	UserID      string `gorm:"column:user_id;primaryKey"`
+	Hash        string `gorm:"column:hash;not null"`
+	ChangedAt   int64  `gorm:"column:changed_at;not null"`
+	FailedCount int64  `gorm:"column:failed_count;not null;default:0"`
+	LockedUntil int64  `gorm:"column:locked_until;not null;default:0"`
+	ownedByUser
+}
+
+func (password) TableName() string { return "passwords" }
+
+// totp secrets are encrypted (AES-GCM, key in secret_key_file). last_step stops replays.
+type totp struct {
+	UserID    string `gorm:"column:user_id;primaryKey"`
+	Secret    []byte `gorm:"column:secret;not null"`
+	CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+	LastStep  int64  `gorm:"column:last_step;not null;default:0"`
+	ownedByUser
+}
+
+func (totp) TableName() string { return "totp" }
+
+type recoveryCode struct {
+	UserID    string `gorm:"column:user_id;primaryKey"`
+	CodeHash  string `gorm:"column:code_hash;primaryKey"`
+	CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+	UsedAt    *int64 `gorm:"column:used_at"`
+	ownedByUser
+}
+
+func (recoveryCode) TableName() string { return "recovery_codes" }
+
+type passkeyRow struct {
+	ID         string `gorm:"column:id;primaryKey"`
+	UserID     string `gorm:"column:user_id;not null;index:passkeys_user"`
+	Name       string `gorm:"column:name;not null"`
+	Credential string `gorm:"column:credential;not null"` // the go-webauthn Credential, as JSON
+	CreatedAt  int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+	LastUsedAt int64  `gorm:"column:last_used_at;not null;default:0"`
+	ownedByUser
+}
+
+func (passkeyRow) TableName() string { return "passkeys" }
+
+// emailToken is a one-time link sent by email or handed out by an admin.
+type emailToken struct {
+	TokenHash string `gorm:"column:token_hash;primaryKey"`
+	UserID    string `gorm:"column:user_id;not null"`
+	Kind      string `gorm:"column:kind;not null"`
+	Email     string `gorm:"column:email;not null;default:''"`
+	CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+	ExpiresAt int64  `gorm:"column:expires_at;not null"`
+	UsedAt    *int64 `gorm:"column:used_at"`
+	ownedByUser
+}
+
+func (emailToken) TableName() string { return "email_tokens" }
+
+// challenge is short-lived state for WebAuthn ceremonies, pending TOTP enrolment and
+// email-link confirmations.
+type challenge struct {
+	Key       string `gorm:"column:key;primaryKey"`
+	UserID    string `gorm:"column:user_id;not null;default:''"`
+	Kind      string `gorm:"column:kind;not null"`
+	Data      []byte `gorm:"column:data;not null"`
+	ExpiresAt int64  `gorm:"column:expires_at;not null"`
+}
+
+func (challenge) TableName() string { return "challenges" }
+
+// loginThrottle counts password and second-factor guesses, before they are checked. source
+// is the client network (an IPv4 address or IPv6 /64) with a kind prefix, "*" for the
+// account-wide ceiling, or "day" for the day window (whose locked_until is the window's end).
+type loginThrottle struct {
+	UserID      string `gorm:"column:user_id;primaryKey"`
+	Source      string `gorm:"column:source;primaryKey"`
+	FailedCount int    `gorm:"column:failed_count;not null;default:0"`
+	LockedUntil int64  `gorm:"column:locked_until;not null;default:0"`
+	UpdatedAt   int64  `gorm:"column:updated_at;not null;autoUpdateTime:false"`
+	Alerted     bool   `gorm:"column:alerted;not null;default:false"`
+	ownedByUser
+}
+
+func (loginThrottle) TableName() string { return "login_throttle" }
+
+// loginSource is a network a user has completed a sign-in from.
+type loginSource struct {
+	UserID   string `gorm:"column:user_id;primaryKey"`
+	Source   string `gorm:"column:source;primaryKey"`
+	LastOKAt int64  `gorm:"column:last_ok_at;not null"`
+	ownedByUser
+}
+
+func (loginSource) TableName() string { return "login_sources" }
+
+// models is every table, in an order that creates referenced tables first.
+var models = []any{
+	&User{}, &Session{}, &Interaction{}, &AuthCode{}, &Grant{}, &refreshToken{}, &consent{},
+	&DCRClient{}, &cimdCache{}, &auditRow{}, &Identity{}, &password{}, &totp{}, &recoveryCode{},
+	&passkeyRow{}, &emailToken{}, &challenge{}, &loginThrottle{}, &loginSource{},
+}
