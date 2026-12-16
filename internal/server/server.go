@@ -48,7 +48,6 @@ type Options struct {
 }
 
 type Server struct {
-	gate      loginGate
 	cfg       *config.Config
 	store     *store.Store
 	keys      *keys.Set
@@ -124,11 +123,13 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		"api":       newLimiter(cfg.RateLimits.API),
 		"register":  newLimiter(cfg.RateLimits.Register),
 		"login":     newLimiter(cfg.RateLimits.Login),
-		// A ceiling on sign-in traffic from everywhere together (per-network limits don't
-		// stop many networks at once).
-		"login_all": newLimiter(cfg.RateLimits.Login * 50),
 	}
-	s.gate = make(loginGate, 32)
+	for _, name := range widerGroups {
+		l := s.limits[name]
+		for _, wd := range wider {
+			s.limits[name+wd.name] = newLimiter(int(l.perMinute) * wd.factor)
+		}
+	}
 	s.routes()
 	return s, nil
 }
@@ -184,7 +185,7 @@ func (s *Server) routes() {
 
 	// Signing in inside an interaction.
 	m.Handle("GET "+p+"/resume", s.limit("authorize", http.HandlerFunc(s.handleResume)))
-	auth := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("login", s.gate.wrap(h))) }
+	auth := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("login", h)) }
 	auth("POST "+p+"/api/v1/interactions/{id}/password", s.apiPasswordLogin)
 	auth("POST "+p+"/api/v1/interactions/{id}/mfa", s.apiMFA)
 	auth("POST "+p+"/api/v1/interactions/{id}/passkey/begin", s.apiPasskeyBegin)
@@ -198,6 +199,7 @@ func (s *Server) routes() {
 	// Managing the account.
 	api("PATCH "+p+"/api/v1/account/profile", s.apiUpdateProfile)
 	api("POST "+p+"/api/v1/account/email", s.apiChangeEmail)
+	auth("POST "+p+"/api/v1/account/email/resend", s.apiResendVerification)
 	auth("POST "+p+"/api/v1/account/password", s.apiChangePassword)
 	api("DELETE "+p+"/api/v1/account/password", s.apiRemovePassword)
 	api("POST "+p+"/api/v1/account/totp", s.apiTOTPSetup)
@@ -401,7 +403,13 @@ func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, code string) 
 	http.Redirect(w, r, s.uiURL("error", url.Values{"code": {code}}), http.StatusSeeOther)
 }
 
-func (s *Server) Prune(ctx context.Context) error { return s.store.Prune(ctx) }
+func (s *Server) Prune(ctx context.Context) error {
+	o := store.PruneOptions{DCRIdle: max(90*24*time.Hour, s.cfg.Tokens.RefreshAbsolute.D())}
+	if s.cfg.RequireVerifiedEmail() {
+		o.UnverifiedAfter = s.cfg.Local.LinkTTL.D() + 24*time.Hour
+	}
+	return s.store.Prune(ctx, o)
+}
 
 // writeJSONPublic writes JSON without overriding the caller's Cache-Control.
 func writeJSONPublic(w http.ResponseWriter, v any) {

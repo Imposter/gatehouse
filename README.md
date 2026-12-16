@@ -263,7 +263,7 @@ any of its parts match:
 |---|---|
 | `emails: [a@example.com]` | the user's email, only if it is verified |
 | `domains: [example.com]` | the domain of a **verified** email; subdomains don't match |
-| `subjects: [...]` | a Gatehouse user ID, or `<upstream id>:<sub>` for a provider sign-in the user currently has linked (for example `google:1098...`) |
+| `subjects: [...]` | a Gatehouse user ID, or `<upstream id>:<sub>` for a provider sign-in the user currently has linked (for example `google:1098...`). A bare provider `sub` is refused at startup. |
 | `any_user: true` | everyone who can sign in |
 
 ```yaml
@@ -349,7 +349,7 @@ audience.
 | `dcr.enabled` | `false` | Serves `POST <issuer>/register` (RFC 7591) and adds `registration_endpoint` to discovery. |
 | `dcr.redirect_hosts` | `[claude.ai, claude.com]` | https redirect hosts allowed. |
 | `dcr.allow_loopback_redirects` | `true` | |
-| `dcr.max_clients` | `50` | |
+| `dcr.max_clients` | `50` | At the cap, a new registration replaces the oldest client that never completed an authorization. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. |
 
 Registered clients may set `token_endpoint_auth_method` (`none`, `client_secret_basic` or
 `client_secret_post`) and `id_token_signed_response_alg`. Gatehouse stores their secrets
@@ -465,16 +465,23 @@ passkeys.
   one-time set-password link, which is also emailed when SMTP is set. Opening the link and
   choosing a password verifies the email.
 - **Forgot password** emails a reset link that works once, for `reset_ttl` (an hour by
-  default). A reset signs out every session and revokes every app's grant. If the address
-  had never been confirmed, the reset also removes passkeys, authenticator apps and linked
-  providers that were added before, since they may belong to someone else.
-- **Confirming an email link** (a new account's address, or an email change) takes a click
-  on the page, by the account that asked: its signed-in session or its password. Opening
-  the link alone, as a mail scanner does, confirms nothing, and the owner of an address
-  can't be tricked into confirming it for a stranger's account.
-- **Changing the password** signs out other devices and revokes every app's grant; apps
-  ask the user to sign in again.
-- Adding a passkey, an authenticator app or a linked provider emails the user.
+  default). A reset signs out every session, revokes every app's grant, spends sign-in
+  codes not yet redeemed and forgets remembered consents. If the address had never been
+  confirmed, the reset also removes passkeys, authenticator apps and linked providers, since
+  they may belong to someone else.
+- **Confirming an email link** takes a click on the page by the account that asked.
+  A new account's address takes its password. An email change takes the signed-in session
+  or the password, and the page names the account that gets the new address. Opening the
+  link alone, as a mail scanner does, confirms nothing, and the owner of an address can't
+  be tricked into confirming it for a stranger's account.
+- **Passkeys, authenticator apps and linked providers** can be added only once the
+  account's address is confirmed (the account page can resend the confirmation email).
+  Adding one emails the user.
+- **Changing the password** signs out other devices and does what a reset does to apps:
+  grants revoked, pending codes spent, consents forgotten. Apps ask the user to sign in
+  again.
+- When `require_verified_email` is on, password sign-ups never confirmed are removed a day
+  after their confirmation link expires.
 - **Without SMTP**, admins hand out links. `gatehouse users reset-link ID` (or
   `POST /admin/api/v1/users/{id}/reset-link`) returns a one-time set-password link.
 
@@ -483,13 +490,26 @@ Put `--config` before positional arguments
 `GATEHOUSE_CONFIG`.
 
 **Lockout.** Guesses are counted before they are checked, so a burst of parallel requests
-can't get past the limit. After `max_failed_logins` wrong passwords or second-factor codes
-from one network (an IPv4 address or an IPv6 /64), password sign-in for that account is
-paused from that network for `lockout`; a stranger elsewhere can't lock the owner out. A
-ceiling of ten times `max_failed_logins` across all networks pauses it everywhere and emails
-the owner. A paused account answers exactly like a wrong password, so the answer doesn't
-reveal which addresses have accounts. Rate limits also group IPv6 clients by /64, and all
-sign-in traffic together has a ceiling of 50 times `rate_limits.login`.
+can't get past the limit.
+- After `max_failed_logins` wrong passwords from one network (an IPv4 address or an IPv6
+  /64), password sign-in for that account is paused from that network for `lockout`. A
+  stranger elsewhere can't lock the owner out.
+- Ten times `max_failed_logins` across all networks pauses password sign-in from networks
+  the owner hasn't signed in from in the last 90 days, and emails the owner. The owner's
+  usual networks, passkeys and linked providers keep working.
+- Second-factor codes have their own budget: `max_failed_logins` for the whole account per
+  `lockout`, wherever the guesses come from. Whoever is guessing already has the password.
+- A paused account answers exactly like a wrong password, so the answer doesn't reveal
+  which addresses have accounts.
+- Behind a proxy, list it in `trusted_proxies`. Otherwise every client looks like the
+  proxy, and the per-network pause becomes a pause for everyone.
+
+Sign-in and registration rate limits apply per network and also to wider allocations: an
+IPv6 /56 gets four times `rate_limits.login` and a /48 sixteen times (an IPv4 /24 and /16
+the same), so many addresses from one allocation don't multiply the allowance, and
+clients elsewhere aren't affected. Password hashing runs at most four at a time. A request
+waits up to 3 seconds for a slot, and only once its body has been read, then gets
+`429 rate_limited`.
 
 **Multi-factor authentication**
 

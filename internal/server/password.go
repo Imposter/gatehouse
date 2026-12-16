@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -23,39 +26,73 @@ const (
 
 var hashSlots = make(chan struct{}, 4)
 
-func hashPassword(pw string) string {
-	hashSlots <- struct{}{}
-	defer func() { <-hashSlots }()
+// errBusy means every hash slot stayed taken for hashWait, or the client went away.
+var errBusy = errors.New("busy")
+
+const hashWait = 3 * time.Second
+
+// acquireHash takes a hash slot. Only the hash itself holds one (the request has been read
+// by then), so slow clients can't hold slots, and a waiter gives up after hashWait or when
+// its request ends.
+func acquireHash(ctx context.Context) (release func(), err error) {
+	t := time.NewTimer(hashWait)
+	defer t.Stop()
+	select {
+	case hashSlots <- struct{}{}:
+		return func() { <-hashSlots }, nil
+	case <-ctx.Done():
+		return nil, errBusy
+	case <-t.C:
+		return nil, errBusy
+	}
+}
+
+func hashPassword(ctx context.Context, pw string) (string, error) {
+	release, err := acquireHash(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	salt := make([]byte, 16)
 	rand.Read(salt)
 	key := argon2.IDKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads,
-		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
 }
 
 // dummyHash is checked against when an account doesn't exist, so a wrong email takes as
 // long as a wrong password.
-var dummyHash = hashPassword("gatehouse-timing-equaliser")
+var dummyHash, _ = hashPassword(context.Background(), "gatehouse-timing-equaliser")
 
-func checkPassword(encoded, pw string) bool {
+// checkPassword reports whether pw matches; errBusy when no hash slot came free.
+func checkPassword(ctx context.Context, encoded, pw string) (bool, error) {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
-		return false
+		return false, nil
 	}
 	var m, t uint32
 	var p uint8
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || m > 256*1024 || t > 10 || p == 0 {
-		return false
+		return false, nil
 	}
 	salt, err1 := base64.RawStdEncoding.DecodeString(parts[4])
 	want, err2 := base64.RawStdEncoding.DecodeString(parts[5])
 	if err1 != nil || err2 != nil || len(want) == 0 {
-		return false
+		return false, nil
 	}
-	hashSlots <- struct{}{}
-	defer func() { <-hashSlots }()
+	release, err := acquireHash(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
-	return subtle.ConstantTimeCompare(got, want) == 1
+	return subtle.ConstantTimeCompare(got, want) == 1, nil
+}
+
+// writeBusy answers a request that found no hash slot.
+func writeBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	writeJSON(w, http.StatusTooManyRequests, apiError{Error: "rate_limited"})
 }
 
 var errWeakPassword = errors.New("weak_password")

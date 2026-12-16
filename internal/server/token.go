@@ -190,6 +190,14 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "user is not active")
 		return
 	}
+	// A code is only as good as the sign-in it came from: once that session ends (signed
+	// out, or revoked by a password reset or change), its codes are worthless too.
+	if code.SessionHash != "" {
+		if _, err := s.store.SessionByHash(ctx, code.SessionHash); err != nil {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the sign-in this code came from has ended")
+			return
+		}
+	}
 	grant, refresh, err := s.store.RedeemCode(ctx, code, s.cfg.Tokens.RefreshAbsolute.D(), s.cfg.Tokens.RefreshSliding.D())
 	if errors.Is(err, store.ErrNotFound) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid authorization code")
@@ -264,6 +272,9 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 		s.log.Error("rotate refresh", "err", err)
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 		return
+	}
+	if cl.Kind == kindDCR {
+		s.store.DCRClientUsed(ctx, cl.ID) // still in use: not pruned while its grants refresh
 	}
 	s.audit(r, store.AuditEvent{Event: "token_refreshed", ClientID: cl.ID, UserID: user.ID, Resource: g.Resource, GrantID: g.ID})
 	s.respondTokens(w, cl, user, g, scopes, next, "", "", "")

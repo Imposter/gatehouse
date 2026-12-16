@@ -125,7 +125,14 @@ func (s *Server) apiInspectLink(w http.ResponseWriter, r *http.Request) {
 	if t.Kind == "verify" || t.Kind == "email_change" {
 		// What confirming takes: the signed-in session of the account that asked, or its
 		// password; otherwise the user signs in first.
-		out["confirm"] = s.confirmMode(r, t.UserID)
+		out["confirm"] = s.confirmMode(r, t.UserID, t.Kind)
+		if t.Kind == "email_change" {
+			// Name the account the address goes to, so a session someone else put in this
+			// browser can't pass for the reader's own.
+			if u, err := s.store.User(r.Context(), t.UserID); err == nil {
+				out["account"] = u.Email
+			}
+		}
 	}
 	if t.Kind == "invite" {
 		if u, err := s.store.User(r.Context(), t.UserID); err == nil {
@@ -159,6 +166,11 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "weak_password"})
 		return
 	}
+	hash, err := hashPassword(ctx, body.Password) // before the link is spent
+	if err != nil {
+		writeBusy(w)
+		return
+	}
 	t, err := s.store.UseEmailToken(ctx, body.Token, "reset", "invite")
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
@@ -169,7 +181,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	if err := s.store.SetPassword(ctx, u.ID, hashPassword(body.Password)); err != nil {
+	if err := s.store.SetPassword(ctx, u.ID, hash); err != nil {
 		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
 		return
 	}
@@ -216,7 +228,7 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	// Clicking the link proves the inbox; the account that asked must be the one confirming
 	// it (its session, or its password), or anyone could get an address they don't own
 	// verified on their account by getting its owner to click once.
-	if !s.confirmedBy(w, r, peek.UserID, body.Password) {
+	if !s.confirmedBy(w, r, peek.UserID, peek.Kind, body.Password) {
 		return
 	}
 	t, err := s.store.UseEmailToken(ctx, body.Token, "verify", "email_change")
@@ -252,9 +264,11 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 }
 
 // confirmMode says how the user who asked for an email link must confirm it here:
-// "session" (already signed in as them), "password", or "login" (sign in first).
-func (s *Server) confirmMode(r *http.Request, userID string) string {
-	if _, u := s.currentSession(r); u != nil && u.ID == userID {
+// "session" (already signed in as them), "password", or "login" (sign in first). A new
+// account's address always takes the password: such an account is the address's own name,
+// so a session put in the reader's browser by someone else would look like theirs.
+func (s *Server) confirmMode(r *http.Request, userID, kind string) string {
+	if _, u := s.currentSession(r); u != nil && u.ID == userID && kind == "email_change" {
 		return "session"
 	}
 	if _, err := s.store.PasswordHash(r.Context(), userID); err == nil && s.cfg.LocalEnabled() {
@@ -265,8 +279,8 @@ func (s *Server) confirmMode(r *http.Request, userID string) string {
 
 // confirmedBy checks that the request comes from the account userID: its session, or its
 // password (guesses count against the same limits as sign-in).
-func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, password string) bool {
-	switch s.confirmMode(r, userID) {
+func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kind, password string) bool {
+	switch s.confirmMode(r, userID, kind) {
 	case "session":
 		return true
 	case "password":
@@ -280,7 +294,14 @@ func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, pas
 			return false
 		}
 		hash, err := s.store.PasswordHash(r.Context(), userID)
-		if err != nil || !checkPassword(hash, password) {
+		if err != nil {
+			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
+			return false
+		}
+		if ok, err := checkPassword(r.Context(), hash, password); err != nil {
+			writeBusy(w)
+			return false
+		} else if !ok {
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return false
 		}

@@ -84,6 +84,18 @@ export function Profile({ data, reload }: { data: Account; reload: Reload }) {
           />
         </Form>
       )}
+      {data.security.features.email && data.profile.email && !data.profile.email_verified && (
+        <button
+          type="button"
+          className="gh-button gh-button-secondary"
+          onClick={async () => {
+            await api.post("/api/v1/account/email/resend", data.csrf, {});
+            setNote("account.verify_sent");
+          }}
+        >
+          {t("account.verify_resend")}
+        </button>
+      )}
     </Section>
   );
 }

@@ -104,7 +104,7 @@ func (c *Config) finishAccounts(baseDir string) error {
 		}
 	}
 	for _, up := range c.Upstreams {
-		if up.ID == "local" || up.ID == "passkey" {
+		if up.ID == "local" || up.ID == "passkey" || up.ID == "unlinked" {
 			return fmt.Errorf("upstream id %q is reserved", up.ID)
 		}
 	}

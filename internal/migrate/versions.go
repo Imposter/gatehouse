@@ -248,4 +248,14 @@ var All = []Migration{
 		// Dynamically registered clients that are never used are removed.
 		AddColumn("dcr_clients", optInt("used_at")),
 	}},
+
+	{Version: "004_known_sources", Ops: []Op{
+		// Networks a user has completed a sign-in from. While guesses spread over many
+		// networks pause an account, its owner's known networks keep working.
+		CreateTable(Table{Name: "login_sources", Columns: []Column{
+			userRef("user_id"),
+			text("source"),
+			integer("last_ok_at"),
+		}, PrimaryKey: []string{"user_id", "source"}}),
+	}},
 }

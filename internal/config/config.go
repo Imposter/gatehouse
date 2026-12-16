@@ -78,13 +78,23 @@ func (a *Access) Allows(ids []string, email string, emailVerified bool) bool {
 	return false
 }
 
-func (a *Access) normalize() {
+var userIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+
+func (a *Access) normalize() error {
+	for _, sub := range a.Subjects {
+		// A bare provider subject used to match at any provider; it no longer matches at
+		// all, so refuse it rather than silently locking people out.
+		if !strings.Contains(sub, ":") && (!userIDRe.MatchString(sub) || strings.Trim(sub, "0123456789") == "") {
+			return fmt.Errorf("subjects: %q is neither a Gatehouse user ID nor <upstream id>:<sub>", sub)
+		}
+	}
 	for i, e := range a.Emails {
 		a.Emails[i] = strings.ToLower(strings.TrimSpace(e))
 	}
 	for i, d := range a.Domains {
 		a.Domains[i] = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(d), "@"))
 	}
+	return nil
 }
 
 // Upstream is an external OpenID Connect identity provider users sign in with.
@@ -523,7 +533,9 @@ func (c *Config) finish(baseDir string) error {
 		if r.Access.empty() {
 			return fmt.Errorf("resource %s: set access (emails, subjects, domains or any_user: true)", u)
 		}
-		r.Access.normalize()
+		if err := r.Access.normalize(); err != nil {
+			return fmt.Errorf("resource %s: %w", u, err)
+		}
 		if _, dup := c.resources[u]; dup {
 			return fmt.Errorf("duplicate resource %s", u)
 		}
@@ -580,7 +592,9 @@ func (c *Config) finish(baseDir string) error {
 			if cl.Access.empty() {
 				return fmt.Errorf("client %s: access is empty", cl.ID)
 			}
-			cl.Access.normalize()
+			if err := cl.Access.normalize(); err != nil {
+				return fmt.Errorf("client %s: %w", cl.ID, err)
+			}
 		}
 		def(&cl.Name, cl.ID)
 		c.clients[cl.ID] = cl
@@ -590,7 +604,9 @@ func (c *Config) finish(baseDir string) error {
 		if a.empty() {
 			return fmt.Errorf("role %s: no members", name)
 		}
-		a.normalize()
+		if err := a.normalize(); err != nil {
+			return fmt.Errorf("role %s: %w", name, err)
+		}
 	}
 
 	switch {
