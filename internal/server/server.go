@@ -48,6 +48,7 @@ type Options struct {
 }
 
 type Server struct {
+	gate      loginGate
 	cfg       *config.Config
 	store     *store.Store
 	keys      *keys.Set
@@ -123,7 +124,11 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		"api":       newLimiter(cfg.RateLimits.API),
 		"register":  newLimiter(cfg.RateLimits.Register),
 		"login":     newLimiter(cfg.RateLimits.Login),
+		// A ceiling on sign-in traffic from everywhere together (per-network limits don't
+		// stop many networks at once).
+		"login_all": newLimiter(cfg.RateLimits.Login * 50),
 	}
+	s.gate = make(loginGate, 32)
 	s.routes()
 	return s, nil
 }
@@ -179,7 +184,7 @@ func (s *Server) routes() {
 
 	// Signing in inside an interaction.
 	m.Handle("GET "+p+"/resume", s.limit("authorize", http.HandlerFunc(s.handleResume)))
-	auth := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("login", h)) }
+	auth := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("login", s.gate.wrap(h))) }
 	auth("POST "+p+"/api/v1/interactions/{id}/password", s.apiPasswordLogin)
 	auth("POST "+p+"/api/v1/interactions/{id}/mfa", s.apiMFA)
 	auth("POST "+p+"/api/v1/interactions/{id}/passkey/begin", s.apiPasskeyBegin)
@@ -204,7 +209,7 @@ func (s *Server) routes() {
 	api("DELETE "+p+"/api/v1/account/passkeys/{id}", s.apiPasskeyDelete)
 	api("DELETE "+p+"/api/v1/account/identities/{id}", s.apiUnlinkIdentity)
 	api("DELETE "+p+"/api/v1/account", s.apiDeleteAccount)
-	m.Handle("GET "+p+"/account/link/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleLinkStart)))
+	api("POST "+p+"/api/v1/account/link/{upstream}", s.apiLinkStart)
 
 	m.HandleFunc("GET "+p+"/theme/{name}/theme.css", s.handleThemeCSS)
 	m.HandleFunc("GET "+p+"/theme/{name}/theme.json", s.handleThemeJSON)

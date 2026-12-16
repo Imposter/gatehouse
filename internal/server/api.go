@@ -354,7 +354,7 @@ func (s *Server) apiAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user":     toAPIUser(user),
-		"roles":    append([]string{}, s.cfg.RolesFor(user.ID, user.UpstreamSub, user.Email, user.EmailVerified)...),
+		"roles":    s.rolesFor(user),
 		"sessions": outSessions,
 		"apps":     apps,
 		"csrf":     sess.CSRF,

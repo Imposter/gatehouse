@@ -47,7 +47,7 @@ func (s *Server) recentAuth(sess *store.Session) bool {
 
 // keepsASignIn refuses to remove a user's last way to sign in.
 func (s *Server) keepsASignIn(w http.ResponseWriter, r *http.Request, userID string) bool {
-	if n, err := s.store.SignInMethods(r.Context(), userID); err != nil || n <= 1 {
+	if n, err := s.usableSignIns(r, userID); err != nil || n <= 1 {
 		writeJSON(w, http.StatusConflict, apiError{Error: "last_sign_in_method"})
 		return false
 	}
@@ -85,7 +85,7 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 	if *s.cfg.Account.AllowLink {
 		for _, up := range s.cfg.Upstreams {
 			if !linked[up.ID] {
-				linkable = append(linkable, apiProvider{ID: up.ID, Name: up.Name, LoginURL: s.cfg.URL("/account/link/" + up.ID)})
+				linkable = append(linkable, apiProvider{ID: up.ID, Name: up.Name})
 			}
 		}
 	}
@@ -196,11 +196,15 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	hash, err := s.store.PasswordHash(ctx, user.ID)
 	switch {
 	case err == nil:
+		if !s.attempt(r, user.ID, user.Email) {
+			writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
+			return
+		}
 		if !checkPassword(hash, body.Current) {
-			s.store.LoginFailed(ctx, user.ID, s.cfg.Local.MaxFailedLogins, s.cfg.Local.Lockout.D())
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return
 		}
+		s.store.AttemptSucceeded(ctx, user.ID)
 	case errors.Is(err, store.ErrNotFound):
 		if !s.recentAuth(sess) {
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg.URL("/account?reauth=1")})
@@ -222,11 +226,13 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
 		return
 	}
+	// Other devices and every app signed in with the old password have to sign in again.
 	s.store.RevokeOtherSessions(ctx, user.ID, sess.IDHash)
+	s.store.RevokeUserGrants(ctx, user.ID, "password_changed")
 	s.audit(r, store.AuditEvent{Event: "password_changed", UserID: user.ID})
 	if user.Email != "" {
 		s.sendMail(r, user.Email, "Your password was changed",
-			"The password for your account was just changed, and other devices were signed out. If this wasn't you, reset your password: "+s.cfg.URL("/ui/forgot"))
+			"The password for your account was just changed. Other devices and connected apps were signed out. If this wasn't you, reset your password: "+s.cfg.URL("/ui/forgot"))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -298,6 +304,7 @@ func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "mfa_added", UserID: user.ID, Detail: map[string]any{"method": "totp"}})
+	s.notifySignInAdded(r, user, "an authenticator app for two-step verification")
 	out := map[string]any{}
 	if n, _ := s.store.RecoveryCodesLeft(ctx, user.ID); n == 0 {
 		out["recovery_codes"] = s.newRecoveryCodes(r, user.ID)
@@ -433,6 +440,7 @@ func (s *Server) apiPasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "passkey_added", UserID: user.ID})
+	s.notifySignInAdded(r, user, "a passkey ("+name+")")
 	out := map[string]any{}
 	if n, _ := s.store.RecoveryCodesLeft(ctx, user.ID); n == 0 {
 		out["recovery_codes"] = s.newRecoveryCodes(r, user.ID)
@@ -459,29 +467,26 @@ func (s *Server) apiPasskeyDelete(w http.ResponseWriter, r *http.Request) {
 
 // ---- linked sign-ins ----------------------------------------------------------------------
 
-// handleLinkStart sends a signed-in user to a provider to add it as a way to sign in.
-func (s *Server) handleLinkStart(w http.ResponseWriter, r *http.Request) {
-	sess, user := s.currentSession(r)
-	if sess == nil {
-		http.Redirect(w, r, s.cfg.URL("/account"), http.StatusSeeOther)
+// apiLinkStart begins adding a provider as a way to sign in. It is an account change like
+// any other (POST, session CSRF token, same-origin, recent sign-in), so another site can't
+// start it; the provider is asked to let the user pick the account to link.
+func (s *Server) apiLinkStart(w http.ResponseWriter, r *http.Request) {
+	_, user, ok := s.accountChange(w, r, true)
+	if !ok {
 		return
 	}
 	up := s.cfg.Upstream(r.PathValue("upstream"))
 	if up == nil || !*s.cfg.Account.AllowLink {
-		s.errorPage(w, r, "not_found")
-		return
-	}
-	if !s.recentAuth(sess) {
-		http.Redirect(w, r, s.cfg.URL("/account?reauth=1"), http.StatusSeeOther)
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
 	browser := s.browserID(w, r)
-	id, ix, err := s.store.CreateInteraction(r.Context(), "link", store.AuthParams{ReturnTo: "account"}, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, ix, err := s.store.CreateInteraction(r.Context(), "link", store.AuthParams{ReturnTo: "account", Prompt: "select_account"}, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
 	if err != nil || s.store.SetInteractionPending(r.Context(), ix.IDHash, user.ID, "") != nil {
-		s.errorPage(w, r, "server_error")
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	http.Redirect(w, r, s.cfg.URL("/login/"+up.ID+"?"+url.Values{"interaction": {id}}.Encode()), http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/login/" + up.ID + "?" + url.Values{"interaction": {id}}.Encode())})
 }
 
 // finishLink attaches the provider identity from an upstream callback to the user who
@@ -503,6 +508,7 @@ func (s *Server) finishLink(w http.ResponseWriter, r *http.Request, ix *store.In
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "identity_linked", UserID: user.ID, Detail: map[string]any{"upstream": p.Upstream}})
+	s.notifySignInAdded(r, user, "a "+s.upstreamName(p.Upstream)+" account"+maybeEmail(p.Email))
 	http.Redirect(w, r, s.uiURL("account", url.Values{"notice": {"linked"}}), http.StatusSeeOther)
 }
 
@@ -555,4 +561,55 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		s.sendMail(r, email, "Your account was deleted", "Your account and everything connected to it were deleted. Apps can no longer use it.")
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.uiURL("logged-out", nil)})
+}
+
+// usableSignIns counts the ways a user can sign in with the current configuration (a
+// password only while local accounts are on, passkeys only while passkeys are on, and
+// providers that are still configured).
+func (s *Server) usableSignIns(r *http.Request, userID string) (int, error) {
+	ctx := r.Context()
+	n := 0
+	ids, err := s.store.Identities(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		if s.cfg.Upstream(id.Upstream) != nil {
+			n++
+		}
+	}
+	if s.cfg.LocalEnabled() {
+		if _, err := s.store.PasswordHash(ctx, userID); err == nil {
+			n++
+		}
+	}
+	if s.cfg.PasskeysEnabled() {
+		if pk, err := s.store.Passkeys(ctx, userID); err == nil {
+			n += len(pk)
+		}
+	}
+	return n, nil
+}
+
+func (s *Server) upstreamName(id string) string {
+	if up := s.cfg.Upstream(id); up != nil && up.Name != "" {
+		return up.Name
+	}
+	return id
+}
+
+func maybeEmail(e string) string {
+	if e == "" {
+		return ""
+	}
+	return " (" + e + ")"
+}
+
+// notifySignInAdded tells the owner that a new way into their account was added.
+func (s *Server) notifySignInAdded(r *http.Request, u *store.User, what string) {
+	if u.Email == "" {
+		return
+	}
+	s.sendMail(r, u.Email, "A new sign-in method was added",
+		"Someone signed in to your account added "+what+" as a way to sign in. If this wasn't you, remove it on your account page and change your password: "+s.cfg.URL("/account"))
 }

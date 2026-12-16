@@ -101,27 +101,64 @@ export function Reset() {
 export function Verify() {
   const { t, setTheme } = useUI();
   const token = linkToken();
+  const [info, setInfo] = useState<LinkInfo & { confirm?: "session" | "password" | "login" }>();
   const [err, setErr] = useState<string>();
+  const [password, setPassword] = useState("");
   const [target, setTarget] = useState<string>();
   useEffect(() => {
     setTheme("default");
     if (!token) return setErr("expired");
-    api.public<Redirect>("/api/v1/email/verify", { token }).then(
-      (r) => setTarget(r.redirect),
+    // Only look at the link here: confirming takes a click (and, if needed, the password),
+    // so a mail scanner opening the page confirms nothing.
+    api.public<LinkInfo & { confirm?: "session" | "password" | "login" }>("/api/v1/links/inspect", { token }).then(
+      setInfo,
       (e) => setErr(e instanceof ApiError ? e.code : "server_error"),
     );
   }, []);
   if (err) return <ErrorPage code={err} />;
-  return (
-    <Card>
-      <h1>{t(target ? "verify.done" : "verify.title")}</h1>
-      {target && (
+  if (!info) return <Loading />;
+  if (target)
+    return (
+      <Card>
+        <h1>{t("verify.done")}</h1>
         <div className="gh-actions">
           <a className="gh-button gh-button-primary" href={target}>
             {t("continue")}
           </a>
         </div>
-      )}
+      </Card>
+    );
+  const change = info.kind === "email_change";
+  if (info.confirm === "login")
+    return (
+      <Card>
+        <h1>{t(change ? "verify.change_title" : "verify.title")}</h1>
+        <p className="gh-muted">{t("verify.sign_in_first", { email: info.email })}</p>
+        <div className="gh-actions">
+          <a className="gh-button gh-button-primary" href={`${basePath}/account`}>
+            {t("login.submit")}
+          </a>
+        </div>
+      </Card>
+    );
+  return (
+    <Card>
+      <h1>{t(change ? "verify.change_title" : "verify.title")}</h1>
+      <p className="gh-muted">{t(change ? "verify.change_body" : "verify.body", { email: info.email })}</p>
+      <Form
+        submit={t("verify.confirm")}
+        onSubmit={async () => {
+          const r = await api.public<Redirect>("/api/v1/email/verify", { token, password });
+          setTarget(r.redirect);
+        }}
+      >
+        {info.confirm === "password" && (
+          <>
+            <p className="gh-muted gh-small">{t("verify.password")}</p>
+            <Field label={t("login.password")} type="password" value={password} onChange={setPassword} autoComplete="current-password" autoFocus />
+          </>
+        )}
+      </Form>
     </Card>
   );
 }

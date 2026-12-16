@@ -161,13 +161,15 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := login.User
-	if login.LockedUntil > time.Now().Unix() {
+	// A paused account answers exactly like a wrong password (and costs the same), so the
+	// answer doesn't reveal which addresses have accounts.
+	if !s.attempt(r, u.ID, u.Email) {
+		checkPassword(dummyHash, body.Password)
 		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "locked"}})
-		writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
+		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return
 	}
 	if !checkPassword(login.Hash, body.Password) {
-		s.store.LoginFailed(ctx, u.ID, s.cfg.Local.MaxFailedLogins, s.cfg.Local.Lockout.D())
 		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "password"}})
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return
@@ -182,6 +184,8 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if methods := s.mfaMethods(ctx, u.ID); len(methods) > 0 {
+		// The guess counters stay until the second factor is right too, so knowing the
+		// password doesn't buy unlimited code guesses.
 		if err := s.store.SetInteractionPending(ctx, ix.IDHash, u.ID, "pwd"); err != nil {
 			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 			return
@@ -216,7 +220,7 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
-	if login, err := s.store.PasswordLogin(ctx, u.Email); err == nil && login.User.ID == u.ID && login.LockedUntil > time.Now().Unix() {
+	if !s.attempt(r, u.ID, u.Email) {
 		writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
 		return
 	}
@@ -233,7 +237,6 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if amr == "" {
-		s.store.LoginFailed(ctx, u.ID, s.cfg.Local.MaxFailedLogins, s.cfg.Local.Lockout.D())
 		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": body.Method, "reason": "second_factor"}})
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_code"})
 		return
@@ -359,6 +362,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	hash := hashPassword(body.Password) // before the uniqueness check: same cost either way
 	u, err := s.store.CreateLocalUser(ctx, email, name, false)
 	if errors.Is(err, store.ErrConflict) {
 		if s.mailer != nil {
@@ -376,7 +380,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	if err := s.store.SetPassword(ctx, u.ID, hashPassword(body.Password)); err != nil {
+	if err := s.store.SetPassword(ctx, u.ID, hash); err != nil {
 		s.store.DeleteUser(ctx, u.ID)
 		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
 		return

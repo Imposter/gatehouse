@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -90,10 +91,6 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if len(meta.ClientName) > 128 {
 		meta.ClientName = meta.ClientName[:128]
 	}
-	if n, err := s.store.CountDCRClients(r.Context()); err != nil || n >= s.cfg.DCR.MaxClients {
-		bad("invalid_client_metadata", "client registration limit reached")
-		return
-	}
 	id := "dcr_" + store.NewID()
 	secret, secretHash := "", ""
 	if meta.TokenEndpointAuthMethod != "none" {
@@ -101,7 +98,12 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		secretHash = store.Hash(secret)
 	}
 	raw, _ := json.Marshal(meta)
-	if err := s.store.CreateDCRClient(r.Context(), &store.DCRClient{ClientID: id, SecretHash: secretHash, Metadata: raw}); err != nil {
+	// Counted and inserted together; clients never used are pruned after a day.
+	if err := s.store.CreateDCRClientCapped(r.Context(), &store.DCRClient{ClientID: id, SecretHash: secretHash, Metadata: raw}, s.cfg.DCR.MaxClients); err != nil {
+		if errors.Is(err, store.ErrFull) {
+			bad("invalid_client_metadata", "client registration limit reached")
+			return
+		}
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}

@@ -55,7 +55,8 @@ func (l *limiter) allow(key string) bool {
 func (s *Server) limit(name string, h http.Handler) http.Handler {
 	l := s.limits[name]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodOptions && !l.allow(ipFrom(r.Context())) {
+		key := sourceKey(ipFrom(r.Context())) // IPv6 by /64
+		if r.Method != http.MethodOptions && (!l.allow(key) || (name == "login" && !s.limits["login_all"].allow("*"))) {
 			w.Header().Set("Retry-After", "60")
 			writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "rate limit exceeded")
 			return

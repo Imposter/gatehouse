@@ -58,7 +58,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 	if cimd.LooksLikeCIMD(id) {
 		doc, err := s.cimd.Get(ctx, id)
 		if err != nil {
-			s.log.Warn("refused client metadata document", "client_id", id, "reason", err.Error())
+			s.log.Warn("refused client metadata document", "client_id", truncate(id, 256), "reason", err.Error())
 			return nil, errUnknownClient
 		}
 		if doc.IDTokenAlg != "" && !s.keys.Enabled(doc.IDTokenAlg) {
@@ -164,4 +164,11 @@ func (s *Server) themeFor(c *client, res *config.Resource) string {
 		return res.Theme
 	}
 	return s.cfg.UI.Theme
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
 }

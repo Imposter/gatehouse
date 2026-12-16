@@ -325,9 +325,16 @@ export function Linked({ data, reload }: { data: Account; reload: Reload }) {
       {sec.features.link && (
         <div className="gh-stack">
           {sec.linkable.map((p) => (
-            <a key={p.id} className="gh-button gh-button-provider" href={p.login_url} data-provider={p.id}>
+            <button
+              key={p.id}
+              type="button"
+              className="gh-button gh-button-provider"
+              data-provider={p.id}
+              disabled={a.busy}
+              onClick={() => a.run(async () => go((await api.post<{ redirect: string }>(`/api/v1/account/link/${encodeURIComponent(p.id)}`, data.csrf)).redirect))}
+            >
               {t("account.link", { provider: p.name })}
-            </a>
+            </button>
           ))}
         </div>
       )}

@@ -60,9 +60,18 @@ func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, t, userID); err != nil {
 			return err
 		}
+		// The email follows the provider only while no other account owns the address.
+		email, verified := p.Email, p.EmailVerified
+		if taken, err := emailTaken(ctx, tx, normEmail(email), userID); err != nil {
+			return err
+		} else if taken {
+			if err := tx.QueryRowContext(ctx, `SELECT email, email_verified FROM users WHERE id = ?`, userID).Scan(&email, &verified); err != nil {
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE users SET email = ?, email_verified = ?, name = ?, picture = ?
 			WHERE id = ? AND upstream = ? AND upstream_sub = ? AND profile_locked = 0`,
-			p.Email, p.EmailVerified, p.Name, p.Picture, userID, p.Upstream, p.Subject)
+			email, verified, p.Name, p.Picture, userID, p.Upstream, p.Subject)
 		return err
 	})
 	if err != nil {
@@ -111,12 +120,27 @@ func (s *Store) Identities(ctx context.Context, userID string) ([]*Identity, err
 }
 
 func (s *Store) UnlinkIdentity(ctx context.Context, userID, id string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM identities WHERE id = ? AND user_id = ?`, id, userID)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
+	found := false
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var up, sub string
+		err := tx.QueryRowContext(ctx, `SELECT upstream, upstream_sub FROM identities WHERE id = ? AND user_id = ?`, id, userID).Scan(&up, &sub)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		if _, err := tx.ExecContext(ctx, `DELETE FROM identities WHERE id = ?`, id); err != nil {
+			return err
+		}
+		// If the account was created with this sign-in, free the provider account: signing
+		// in with it again makes a new account instead of failing on the old record.
+		_, err = tx.ExecContext(ctx, `UPDATE users SET upstream = 'unlinked', upstream_sub = id, profile_locked = 1
+			WHERE id = ? AND upstream = ? AND upstream_sub = ?`, userID, up, sub)
+		return err
+	})
+	return found, err
 }
 
 // SignInMethods counts how a user can still sign in: linked providers, a password, passkeys.
@@ -239,7 +263,7 @@ func (s *Store) LoginFailed(ctx context.Context, userID string, max int, lock ti
 
 func (s *Store) LoginSucceeded(ctx context.Context, userID string) error {
 	t := now()
-	if _, err := s.db.ExecContext(ctx, `UPDATE passwords SET failed_count = 0, locked_until = 0 WHERE user_id = ?`, userID); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM login_throttle WHERE user_id = ?`, userID); err != nil {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, t, userID)

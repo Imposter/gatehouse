@@ -66,6 +66,7 @@ func (c *Config) finishAccounts(baseDir string) error {
 	def(&c.Local.MaxFailedLogins, 5)
 	def(&c.Local.Lockout, Duration(15*time.Minute))
 	def(&c.Local.LinkTTL, Duration(24*time.Hour))
+	def(&c.Local.ResetTTL, Duration(time.Hour))
 	def(&c.Local.InviteTTL, Duration(7*24*time.Hour))
 	def(&c.Account.ReauthWindow, Duration(10*time.Minute))
 
