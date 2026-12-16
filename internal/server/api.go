@@ -84,7 +84,7 @@ func (s *Server) interaction(w http.ResponseWriter, r *http.Request) (*store.Int
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return nil, false
 	}
-	if ix.BrowserHash != store.Hash(cookieValue(r, cookieBrowser)) {
+	if ix.BrowserHash != store.Hash(s.cookieValue(r, cookieBrowser)) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "wrong_browser"})
 		return nil, false
 	}

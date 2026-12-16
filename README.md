@@ -62,7 +62,10 @@ that replaces Keycloak for a handful of apps and MCP servers. It is one static G
 - A login started in one browser can't be finished in another: interactions are bound to a
   browser cookie.
 - An SSO session cookie (`gh_session`, HttpOnly, SameSite=Lax, Secure on https) lets people
-  skip sign-in for later apps. A new sign-in always starts a new session.
+  skip sign-in for later apps. A new sign-in always starts a new session. On https with the
+  issuer at the root of its host, the cookies are named `__Host-gh_session` and
+  `__Host-gh_browser`, so a sibling subdomain can't plant one. (Upgrading to this release
+  signs everyone out once.)
 - One strict Content-Security-Policy covers every page: `script-src 'self'; style-src 'self'`,
   no inline code, `frame-ancestors 'none'`. Other headers: HSTS on https,
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
@@ -349,7 +352,7 @@ audience.
 | `dcr.enabled` | `false` | Serves `POST <issuer>/register` (RFC 7591) and adds `registration_endpoint` to discovery. |
 | `dcr.redirect_hosts` | `[claude.ai, claude.com]` | https redirect hosts allowed. |
 | `dcr.allow_loopback_redirects` | `true` | |
-| `dcr.max_clients` | `50` | One network can hold at most 5 clients that haven't completed an authorization yet. At the cap, a new registration replaces the oldest such client that is more than 30 minutes old, the registrant network's own first. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. |
+| `dcr.max_clients` | `50` | Clients that haven't completed an authorization yet are limited: 5 per network (IPv4 address or IPv6 /64), 10 per IPv6 /48, and half the table in all, so they can't crowd out clients in use. At a limit, a registration replaces the oldest such client that is more than 30 minutes old (the registrant network's own first); failing that, the oldest of the network holding the most, if it holds more than the registrant's. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. Open registration can't be made safe against a patient attacker with many networks; deployments that care should prefer client ID metadata documents. |
 
 Registered clients may set `token_endpoint_auth_method` (`none`, `client_secret_basic` or
 `client_secret_post`) and `id_token_signed_response_alg`. Gatehouse stores their secrets
@@ -478,15 +481,23 @@ passkeys.
   account's address is confirmed (the account page can resend the confirmation email).
   Without SMTP no address can be confirmed, so the rule doesn't apply. Adding one emails
   the user.
-- An account without a password (a provider sign-in) confirms an email link with its
-  signed-in session.
-- Each address gets at most 10 emails an hour from Gatehouse, whoever triggers them.
+- An account without a password (a provider sign-in) confirms an email-change link with its
+  signed-in session, since the page names the account. A confirmation link is confirmed by
+  signing in from the link: a session already in the browser could have been put there by
+  someone else.
+- Email is limited per address and kind, an hour at a time: 10 requested links (reset,
+  confirmation, invite), 10 security notices (locks, alerts, changes) and 2 unsolicited
+  notices ("you already have an account"). So mail someone else can cause never uses up
+  the owner's reset link or lock notice. Mail a request causes is also limited to 20 an
+  hour per network, whatever the recipients. Dropped mail is logged and audited
+  (`mail_dropped`).
 - **Changing the password** signs out other devices and does what a reset does to apps:
   grants revoked, pending codes spent, consents forgotten. Apps ask the user to sign in
-  again.
+  again. A sign-in that got past the old password and waits for its second step ends too.
 - When `require_verified_email` is on, password sign-ups that were never usable are
   removed: never confirmed, never signed in, nothing attached (no session, grant, passkey
-  or linked provider), and no link still valid. That happens a day after
+  or linked provider), and no invite or confirmation link still valid. (A reset link
+  doesn't count: anyone can ask for one.) That happens a day after
   `max(link_ttl, invite_ttl)`, so a pending invite is never removed.
 - **Without SMTP**, admins hand out links. `gatehouse users reset-link ID` (or
   `POST /admin/api/v1/users/{id}/reset-link`) returns a one-time set-password link.
@@ -496,7 +507,8 @@ Put `--config` before positional arguments
 `GATEHOUSE_CONFIG`.
 
 **Lockout.** Guesses are counted before they are checked, so a burst of parallel requests
-can't get past the limit.
+can't get past the limit. The lock starts when a request finds the limit already reached,
+so every guess that counted was checked, and a right one among them never locks anything.
 - After `max_failed_logins` wrong passwords from one network (an IPv4 address or an IPv6
   /64), password sign-in for that account is paused from that network for `lockout`. A
   stranger elsewhere can't lock the owner out.
@@ -506,10 +518,12 @@ can't get past the limit.
   most recent networks, and a password reset or change forgets them all.
 - Second-factor codes have their own budget: `max_failed_logins` for the whole account per
   `lockout`, wherever the guesses come from, known networks included. Whoever is guessing
-  already has the password. Right passwords and codes don't count against the budget.
-- Guess counts are forgotten after a quiet `lockout` period. A second count covers the day:
-  when it reaches ten times `max_failed_logins` wrong passwords (or twice
-  `max_failed_logins` wrong codes), the owner is emailed, without a lock.
+  already has the password, so when the budget runs out the owner is emailed to reset it.
+  Right passwords and codes don't count against the budget.
+- Guess counts are forgotten after a quiet `lockout` period. Wrong guesses are also counted
+  per day (a fixed 24 hours from the first): the first time a day the count reaches ten
+  times `max_failed_logins` wrong passwords (or twice `max_failed_logins` wrong codes), the
+  owner is emailed, without a lock.
 - A paused account answers exactly like a wrong password, so the answer doesn't reveal
   which addresses have accounts.
 - Behind a proxy, list it in `trusted_proxies`. Otherwise every client looks like the
@@ -519,7 +533,8 @@ Sign-in and registration rate limits apply per network. IPv6 clients also share 
 with their allocation: a /56 gets four times `rate_limits.login`, a /48 sixteen times. So
 many addresses from one allocation don't multiply the allowance, and clients elsewhere
 aren't affected. IPv4 addresses are limited one by one, because neighbouring IPv4 addresses
-often belong to strangers (carrier NAT, campuses, cloud regions).
+often belong to strangers (carrier NAT, campuses, cloud regions). IPv4-mapped and NAT64
+(`64:ff9b::/96`) addresses count as the IPv4 address they carry.
 
 Password hashing runs at most four at a time, and one network can hold at most two of the
 slots. Loopback is exempt from the per-network cap, since it is a local proxy or the CLI. A

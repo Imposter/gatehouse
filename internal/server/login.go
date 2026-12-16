@@ -28,7 +28,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		return "", errLoginRefused
 	}
 	// A new sign-in always gets a new session (no fixation); the old one ends.
-	if old := cookieValue(r, cookieSession); old != "" {
+	if old := s.cookieValue(r, cookieSession); old != "" {
 		s.store.RevokeSession(ctx, store.Hash(old), "")
 	}
 	sid, sess, err := s.store.CreateSession(ctx, user.ID, method, amr, r.UserAgent(), ipFrom(ctx), s.cfg.Tokens.SessionMax.D())
@@ -60,6 +60,9 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		return s.cfg.URL("/resume?" + url.Values{"interaction": {ixID}}.Encode()), nil
 	default: // account (including re-authentication for a sensitive change)
 		s.store.CompleteInteraction(ctx, ix.IDHash)
+		if ix.Params.ConfirmEmail != "" {
+			s.confirmBySignIn(r, ix.Params.ConfirmEmail, user)
+		}
 		return s.uiURL("account", nil), nil
 	}
 }
@@ -72,7 +75,7 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, "expired")
 		return
 	}
-	if ix.BrowserHash != store.Hash(cookieValue(r, cookieBrowser)) {
+	if ix.BrowserHash != store.Hash(s.cookieValue(r, cookieBrowser)) {
 		s.errorPage(w, r, "wrong_browser")
 		return
 	}
@@ -158,34 +161,41 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	// The hash slot comes first: a request turned away for lack of one has counted nothing.
+	// The hash slot comes first, so a request turned away for lack of one has counted
+	// nothing, and is given back right after the hash. A paused account answers exactly
+	// like a wrong password (and costs the same), so the answer doesn't reveal which
+	// addresses have accounts.
 	release, err := acquireHash(ctx)
 	if err != nil {
 		writeBusy(w)
 		return
 	}
-	defer release()
+	reason := ""
 	login, err := s.store.PasswordLogin(ctx, body.Email)
-	if err != nil {
+	switch {
+	case err != nil:
 		checkPasswordHeld(dummyHash, body.Password)
-		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, Detail: map[string]any{"method": "local", "reason": "no_account"}})
+		reason = "no_account"
+	case !s.attempt(r, login.User.ID, login.User.Email):
+		checkPasswordHeld(dummyHash, body.Password)
+		reason = "locked"
+	case !checkPasswordHeld(login.Hash, body.Password):
+		reason = "password"
+	}
+	release()
+	if reason != "" {
+		ev := store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, Detail: map[string]any{"method": "local", "reason": reason}}
+		if login != nil {
+			ev.UserID = login.User.ID
+			if reason == "password" {
+				s.failed(r, login.User, store.ThrottlePassword)
+			}
+		}
+		s.audit(r, ev)
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return
 	}
 	u := login.User
-	// A paused account answers exactly like a wrong password (and costs the same), so the
-	// answer doesn't reveal which addresses have accounts.
-	if !s.attempt(r, u.ID, u.Email) {
-		checkPasswordHeld(dummyHash, body.Password)
-		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "locked"}})
-		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
-		return
-	}
-	if !checkPasswordHeld(login.Hash, body.Password) {
-		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "password"}})
-		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
-		return
-	}
 	if u.Disabled {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
 		return
@@ -232,7 +242,7 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
-	if !s.attemptCode(r, u.ID) {
+	if !s.attemptCode(r, u) {
 		writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
 		return
 	}
@@ -250,6 +260,7 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	if amr == "" {
 		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": body.Method, "reason": "second_factor"}})
+		s.failed(r, u, store.ThrottleCode)
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_code"})
 		return
 	}
@@ -383,7 +394,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrConflict) {
 		if s.mailer != nil {
 			// Don't reveal that the address has an account: tell its owner instead.
-			s.sendMail(r, email, "You already have an account",
+			s.sendMail(r, mailUnsolicited, email, "You already have an account",
 				"Someone (hopefully you) tried to create an account with this address, but you already have one.\n\n"+
 					"Sign in, or reset your password here:\n"+s.cfg.URL("/ui/forgot")+"\n\nIf this wasn't you, you can ignore this email.")
 			writeJSON(w, http.StatusOK, map[string]any{"stage": "check_email"})
@@ -409,6 +420,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"stage": "check_email"})
 		return
 	}
+	s.store.LoginSucceeded(ctx, u.ID) // signed in: never pruned as unusable
 	s.loginDone(w, r, ix, u, "local", "pwd")
 }
 

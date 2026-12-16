@@ -16,15 +16,35 @@ import (
 // (#token=...), which browsers never send to servers or put in Referer headers; the page
 // posts it to the API.
 
-const mailPerHour = 10
+// Mail classes, each with its own hourly allowance per recipient, so mail someone else
+// can cause can't use up what the owner needs:
+//   - mailRequested: links the address's account asked for (reset, confirm, invite);
+//   - mailSecurity: notices about the account (locks, alerts, changes);
+//   - mailUnsolicited: notices nobody with the account asked for ("you already have
+//     an account").
+//
+// Mail a request can cause (requested and unsolicited) also has an hourly budget per
+// source network, whatever the recipients, so sub-addressing (victim+1@, victim+2@) or a
+// catch-all domain doesn't multiply it.
+type mailClass int
 
-// mailQuota counts messages per recipient over a sliding hour.
+const (
+	mailRequested mailClass = iota
+	mailSecurity
+	mailUnsolicited
+)
+
+var mailPerHour = map[mailClass]int{mailRequested: 10, mailSecurity: 10, mailUnsolicited: 2}
+
+const mailPerSourceHour = 20
+
+// mailQuota counts messages per key over a sliding hour.
 type mailQuota struct {
 	mu   sync.Mutex
 	sent map[string][]time.Time
 }
 
-func (q *mailQuota) allow(to string) bool {
+func (q *mailQuota) allow(to string, limit int) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	now := time.Now()
@@ -44,7 +64,7 @@ func (q *mailQuota) allow(to string) bool {
 			recent = append(recent, t)
 		}
 	}
-	if len(recent) >= mailPerHour {
+	if len(recent) >= limit {
 		q.sent[to] = recent
 		return false
 	}
@@ -57,14 +77,20 @@ func (s *Server) link(page, token string) string { return s.cfg.URL("/ui/" + pag
 // sendMail sends in the background: a slow mail server must not slow sign-up down, or let
 // response timing reveal whether an address has an account.
 //
-// Each address gets at most mailPerHour messages an hour, whoever triggers them, so
-// Gatehouse can't be used to flood someone's inbox. Extra ones are dropped (and logged).
-func (s *Server) sendMail(r *http.Request, to, subject, body string) {
+// Hourly allowances per recipient and class, and per source network (see mailClass), keep
+// Gatehouse from being used to flood an inbox. Extra mail is dropped, logged and audited.
+func (s *Server) sendMail(r *http.Request, class mailClass, to, subject, body string) {
 	if s.mailer == nil {
 		return
 	}
-	if !s.mailQuota.allow(strings.ToLower(to)) {
-		s.log.Warn("email dropped: too many to one address this hour")
+	key := fmt.Sprintf("%d:%s", class, strings.ToLower(to))
+	ok := s.mailQuota.allow(key, mailPerHour[class])
+	if ok && class != mailSecurity {
+		ok = s.mailQuota.allow("src:"+sourceKey(ipFrom(r.Context())), mailPerSourceHour)
+	}
+	if !ok {
+		s.log.Warn("email dropped: hourly limit reached", "class", int(class), "subject", subject)
+		s.audit(r, store.AuditEvent{Event: "mail_dropped", Detail: map[string]any{"class": int(class), "subject": subject}})
 		return
 	}
 	name := s.cfg.Passkeys.RPName
@@ -86,7 +112,7 @@ func (s *Server) sendVerification(r *http.Request, u *store.User, email string) 
 	if err != nil {
 		return
 	}
-	s.sendMail(r, email, "Confirm your email address",
+	s.sendMail(r, mailRequested, email, "Confirm your email address",
 		"Confirm this address to finish setting up your account:\n\n"+s.link("verify", tok)+
 			"\n\nThe link works once and expires in "+human(s.cfg.Local.LinkTTL.D())+". If you didn't sign up, ignore this email.")
 }
@@ -141,7 +167,7 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		tok, err := s.store.CreateEmailToken(r.Context(), login.User.ID, "reset", login.User.Email, ttl)
 		if err == nil {
 			s.audit(r, store.AuditEvent{Event: "password_reset_requested", UserID: login.User.ID})
-			s.sendMail(r, login.User.Email, "Reset your password",
+			s.sendMail(r, mailRequested, login.User.Email, "Reset your password",
 				"Choose a new password here:\n\n"+s.link("reset", tok)+
 					"\n\nThe link works once and expires in "+human(ttl)+". If you didn't ask for this, ignore this email; your password hasn't changed.")
 		}
@@ -246,7 +272,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 			s.store.RemoveOtherSignIns(ctx, u.ID)
 			msg += " Passkeys, authenticator apps and linked sign-ins added before your address was confirmed were removed."
 		}
-		s.sendMail(r, u.Email, "Your password was changed", msg+" If this wasn't you, contact your administrator.")
+		s.sendMail(r, mailSecurity, u.Email, "Your password was changed", msg+" If this wasn't you, contact your administrator.")
 	}
 	s.audit(r, store.AuditEvent{Event: "password_set", UserID: u.ID, Detail: map[string]any{"via": t.Kind}})
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/account")})
@@ -299,7 +325,7 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if old != "" {
-			s.sendMail(r, old, "Your email address was changed",
+			s.sendMail(r, mailSecurity, old, "Your email address was changed",
 				"Your account's email address was changed to "+t.Email+". If this wasn't you, contact your administrator.")
 		}
 	}
@@ -312,16 +338,64 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 // account's address takes the password when the account has one: such an account is the
 // address's own name, so a session put in the reader's browser by someone else would look
 // like theirs. An account without a password (a provider sign-in) confirms with its session.
+//
+// A session present in the browser is enough only for an email change, whose page names the
+// account the address goes to. For a verify link it isn't: the session may have been put
+// there by someone else, and the page can only show the reader's own address. An account
+// without a password signs in from the link instead (apiVerifyByLogin), which the reader
+// can only complete as themselves.
 func (s *Server) confirmMode(r *http.Request, userID, kind string) string {
 	_, pwErr := s.store.PasswordHash(r.Context(), userID)
 	hasPassword := pwErr == nil && s.cfg.LocalEnabled()
-	if _, u := s.currentSession(r); u != nil && u.ID == userID && (kind == "email_change" || !hasPassword) {
+	if _, u := s.currentSession(r); u != nil && u.ID == userID && kind == "email_change" {
 		return "session"
 	}
 	if hasPassword {
 		return "password"
 	}
 	return "login"
+}
+
+// apiVerifyByLogin starts a sign-in that confirms a verify link when it completes, for an
+// account without a password: whoever signs in must be the account the link is for.
+func (s *Server) apiVerifyByLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.publicPOST(w, r) {
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	peek, err := s.store.PeekEmailToken(r.Context(), body.Token)
+	if err != nil || peek.Kind != "verify" || s.confirmMode(r, peek.UserID, peek.Kind) != "login" {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
+		return
+	}
+	browser := s.browserID(w, r)
+	p := store.AuthParams{ReturnTo: "account", Prompt: "login", ConfirmEmail: store.Hash(body.Token)}
+	id, _, err := s.store.CreateInteraction(r.Context(), "account", p, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.loginURL(id)})
+}
+
+// confirmBySignIn confirms the verify link a sign-in was started from (apiVerifyByLogin),
+// when the account that signed in is the one the link is for.
+func (s *Server) confirmBySignIn(r *http.Request, tokenHash string, user *store.User) {
+	ctx := r.Context()
+	peek, err := s.store.PeekEmailTokenHash(ctx, tokenHash)
+	if err != nil || peek.Kind != "verify" || peek.UserID != user.ID || peek.Email != user.Email {
+		return
+	}
+	if _, err := s.store.UseEmailTokenHash(ctx, tokenHash, "verify"); err != nil {
+		return
+	}
+	s.store.SetEmailVerified(ctx, user.ID)
+	s.audit(r, store.AuditEvent{Event: "email_verified", UserID: user.ID, Detail: map[string]any{"kind": "verify", "by": "sign_in"}})
 }
 
 // confirmedBy checks that the request comes from the account userID: its session, or its
@@ -335,19 +409,24 @@ func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kin
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "password_required"})
 			return false
 		}
+		u, err := s.store.User(r.Context(), userID)
+		hash, herr := s.store.PasswordHash(r.Context(), userID)
+		if err != nil || herr != nil {
+			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
+			return false
+		}
 		release, err := acquireHash(r.Context()) // before the guess is counted
 		if err != nil {
 			writeBusy(w)
 			return false
 		}
-		defer release()
-		u, err := s.store.User(r.Context(), userID)
-		if err != nil || !s.attempt(r, userID, "") {
-			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
-			return false
-		}
-		hash, err := s.store.PasswordHash(r.Context(), userID)
-		if err != nil || !checkPasswordHeld(hash, password) {
+		allowed := s.attempt(r, userID, "")
+		ok := allowed && checkPasswordHeld(hash, password)
+		release()
+		if !ok {
+			if allowed {
+				s.failed(r, u, store.ThrottlePassword)
+			}
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return false
 		}

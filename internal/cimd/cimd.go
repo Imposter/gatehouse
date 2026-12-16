@@ -225,6 +225,13 @@ func (f *Fetcher) Get(ctx context.Context, clientID string) (*Document, error) {
 	if raw, err := f.cache.CachedCIMD(ctx, clientID); err == nil {
 		return f.validate(clientID, host, raw)
 	}
+	// The fetch this request waited for may have failed: its refusal stands for the others.
+	f.mu.Lock()
+	if neg, ok := f.negative[clientID]; ok && time.Now().Before(neg.until) {
+		f.mu.Unlock()
+		return nil, refuse("%s", neg.reason)
+	}
+	f.mu.Unlock()
 	raw, ttl, err := f.fetch(ctx, clientID)
 	var doc *Document
 	if err == nil {
