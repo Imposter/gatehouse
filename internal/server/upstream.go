@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -81,6 +82,11 @@ func (s *Server) handleUpstreamLogin(w http.ResponseWriter, r *http.Request) {
 	// the browser can't stand in for the person in front of it.
 	if hasPrompt(&ix.Params, "login") || (ix.Kind == "authorize" && ix.Params.MaxAge != nil) {
 		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"))
+		if ix.Params.ConfirmEmail != "" {
+			// And max_age=0, so the provider must report when it signed the person in
+			// (auth_time), which the callback checks.
+			opts = append(opts, oauth2.SetAuthURLParam("max_age", "0"))
+		}
 	} else if hasPrompt(&ix.Params, "select_account") {
 		opts = append(opts, oauth2.SetAuthURLParam("prompt", "select_account"))
 	}
@@ -94,7 +100,12 @@ type upstreamClaims struct {
 	EmailVerified any    `json:"email_verified"` // bool, or "true" from some IdPs
 	Name          string `json:"name"`
 	Picture       string `json:"picture"`
+	AuthTime      int64  `json:"auth_time"`
 }
+
+// freshSignIn is how recent a provider's auth_time must be for a sign-in that had to be
+// fresh (one confirming an email link).
+const freshSignIn = 10 * time.Minute
 
 func (c *upstreamClaims) verified() bool {
 	switch v := c.EmailVerified.(type) {
@@ -152,6 +163,13 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 	if err := idt.Claims(&claims); err != nil || claims.Subject == "" {
 		s.errorPage(w, r, "login_failed")
 		return
+	}
+	if ix.Params.ConfirmEmail != "" && time.Since(time.Unix(claims.AuthTime, 0)) > freshSignIn {
+		// The provider didn't sign the person in afresh (or won't say when it did), so a
+		// provider session someone else left in this browser could be answering. The
+		// sign-in goes ahead, but confirms nothing: the page asks for a sign-in again.
+		s.log.Warn("upstream sign-in not fresh; email link not confirmed by it", "upstream", up.cfg.ID)
+		ix.Params.ConfirmEmail = ""
 	}
 	verified := claims.verified()
 	email := strings.ToLower(claims.Email)

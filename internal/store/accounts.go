@@ -579,14 +579,13 @@ func (s *Store) TakeChallenge(ctx context.Context, key, kind string) (userID str
 	return
 }
 
-// PeekChallenge returns the user a challenge was made for, without using it up.
-func (s *Store) PeekChallenge(ctx context.Context, key, kind string) (string, error) {
-	var userID string
-	err := s.db.QueryRowContext(ctx, `SELECT user_id FROM challenges WHERE key = ? AND kind = ? AND expires_at > ?`, Hash(key), kind, now()).Scan(&userID)
+// PeekChallenge returns a challenge's user and data, without using it up.
+func (s *Store) PeekChallenge(ctx context.Context, key, kind string) (userID string, data []byte, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT user_id, data FROM challenges WHERE key = ? AND kind = ? AND expires_at > ?`, Hash(key), kind, now()).Scan(&userID, &data)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+		return "", nil, ErrNotFound
 	}
-	return userID, err
+	return userID, data, err
 }
 
 // SetInteractionPending records that the password was right and a second factor is due.

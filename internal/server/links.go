@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,11 +21,13 @@ import (
 //   - mailReset: password reset links (each one sent is a working link for the owner);
 //   - mailRequested: confirmation and invite links, including a new address's confirmation
 //     (which any account holder can send to any address, so it has no say over resets);
-//   - mailSecurity: notices about the account (locks, alerts, changes);
+//   - mailSecurity: warnings about the account (locks, alerts);
+//   - mailChange: notices that something changed (password, email, sign-in methods),
+//     which only the account's own actions cause;
 //   - mailUnsolicited: notices nobody with the account asked for ("you already have
 //     an account").
 //
-// Mail a request can cause (all but security notices) also has an hourly budget per
+// Mail a request can cause (all but warnings and change notices) also has an hourly budget per
 // source network, whatever the recipients, so sub-addressing (victim+1@, victim+2@) or a
 // catch-all domain doesn't multiply it.
 type mailClass int
@@ -35,10 +36,11 @@ const (
 	mailReset mailClass = iota
 	mailRequested
 	mailSecurity
+	mailChange
 	mailUnsolicited
 )
 
-var mailPerHour = map[mailClass]int{mailReset: 10, mailRequested: 10, mailSecurity: 10, mailUnsolicited: 2}
+var mailPerHour = map[mailClass]int{mailReset: 10, mailRequested: 10, mailSecurity: 10, mailChange: 10, mailUnsolicited: 2}
 
 const mailPerSourceHour = 20
 
@@ -91,20 +93,36 @@ func (s *Server) link(page, token string) string { return s.cfg.URL("/ui/" + pag
 // Hourly allowances per recipient and class, and per source network (see mailClass), keep
 // Gatehouse from being used to flood an inbox. Extra mail is dropped, logged and audited.
 func (s *Server) sendMail(r *http.Request, class mailClass, to, subject, body string) {
-	if s.mailer == nil {
+	if s.mailer == nil || !s.reserveMail(r, class, to, "") {
 		return
+	}
+	s.deliverMail(to, subject, body)
+}
+
+// reserveMail counts one message to `to` against its limits, if they allow it, and says
+// whether it may be sent. Callers that make a link first ask here, so a link is made (and
+// the earlier one replaced) only for mail that will go out. userID, when known, goes into
+// the audit record of a dropped message.
+func (s *Server) reserveMail(r *http.Request, class mailClass, to, userID string) bool {
+	if s.mailer == nil {
+		return false
 	}
 	keys := []string{fmt.Sprintf("%d:%s", class, strings.ToLower(to))}
 	limits := []int{mailPerHour[class]}
-	if class != mailSecurity {
+	if class != mailSecurity && class != mailChange {
 		keys = append(keys, "src:"+sourceKey(ipFrom(r.Context())))
 		limits = append(limits, mailPerSourceHour)
 	}
-	if !s.mailQuota.allow(keys, limits) {
-		s.log.Warn("email dropped: hourly limit reached", "class", int(class), "subject", subject)
-		s.audit(r, store.AuditEvent{Event: "mail_dropped", Detail: map[string]any{"class": int(class), "subject": subject}})
-		return
+	if s.mailQuota.allow(keys, limits) {
+		return true
 	}
+	s.log.Warn("email dropped: hourly limit reached", "class", int(class))
+	s.audit(r, store.AuditEvent{Event: "mail_dropped", UserID: userID, Detail: map[string]any{"class": int(class)}})
+	return false
+}
+
+// deliverMail sends a message already counted by reserveMail, in the background.
+func (s *Server) deliverMail(to, subject, body string) {
 	name := s.cfg.Passkeys.RPName
 	body += "\n\n-- \n" + name + " · " + s.cfg.Issuer + "\n"
 	go func() {
@@ -117,14 +135,14 @@ func (s *Server) sendMail(r *http.Request, class mailClass, to, subject, body st
 }
 
 func (s *Server) sendVerification(r *http.Request, u *store.User, email string) {
-	if s.mailer == nil || email == "" {
+	if s.mailer == nil || email == "" || !s.reserveMail(r, mailRequested, email, u.ID) {
 		return
 	}
 	tok, err := s.store.CreateEmailToken(r.Context(), u.ID, "verify", email, s.cfg.Local.LinkTTL.D())
 	if err != nil {
 		return
 	}
-	s.sendMail(r, mailRequested, email, "Confirm your email address",
+	s.deliverMail(email, "Confirm your email address",
 		"Confirm this address to finish setting up your account:\n\n"+s.link("verify", tok)+
 			"\n\nThe link works once and expires in "+human(s.cfg.Local.LinkTTL.D())+". If you didn't sign up, ignore this email.")
 }
@@ -174,12 +192,14 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The answer is the same whether or not the address has an account.
-	if login, err := s.store.PasswordLogin(r.Context(), body.Email); err == nil && !login.User.Disabled {
+	// A request the mail limits refuse makes no link, so it can't replace a working one.
+	if login, err := s.store.PasswordLogin(r.Context(), body.Email); err == nil && !login.User.Disabled &&
+		s.reserveMail(r, mailReset, login.User.Email, login.User.ID) {
 		ttl := s.cfg.Local.ResetTTL.D()
 		tok, err := s.store.CreateEmailToken(r.Context(), login.User.ID, "reset", login.User.Email, ttl)
 		if err == nil {
 			s.audit(r, store.AuditEvent{Event: "password_reset_requested", UserID: login.User.ID})
-			s.sendMail(r, mailReset, login.User.Email, "Reset your password",
+			s.deliverMail(login.User.Email, "Reset your password",
 				"Choose a new password here:\n\n"+s.link("reset", tok)+
 					"\n\nThe link works once and expires in "+human(ttl)+". If you didn't ask for this, ignore this email; your password hasn't changed.")
 		}
@@ -284,7 +304,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 			s.store.RemoveOtherSignIns(ctx, u.ID)
 			msg += " Passkeys, authenticator apps and linked sign-ins added before your address was confirmed were removed."
 		}
-		s.sendMail(r, mailSecurity, u.Email, "Your password was changed", msg+" If this wasn't you, contact your administrator.")
+		s.sendMail(r, mailChange, u.Email, "Your password was changed", msg+" If this wasn't you, contact your administrator.")
 	}
 	s.audit(r, store.AuditEvent{Event: "password_set", UserID: u.ID, Detail: map[string]any{"via": t.Kind}})
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/account")})
@@ -337,7 +357,7 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if old != "" {
-			s.sendMail(r, mailSecurity, old, "Your email address was changed",
+			s.sendMail(r, mailChange, old, "Your email address was changed",
 				"Your account's email address was changed to "+t.Email+". If this wasn't you, contact your administrator.")
 		}
 	}
@@ -363,11 +383,12 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 func (s *Server) confirmMode(r *http.Request, userID, kind, tokenHash string) string {
 	_, pwErr := s.store.PasswordHash(r.Context(), userID)
 	hasPassword := pwErr == nil && s.cfg.LocalEnabled()
-	if _, u := s.currentSession(r); u != nil && u.ID == userID {
+	if sess, u := s.currentSession(r); u != nil && u.ID == userID {
 		if kind == "email_change" {
 			return "session"
 		}
-		if who, err := s.store.PeekChallenge(r.Context(), confirmKey(tokenHash), "confirm_link"); err == nil && who == userID {
+		who, data, err := s.store.PeekChallenge(r.Context(), confirmKey(tokenHash), "confirm_link")
+		if err == nil && who == userID && string(data) == sess.IDHash {
 			return "session"
 		}
 	}
@@ -503,29 +524,28 @@ func (s *Server) ResetMFA(ctx context.Context, userID string) error {
 	return s.store.Audit(ctx, &store.AuditEvent{Event: "mfa_reset", UserID: userID, Detail: map[string]any{"by": "admin"}})
 }
 
-// accountLabel describes an account for a confirmation page: its name, its address and the
-// providers it signs in with, so the reader can tell whether it is theirs.
+// accountLabel describes an account for a confirmation page by what its providers vouch
+// for (each provider's name and the address it verified), not by anything the account's
+// owner chose, so the reader can tell whether it is theirs. An account without providers
+// is described by its address.
 func (s *Server) accountLabel(ctx context.Context, u *store.User) string {
-	label := u.Email
-	if u.Name != "" {
-		label = u.Name + " (" + u.Email + ")"
+	ids, _ := s.store.Identities(ctx, u.ID)
+	if len(ids) == 0 {
+		return u.Email
 	}
-	keys, _ := s.store.IdentityKeys(ctx, u.ID)
-	var names []string
-	for _, k := range keys {
-		id, _, _ := strings.Cut(k, ":")
-		name := id
+	var parts []string
+	for _, id := range ids {
+		name := id.Upstream
 		for _, up := range s.cfg.Upstreams {
-			if up.ID == id && up.Name != "" {
+			if up.ID == id.Upstream && up.Name != "" {
 				name = up.Name
 			}
 		}
-		if !slices.Contains(names, name) {
-			names = append(names, name)
+		who := id.Email
+		if who == "" {
+			who = "an account with no verified address"
 		}
+		parts = append(parts, name+" as "+who)
 	}
-	if len(names) > 0 {
-		label += ", signs in with " + strings.Join(names, ", ")
-	}
-	return label
+	return strings.Join(parts, "; ")
 }

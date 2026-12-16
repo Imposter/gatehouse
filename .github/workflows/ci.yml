@@ -89,8 +89,11 @@ jobs:
       - uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
-      # The runner's own Docker builds the image, so nothing (no buildkit image) is pulled from
-      # Docker Hub. Multi-platform builds and the GHA cache need its containerd image store.
+          # From Google's Docker Hub mirror, pinned: it runs privileged.
+          image: mirror.gcr.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      # The runner's own Docker builds the image, so no buildkit image is pulled (the base
+      # images and binfmt come from mirror.gcr.io, not Docker Hub). Multi-platform builds
+      # and the GHA cache need its containerd image store.
       - name: Use the containerd image store
         run: |
           f=/etc/docker/daemon.json

@@ -31,7 +31,7 @@ var hashSlots = make(chan struct{}, 4)
 // errBusy means every hash slot stayed taken for hashWait, or the client went away.
 var errBusy = errors.New("busy")
 
-const hashWait = 3 * time.Second
+var hashWait = 3 * time.Second // (longer in race-detector test builds, see race_test.go)
 
 // One network can hold at most hashPerSource of the slots, waiting or hashing, so it can't
 // crowd everyone else out. Loopback (and an unknown address) is exempt: there it's a local

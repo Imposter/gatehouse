@@ -48,6 +48,8 @@ type fakeIdP struct {
 	logins int
 	deny   bool
 	prompt string // the last /authorize request's prompt
+	maxAge string // ... and max_age
+	stale  bool   // report an old auth_time, like a provider that ignores prompt=login
 }
 
 type fakeCode struct {
@@ -91,7 +93,7 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.prompt = q.Get("prompt")
+		f.prompt, f.maxAge = q.Get("prompt"), q.Get("max_age")
 		f.logins++
 		u, _ := url.Parse(q.Get("redirect_uri"))
 		v := url.Values{"state": {q.Get("state")}}
@@ -119,8 +121,14 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		}
 		signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: f.key, KeyID: "up1"}}, nil)
 		now := time.Now()
+		f.mu.Lock()
+		authTime := now.Unix()
+		if f.stale {
+			authTime = now.Add(-time.Hour).Unix()
+		}
+		f.mu.Unlock()
 		idt, _ := jwt.Signed(signer).Claims(map[string]any{
-			"iss": f.srv.URL, "sub": c.user.Sub, "aud": "upstream-client", "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
+			"iss": f.srv.URL, "sub": c.user.Sub, "aud": "upstream-client", "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "auth_time": authTime,
 			"nonce": c.nonce, "email": c.user.Email, "email_verified": c.user.Verified, "name": c.user.Name,
 		}).Serialize()
 		w.Header().Set("Content-Type", "application/json")

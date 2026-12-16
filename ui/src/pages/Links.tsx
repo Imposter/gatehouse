@@ -116,7 +116,10 @@ export function Verify() {
     // so a mail scanner opening the page confirms nothing.
     api.public<LinkInfo & { confirm?: "session" | "password" | "login" }>("/api/v1/links/inspect", { token }).then(
       setInfo,
-      (e) => setErr(e instanceof ApiError ? e.code : "server_error"),
+      (e) => {
+        sessionStorage.removeItem(pendingKey); // a dead link: don't keep its token
+        setErr(e instanceof ApiError ? e.code : "server_error");
+      },
     );
   }, []);
   if (err) return <ErrorPage code={err} />;
