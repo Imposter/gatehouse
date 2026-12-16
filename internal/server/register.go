@@ -22,6 +22,7 @@ type dcrMetadata struct {
 	GrantTypes              []string `json:"grant_types"`
 	ResponseTypes           []string `json:"response_types"`
 	Scope                   string   `json:"scope,omitempty"`
+	IDTokenAlg              string   `json:"id_token_signed_response_alg,omitempty"`
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +83,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		bad("invalid_client_metadata", "response_types must be [\"code\"]")
 		return
 	}
+	if meta.IDTokenAlg != "" && !s.keys.Enabled(meta.IDTokenAlg) {
+		bad("invalid_client_metadata", "id_token_signed_response_alg is not supported")
+		return
+	}
 	if len(meta.ClientName) > 128 {
 		meta.ClientName = meta.ClientName[:128]
 	}
@@ -109,6 +114,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint_auth_method": meta.TokenEndpointAuthMethod,
 		"grant_types":                meta.GrantTypes,
 		"response_types":             meta.ResponseTypes,
+	}
+	if meta.IDTokenAlg != "" {
+		resp["id_token_signed_response_alg"] = meta.IDTokenAlg
 	}
 	if secret != "" {
 		resp["client_secret"] = secret

@@ -175,6 +175,7 @@ type env struct {
 	store   *store.Store
 	keys    *keys.Set
 	cimd    *cimdDocs
+	mail    *fakeMailer
 	issuer  string
 	webCSec string // the web client's secret
 }
@@ -195,7 +196,7 @@ func newEnv(t *testing.T, extraYAML ...string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.issuer = "http://" + ln.Addr().String()
+	e.issuer = "http://localhost:" + fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
 	dir := t.TempDir()
 	yaml := fmt.Sprintf(`
 issuer: %s
@@ -232,10 +233,17 @@ roles:
   admin: {emails: [alice@example.com]}
 admin:
   token_hash: %s
-rate_limits: {authorize: 1000, token: 1000, api: 1000, register: 1000}
+rate_limits: {authorize: 1000, token: 1000, api: 1000, register: 1000, login: 1000}
+signing: {algorithms: [ES256, RS256, EdDSA]}
 `, e.issuer, dir, e.idp.srv.URL, resourceURL, otherRes, config.HashSecret(e.webCSec), webRedirect, resourceURL, config.HashSecret(adminToken))
+	accounts := false
 	for _, x := range extraYAML {
 		yaml += x
+		accounts = accounts || strings.Contains(x, "local:") || strings.Contains(x, "passkeys:")
+	}
+	if !accounts {
+		// Most tests are about the OAuth flows with an upstream provider only.
+		yaml += "local: {enabled: false}\npasskeys: {enabled: false}\n"
 	}
 	cfg, err := config.Parse([]byte(yaml), dir)
 	if err != nil {
@@ -249,7 +257,8 @@ rate_limits: {authorize: 1000, token: 1000, api: 1000, register: 1000}
 	}
 	t.Cleanup(func() { st.Close() })
 	e.store = st
-	ks, err := keys.Load(cfg.SigningKeyFile, nil)
+	copyTestKeys(t, cfg.Signing.KeysDir) // RSA key generation is slow; reuse one set
+	ks, err := keys.Load(cfg.Signing.KeysDir, cfg.Signing.Algs(), cfg.Signing.DefaultAlg(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +267,12 @@ rate_limits: {authorize: 1000, token: 1000, api: 1000, register: 1000}
 		"index.html":      {Data: []byte("<!doctype html><title>ui</title>")},
 		"assets/app-1.js": {Data: []byte("console.log(1)")},
 	}
-	gh, err := New(cfg, st, ks, Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, UI: ui, Logger: slog.New(slog.DiscardHandler)})
+	e.mail = &fakeMailer{}
+	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, UI: ui, Logger: slog.New(slog.DiscardHandler)}
+	if e.cfg.SMTP.Enabled() {
+		opts.Mailer = e.mail
+	}
+	gh, err := New(cfg, st, ks, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,4 +499,94 @@ func (b *browser) fullLogin(a *authReq) map[string]any {
 		b.e.t.Fatalf("token: %d %v", st, tok)
 	}
 	return tok
+}
+
+// ---- captured email -----------------------------------------------------------------------
+
+type sentMail struct{ To, Subject, Body string }
+
+type fakeMailer struct {
+	mu   sync.Mutex
+	sent []sentMail
+}
+
+func (m *fakeMailer) Send(_ context.Context, to, subject, body string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sent = append(m.sent, sentMail{to, subject, body})
+	return nil
+}
+
+// waitFor returns the latest email to `to` whose subject contains `subject` (sending runs
+// in the background).
+func (m *fakeMailer) waitFor(t *testing.T, to, subject string) sentMail {
+	t.Helper()
+	for range 200 {
+		m.mu.Lock()
+		for i := len(m.sent) - 1; i >= 0; i-- {
+			if m.sent[i].To == to && strings.Contains(m.sent[i].Subject, subject) {
+				x := m.sent[i]
+				m.mu.Unlock()
+				return x
+			}
+		}
+		m.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no email to %s about %q", to, subject)
+	return sentMail{}
+}
+
+func (m *fakeMailer) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sent)
+}
+
+// linkToken pulls the #token=... out of an email.
+func linkToken(t *testing.T, body string) string {
+	t.Helper()
+	i := strings.Index(body, "#token=")
+	if i < 0 {
+		t.Fatalf("no link in %q", body)
+	}
+	tok := body[i+len("#token="):]
+	if j := strings.IndexAny(tok, " \n"); j >= 0 {
+		tok = tok[:j]
+	}
+	return tok
+}
+
+var (
+	testKeysOnce sync.Once
+	testKeysDir  string
+)
+
+// copyTestKeys fills dir with keys generated once per test run.
+func copyTestKeys(t *testing.T, dir string) {
+	t.Helper()
+	testKeysOnce.Do(func() {
+		d, err := os.MkdirTemp("", "gatehouse-test-keys")
+		if err != nil {
+			panic(err)
+		}
+		if _, err := keys.Load(d, keys.Supported, keys.Supported[0], nil); err != nil {
+			panic(err)
+		}
+		testKeysDir = d
+	})
+	os.MkdirAll(dir, 0o700)
+	entries, _ := os.ReadDir(testKeysDir)
+	for _, en := range entries {
+		raw, _ := os.ReadFile(filepath.Join(testKeysDir, en.Name()))
+		os.WriteFile(filepath.Join(dir, en.Name()), raw, 0o600)
+	}
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if testKeysDir != "" {
+		os.RemoveAll(testKeysDir)
+	}
+	os.Exit(code)
 }

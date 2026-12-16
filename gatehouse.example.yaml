@@ -1,85 +1,153 @@
-# Gatehouse configuration. ${VAR} is replaced from the environment (an unset variable is an
-# error). Relative paths are relative to this file. Durations: 10m, 14d, 90d, 1h30m.
+# Gatehouse configuration. A dollar sign followed by a variable name in braces is replaced
+# from the environment, even inside comments, and an unset variable is an error. Relative
+# paths are relative to this file. Durations use Go syntax (10m, 24h, 1h30m); there is no
+# "d" unit, so write 14 days as 336h. Unknown keys are an error.
+# Check a file with: gatehouse check-config --config gatehouse.yaml
 
 # The public URL people and clients reach Gatehouse at. https (http only for localhost).
 # A path is fine (https://example.com/auth); discovery then follows RFC 8414 path insertion.
 issuer: https://auth.example.com
 listen: ":8080"
-data_dir: data                 # SQLite database and the generated signing key
-# signing_key_file: data/signing-key.pem
-# previous_signing_key_files: [data/old-key.pem]   # still published in JWKS after a rotation
+data_dir: data                 # SQLite database, signing keys, secret.key. Leave out in Docker (uses /data)
+# database: data/gatehouse.db  # default <data_dir>/gatehouse.db
+# secret_key_file: data/secret.key   # encrypts TOTP secrets; generated if missing
 
 # When behind a reverse proxy, the proxies whose X-Forwarded-For is trusted (for rate limits
-# and the audit log).
+# and the audit log). CIDRs or single addresses.
 trusted_proxies: [172.16.0.0/12]
 
-# Where people actually sign in. Any OpenID Connect provider works; with more than one,
-# the login page offers a choice. Redirect URI to register at the provider:
+# JWT signing. Only asymmetric algorithms exist: ES256/384/512, EdDSA (Ed25519),
+# RS256/384/512, PS256/384/512. Each enabled algorithm has its own key file in keys_dir
+# (es256.pem, eddsa.pem, rs256.pem, ...), generated on first start. HS* and "none" are never used.
+signing:
+  default: ES256               # used unless a client or resource sets signing_alg
+  # algorithms: [ES256, EdDSA, RS256]   # enabled (published in discovery and JWKS); default: all ten
+  # keys_dir: data/keys                 # default <data_dir>/keys
+  # Retired keys that stay in the JWKS after a rotation, so tokens they signed still verify:
+  # previous_keys: ["ES256:data/keys/old-es256.pem"]   # "ALG:path", or "path" (RSA means RS256)
+
+# Upstream OpenID Connect providers people can sign in with. Any OIDC issuer works; the
+# login page lists every one. Redirect URI to register at the provider:
 #   <issuer>/callback/<id>      e.g. https://auth.example.com/callback/google
+# The ids "local" and "passkey" are reserved.
 upstreams:
   - id: google
     name: Google
     issuer: https://accounts.google.com
     client_id: ${GOOGLE_CLIENT_ID}
-    client_secret: ${GOOGLE_CLIENT_SECRET}
+    client_secret: ${GOOGLE_CLIENT_SECRET}   # or client_secret_file: secrets/google
     # scopes: [openid, email, profile]
 
-# Who may use what. Rules match any of: emails, domains (verified email only), subjects
-# (Gatehouse user IDs or upstream "sub" values), any_user.
+# Password accounts kept in Gatehouse itself.
+local:
+  enabled: true                # default true
+  signup: invite               # invite (admins create accounts) | domains (needs smtp) | open
+  # signup_domains: [example.com]        # for signup: domains
+  # require_verified_email: true         # default: true when smtp is set; needs smtp
+  # password_min_length: 10              # at least 8
+  # max_failed_logins: 5                 # then the account is locked for `lockout`
+  # lockout: 15m
+  # link_ttl: 24h                        # verify, email-change and admin reset links
+  # invite_ttl: 168h                     # invite links (7 days)
+
+# Passkeys (WebAuthn): a sign-in method on their own, and a second factor after a password.
+# rp_id must be a domain (the issuer's host or a parent of it). With an IP-address issuer,
+# set enabled: false.
+passkeys:
+  enabled: true                # default true
+  # rp_id: auth.example.com    # default: the issuer's host
+  # rp_name: Gatehouse         # shown by the authenticator; also used in email subjects
+
+# Outgoing mail for verification, password-reset, invite and notice emails. Without this
+# section, admins hand out links (gatehouse users invite / users reset-link).
+smtp:
+  host: smtp.example.com
+  # port: 587                  # default: 587 starttls, 465 tls, 25 none
+  tls: starttls                # starttls | tls (implicit) | none (local relay only)
+  username: gatehouse@example.com
+  password: ${SMTP_PASSWORD}   # or password_file: secrets/smtp
+  from: "Gatehouse <gatehouse@example.com>"
+
+# What people may do on their account page.
+account:
+  allow_delete: true           # default true
+  allow_link: true             # default true: add or remove upstream sign-ins
+  reauth_window: 10m           # sensitive changes need a sign-in this recent
+
+# Roles go into access tokens as "roles": [...] (and into ID tokens with the roles scope).
+# Rules (here and in every `access`) match any of: emails, domains (both need a verified
+# email), subjects (Gatehouse user IDs or upstream "sub" values), any_user.
 roles:
-  admin: {emails: [you@example.com]}       # goes into tokens as "roles": ["admin"]
+  admin: {emails: [you@example.com]}
 
 # APIs and MCP servers that accept Gatehouse access tokens. The URL is the token audience
-# and must be exactly what the resource server checks. Each needs an access rule.
+# (aud) and must be exactly what the resource server checks. Each needs an access rule.
 resources:
   - url: https://mcp.example.com/mcp
     name: My MCP server
     scopes: [mcp:tools]
     access: {domains: [example.com]}
+    # signing_alg: RS256       # for a resource server that can only verify RSA
+    # theme: mine
 
-# OAuth/OIDC clients you register yourself (web apps, SPAs, native apps). MCP clients such as
-# Claude don't need an entry: they identify themselves with a client metadata document (CIMD).
+# OAuth/OIDC clients you register yourself (web apps, SPAs, native apps, CLIs). MCP clients
+# such as Claude don't need an entry: they identify themselves with a client metadata
+# document (CIMD). Redirect URIs match exactly; http://localhost or 127.0.0.1 URIs match on
+# any port (RFC 8252).
 clients:
   - client_id: cairn
     name: Cairn
-    secret_hash: sha256:REPLACE_WITH_OUTPUT_OF_gatehouse_secret   # omit for a public client (SPA)
+    secret_hash: ${CAIRN_SECRET_HASH}   # "sha256:<hex>" from `gatehouse secret`; or secret_file;
+                                        # omit both for a public client (SPA, native app)
     redirect_uris: [https://cairn.example.com/auth/callback]
     post_logout_redirect_uris: [https://cairn.example.com/]
     access: {any_user: true}
-    first_party: true      # skip the consent screen
-    # resources: [https://api.example.com]   # resources this client may request tokens for
+    first_party: true          # skip the consent screen
+    # scopes: [cairn:admin]    # extra scopes besides openid profile email roles offline_access
+    # resources: [https://mcp.example.com/mcp]   # resources it may request; default any
+    # signing_alg: EdDSA       # its ID tokens (and access tokens without a resource)
     # theme: cairn
 
-# Client ID metadata documents (how Claude and Claude Code register). Only these hosts may
-# publish client metadata Gatehouse will fetch.
+# Client ID metadata documents (how claude.ai and Claude Code register). Only these hosts
+# may publish client metadata Gatehouse will fetch.
 cimd:
+  # enabled: true
   allowed_hosts: [claude.ai]
-  consent_skip_hosts: [claude.ai]   # treated as first party (no consent screen); never for localhost redirects
-  # redirect_hosts: []              # extra hosts redirect URIs may use besides the client's own
+  consent_skip_hosts: [claude.ai]   # no consent screen; never for loopback redirects
+  # redirect_hosts: []              # extra hosts redirect URIs may use besides the client_id host
   # allow_loopback_redirects: true  # Claude Code listens on http://localhost:<port>/callback
+  # theme: mine
+  # max_bytes: 16384
+  # timeout: 5s
+  # cache_min: 5m
+  # cache_max: 24h
+  # negative_cache: 1m
 
-# Dynamic client registration (RFC 7591). Off: CIMD covers Claude. Turn on only for MCP
-# clients that need it.
+# Dynamic client registration (RFC 7591) at <issuer>/register. Off: CIMD covers Claude.
+# Turn on only for MCP clients that need it.
 dcr:
   enabled: false
   redirect_hosts: [claude.ai, claude.com]
+  # allow_loopback_redirects: true
   max_clients: 50
 
 tokens:
   access_ttl: 10m
   id_token_ttl: 10m
-  refresh_sliding_ttl: 14d
-  refresh_absolute_ttl: 90d
-  session_idle_ttl: 24h
-  session_max_ttl: 14d
+  refresh_sliding_ttl: 336h    # 14 days: unused refresh tokens expire after this
+  refresh_absolute_ttl: 2160h  # 90 days: a grant ends after this, however often it's used
+  session_idle_ttl: 24h        # SSO session cookie
+  session_max_ttl: 336h
+  # code_ttl: 2m
+  # interaction_ttl: 15m       # how long a sign-in page stays valid
 
 ui:
   theme: default
-  # themes_dir: themes        # your own themes (see README, "Theming")
-  # dir: ui-build             # replace the whole UI with your own build
+  # themes_dir: themes         # your own themes: themes/<name>/theme.json (see README)
+  # dir: ui-build              # replace the whole UI with your own build
 
-rate_limits: {authorize: 60, token: 120, api: 120, register: 10}   # per IP per minute
+rate_limits: {authorize: 60, token: 120, api: 120, register: 10, login: 20}   # per IP per minute
 
 # The admin API (/admin/api/v1/...). Create a token with `gatehouse secret`.
 admin:
-  token_hash: ${GATEHOUSE_ADMIN_TOKEN_HASH}
+  token_hash: ${GATEHOUSE_ADMIN_TOKEN_HASH}   # or token_file: secrets/admin-token

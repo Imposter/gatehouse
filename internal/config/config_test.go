@@ -18,7 +18,7 @@ func TestParseDefaults(t *testing.T) {
 	if c.Tokens.AccessTTL.D().Minutes() != 10 || c.DCR.Enabled || !*c.CIMD.Enabled || c.CIMD.AllowedHosts[0] != "claude.ai" {
 		t.Errorf("defaults: %+v %+v", c.Tokens, c.CIMD)
 	}
-	if c.SigningKeyFile == "" || c.Database == "" {
+	if c.Signing.KeysDir == "" || c.Database == "" {
 		t.Error("paths not defaulted")
 	}
 }
@@ -26,7 +26,9 @@ func TestParseDefaults(t *testing.T) {
 func TestParseRejects(t *testing.T) {
 	cases := map[string]string{
 		"http issuer":          "issuer: http://auth.example.com\nupstreams: [{id: g, issuer: \"https://a.example\", client_id: x, client_secret: y}]",
-		"no upstream":          "issuer: https://auth.example.com",
+		"no sign-in method":    "issuer: https://auth.example.com\nlocal: {enabled: false}\npasskeys: {enabled: false}",
+		"domains without smtp": base + "local: {signup: domains, signup_domains: [example.com]}\n",
+		"reserved upstream":    "issuer: https://auth.example.com\nupstreams: [{id: local, issuer: \"https://a.example\", client_id: x, client_secret: y}]",
 		"unknown field":        base + "bogus: 1\n",
 		"unset env var":        base + "admin: {token_hash: ${GATEHOUSE_TEST_UNSET_VAR}}\n",
 		"http resource":        base + "resources: [{url: \"http://api.example.com\", access: {any_user: true}}]\n",

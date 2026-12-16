@@ -15,9 +15,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
+
 	"github.com/Imposter/gatehouse/internal/cimd"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -40,6 +43,8 @@ type Options struct {
 	// UI is the built React app (index.html and assets/). Overridden by ui.dir in config.
 	UI     fs.FS
 	Logger *slog.Logger
+	// Mailer sends account emails. nil: SMTP from the config, if configured.
+	Mailer mail.Sender
 }
 
 type Server struct {
@@ -55,6 +60,9 @@ type Server struct {
 	upstreams map[string]*upstreamClient
 	limits    map[string]*limiter
 	mux       *http.ServeMux
+	mailer    mail.Sender
+	box       *secretBox
+	webauthn  *webauthn.WebAuthn
 }
 
 func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Server, error) {
@@ -92,11 +100,29 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 			return nil, errors.New("client " + c.ID + ": theme " + c.Theme + " is not defined")
 		}
 	}
+	for _, rs := range cfg.Resources {
+		if rs.Theme != "" && !themes.has(rs.Theme) {
+			return nil, errors.New("resource " + rs.URL + ": theme " + rs.Theme + " is not defined")
+		}
+	}
+	s.mailer = opts.Mailer
+	if s.mailer == nil && cfg.SMTP.Enabled() {
+		s.mailer = mail.NewSMTP(&cfg.SMTP)
+	}
+	if s.box, err = loadSecretBox(cfg.SecretKeyFile); err != nil {
+		return nil, err
+	}
+	if cfg.PasskeysEnabled() {
+		if s.webauthn, err = s.newWebAuthn(); err != nil {
+			return nil, err
+		}
+	}
 	s.limits = map[string]*limiter{
 		"authorize": newLimiter(cfg.RateLimits.Authorize),
 		"token":     newLimiter(cfg.RateLimits.Token),
 		"api":       newLimiter(cfg.RateLimits.API),
 		"register":  newLimiter(cfg.RateLimits.Register),
+		"login":     newLimiter(cfg.RateLimits.Login),
 	}
 	s.routes()
 	return s, nil
@@ -151,6 +177,35 @@ func (s *Server) routes() {
 	api("POST "+p+"/api/v1/account/logout", s.apiAccountLogout)
 	api("GET "+p+"/api/v1/config", s.apiConfig)
 
+	// Signing in inside an interaction.
+	m.Handle("GET "+p+"/resume", s.limit("authorize", http.HandlerFunc(s.handleResume)))
+	auth := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("login", h)) }
+	auth("POST "+p+"/api/v1/interactions/{id}/password", s.apiPasswordLogin)
+	auth("POST "+p+"/api/v1/interactions/{id}/mfa", s.apiMFA)
+	auth("POST "+p+"/api/v1/interactions/{id}/passkey/begin", s.apiPasskeyBegin)
+	auth("POST "+p+"/api/v1/interactions/{id}/passkey/finish", s.apiPasskeyFinish)
+	auth("POST "+p+"/api/v1/interactions/{id}/signup", s.apiSignup)
+	// Email links.
+	auth("POST "+p+"/api/v1/password/forgot", s.apiForgotPassword)
+	auth("POST "+p+"/api/v1/links/inspect", s.apiInspectLink)
+	auth("POST "+p+"/api/v1/password/reset", s.apiSetPassword)
+	auth("POST "+p+"/api/v1/email/verify", s.apiVerifyEmail)
+	// Managing the account.
+	api("PATCH "+p+"/api/v1/account/profile", s.apiUpdateProfile)
+	api("POST "+p+"/api/v1/account/email", s.apiChangeEmail)
+	auth("POST "+p+"/api/v1/account/password", s.apiChangePassword)
+	api("DELETE "+p+"/api/v1/account/password", s.apiRemovePassword)
+	api("POST "+p+"/api/v1/account/totp", s.apiTOTPSetup)
+	auth("POST "+p+"/api/v1/account/totp/confirm", s.apiTOTPConfirm)
+	api("DELETE "+p+"/api/v1/account/totp", s.apiTOTPRemove)
+	api("POST "+p+"/api/v1/account/recovery-codes", s.apiRecoveryCodes)
+	api("POST "+p+"/api/v1/account/passkeys/begin", s.apiPasskeyRegisterBegin)
+	api("POST "+p+"/api/v1/account/passkeys/finish", s.apiPasskeyRegisterFinish)
+	api("DELETE "+p+"/api/v1/account/passkeys/{id}", s.apiPasskeyDelete)
+	api("DELETE "+p+"/api/v1/account/identities/{id}", s.apiUnlinkIdentity)
+	api("DELETE "+p+"/api/v1/account", s.apiDeleteAccount)
+	m.Handle("GET "+p+"/account/link/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleLinkStart)))
+
 	m.HandleFunc("GET "+p+"/theme/{name}/theme.css", s.handleThemeCSS)
 	m.HandleFunc("GET "+p+"/theme/{name}/theme.json", s.handleThemeJSON)
 	m.HandleFunc("GET "+p+"/theme/{name}/assets/{file}", s.handleThemeAsset)
@@ -162,6 +217,10 @@ func (s *Server) routes() {
 	if s.cfg.Admin.Enabled() {
 		admin := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("api", s.requireAdmin(h))) }
 		admin("GET "+p+"/admin/api/v1/users", s.adminUsers)
+		admin("POST "+p+"/admin/api/v1/users", s.adminInvite)
+		admin("DELETE "+p+"/admin/api/v1/users/{id}", s.adminDeleteUser)
+		admin("POST "+p+"/admin/api/v1/users/{id}/reset-link", s.adminResetLink)
+		admin("POST "+p+"/admin/api/v1/users/{id}/reset-mfa", s.adminResetMFA)
 		admin("POST "+p+"/admin/api/v1/users/{id}/disable", s.adminSetDisabled(true))
 		admin("POST "+p+"/admin/api/v1/users/{id}/enable", s.adminSetDisabled(false))
 		admin("GET "+p+"/admin/api/v1/grants", s.adminGrants)

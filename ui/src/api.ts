@@ -19,7 +19,8 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, csrf?: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json" };
+  // X-Gatehouse marks requests from this UI; a cross-site form can't send it.
+  const headers: Record<string, string> = { Accept: "application/json", "X-Gatehouse": "1" };
   if (csrf) headers["X-CSRF-Token"] = csrf;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(basePath + path, {
@@ -43,7 +44,10 @@ async function request<T>(method: string, path: string, csrf?: string, body?: un
 export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, csrf: string, body?: unknown) => request<T>("POST", path, csrf, body ?? {}),
-  del: <T>(path: string, csrf: string) => request<T>("DELETE", path, csrf),
+  del: <T>(path: string, csrf: string, body?: unknown) => request<T>("DELETE", path, csrf, body),
+  patch: <T>(path: string, csrf: string, body: unknown) => request<T>("PATCH", path, csrf, body),
+  /** Unauthenticated endpoints (forgot, reset, verify). */
+  public: <T>(path: string, body: unknown) => request<T>("POST", path, undefined, body),
 };
 
 export interface Provider {
@@ -69,8 +73,19 @@ export interface User {
   picture?: string;
   upstream: string;
 }
+export interface LocalOptions {
+  enabled: boolean;
+  signup: boolean;
+  signup_domains?: string[];
+  forgot: boolean;
+  password_min_length: number;
+}
 export interface Interaction {
-  stage: "login" | "consent" | "logout";
+  stage: "login" | "consent" | "logout" | "mfa";
+  local?: LocalOptions;
+  passkeys?: boolean;
+  reauth?: boolean;
+  methods?: string[];
   theme: string;
   client?: Client;
   providers?: Provider[];
@@ -98,7 +113,36 @@ export interface App {
   created_at: number;
   last_used_at: number;
 }
+export interface Passkey {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at: number;
+}
+export interface Identity {
+  id: string;
+  upstream: string;
+  provider: string;
+  email?: string;
+  created_at: number;
+  last_login_at: number;
+}
+export interface Security {
+  has_password: boolean;
+  totp: boolean;
+  recovery_codes_left: number;
+  passkeys: Passkey[];
+  identities: Identity[];
+  linkable: Provider[];
+  recent_auth: boolean;
+  reauth_url: string;
+  amr: string[];
+  features: { password: boolean; passkeys: boolean; link: boolean; delete: boolean; email: boolean };
+  password_min_length: number;
+}
 export interface Account {
+  profile: { name: string; email: string; email_verified: boolean };
+  security: Security;
   user: User;
   roles: string[];
   sessions: Session[];
@@ -113,4 +157,17 @@ export interface Redirect {
 /** Only follow redirects the server returned; it has already checked them. */
 export function go(url: string) {
   window.location.assign(url);
+}
+
+/** The token from an email link: it travels in the URL fragment, never to the server's logs. */
+export function linkToken(): string {
+  const m = /(?:^|[#&])token=([^&]+)/.exec(window.location.hash);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+
+export interface LoginStep {
+  redirect?: string;
+  stage?: "mfa" | "check_email";
+  methods?: string[];
+  reason?: string;
 }

@@ -115,3 +115,32 @@ p { margin: 0 0 0.75rem; }
   background: var(--gh-color-bg, #eee);
   color: var(--gh-color-muted, GrayText);
 }
+
+/* ---- forms and account sections ---------------------------------------------------------- */
+.gh-form { display: flex; flex-direction: column; gap: 0.75rem; margin: 1rem 0; }
+.gh-field { display: flex; flex-direction: column; gap: 0.3rem; }
+.gh-field label { font-weight: 600; font-size: 0.9rem; }
+.gh-input {
+  font: inherit; color: var(--gh-color-text); background: var(--gh-color-surface);
+  border: 1px solid var(--gh-color-border); border-radius: var(--gh-radius-control);
+  padding: 0.6rem 0.75rem;
+}
+.gh-input:focus-visible { outline: 2px solid var(--gh-color-primary); outline-offset: 1px; border-color: var(--gh-color-primary); }
+.gh-alert { border-radius: var(--gh-radius-control); padding: 0.6rem 0.8rem; margin: 0.5rem 0; font-size: 0.92rem; }
+.gh-alert-error { background: color-mix(in srgb, var(--gh-color-danger) 12%, transparent); color: var(--gh-color-danger); }
+.gh-alert-info { background: color-mix(in srgb, var(--gh-color-primary) 10%, transparent); color: var(--gh-color-text); }
+.gh-divider { display: flex; align-items: center; gap: 0.75rem; color: var(--gh-color-muted); font-size: 0.85rem; margin: 1rem 0; }
+.gh-divider::before, .gh-divider::after { content: ""; flex: 1; border-top: 1px solid var(--gh-color-border); }
+.gh-center { text-align: center; }
+.gh-link { background: none; border: 0; padding: 0; font: inherit; color: var(--gh-color-primary); cursor: pointer; text-decoration: underline; text-align: left; }
+.gh-push { margin-right: auto; }
+.gh-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.gh-section { border-top: 1px solid var(--gh-color-border); padding-top: 0.5rem; margin-top: 1rem; }
+.gh-section-title { margin-top: 2rem; }
+.gh-panel { border: 1px solid var(--gh-color-border); border-radius: var(--gh-radius-control); padding: 1rem; margin: 0.75rem 0; }
+.gh-codes { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.4rem; }
+.gh-codes code, .gh-secret { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.04em; }
+.gh-qr { display: block; background: #fff; padding: 6px; border-radius: 8px; image-rendering: pixelated; }
+.gh-inline { flex-direction: row; align-items: flex-end; flex-wrap: wrap; }
+.gh-inline .gh-field { flex: 1; min-width: 12rem; }
+.gh-section-title + .gh-section { border-top: 0; margin-top: 0; }

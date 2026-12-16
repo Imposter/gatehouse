@@ -44,7 +44,9 @@ type Document struct {
 	ClientURI    string   `json:"client_uri,omitempty"`
 	LogoURI      string   `json:"logo_uri,omitempty"`
 	RedirectURIs []string `json:"redirect_uris"`
-	Host         string   `json:"-"`
+	// IDTokenAlg is id_token_signed_response_alg, if the document sets one.
+	IDTokenAlg string `json:"id_token_signed_response_alg,omitempty"`
+	Host       string `json:"-"`
 }
 
 // Cache stores fetched documents (the database, in production).
@@ -319,6 +321,13 @@ func (f *Fetcher) validate(clientID, host string, raw []byte) (*Document, error)
 		return nil, refuse("metadata document has no redirect_uris")
 	}
 	out := &Document{ClientID: clientID, ClientName: name, Host: host}
+	if v, ok := doc["id_token_signed_response_alg"]; ok {
+		alg, _ := v.(string)
+		if alg == "" || strings.HasPrefix(alg, "HS") || strings.EqualFold(alg, "none") {
+			return nil, refuse("id_token_signed_response_alg must be an asymmetric algorithm")
+		}
+		out.IDTokenAlg = alg
+	}
 	allowed := append([]string{host}, f.cfg.RedirectHosts...)
 	for _, item := range list {
 		s, ok := item.(string)

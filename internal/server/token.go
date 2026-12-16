@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -43,6 +44,7 @@ type idClaims struct {
 	AuthTime      int64    `json:"auth_time"`
 	Nonce         string   `json:"nonce,omitempty"`
 	SessionID     string   `json:"sid,omitempty"`
+	AMR           []string `json:"amr,omitempty"`
 	AccessHash    string   `json:"at_hash,omitempty"`
 	Email         string   `json:"email,omitempty"`
 	EmailVerified *bool    `json:"email_verified,omitempty"`
@@ -199,7 +201,7 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "grant_created", ClientID: cl.ID, UserID: user.ID, Resource: grant.Resource, GrantID: grant.ID})
-	s.respondTokens(w, cl, user, grant, grant.Scopes, refresh, code.Nonce, code.SessionHash)
+	s.respondTokens(w, cl, user, grant, grant.Scopes, refresh, code.Nonce, code.SessionHash, code.AMR)
 }
 
 func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form url.Values, cl *client) {
@@ -261,10 +263,10 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "token_refreshed", ClientID: cl.ID, UserID: user.ID, Resource: g.Resource, GrantID: g.ID})
-	s.respondTokens(w, cl, user, g, scopes, next, "", "")
+	s.respondTokens(w, cl, user, g, scopes, next, "", "", "")
 }
 
-func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User, g *store.Grant, scopes []string, refresh, nonce, sessionHash string) {
+func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User, g *store.Grant, scopes []string, refresh, nonce, sessionHash, amr string) {
 	now := time.Now().Unix()
 	ttl := int64(s.cfg.Tokens.AccessTTL.D().Seconds())
 	aud := g.Resource
@@ -280,24 +282,32 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 	if u.EmailVerified {
 		at.Email, at.EmailVerified = u.Email, true
 	}
-	access, err := s.keys.Sign(keys.TypAccess, at)
+	accessAlg := cl.SigningAlg
+	if res := s.cfg.Resource(g.Resource); res != nil {
+		accessAlg = res.SigningAlg
+	}
+	access, err := s.keys.Sign(keys.TypAccess, at, accessAlg)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
 	resp := tokenResponse{AccessToken: access, TokenType: "Bearer", ExpiresIn: ttl, RefreshToken: refresh, Scope: strings.Join(scopes, " ")}
 	if slices.Contains(scopes, "openid") {
-		sum := sha256.Sum256([]byte(access))
+		idAlg := cl.SigningAlg
+		if idAlg == "" {
+			idAlg = string(s.keys.Default())
+		}
 		idc := idClaims{
 			Issuer: s.cfg.Issuer, Subject: u.ID, Audience: cl.ID, AuthorizedBy: cl.ID, IssuedAt: now,
 			Expiry: now + int64(s.cfg.Tokens.IDTokenTTL.D().Seconds()), AuthTime: g.AuthTime, Nonce: nonce,
-			AccessHash: base64.RawURLEncoding.EncodeToString(sum[:len(sum)/2]),
+			AccessHash: halfHash(idAlg, access),
 		}
 		if sessionHash != "" {
 			idc.SessionID = sessionHash[:32]
 		}
+		idc.AMR = strings.Fields(amr)
 		s.profileClaims(&idc, u, scopes, roles)
-		if resp.IDToken, err = s.keys.Sign(keys.TypID, idc); err != nil {
+		if resp.IDToken, err = s.keys.Sign(keys.TypID, idc, idAlg); err != nil {
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 			return
 		}
@@ -409,4 +419,22 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+}
+
+// halfHash is the at_hash / c_hash of OIDC Core: the left half of the token's hash, using
+// the hash of the ID token's algorithm (SHA-512 for EdDSA with Ed25519).
+func halfHash(alg, token string) string {
+	var sum []byte
+	switch {
+	case strings.HasSuffix(alg, "384"):
+		h := sha512.Sum384([]byte(token))
+		sum = h[:]
+	case strings.HasSuffix(alg, "512"), alg == "EdDSA":
+		h := sha512.Sum512([]byte(token))
+		sum = h[:]
+	default:
+		h := sha256.Sum256([]byte(token))
+		sum = h[:]
+	}
+	return base64.RawURLEncoding.EncodeToString(sum[:len(sum)/2])
 }

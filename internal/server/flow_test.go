@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 )
 
 func TestDiscovery(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, path := range []string{"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"} {
 		res, err := http.Get(e.issuer + path)
@@ -36,13 +38,19 @@ func TestDiscovery(t *testing.T) {
 	res, _ := http.Get(e.issuer + "/jwks.json")
 	var jwks struct{ Keys []map[string]any }
 	json.NewDecoder(res.Body).Decode(&jwks)
-	if len(jwks.Keys) != 1 || jwks.Keys[0]["kid"] != e.keys.KID() || jwks.Keys[0]["d"] != nil {
-		t.Errorf("jwks %v", jwks)
+	if len(jwks.Keys) != 3 {
+		t.Errorf("jwks has %d keys, want one per enabled algorithm", len(jwks.Keys))
+	}
+	for _, k := range jwks.Keys {
+		if k["d"] != nil || k["p"] != nil || k["kid"] == nil || k["alg"] == nil {
+			t.Errorf("jwk %v", k)
+		}
 	}
 }
 
 // A confidential OIDC web client: ID token with nonce, userinfo, roles, SSO reuse.
 func TestOIDCWebClient(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	b := e.browser()
 	a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid email profile offline_access", nonce: "n-123"}
@@ -95,6 +103,7 @@ func TestOIDCWebClient(t *testing.T) {
 
 // The MCP flow: a CIMD client (Claude Code, loopback redirect on any port) with a resource.
 func TestMCPClientCIMD(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	b := e.browser()
 	a := &authReq{clientID: claudeCodeCIMD, redirect: "http://127.0.0.1:53111/callback", resource: resourceURL, scope: "mcp:tools"}
@@ -138,6 +147,7 @@ func TestMCPClientCIMD(t *testing.T) {
 
 // Claude on the web (claude.ai CIMD, consent skipped by consent_skip_hosts).
 func TestMCPClaudeWebSkipsConsent(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	a := &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL}
 	tok := e.browser().fullLogin(a)
@@ -150,6 +160,7 @@ func TestMCPClaudeWebSkipsConsent(t *testing.T) {
 }
 
 func TestAuthorizeRejections(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	b := e.browser()
 	errAt := func(a *authReq) string {
@@ -191,6 +202,7 @@ func TestAuthorizeRejections(t *testing.T) {
 }
 
 func TestAccessPolicy(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.idp.setUser(fakeUser{Sub: "mallory", Email: "mallory@evil.test", Verified: true})
 	a := &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL}
@@ -207,6 +219,7 @@ func TestAccessPolicy(t *testing.T) {
 }
 
 func TestConsentDenyAndCSRF(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	b := e.browser()
 	a := &authReq{clientID: "spa", redirect: "https://spa.example.com/cb", resource: resourceURL}
@@ -243,6 +256,7 @@ func TestConsentDenyAndCSRF(t *testing.T) {
 }
 
 func TestRememberedConsent(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	b := e.browser()
 	a := &authReq{clientID: "spa", redirect: "https://spa.example.com/cb", resource: resourceURL, scope: "mcp:tools"}
@@ -258,6 +272,7 @@ func TestRememberedConsent(t *testing.T) {
 }
 
 func TestTokenEndpoint(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	b := e.browser()
 	newCode := func() (*authReq, string) {
@@ -357,6 +372,7 @@ func TestTokenEndpoint(t *testing.T) {
 }
 
 func TestUserinfoNeedsOpenID(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	a := &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL}
 	tok := e.browser().fullLogin(a)
@@ -374,6 +390,7 @@ func TestUserinfoNeedsOpenID(t *testing.T) {
 }
 
 func TestAccountAndLogout(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	b := e.browser()
 	if st, out := b.api("GET", "/api/v1/account", "", nil); st != 401 || out["login_url"] == nil {
@@ -426,6 +443,7 @@ func TestAccountAndLogout(t *testing.T) {
 }
 
 func TestDisabledUser(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	b := e.browser()
 	tok := b.fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid"})
@@ -445,6 +463,7 @@ func TestDisabledUser(t *testing.T) {
 }
 
 func TestAdminAPI(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.browser().fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid"})
 	get := func(token, path string) (int, map[string]any) {
@@ -477,6 +496,7 @@ func TestAdminAPI(t *testing.T) {
 }
 
 func TestUpstreamDenied(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.idp.deny = true
 	a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid"}
@@ -487,6 +507,7 @@ func TestUpstreamDenied(t *testing.T) {
 }
 
 func TestUpstreamCallbackNeedsSameBrowser(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	b := e.browser()
 	a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid"}
@@ -503,6 +524,7 @@ func TestUpstreamCallbackNeedsSameBrowser(t *testing.T) {
 }
 
 func TestSecurityHeadersAndUI(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	res, _ := http.Get(e.issuer + "/ui/consent")
 	if res.StatusCode != 200 || res.Header.Get("Cache-Control") != "no-store" {
@@ -533,6 +555,7 @@ func TestSecurityHeadersAndUI(t *testing.T) {
 }
 
 func TestThemes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	res, _ := http.Get(e.issuer + "/theme/default/theme.css")
 	buf := new(strings.Builder)
@@ -559,6 +582,7 @@ func TestThemes(t *testing.T) {
 }
 
 func TestRateLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	l := newLimiter(3)
 	for i := range 3 {
@@ -576,6 +600,7 @@ func TestRateLimit(t *testing.T) {
 }
 
 func TestDCR(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "dcr: {enabled: true, max_clients: 2}\n")
 	reg := func(body string) (int, map[string]any) {
 		res, err := http.Post(e.issuer+"/register", "application/json", strings.NewReader(body))
@@ -646,6 +671,7 @@ func (rs *resourceServer) call(token string) int {
 }
 
 func TestRateLimitHTTP(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.gh.limits["token"].perMinute = 2
 	var last int
@@ -654,5 +680,50 @@ func TestRateLimitHTTP(t *testing.T) {
 	}
 	if last != http.StatusTooManyRequests {
 		t.Errorf("third request: %d, want 429", last)
+	}
+}
+
+func jwtHeader(t *testing.T, tok string) map[string]any {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(strings.Split(tok, ".")[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h map[string]any
+	json.Unmarshal(raw, &h)
+	return h
+}
+
+// Each client and resource can choose its algorithm; ES256 is the default.
+func TestSigningAlgorithms(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t) // the base config enables ES256, RS256 and EdDSA
+	res, _ := http.Get(e.issuer + "/.well-known/openid-configuration")
+	var m map[string]any
+	json.NewDecoder(res.Body).Decode(&m)
+	if algs := m["id_token_signing_alg_values_supported"].([]any); len(algs) != 3 || algs[0] != "ES256" {
+		t.Errorf("advertised %v", algs)
+	}
+	tok := e.browser().fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid"})
+	if h := jwtHeader(t, tok["id_token"].(string)); h["alg"] != "ES256" || h["typ"] != "JWT" {
+		t.Errorf("default ID token header %v", h)
+	}
+	if h := jwtHeader(t, tok["access_token"].(string)); h["alg"] != "ES256" || h["typ"] != "at+jwt" {
+		t.Errorf("default access token header %v", h)
+	}
+
+	e.cfg.Client("web").SigningAlg = "RS256"
+	e.cfg.Resource(resourceURL).SigningAlg = "EdDSA"
+	tok = e.browser().fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid"})
+	if h := jwtHeader(t, tok["id_token"].(string)); h["alg"] != "RS256" {
+		t.Errorf("client signing_alg ignored: %v", h)
+	}
+	a := &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL}
+	tok = e.browser().fullLogin(a)
+	if h := jwtHeader(t, tok["access_token"].(string)); h["alg"] != "EdDSA" {
+		t.Errorf("resource signing_alg ignored: %v", h)
+	}
+	if st := newResourceServer(t, e, resourceURL).call(tok["access_token"].(string)); st != 200 {
+		t.Errorf("resource server rejected an EdDSA token: %d", st)
 	}
 }

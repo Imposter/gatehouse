@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -154,81 +155,61 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 	if !verified {
 		email = "" // only verified addresses are ever used or shown
 	}
-	user, err := s.store.UpsertUser(r.Context(), &store.User{
-		Upstream: up.cfg.ID, UpstreamSub: claims.Subject, Email: email, EmailVerified: verified && email != "",
+	profile := &store.Profile{
+		Upstream: up.cfg.ID, Subject: claims.Subject, Email: email, EmailVerified: verified && email != "",
 		Name: claims.Name, Picture: claims.Picture,
-	})
+	}
+	if ix.Kind == "link" {
+		s.finishLink(w, r, ix, profile)
+		return
+	}
+	user, err := s.store.LoginIdentity(r.Context(), profile)
 	if err != nil {
-		s.log.Error("upsert user", "err", err)
+		s.log.Error("recording sign-in", "err", err)
 		s.errorPage(w, r, "server_error")
 		return
 	}
-	if user.Disabled {
-		s.store.CompleteInteraction(r.Context(), ix.IDHash)
-		s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"reason": "disabled"}})
-		if ix.Kind == "authorize" && cl != nil {
+	if ix.Kind == "authorize" && cl == nil {
+		s.errorPage(w, r, "invalid_client")
+		return
+	}
+	target, err := s.finishLogin(w, r, "", ix, user, up.cfg.ID, "fed")
+	if errors.Is(err, errLoginRefused) {
+		if ix.Kind == "authorize" {
 			s.authError(w, r, &ix.Params, "access_denied", "this account is disabled")
 			return
 		}
 		s.errorPage(w, r, "access_denied")
 		return
 	}
-
-	// A new login always gets a new session (no fixation); the old one ends.
-	if old := cookieValue(r, cookieSession); old != "" {
-		s.store.RevokeSession(r.Context(), store.Hash(old), "")
-	}
-	sid, sess, err := s.store.CreateSession(r.Context(), user.ID, up.cfg.ID, r.UserAgent(), ipFrom(r.Context()), s.cfg.Tokens.SessionMax.D())
 	if err != nil {
 		s.errorPage(w, r, "server_error")
 		return
 	}
-	s.setCookie(w, cookieSession, sid, s.cfg.Tokens.SessionMax.D())
-	if err := s.store.SetInteractionUser(r.Context(), ix.IDHash, user.ID, sess.IDHash); err != nil {
-		s.errorPage(w, r, "server_error")
-		return
-	}
-	ix.UserID, ix.SessionHash = user.ID, sess.IDHash
-	s.audit(r, store.AuditEvent{Event: "login", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"upstream": up.cfg.ID}})
-
-	switch ix.Kind {
-	case "authorize":
-		if cl == nil {
-			s.errorPage(w, r, "invalid_client")
-			return
-		}
-		// The interaction ID itself isn't known here (only its hash), so the consent page
-		// is reached through a fresh, browser-bound interaction carrying the same request.
-		nid, nix, err := s.store.CreateInteraction(r.Context(), "authorize", ix.Params, ix.BrowserHash, s.cfg.Tokens.InteractionTTL.D())
-		if err != nil {
-			s.errorPage(w, r, "server_error")
-			return
-		}
-		s.store.CompleteInteraction(r.Context(), ix.IDHash)
-		if err := s.store.SetInteractionUser(r.Context(), nix.IDHash, user.ID, sess.IDHash); err != nil {
-			s.errorPage(w, r, "server_error")
-			return
-		}
-		nix.UserID, nix.SessionHash = user.ID, sess.IDHash
-		s.proceed(w, r, nid, nix, cl, user, sess)
-	case "account":
-		s.store.CompleteInteraction(r.Context(), ix.IDHash)
-		http.Redirect(w, r, s.uiURL("account", nil), http.StatusSeeOther)
-	default:
-		s.errorPage(w, r, "expired")
-	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 // handleAccountEntry is the account page's front door: sign in first if needed.
+// ?reauth=1 asks for a fresh sign-in (before a sensitive change); ?signup=1 opens sign-up.
 func (s *Server) handleAccountEntry(w http.ResponseWriter, r *http.Request) {
-	if sess, _ := s.currentSession(r); sess != nil {
+	q := r.URL.Query()
+	reauth, signup := q.Get("reauth") == "1", q.Get("signup") == "1"
+	if sess, _ := s.currentSession(r); sess != nil && !reauth && !signup {
 		http.Redirect(w, r, s.uiURL("account", nil), http.StatusSeeOther)
 		return
 	}
 	browser := s.browserID(w, r)
-	id, _, err := s.store.CreateInteraction(r.Context(), "account", store.AuthParams{ReturnTo: "account"}, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	p := store.AuthParams{ReturnTo: "account"}
+	if reauth {
+		p.Prompt = "login"
+	}
+	id, _, err := s.store.CreateInteraction(r.Context(), "account", p, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
 	if err != nil {
 		s.errorPage(w, r, "server_error")
+		return
+	}
+	if signup {
+		http.Redirect(w, r, s.uiURL("signup", url.Values{"i": {id}}), http.StatusSeeOther)
 		return
 	}
 	s.startLogin(w, r, id)

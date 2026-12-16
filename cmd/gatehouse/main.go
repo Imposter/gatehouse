@@ -2,11 +2,13 @@
 //
 //	gatehouse serve            run the server
 //	gatehouse check-config     load and validate the config, then exit
-//	gatehouse keygen FILE      write a new RSA signing key (for rotation)
+//	gatehouse keygen ALG FILE  write a new signing key (ES256, EdDSA, RS256, PS384, ...)
 //	gatehouse secret           generate a client secret or admin token and print its hash
-//	gatehouse users  list [QUERY] | disable ID | enable ID
+//	gatehouse users  list [QUERY] | disable ID | enable ID | invite EMAIL [NAME]
+//	                 | reset-link ID | reset-mfa ID | delete ID
 //	gatehouse grants list [--user ID] [--client ID] [--all] | revoke ID
-//	gatehouse audit  [--event NAME] [--limit N]
+//	gatehouse audit  [--event NAME] [--limit N] [--json]
+//	gatehouse health                 exit 0 if the local server answers /healthz
 //
 // Every command reads --config (default $GATEHOUSE_CONFIG, else gatehouse.yaml).
 package main
@@ -19,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -42,8 +45,17 @@ func main() {
 	}
 }
 
+func newServer(cfg *config.Config, st *store.Store, log *slog.Logger) (*server.Server, *keys.Set, error) {
+	ks, err := keys.Load(cfg.Signing.KeysDir, cfg.Signing.Algs(), cfg.Signing.DefaultAlg(), cfg.Signing.Previous())
+	if err != nil {
+		return nil, nil, err
+	}
+	srv, err := server.New(cfg, st, ks, server.Options{UI: ui.FS(), Logger: log})
+	return srv, ks, err
+}
+
 func usage() error {
-	return errors.New("usage: gatehouse [serve|check-config|keygen|secret|users|grants|audit|version] [--config FILE] ...")
+	return errors.New("usage: gatehouse [serve|check-config|health|keygen|secret|users|grants|audit|version] [--config FILE] ...")
 }
 
 func run(args []string) error {
@@ -62,14 +74,18 @@ func run(args []string) error {
 		fmt.Printf("ok: issuer %s, %d upstream(s), %d client(s), %d resource(s)\n", cfg.Issuer, len(cfg.Upstreams), len(cfg.Clients), len(cfg.Resources))
 		return nil
 	case "keygen":
-		if len(rest) != 1 {
-			return errors.New("usage: gatehouse keygen FILE")
+		if len(rest) != 2 {
+			return fmt.Errorf("usage: gatehouse keygen ALG FILE   (ALG: %v)", keys.Supported)
 		}
-		pem, err := keys.GeneratePEM()
+		alg, err := keys.ParseAlg(rest[0])
 		if err != nil {
 			return err
 		}
-		f, err := os.OpenFile(rest[0], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		pem, err := keys.GeneratePEM(alg)
+		if err != nil {
+			return err
+		}
+		f, err := os.OpenFile(rest[1], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return err
 		}
@@ -87,6 +103,24 @@ func run(args []string) error {
 		return grants(rest)
 	case "audit":
 		return audit(rest)
+	case "health":
+		// For container health checks (the image has no shell or curl).
+		cfg, err := loadConfig(rest)
+		if err != nil {
+			return err
+		}
+		_, port, _ := strings.Cut(cfg.Listen, ":")
+		iu, _ := url.Parse(cfg.Issuer)
+		c := &http.Client{Timeout: 3 * time.Second}
+		res, err := c.Get("http://127.0.0.1:" + port + strings.TrimSuffix(iu.Path, "/") + "/healthz")
+		if err != nil {
+			return err
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return fmt.Errorf("unhealthy: %s", res.Status)
+		}
+		return nil
 	case "version", "--version":
 		fmt.Println("gatehouse", version)
 		return nil
@@ -132,11 +166,7 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
-	ks, err := keys.Load(cfg.SigningKeyFile, cfg.PreviousSigningKeys)
-	if err != nil {
-		return err
-	}
-	srv, err := server.New(cfg, st, ks, server.Options{UI: ui.FS(), Logger: log})
+	srv, ks, err := newServer(cfg, st, log)
 	if err != nil {
 		return err
 	}
@@ -167,7 +197,7 @@ func serve(args []string) error {
 	}()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.ListenAndServe() }()
-	log.Info("gatehouse listening", "addr", cfg.Listen, "issuer", cfg.Issuer, "version", version, "kid", ks.KID())
+	log.Info("gatehouse listening", "addr", cfg.Listen, "issuer", cfg.Issuer, "version", version, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
 	select {
 	case err := <-errc:
 		return err
@@ -181,6 +211,10 @@ func serve(args []string) error {
 // ---- admin commands (they use the database directly; run them next to the server) ------
 
 func withStore(args []string, fn func(*store.Store, *flag.FlagSet) error, setup func(*flag.FlagSet)) error {
+	return withServer(args, func(st *store.Store, _ *server.Server, fs *flag.FlagSet) error { return fn(st, fs) }, setup, false)
+}
+
+func withServer(args []string, fn func(*store.Store, *server.Server, *flag.FlagSet) error, setup func(*flag.FlagSet), needServer bool) error {
 	fs := flag.NewFlagSet("gatehouse", flag.ContinueOnError)
 	path := configFlag(fs)
 	if setup != nil {
@@ -198,7 +232,13 @@ func withStore(args []string, fn func(*store.Store, *flag.FlagSet) error, setup 
 		return err
 	}
 	defer st.Close()
-	return fn(st, fs)
+	var srv *server.Server
+	if needServer {
+		if srv, _, err = newServer(cfg, st, slog.New(slog.DiscardHandler)); err != nil {
+			return err
+		}
+	}
+	return fn(st, srv, fs)
 }
 
 func table() *tabwriter.Writer { return tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0) }
@@ -216,12 +256,55 @@ func adminAudit(st *store.Store, event, userID string) {
 
 func users(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID")
+		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | delete ID")
 	}
 	sub, rest := args[0], args[1:]
-	return withStore(rest, func(st *store.Store, fs *flag.FlagSet) error {
+	return withServer(rest, func(st *store.Store, srv *server.Server, fs *flag.FlagSet) error {
 		ctx := context.Background()
 		switch sub {
+		case "invite":
+			if fs.NArg() < 1 {
+				return errors.New("usage: gatehouse users invite EMAIL [NAME]")
+			}
+			u, link, emailed, err := srv.Invite(ctx, fs.Arg(0), strings.Join(fs.Args()[1:], " "))
+			if err != nil {
+				return err
+			}
+			fmt.Printf("created user %s\n", u.ID)
+			if emailed {
+				fmt.Println("an invitation was emailed")
+			}
+			fmt.Printf("set-password link (works once): %s\n", link)
+			return nil
+		case "reset-link":
+			if fs.NArg() != 1 {
+				return errors.New("usage: gatehouse users reset-link ID")
+			}
+			link, err := srv.ResetLink(ctx, fs.Arg(0))
+			if err != nil {
+				return err
+			}
+			fmt.Printf("set-password link (works once): %s\n", link)
+			return nil
+		case "reset-mfa":
+			if fs.NArg() != 1 {
+				return errors.New("usage: gatehouse users reset-mfa ID")
+			}
+			if err := srv.ResetMFA(ctx, fs.Arg(0)); err != nil {
+				return err
+			}
+			fmt.Println("second factors and passkeys removed")
+			return nil
+		case "delete":
+			if fs.NArg() != 1 {
+				return errors.New("usage: gatehouse users delete ID")
+			}
+			if err := st.DeleteUser(ctx, fs.Arg(0)); err != nil {
+				return err
+			}
+			adminAudit(st, "account_deleted", fs.Arg(0))
+			fmt.Println("deleted")
+			return nil
 		case "list":
 			list, err := st.Users(ctx, strings.Join(fs.Args(), " "))
 			if err != nil {
@@ -244,8 +327,8 @@ func users(args []string) error {
 			fmt.Println(sub + "d")
 			return nil
 		}
-		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID")
-	}, nil)
+		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | delete ID")
+	}, nil, sub == "invite" || sub == "reset-link" || sub == "reset-mfa")
 }
 
 func grants(args []string) error {
