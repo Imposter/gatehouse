@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,23 +19,26 @@ import (
 
 // Mail classes, each with its own hourly allowance per recipient, so mail someone else
 // can cause can't use up what the owner needs:
-//   - mailRequested: links the address's account asked for (reset, confirm, invite);
+//   - mailReset: password reset links (each one sent is a working link for the owner);
+//   - mailRequested: confirmation and invite links, including a new address's confirmation
+//     (which any account holder can send to any address, so it has no say over resets);
 //   - mailSecurity: notices about the account (locks, alerts, changes);
 //   - mailUnsolicited: notices nobody with the account asked for ("you already have
 //     an account").
 //
-// Mail a request can cause (requested and unsolicited) also has an hourly budget per
+// Mail a request can cause (all but security notices) also has an hourly budget per
 // source network, whatever the recipients, so sub-addressing (victim+1@, victim+2@) or a
 // catch-all domain doesn't multiply it.
 type mailClass int
 
 const (
-	mailRequested mailClass = iota
+	mailReset mailClass = iota
+	mailRequested
 	mailSecurity
 	mailUnsolicited
 )
 
-var mailPerHour = map[mailClass]int{mailRequested: 10, mailSecurity: 10, mailUnsolicited: 2}
+var mailPerHour = map[mailClass]int{mailReset: 10, mailRequested: 10, mailSecurity: 10, mailUnsolicited: 2}
 
 const mailPerSourceHour = 20
 
@@ -44,32 +48,39 @@ type mailQuota struct {
 	sent map[string][]time.Time
 }
 
-func (q *mailQuota) allow(to string, limit int) bool {
+// allow records one message against every key, if each is under its limit: a message
+// refused by one limit counts against none, so only mail actually sent is counted.
+func (q *mailQuota) allow(keys []string, limits []int) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	now := time.Now()
 	if q.sent == nil {
 		q.sent = map[string][]time.Time{}
 	}
-	if len(q.sent) > 10000 { // forget idle addresses
+	if len(q.sent) > 10000 { // forget idle keys
 		for k, v := range q.sent {
-			if now.Sub(v[len(v)-1]) > time.Hour {
+			if len(v) == 0 || now.Sub(v[len(v)-1]) > time.Hour {
 				delete(q.sent, k)
 			}
 		}
 	}
-	recent := q.sent[to][:0]
-	for _, t := range q.sent[to] {
-		if now.Sub(t) < time.Hour {
-			recent = append(recent, t)
+	ok := true
+	for i, k := range keys {
+		recent := q.sent[k][:0]
+		for _, t := range q.sent[k] {
+			if now.Sub(t) < time.Hour {
+				recent = append(recent, t)
+			}
+		}
+		q.sent[k] = recent
+		ok = ok && len(recent) < limits[i]
+	}
+	if ok {
+		for _, k := range keys {
+			q.sent[k] = append(q.sent[k], now)
 		}
 	}
-	if len(recent) >= limit {
-		q.sent[to] = recent
-		return false
-	}
-	q.sent[to] = append(recent, now)
-	return true
+	return ok
 }
 
 func (s *Server) link(page, token string) string { return s.cfg.URL("/ui/" + page + "#token=" + token) }
@@ -83,12 +94,13 @@ func (s *Server) sendMail(r *http.Request, class mailClass, to, subject, body st
 	if s.mailer == nil {
 		return
 	}
-	key := fmt.Sprintf("%d:%s", class, strings.ToLower(to))
-	ok := s.mailQuota.allow(key, mailPerHour[class])
-	if ok && class != mailSecurity {
-		ok = s.mailQuota.allow("src:"+sourceKey(ipFrom(r.Context())), mailPerSourceHour)
+	keys := []string{fmt.Sprintf("%d:%s", class, strings.ToLower(to))}
+	limits := []int{mailPerHour[class]}
+	if class != mailSecurity {
+		keys = append(keys, "src:"+sourceKey(ipFrom(r.Context())))
+		limits = append(limits, mailPerSourceHour)
 	}
-	if !ok {
+	if !s.mailQuota.allow(keys, limits) {
 		s.log.Warn("email dropped: hourly limit reached", "class", int(class), "subject", subject)
 		s.audit(r, store.AuditEvent{Event: "mail_dropped", Detail: map[string]any{"class": int(class), "subject": subject}})
 		return
@@ -167,7 +179,7 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		tok, err := s.store.CreateEmailToken(r.Context(), login.User.ID, "reset", login.User.Email, ttl)
 		if err == nil {
 			s.audit(r, store.AuditEvent{Event: "password_reset_requested", UserID: login.User.ID})
-			s.sendMail(r, mailRequested, login.User.Email, "Reset your password",
+			s.sendMail(r, mailReset, login.User.Email, "Reset your password",
 				"Choose a new password here:\n\n"+s.link("reset", tok)+
 					"\n\nThe link works once and expires in "+human(ttl)+". If you didn't ask for this, ignore this email; your password hasn't changed.")
 		}
@@ -195,12 +207,12 @@ func (s *Server) apiInspectLink(w http.ResponseWriter, r *http.Request) {
 	if t.Kind == "verify" || t.Kind == "email_change" {
 		// What confirming takes: the signed-in session of the account that asked, or its
 		// password; otherwise the user signs in first.
-		out["confirm"] = s.confirmMode(r, t.UserID, t.Kind)
-		if t.Kind == "email_change" {
+		out["confirm"] = s.confirmMode(r, t.UserID, t.Kind, store.Hash(body.Token))
+		if out["confirm"] == "session" {
 			// Name the account the address goes to, so a session someone else put in this
 			// browser can't pass for the reader's own.
 			if u, err := s.store.User(r.Context(), t.UserID); err == nil {
-				out["account"] = u.Email
+				out["account"] = s.accountLabel(r.Context(), u)
 			}
 		}
 	}
@@ -298,7 +310,7 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	// Clicking the link proves the inbox; the account that asked must be the one confirming
 	// it (its session, or its password), or anyone could get an address they don't own
 	// verified on their account by getting its owner to click once.
-	if !s.confirmedBy(w, r, peek.UserID, peek.Kind, body.Password) {
+	if !s.confirmedBy(w, r, peek.UserID, peek.Kind, store.Hash(body.Token), body.Password) {
 		return
 	}
 	t, err := s.store.UseEmailToken(ctx, body.Token, "verify", "email_change")
@@ -329,6 +341,7 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 				"Your account's email address was changed to "+t.Email+". If this wasn't you, contact your administrator.")
 		}
 	}
+	s.store.TakeChallenge(ctx, confirmKey(store.Hash(body.Token)), "confirm_link")
 	s.audit(r, store.AuditEvent{Event: "email_verified", UserID: u.ID, Detail: map[string]any{"kind": t.Kind}})
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/account")})
 }
@@ -344,11 +357,19 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 // there by someone else, and the page can only show the reader's own address. An account
 // without a password signs in from the link instead (apiVerifyByLogin), which the reader
 // can only complete as themselves.
-func (s *Server) confirmMode(r *http.Request, userID, kind string) string {
+//
+// After that sign-in (recorded under confirmKey for this link), the session is enough, and
+// the page names the account so the reader can see who signed in before confirming.
+func (s *Server) confirmMode(r *http.Request, userID, kind, tokenHash string) string {
 	_, pwErr := s.store.PasswordHash(r.Context(), userID)
 	hasPassword := pwErr == nil && s.cfg.LocalEnabled()
-	if _, u := s.currentSession(r); u != nil && u.ID == userID && kind == "email_change" {
-		return "session"
+	if _, u := s.currentSession(r); u != nil && u.ID == userID {
+		if kind == "email_change" {
+			return "session"
+		}
+		if who, err := s.store.PeekChallenge(r.Context(), confirmKey(tokenHash), "confirm_link"); err == nil && who == userID {
+			return "session"
+		}
 	}
 	if hasPassword {
 		return "password"
@@ -369,7 +390,7 @@ func (s *Server) apiVerifyByLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	peek, err := s.store.PeekEmailToken(r.Context(), body.Token)
-	if err != nil || peek.Kind != "verify" || s.confirmMode(r, peek.UserID, peek.Kind) != "login" {
+	if err != nil || peek.Kind != "verify" || s.confirmMode(r, peek.UserID, peek.Kind, store.Hash(body.Token)) != "login" {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
@@ -383,25 +404,13 @@ func (s *Server) apiVerifyByLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.loginURL(id)})
 }
 
-// confirmBySignIn confirms the verify link a sign-in was started from (apiVerifyByLogin),
-// when the account that signed in is the one the link is for.
-func (s *Server) confirmBySignIn(r *http.Request, tokenHash string, user *store.User) {
-	ctx := r.Context()
-	peek, err := s.store.PeekEmailTokenHash(ctx, tokenHash)
-	if err != nil || peek.Kind != "verify" || peek.UserID != user.ID || peek.Email != user.Email {
-		return
-	}
-	if _, err := s.store.UseEmailTokenHash(ctx, tokenHash, "verify"); err != nil {
-		return
-	}
-	s.store.SetEmailVerified(ctx, user.ID)
-	s.audit(r, store.AuditEvent{Event: "email_verified", UserID: user.ID, Detail: map[string]any{"kind": "verify", "by": "sign_in"}})
-}
+// confirmKey names the record of a sign-in started from an email link (by its token hash).
+func confirmKey(tokenHash string) string { return "confirm:" + tokenHash }
 
 // confirmedBy checks that the request comes from the account userID: its session, or its
 // password (guesses count against the same limits as sign-in).
-func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kind, password string) bool {
-	switch s.confirmMode(r, userID, kind) {
+func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kind, tokenHash, password string) bool {
+	switch s.confirmMode(r, userID, kind, tokenHash) {
 	case "session":
 		return true
 	case "password":
@@ -492,4 +501,31 @@ func (s *Server) ResetMFA(ctx context.Context, userID string) error {
 		return err
 	}
 	return s.store.Audit(ctx, &store.AuditEvent{Event: "mfa_reset", UserID: userID, Detail: map[string]any{"by": "admin"}})
+}
+
+// accountLabel describes an account for a confirmation page: its name, its address and the
+// providers it signs in with, so the reader can tell whether it is theirs.
+func (s *Server) accountLabel(ctx context.Context, u *store.User) string {
+	label := u.Email
+	if u.Name != "" {
+		label = u.Name + " (" + u.Email + ")"
+	}
+	keys, _ := s.store.IdentityKeys(ctx, u.ID)
+	var names []string
+	for _, k := range keys {
+		id, _, _ := strings.Cut(k, ":")
+		name := id
+		for _, up := range s.cfg.Upstreams {
+			if up.ID == id && up.Name != "" {
+				name = up.Name
+			}
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) > 0 {
+		label += ", signs in with " + strings.Join(names, ", ")
+	}
+	return label
 }

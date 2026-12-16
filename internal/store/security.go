@@ -15,6 +15,9 @@ type Attempt struct {
 	// AccountLocked is set when this request found the account-wide limit reached and
 	// started the lock (so the owner can be told once).
 	AccountLocked bool
+	// SourceLocked is set when this request found the source network's limit reached and
+	// started that lock.
+	SourceLocked bool
 }
 
 // Throttle kinds: password guesses and second-factor codes are counted apart, so the
@@ -92,6 +95,8 @@ func (s *Store) ReserveAttempt(ctx context.Context, userID, kind, source string,
 				r.until, r.count = t+lockS, 0
 				if r.source == kind+"*" {
 					a.AccountLocked = true
+				} else {
+					a.SourceLocked = true
 				}
 				if err := save(r); err != nil {
 					return err
@@ -264,12 +269,12 @@ const (
 // CreateDCRClientCapped registers a client from source (and its wider network wide),
 // keeping at most limit. Where a limit is reached, an unused client makes room:
 //   - at a network's own limit, that network's oldest unused client past its grace;
-//   - at the unused or total limit, the oldest unused client past its grace (the
-//     registrant's own first), or failing that, the oldest unused client of the wider
-//     network holding the most, if it holds more than the registrant's: whoever floods
-//     the table pays for it, and newcomers with equal shares don't evict each other.
+//   - at the unused or total limit, the oldest unused client past its grace, the
+//     registrant's own first.
 //
-// ErrFull when nothing can make room. Everything runs in one transaction.
+// A client inside its grace is never evicted: ErrFull when nothing can make room. So these
+// limits protect the database, not availability: someone with enough networks can keep
+// the unused half full. Everything runs in one transaction.
 func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit int, source, wide string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		t := now()
@@ -318,27 +323,6 @@ func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit i
 			ok, err := evict(unusedOld+` ORDER BY CASE WHEN source = ? THEN 0 ELSE 1 END, created_at, client_id`, t-dcrGrace, source)
 			if err != nil {
 				return err
-			}
-			if !ok {
-				// Everything unused is still in its grace. A network holding more than its
-				// share pays: the oldest client of the wider network holding the most goes,
-				// if that is more than the registrant's own network holds.
-				var top string
-				var topN int
-				err := tx.QueryRowContext(ctx, `SELECT source_wide, count(*) FROM dcr_clients WHERE used_at IS NULL
-					GROUP BY source_wide ORDER BY count(*) DESC, min(created_at) LIMIT 1`).Scan(&top, &topN)
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return err
-				}
-				mine, err := count(`SELECT count(*) FROM dcr_clients WHERE used_at IS NULL AND source_wide = ?`, wide)
-				if err != nil {
-					return err
-				}
-				if topN > mine+1 {
-					if ok, err = evict(`SELECT client_id FROM dcr_clients WHERE used_at IS NULL AND source_wide = ? ORDER BY created_at, client_id`, top); err != nil {
-						return err
-					}
-				}
 			}
 			if !ok {
 				return ErrFull

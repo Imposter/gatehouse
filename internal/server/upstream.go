@@ -76,7 +76,10 @@ func (s *Server) handleUpstreamLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
-	if ix.Kind == "authorize" && (hasPrompt(&ix.Params, "login") || ix.Params.MaxAge != nil) {
+	// A fresh sign-in asked of Gatehouse (prompt=login: re-authentication, a sign-in to
+	// confirm an email link) is asked of the provider too, so a provider session already in
+	// the browser can't stand in for the person in front of it.
+	if hasPrompt(&ix.Params, "login") || (ix.Kind == "authorize" && ix.Params.MaxAge != nil) {
 		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"))
 	} else if hasPrompt(&ix.Params, "select_account") {
 		opts = append(opts, oauth2.SetAuthURLParam("prompt", "select_account"))

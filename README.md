@@ -352,7 +352,7 @@ audience.
 | `dcr.enabled` | `false` | Serves `POST <issuer>/register` (RFC 7591) and adds `registration_endpoint` to discovery. |
 | `dcr.redirect_hosts` | `[claude.ai, claude.com]` | https redirect hosts allowed. |
 | `dcr.allow_loopback_redirects` | `true` | |
-| `dcr.max_clients` | `50` | Clients that haven't completed an authorization yet are limited: 5 per network (IPv4 address or IPv6 /64), 10 per IPv6 /48, and half the table in all, so they can't crowd out clients in use. At a limit, a registration replaces the oldest such client that is more than 30 minutes old (the registrant network's own first); failing that, the oldest of the network holding the most, if it holds more than the registrant's. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. Open registration can't be made safe against a patient attacker with many networks; deployments that care should prefer client ID metadata documents. |
+| `dcr.max_clients` | `50` | Clients that haven't completed an authorization yet are limited: 5 per network (IPv4 address or IPv6 /64), 10 per IPv6 /48, and half the table in all, so they can't crowd out clients in use. At a limit, a registration replaces the oldest such client that is more than 30 minutes old (the registrant network's own first); one younger than that, which may be mid-sign-in, is never replaced. These limits protect the database, not availability: someone with about 25 addresses can keep the unused half full. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. Open registration can't be made safe against a patient attacker with many networks; deployments that care should prefer client ID metadata documents. |
 
 Registered clients may set `token_endpoint_auth_method` (`none`, `client_secret_basic` or
 `client_secret_post`) and `id_token_signed_response_alg`. Gatehouse stores their secrets
@@ -482,22 +482,28 @@ passkeys.
   Without SMTP no address can be confirmed, so the rule doesn't apply. Adding one emails
   the user.
 - An account without a password (a provider sign-in) confirms an email-change link with its
-  signed-in session, since the page names the account. A confirmation link is confirmed by
-  signing in from the link: a session already in the browser could have been put there by
-  someone else.
-- Email is limited per address and kind, an hour at a time: 10 requested links (reset,
-  confirmation, invite), 10 security notices (locks, alerts, changes) and 2 unsolicited
-  notices ("you already have an account"). So mail someone else can cause never uses up
-  the owner's reset link or lock notice. Mail a request causes is also limited to 20 an
-  hour per network, whatever the recipients. Dropped mail is logged and audited
-  (`mail_dropped`).
+  signed-in session, since the page names the account. For a confirmation link it signs in
+  from the link first: a session already in the browser could have been put there by
+  someone else. That sign-in asks the provider for a fresh sign-in too (`prompt=login`),
+  and back on the page, which names the account that signed in, the person confirms with
+  a click.
+- Email is limited per address and kind, an hour at a time: 10 reset links, 10 confirmation
+  and invite links, 10 security notices (locks, alerts, changes) and 2 unsolicited notices
+  ("you already have an account"). So mail someone else can cause never uses up the
+  owner's lock notice, and every reset mail counted was a working link sent to the owner.
+  Mail a request causes (all but security notices) is also limited to 20 an hour per
+  network, whatever the recipients; mail refused by one limit counts against none. Dropped
+  mail is logged and audited (`mail_dropped`).
+- That per-network budget is shared by everyone behind one address: an office or carrier
+  NAT, or the whole deployment when its proxy is missing from `trusted_proxies`. Someone
+  on the same address can use it up for an hour.
 - **Changing the password** signs out other devices and does what a reset does to apps:
   grants revoked, pending codes spent, consents forgotten. Apps ask the user to sign in
   again. A sign-in that got past the old password and waits for its second step ends too.
 - When `require_verified_email` is on, password sign-ups that were never usable are
   removed: never confirmed, never signed in, nothing attached (no session, grant, passkey
-  or linked provider), and no invite or confirmation link still valid. (A reset link
-  doesn't count: anyone can ask for one.) That happens a day after
+  or linked provider), and no invite still valid. (Reset and confirmation links don't
+  count: they can be asked for again and again.) That happens a day after
   `max(link_ttl, invite_ttl)`, so a pending invite is never removed.
 - **Without SMTP**, admins hand out links. `gatehouse users reset-link ID` (or
   `POST /admin/api/v1/users/{id}/reset-link`) returns a one-time set-password link.
@@ -518,7 +524,8 @@ so every guess that counted was checked, and a right one among them never locks 
   most recent networks, and a password reset or change forgets them all.
 - Second-factor codes have their own budget: `max_failed_logins` for the whole account per
   `lockout`, wherever the guesses come from, known networks included. Whoever is guessing
-  already has the password, so when the budget runs out the owner is emailed to reset it.
+  already has the password, so when a budget runs out (one network's, or the account's),
+  or a day's wrong codes reach the alert level, the owner is emailed to reset it.
   Right passwords and codes don't count against the budget.
 - Guess counts are forgotten after a quiet `lockout` period. Wrong guesses are also counted
   per day (a fixed 24 hours from the first): the first time a day the count reaches ten

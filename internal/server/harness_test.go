@@ -47,6 +47,7 @@ type fakeIdP struct {
 	codes  map[string]fakeCode
 	logins int
 	deny   bool
+	prompt string // the last /authorize request's prompt
 }
 
 type fakeCode struct {
@@ -90,6 +91,7 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.prompt = q.Get("prompt")
 		f.logins++
 		u, _ := url.Parse(q.Get("redirect_uri"))
 		v := url.Values{"state": {q.Get("state")}}

@@ -70,13 +70,23 @@ func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
 	if err != nil {
 		return false
 	}
-	if a.AccountLocked && u.Email != "" {
+	if a.AccountLocked || a.SourceLocked {
 		s.audit(r, store.AuditEvent{Event: "second_factor_locked", UserID: u.ID})
-		s.sendMail(r, mailSecurity, u.Email, "Someone has your password",
-			"Someone signed in to your account with your password, then entered wrong codes for the second step, so the second step is paused for "+
-				human(s.cfg.Local.Lockout.D())+". If this wasn't you, reset your password now: whoever it was knows it. Passkeys still work.")
+		s.passwordKnown(r, u)
 	}
 	return a.Allowed
+}
+
+// passwordKnown tells the owner that someone with their password is guessing codes for the
+// second step. Locks start at most once a lock period per network, and security mail is
+// limited per hour, so this can't flood the owner.
+func (s *Server) passwordKnown(r *http.Request, u *store.User) {
+	if u.Email == "" {
+		return
+	}
+	s.sendMail(r, mailSecurity, u.Email, "Someone has your password",
+		"Someone signed in to your account with your password, then entered wrong codes for the second step, so the second step may be paused for a while. "+
+			"If this wasn't you, reset your password now: whoever it was knows it. Passkeys still work.")
 }
 
 // failed records a wrong password or code in the account's day window, and emails the
@@ -92,6 +102,10 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "many_failed_logins", UserID: u.ID})
+	if kind == store.ThrottleCode {
+		s.passwordKnown(r, u) // only someone with the password gets to guess codes
+		return
+	}
 	s.sendMail(r, mailSecurity, u.Email, "Many failed sign-in attempts",
 		"There were many wrong passwords or codes for your account today. If this wasn't you, someone may be guessing: consider changing your password, and adding a passkey or an authenticator app.")
 }

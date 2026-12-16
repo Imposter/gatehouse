@@ -61,7 +61,12 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 	default: // account (including re-authentication for a sensitive change)
 		s.store.CompleteInteraction(ctx, ix.IDHash)
 		if ix.Params.ConfirmEmail != "" {
-			s.confirmBySignIn(r, ix.Params.ConfirmEmail, user)
+			// Back to the confirmation page, which shows who signed in and confirms on a
+			// click. The browser keeps the link's token; this records the sign-in.
+			if err := s.store.PutChallenge(ctx, confirmKey(ix.Params.ConfirmEmail), user.ID, "confirm_link", []byte{}, 10*time.Minute); err != nil {
+				return "", err
+			}
+			return s.uiURL("verify", nil), nil
 		}
 		return s.uiURL("account", nil), nil
 	}
