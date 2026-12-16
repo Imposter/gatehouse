@@ -28,7 +28,7 @@ jobs:
     # The schema migrations also run against PostgreSQL (internal/migrate).
     services:
       postgres:
-        image: postgres:17-alpine
+        image: mirror.gcr.io/library/postgres:17-alpine
         env:
           POSTGRES_PASSWORD: test
           POSTGRES_DB: gatehouse_test
