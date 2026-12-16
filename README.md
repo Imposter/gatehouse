@@ -16,11 +16,11 @@ OAuth 2.1 and OpenID Connect in one static Go binary, with a themeable sign-in U
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-login-dark.png">
-  <img src="docs/screenshot-login-light.png" width="420" alt="The Gatehouse sign-in page">
+  <img src="docs/screenshot-login-light.png" width="380" alt="The Gatehouse sign-in page">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-consent-dark.png">
-  <img src="docs/screenshot-consent-light.png" width="420" alt="The Gatehouse consent page">
+  <img src="docs/screenshot-consent-light.png" width="380" alt="The Gatehouse consent page">
 </picture>
 
 <sub>The sign-in and consent pages, in the default theme. They follow the system's light or dark mode.</sub>
@@ -231,7 +231,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too.
 | [Security](docs/security.md) | Protocol and browser protections, lockout, rate limits, email limits, reporting a vulnerability |
 | [Signing keys](docs/signing.md) | The ten algorithms, choosing one per client or resource, key rotation |
 | [Theming](docs/theming.md) | `theme.json`, tokens, strings, logos, CSP rules, replacing the UI |
-| [Connecting Claude](docs/claude.md) | claude.ai and Claude Code in detail |
+| [Connecting Claude](docs/connecting-claude.md) | claude.ai and Claude Code in detail |
 | [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, protected resource metadata |
 | [Web apps](docs/web-apps.md) | Using Gatehouse as a plain OpenID Connect provider, logout, revocation |
 | [Administration](docs/admin.md) | The CLI and the admin API |

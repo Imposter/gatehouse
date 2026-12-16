@@ -48,7 +48,12 @@ const shot = async (name) => {
   for (const s of ["light", "dark"]) {
     await scheme(s);
     await sleep(300);
-    const { data } = await send("Page.captureScreenshot", { format: "png" });
+    // Crop to the card with a margin, so the image stays readable when the README scales it down.
+    const r = await evaluate(`(() => { const b = document.querySelector(".gh-card").getBoundingClientRect();
+      return { x: b.x, y: b.y, width: b.width, height: b.height }; })()`);
+    const pad = 32;
+    const clip = { x: r.x - pad, y: Math.max(0, r.y - pad), width: r.width + 2 * pad, height: r.height + 2 * pad, scale: 1 };
+    const { data } = await send("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: true });
     writeFileSync(join(out, `screenshot-${name}-${s}.png`), Buffer.from(data, "base64"));
   }
   await scheme("light");
