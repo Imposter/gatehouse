@@ -29,6 +29,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
 
 // ---- fake upstream OpenID provider --------------------------------------------------------
@@ -262,7 +263,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	}
 	e.cfg = cfg
 	os.MkdirAll(cfg.DataDir, 0o700)
-	st, err := store.Open(filepath.Join(dir, "gh.db"))
+	st, err := store.Open(storetest.Database(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}

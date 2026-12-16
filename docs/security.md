@@ -48,7 +48,7 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
 
 - Rate limits apply per client IP, per minute, for each group of endpoints.
 - An audit log records sign-ins, grants, refreshes, reuse detections and account changes.
-  It is kept in SQLite and also written to stderr as JSON.
+  It is kept in the database and also written to stderr as JSON.
 - Tokens, codes and secrets never appear in logs, and personal data never appears in URLs.
   Email links (verify, reset, invite, email change) carry their token in the URL `#fragment`,
   which browsers never send to servers or put in `Referer`.

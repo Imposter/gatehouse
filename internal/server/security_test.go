@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
 
 // Regression tests for the security review of 204c27e. Each one is the review's attack,
@@ -392,6 +393,9 @@ func TestDCRCap(t *testing.T) {
 
 // Info: the database is readable by its owner only.
 func TestDatabaseFileMode(t *testing.T) {
+	if storetest.Postgres() {
+		t.Skip("a SQLite file's mode; PostgreSQL keeps its own files")
+	}
 	t.Parallel()
 	e := newEnv(t)
 	fi, err := os.Stat(filepath.Join(filepath.Dir(e.cfg.Database), "gh.db")) // the harness's database
@@ -478,19 +482,14 @@ func TestRedirectMatchingTricks(t *testing.T) {
 
 // unverify marks a user's address unconfirmed (a state the API no longer allows).
 func unverify(t *testing.T, e *env, userID string) {
-	execDB(t, e, `UPDATE users SET email_verified = 0 WHERE id = ?`, userID)
+	execDB(t, e, `UPDATE users SET email_verified = ? WHERE id = ?`, false, userID)
 }
 
-// execDB runs a statement on the harness's database through a second connection, for
-// setting up states the API doesn't produce (old data, the passage of time).
+// execDB runs a statement on the harness's database, for setting up states the API doesn't
+// produce (old data, the passage of time). Write it in portable SQL with ? placeholders.
 func execDB(t *testing.T, e *env, query string, args ...any) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(filepath.Dir(e.cfg.Database), "gh.db")+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(query, args...); err != nil {
+	if err := e.store.DB().Exec(query, args...).Error; err != nil {
 		t.Fatal(err)
 	}
 }

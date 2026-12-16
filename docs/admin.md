@@ -4,7 +4,7 @@
 
 ## CLI
 
-The CLI uses the database directly, so run it next to the server. Use
+The CLI uses the database directly, so run it next to the server (or, with PostgreSQL, anywhere that can reach the database). Use
 `docker compose exec gatehouse /gatehouse ...` in Docker.
 
 ```

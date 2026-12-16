@@ -10,6 +10,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
 
 // RFC 8414 path insertion: with issuer https://host/auth, metadata is at
@@ -23,7 +24,7 @@ upstreams: [{id: g, issuer: "https://accounts.google.com", client_id: x, client_
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(dir, "db"))
+	st, err := store.Open(storetest.Database(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
