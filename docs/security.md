@@ -1,0 +1,124 @@
+# Security
+
+[← Back to the README](../README.md)
+
+How Gatehouse handles requests, tokens and the browser, and how it protects sign-in.
+
+## Authorization requests
+
+- Only the authorization code flow, and PKCE with `S256` is required for every client,
+  confidential ones too. `plain` is refused.
+- Redirect URIs must match exactly. The one exception is a loopback `http` URI
+  (`localhost`, `127.0.0.1`, `[::1]`), which matches on any port (RFC 8252 §7.3).
+- Every authorization response carries `iss` (RFC 9207), and `state` when the client sent
+  one.
+- Until the client and redirect URI are verified, errors appear on Gatehouse's own error
+  page and are never redirected.
+- `request` and `request_uri` are refused, and so are repeated parameters.
+
+## Tokens
+
+- Access tokens are JWTs with `typ: at+jwt` (RFC 9068). They live 10 minutes.
+- Refresh tokens are opaque random strings, and only their SHA-256 hash is stored.
+- A refresh token is rotated every time it is used. If a used one comes back, Gatehouse
+  revokes the whole grant (the token family). A replayed authorization code revokes its
+  grant the same way.
+- Refresh tokens have a sliding lifetime (14 days unused) and an absolute one (90 days per
+  grant).
+- On every refresh, Gatehouse checks again that the user is enabled and that the access
+  rules still allow them.
+- Tokens are signed with asymmetric keys only. HS\* and `none` are never used.
+
+## Browser
+
+- Consent is required unless the client is first party. The consent page, like every
+  state-changing UI call, is protected against CSRF by a per-interaction or per-session
+  token sent in a header, and by `Sec-Fetch-Site` and `Origin` checks.
+- A login started in one browser can't be finished in another: interactions are bound to a
+  browser cookie.
+- An SSO session cookie (`gh_session`, HttpOnly, SameSite=Lax, Secure on https) lets people
+  skip sign-in for later apps. A new sign-in always starts a new session. On https with the
+  issuer at the root of its host, the cookies are named `__Host-gh_session` and
+  `__Host-gh_browser`, so a sibling subdomain can't plant one.
+- One strict Content-Security-Policy covers every page: `script-src 'self'; style-src 'self'`,
+  no inline code, `frame-ancestors 'none'`. Other headers: HSTS on https,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
+
+## Operations
+
+- Rate limits apply per client IP, per minute, for each group of endpoints.
+- An audit log records sign-ins, grants, refreshes, reuse detections and account changes.
+  It is kept in SQLite and also written to stderr as JSON.
+- Tokens, codes and secrets never appear in logs, and personal data never appears in URLs.
+  Email links (verify, reset, invite, email change) carry their token in the URL `#fragment`,
+  which browsers never send to servers or put in `Referer`.
+- Passwords are hashed with Argon2id. A sign-in with an unknown email takes as long as one
+  with a wrong password.
+- TOTP secrets are encrypted at rest with `secret_key_file`.
+- Client metadata documents are fetched only from allowlisted hosts, over https on port 443.
+  The fetcher follows no redirects, caps size and time, and refuses non-public IP addresses
+  in the dialer, so DNS rebinding can't get around the check.
+
+## Lockout
+
+Guesses are counted before they are checked, so a burst of parallel requests
+can't get past the limit. The lock starts when a request finds the limit already reached,
+so every guess that counted was checked, and a right one among them never locks anything.
+
+- After `max_failed_logins` wrong passwords from one network (an IPv4 address or an IPv6
+  /64), password sign-in for that account is paused from that network for `lockout`. A
+  stranger elsewhere can't lock the owner out.
+- Ten times `max_failed_logins` across all networks pauses password sign-in from networks
+  the owner hasn't signed in from in the last 90 days, and emails the owner. The owner's
+  usual networks, passkeys and linked providers keep working. An account remembers its five
+  most recent networks, and a password reset or change forgets them all.
+- Second-factor codes have their own budget: `max_failed_logins` for the whole account per
+  `lockout`, wherever the guesses come from, known networks included. Whoever is guessing
+  already has the password, so when a budget runs out (one network's, or the account's),
+  or a day's wrong codes reach the alert level, the owner is emailed to reset it, at most
+  once per `lockout` period.
+  Right passwords and codes don't count against the budget.
+- Guess counts are forgotten after a quiet `lockout` period. Wrong guesses are also counted
+  per day (a fixed 24 hours from the first): the first time a day the count reaches ten
+  times `max_failed_logins` wrong passwords (or twice `max_failed_logins` wrong codes), the
+  owner is emailed, without a lock.
+- A paused account answers exactly like a wrong password, so the answer doesn't reveal
+  which addresses have accounts.
+- Behind a proxy, list it in `trusted_proxies`. Otherwise every client looks like the
+  proxy, and the per-network pause becomes a pause for everyone.
+
+## Rate limits
+
+Sign-in and registration rate limits apply per network. IPv6 clients also share limits
+with their allocation: a /56 gets four times `rate_limits.login`, a /48 sixteen times. So
+many addresses from one allocation don't multiply the allowance, and clients elsewhere
+aren't affected. IPv4 addresses are limited one by one, because neighbouring IPv4 addresses
+often belong to strangers (carrier NAT, campuses, cloud regions). IPv4-mapped and NAT64
+(`64:ff9b::/96`) addresses count as the IPv4 address they carry.
+
+## Password hashing
+
+Password hashing runs at most four at a time, and one network can hold at most two of the
+slots. Loopback is exempt from the per-network cap, since it is a local proxy or the CLI. A
+request waits up to 3 seconds for a slot, and only once its body has been read. After that
+it gets `429 rate_limited`. The slot is taken before a guess is counted, so a busy answer
+never counts as a wrong password.
+
+## Email limits
+
+- Email is limited per address and kind, an hour at a time: 10 reset links, 10 confirmation
+  and invite links, 10 warnings (locks, alerts), 10 change notices (password, email or
+  sign-in methods changed) and 2 unsolicited notices ("you already have an account"). So
+  mail someone else can cause never uses up the owner's change notices, and every reset
+  mail counted was a working link sent to the owner. A link is made only once its mail is
+  allowed, so a refused request never replaces a link already sent.
+  Mail a request causes (all but warnings and change notices) is also limited to 20 an hour per
+  network, whatever the recipients. Mail refused by one limit counts against none. Dropped
+  mail is logged and audited (`mail_dropped`).
+- That per-network budget is shared by everyone behind one address: an office or carrier
+  NAT, or the whole deployment when its proxy is missing from `trusted_proxies`. Someone
+  on the same address can use it up for an hour.
+
+## Reporting a vulnerability
+
+Please report security issues privately through GitHub's [private vulnerability reporting](https://github.com/Imposter/gatehouse/security/advisories/new), not in a public issue.

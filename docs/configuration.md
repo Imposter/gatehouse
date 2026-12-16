@@ -1,0 +1,266 @@
+# Configuration
+
+[← Back to the README](../README.md)
+
+Gatehouse reads one YAML file. [`gatehouse.example.yaml`](../gatehouse.example.yaml) is a commented, working example to start from.
+
+- `${NAME}` is replaced from the environment, and an unset variable is an error. The
+  replacement also happens inside YAML comments, so don't write `${...}`-style names there.
+- Unknown keys are an error.
+- Relative paths are relative to the config file.
+- Durations use Go syntax: `10m`, `24h`, `1h30m`. There is no `d` unit, so write 14 days as
+  `336h`.
+- Secrets can come from files (`client_secret_file`, `secret_file`, `password_file`,
+  `token_file`), which suits Docker secrets.
+
+## Issuer, listen, data
+
+| Key | Default | |
+|---|---|---|
+| `issuer` | required | The public URL. https, or http for localhost only. It may have a path (`https://example.com/auth`). Every endpoint lives under it. |
+| `listen` | `:8080` | |
+| `data_dir` | `data` | Holds the database, the keys and `secret.key`. |
+| `database` | `<data_dir>/gatehouse.db` | |
+| `secret_key_file` | `<data_dir>/secret.key` | Encrypts TOTP secrets. Generated if missing. Back it up with the database. |
+| `trusted_proxies` | none | CIDRs or addresses whose `X-Forwarded-For` is trusted. |
+
+## Upstreams
+
+```yaml
+upstreams:
+  - id: google                 # lowercase letters, digits, - and _; "local" and "passkey" are reserved
+    name: Google               # default: the id
+    issuer: https://accounts.google.com
+    client_id: ${GOOGLE_CLIENT_ID}
+    client_secret: ${GOOGLE_CLIENT_SECRET}   # or client_secret_file
+    scopes: [openid, email, profile]         # the default
+```
+
+At the provider, register the redirect URI **`<issuer>/callback/<id>`**, for example
+`https://auth.example.com/callback/google`. Gatehouse uses PKCE and a nonce upstream.
+
+Only a verified upstream email is stored. An unverified one is dropped. If you configure
+exactly one upstream and turn off both local accounts and passkeys, sign-in goes straight
+to that provider. Otherwise the login page lists every way to sign in.
+
+## Local accounts
+
+```yaml
+local:
+  enabled: true                # default true
+  signup: invite               # invite | domains | open; default invite
+  signup_domains: [example.com]
+  require_verified_email: true # default: true when smtp is set, false otherwise
+  password_min_length: 10      # default 10, at least 8
+  max_failed_logins: 5         # default 5
+  lockout: 15m                 # default 15m
+  link_ttl: 24h                # verify, email-change and admin reset links; default 24h
+  reset_ttl: 1h                # forgot-password links; default 1h
+  invite_ttl: 168h             # invite links; default 7 days
+```
+
+- `invite`: only admins create accounts, with the CLI or the admin API.
+- `domains`: anyone with an address at `signup_domains` can sign up. This mode needs `smtp`,
+  because the address must be verified.
+- `open`: anyone can sign up.
+- `require_verified_email` refuses password sign-in until the address is verified, and it
+  needs `smtp`. Without SMTP, an address from open sign-up stays unverified, so it matches no
+  `emails` or `domains` access rule.
+- Password policy follows NIST 800-63B: a minimum length, at most 512 bytes, no composition
+  rules, not the email or its local part, not one repeated character, not a short list of
+  common passwords.
+
+## Passkeys
+
+```yaml
+passkeys:
+  enabled: true                # default true
+  rp_id: auth.example.com      # default: the issuer's host; may be a parent domain of it
+  rp_name: Gatehouse           # default "Gatehouse"; also used as the name in email subjects
+```
+
+`rp_id` must be a domain name. With an IP-address issuer such as `https://10.0.0.5`, set
+`passkeys.enabled: false`. Use `localhost` for local testing. Passkeys are created as
+discoverable credentials with user verification required.
+
+## SMTP
+
+```yaml
+smtp:
+  host: smtp.example.com       # setting host turns email on
+  port: 587                    # default: 587 (starttls), 465 (tls), 25 (none)
+  tls: starttls                # starttls | tls | none (a local relay only)
+  username: gatehouse@example.com
+  password: ${SMTP_PASSWORD}   # or password_file
+  from: "Gatehouse <gatehouse@example.com>"
+```
+
+Email is used for verification, password reset, invites, email change, and notices (password
+changed, email changed, account deleted). Mail is sent in the background. Without SMTP,
+admins hand out links instead. See [Accounts](accounts.md).
+
+## Account
+
+```yaml
+account:
+  allow_delete: true           # default true: people may delete their own account
+  allow_link: true             # default true: people may add upstream sign-ins to their account
+  reauth_window: 10m           # default 10m: sensitive changes need a sign-in this recent
+```
+
+## Signing
+
+```yaml
+signing:
+  default: ES256               # default ES256
+  algorithms: [ES256, EdDSA, RS256]   # default: all ten
+  keys_dir: data/keys          # default <data_dir>/keys
+  previous_keys: ["ES256:data/keys/old-es256.pem"]
+```
+
+See [Signing algorithms](signing.md).
+
+## Roles and access rules
+
+An access rule (`roles.<name>`, `resources[].access`, `clients[].access`) matches a user if
+any of its parts match:
+
+| Part | Matches |
+|---|---|
+| `emails: [a@example.com]` | the user's email, only if it is verified |
+| `domains: [example.com]` | the domain of a **verified** email (subdomains don't match) |
+| `subjects: [...]` | a Gatehouse user ID, or `<upstream id>:<sub>` for a provider sign-in the user currently has linked (for example `google:1098...`). A bare provider `sub` is refused at startup. |
+| `any_user: true` | everyone who can sign in |
+
+```yaml
+roles:
+  admin: {emails: [you@example.com]}       # access tokens get "roles": ["admin"]
+```
+
+Roles go into every access token as `roles`, and into ID tokens and userinfo when the
+`roles` scope is granted. Disabled users can't sign in, get tokens or refresh them.
+
+## Resources
+
+```yaml
+resources:
+  - url: https://mcp.example.com/mcp   # becomes the access token's aud
+    name: My MCP server
+    scopes: [mcp:tools]                # scopes clients may request for it
+    access: {domains: [example.com]}   # required
+    signing_alg: RS256                 # optional; default signing.default
+    theme: mine                        # optional
+```
+
+The URL must be https (http for localhost only), with no query or fragment. Gatehouse
+lowercases the scheme and host and drops a trailing slash. Resource servers must check `aud`
+against exactly this form. An authorization request names at most one resource. When it asks
+for no scopes, it gets the resource's `scopes`.
+
+## Clients
+
+```yaml
+clients:
+  - client_id: notes
+    name: Notes
+    secret_hash: sha256:...           # from `gatehouse secret`; or secret_file; neither = public client
+    redirect_uris: [https://notes.example.com/auth/callback]
+    post_logout_redirect_uris: [https://notes.example.com/]
+    access: {any_user: true}          # required
+    first_party: true                 # skip consent (never for loopback redirect URIs)
+    scopes: [notes:admin]             # extra scopes besides openid profile email roles offline_access
+    resources: [https://mcp.example.com/mcp]   # resources it may request; empty = any
+    signing_alg: EdDSA                # its ID tokens, and its access tokens when no resource is requested
+    theme: notes
+```
+
+- Redirect URIs must be https, http on a loopback address, or a reverse-domain custom
+  scheme (`com.example.app:/cb`). They can't contain wildcards or fragments.
+- `client_id` can't be a URL, because URL client IDs are metadata documents.
+- Client authentication can be `client_secret_basic`, `client_secret_post`, or `none` for a
+  public client.
+- A configured client may leave out `resource`. Its access token's `aud` is then its own
+  `client_id`.
+
+## CIMD (client metadata documents)
+
+A `client_id` that is an `https://` URL is treated as a Client ID Metadata Document. This is
+how Claude registers.
+
+| Key | Default | |
+|---|---|---|
+| `cimd.enabled` | `true` | |
+| `cimd.allowed_hosts` | `[claude.ai]` | Hosts whose documents Gatehouse will fetch. |
+| `cimd.consent_skip_hosts` | `[claude.ai]` | Treated as first party, except with loopback redirects. |
+| `cimd.redirect_hosts` | `[]` | Hosts redirect URIs may use besides the `client_id`'s own host. |
+| `cimd.allow_loopback_redirects` | `true` | Loopback redirect URIs, which Claude Code uses. |
+| `cimd.theme` | none | Theme for CIMD clients. |
+| `cimd.max_bytes`, `timeout`, `cache_min`, `cache_max`, `negative_cache` | 16 KiB, 5s, 5m, 24h, 1m | Fetch limits and caching. The document's `Cache-Control max-age` is clamped to the range. |
+
+A metadata document is accepted only if all of these hold:
+
+- Its `client_id` equals its URL, and it has a `client_name` and `redirect_uris`.
+- It contains no secret, and its `token_endpoint_auth_method` is `none`.
+- Its grant types are `authorization_code` and optionally `refresh_token`.
+- `response_types`, if present, is `["code"]`.
+- `id_token_signed_response_alg`, if present, is an enabled asymmetric algorithm.
+
+CIMD and DCR clients **must** send `resource`, so their tokens are always bound to an
+audience.
+
+## DCR (dynamic client registration)
+
+| Key | Default | |
+|---|---|---|
+| `dcr.enabled` | `false` | Serves `POST <issuer>/register` (RFC 7591) and adds `registration_endpoint` to discovery. |
+| `dcr.redirect_hosts` | `[claude.ai, claude.com]` | https redirect hosts allowed. |
+| `dcr.allow_loopback_redirects` | `true` | |
+| `dcr.max_clients` | `50` | Clients that haven't completed an authorization yet are limited: 5 per network (IPv4 address or IPv6 /64), 10 per IPv6 /48, and half the table in all, so they can't crowd out clients in use. At a limit, a registration replaces the oldest such client that is more than 30 minutes old (the registrant network's own first); one younger than that, which may be mid-sign-in, is never replaced. These limits protect the database, not availability: someone with about 25 addresses can keep the unused half full. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. Open registration can't be made safe against a patient attacker with many networks; deployments that care should prefer client ID metadata documents. |
+
+Registered clients may set `token_endpoint_auth_method` (`none`, `client_secret_basic` or
+`client_secret_post`) and `id_token_signed_response_alg`. Gatehouse stores their secrets
+hashed.
+
+## Tokens
+
+| Key | Default |
+|---|---|
+| `tokens.access_ttl` | `10m` |
+| `tokens.id_token_ttl` | `10m` |
+| `tokens.refresh_sliding_ttl` | 14 days (`336h`). Must not exceed the absolute TTL. |
+| `tokens.refresh_absolute_ttl` | 90 days (`2160h`) |
+| `tokens.code_ttl` | `2m` |
+| `tokens.interaction_ttl` | `15m`: how long a sign-in or consent page stays usable |
+| `tokens.session_idle_ttl` | `24h` |
+| `tokens.session_max_ttl` | 14 days (`336h`) |
+
+A refresh token is issued with every authorization code exchange.
+
+## UI
+
+| Key | Default | |
+|---|---|---|
+| `ui.theme` | `default` | The default theme. |
+| `ui.themes_dir` | none | Your theme folders. |
+| `ui.dir` | none | Serve your own UI build instead of the embedded one. |
+
+## Rate limits
+
+These limits are per client IP, per minute.
+
+| Key | Default | Covers |
+|---|---|---|
+| `rate_limits.authorize` | 60 | `/authorize`, upstream login and callback, `/resume`, `/account` |
+| `rate_limits.token` | 120 | `/token`, `/revoke` |
+| `rate_limits.api` | 120 | the UI's JSON API, `/userinfo`, `/logout`, the admin API |
+| `rate_limits.register` | 10 | `/register` |
+| `rate_limits.login` | 20 | password, second factor, passkey sign-in, sign-up, email links, password change |
+
+## Admin
+
+| Key | |
+|---|---|
+| `admin.token_hash` | `sha256:<hex>` of the admin bearer token, from `gatehouse secret`. |
+| `admin.token_file` | Or the plaintext token, in a file. |
+
+Without either, the admin API is off. The CLI works regardless.

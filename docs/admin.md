@@ -1,0 +1,43 @@
+# Administration
+
+[← Back to the README](../README.md)
+
+## CLI
+
+The CLI uses the database directly, so run it next to the server. Use
+`docker compose exec gatehouse /gatehouse ...` in Docker.
+
+```
+gatehouse serve                    run the server (the default)
+gatehouse check-config             validate the config and exit
+gatehouse keygen ALG FILE          write a new signing key (ES256, EdDSA, RS256, PS384, ...)
+gatehouse secret                   generate a client secret or admin token; prints it and its hash
+gatehouse users list [QUERY]
+gatehouse users invite EMAIL [NAME]
+gatehouse users reset-link ID      one-time set-password link
+gatehouse users reset-mfa ID       remove TOTP, recovery codes and passkeys
+gatehouse users disable ID | enable ID | delete ID
+gatehouse grants list [--user ID] [--client ID] [--all]
+gatehouse grants revoke ID
+gatehouse audit [--event NAME] [--limit N] [--json]
+gatehouse version
+```
+
+## Admin API
+
+Every call needs `Authorization: Bearer <admin token>`, where the token is the one whose
+hash is `admin.token_hash`. The paths are under the issuer:
+
+| Method and path | |
+|---|---|
+| `GET /admin/api/v1/users?q=` | List or search users. |
+| `POST /admin/api/v1/users` | `{"email", "name"}`: invite. Returns `user`, `link`, `emailed`. |
+| `DELETE /admin/api/v1/users/{id}` | Delete a user. |
+| `POST /admin/api/v1/users/{id}/reset-link` | Returns `{"link"}`. |
+| `POST /admin/api/v1/users/{id}/reset-mfa` | Remove second factors and passkeys. |
+| `POST /admin/api/v1/users/{id}/disable` | Disable a user. Their refreshes then fail. |
+| `POST /admin/api/v1/users/{id}/enable` | Enable a user. |
+| `GET /admin/api/v1/grants?user_id=&client_id=&all=true` | List grants. |
+| `POST /admin/api/v1/grants/{id}/revoke` | Revoke a grant. |
+| `GET /admin/api/v1/audit?event=&limit=` | Audit events: newest first, up to 1000, default 100. |
+| `GET /admin/api/v1/clients` | Configured clients. |

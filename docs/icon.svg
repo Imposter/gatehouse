@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Gatehouse">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4b78f0"/>
+      <stop offset="1" stop-color="#2447b0"/>
+    </linearGradient>
+    <linearGradient id="gate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dfe7ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)"/>
+  <!-- The tower: crenellations, walls, and the arched gate cut out of it -->
+  <path fill="url(#gate)" fill-rule="evenodd" d="
+    M64 92 V64 h24 v16 h16 V64 h16 v16 h16 V64 h16 v16 h16 V64 h24 v28 Z
+    M64 100 h128 v100 a8 8 0 0 1 -8 8 H72 a8 8 0 0 1 -8 -8 Z
+    M104 208 V156 a24 24 0 0 1 48 0 V208 Z"/>
+  <!-- A keyhole in the gate -->
+  <circle cx="128" cy="168" r="7" fill="#2f5bd3"/>
+  <path d="M124 172 h8 l3 20 h-14 Z" fill="#2f5bd3"/>
+</svg>

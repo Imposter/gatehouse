@@ -1,0 +1,22 @@
+# A made-up deployment for rendering the README screenshots (see run.sh). Nothing in it is
+# real: the Google upstream is never contacted, and the account is created on the spot.
+issuer: http://localhost:8099
+listen: "127.0.0.1:8099"
+data_dir: ${GATEHOUSE_DEMO_DATA}
+local: {signup: open}
+upstreams:
+  - id: google
+    name: Google
+    issuer: https://accounts.google.com
+    client_id: demo
+    client_secret: demo
+resources:
+  - url: https://notes.example.com/mcp
+    name: Notes MCP
+    scopes: [notes:read, notes:write]
+    access: {any_user: true}
+clients:
+  - client_id: notes-desktop
+    name: Notes Desktop
+    redirect_uris: [http://127.0.0.1/callback]
+    access: {any_user: true}
