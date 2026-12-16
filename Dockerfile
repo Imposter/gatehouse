@@ -1,13 +1,14 @@
+# Base images come from Google's Docker Hub mirror (mirror.gcr.io), the official images.
 # Build the UI, then a static Go binary, then a tiny image that holds only the binary and
 # CA certificates.
-FROM node:24-alpine AS ui
+FROM mirror.gcr.io/library/node:24-alpine AS ui
 WORKDIR /src/ui
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY ui/ ./
 RUN npm run build
 
-FROM golang:1.27-alpine AS build
+FROM mirror.gcr.io/library/golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
