@@ -95,7 +95,7 @@ func TestSQLiteMatchesLegacySQL(t *testing.T) {
 		}
 	}
 	fresh := openSQLite(t)
-	if err := Up(context.Background(), fresh, SQLite); err != nil {
+	if err := UpTo(context.Background(), fresh, SQLite, "003_security"); err != nil { // the last SQL file
 		t.Fatal(err)
 	}
 	want, got := describe(t, legacy), describe(t, fresh)
@@ -135,7 +135,11 @@ func TestExistingDatabasesKeepTheirVersions(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []string{"001_init", "002_accounts", "003_security"}) {
+	var all []string
+	for _, m := range All {
+		all = append(all, m.Version)
+	}
+	if !slices.Equal(versions, all) {
 		t.Errorf("versions %v", versions)
 	}
 }

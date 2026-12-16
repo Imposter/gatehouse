@@ -41,6 +41,30 @@ func (s *Server) accountChange(w http.ResponseWriter, r *http.Request, recent bo
 	return sess, user, true
 }
 
+// confirmedForNewSignIn refuses to add a sign-in method (an authenticator, a passkey, a
+// linked provider) while the account's address is unconfirmed. Until then the account may
+// be someone else's pre-registration of the address, and the owner's password reset would
+// have to remove whatever was added (see apiSetPassword).
+func (s *Server) confirmedForNewSignIn(w http.ResponseWriter, u *store.User) bool {
+	if u.Email != "" && !u.EmailVerified {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "email_unverified"})
+		return false
+	}
+	return true
+}
+
+// apiResendVerification emails a new confirmation link for the account's address.
+func (s *Server) apiResendVerification(w http.ResponseWriter, r *http.Request) {
+	_, user, ok := s.accountChange(w, r, false)
+	if !ok {
+		return
+	}
+	if user.Email != "" && !user.EmailVerified {
+		s.sendVerification(r, user, user.Email)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) recentAuth(sess *store.Session) bool {
 	return time.Since(time.Unix(sess.AuthTime, 0)) <= s.cfg.Account.ReauthWindow.D()
 }
@@ -200,7 +224,10 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
 			return
 		}
-		if !checkPassword(hash, body.Current) {
+		if ok, err := checkPassword(ctx, hash, body.Current); err != nil {
+			writeBusy(w)
+			return
+		} else if !ok {
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return
 		}
@@ -222,7 +249,12 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "weak_password"})
 		return
 	}
-	if err := s.store.SetPassword(ctx, user.ID, hashPassword(body.New)); err != nil {
+	newHash, err := hashPassword(ctx, body.New)
+	if err != nil {
+		writeBusy(w)
+		return
+	}
+	if err := s.store.SetPassword(ctx, user.ID, newHash); err != nil {
 		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
 		return
 	}
@@ -255,7 +287,7 @@ func (s *Server) apiRemovePassword(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	sess, user, ok := s.accountChange(w, r, true)
-	if !ok {
+	if !ok || !s.confirmedForNewSignIn(w, user) {
 		return
 	}
 	secret := newTOTPSecret()
@@ -359,7 +391,7 @@ func (s *Server) apiPasskeyRegisterBegin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	sess, user, ok := s.accountChange(w, r, true)
-	if !ok {
+	if !ok || !s.confirmedForNewSignIn(w, user) {
 		return
 	}
 	wu, err := s.waUserFor(r.Context(), user)
@@ -472,7 +504,7 @@ func (s *Server) apiPasskeyDelete(w http.ResponseWriter, r *http.Request) {
 // start it; the provider is asked to let the user pick the account to link.
 func (s *Server) apiLinkStart(w http.ResponseWriter, r *http.Request) {
 	_, user, ok := s.accountChange(w, r, true)
-	if !ok {
+	if !ok || !s.confirmedForNewSignIn(w, user) {
 		return
 	}
 	up := s.cfg.Upstream(r.PathValue("upstream"))
@@ -514,7 +546,20 @@ func (s *Server) finishLink(w http.ResponseWriter, r *http.Request, ix *store.In
 
 func (s *Server) apiUnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 	_, user, ok := s.accountChange(w, r, true)
-	if !ok || !s.keepsASignIn(w, r, user.ID) {
+	if !ok {
+		return
+	}
+	// A sign-in with a provider that is no longer configured counts for nothing, so removing
+	// it never needs another method to remain.
+	dead := false
+	if ids, err := s.store.Identities(r.Context(), user.ID); err == nil {
+		for _, id := range ids {
+			if id.ID == r.PathValue("id") && s.cfg.Upstream(id.Upstream) == nil {
+				dead = true
+			}
+		}
+	}
+	if !dead && !s.keepsASignIn(w, r, user.ID) {
 		return
 	}
 	if ok, _ := s.store.UnlinkIdentity(r.Context(), user.ID, r.PathValue("id")); !ok {

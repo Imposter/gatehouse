@@ -101,7 +101,7 @@ export function Reset() {
 export function Verify() {
   const { t, setTheme } = useUI();
   const token = linkToken();
-  const [info, setInfo] = useState<LinkInfo & { confirm?: "session" | "password" | "login" }>();
+  const [info, setInfo] = useState<LinkInfo & { confirm?: "session" | "password" | "login"; account?: string }>();
   const [err, setErr] = useState<string>();
   const [password, setPassword] = useState("");
   const [target, setTarget] = useState<string>();
@@ -145,6 +145,7 @@ export function Verify() {
     <Card>
       <h1>{t(change ? "verify.change_title" : "verify.title")}</h1>
       <p className="gh-muted">{t(change ? "verify.change_body" : "verify.body", { email: info.email })}</p>
+      {change && info.account && <p className="gh-muted gh-small">{t("verify.change_account", { account: info.account })}</p>}
       <Form
         submit={t("verify.confirm")}
         onSubmit={async () => {

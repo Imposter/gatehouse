@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -74,10 +76,21 @@ func TestResetRemovesWhatWasSetUpBefore(t *testing.T) {
 	acsrf := account(t, attacker)["csrf"].(string)
 	iu, _ := url.Parse(e.issuer)
 	auth := newSoftAuthenticator(t, e.issuer, iu.Hostname())
+	// Review 2, N7: nothing can be added before the address is confirmed.
+	if st, _ := attacker.api("POST", "/api/v1/account/passkeys/begin", acsrf, nil); st != 403 {
+		t.Errorf("passkey added to an unconfirmed account: %d", st)
+	}
+	if st, _ := attacker.api("POST", "/api/v1/account/totp", acsrf, nil); st != 403 {
+		t.Errorf("authenticator added to an unconfirmed account: %d", st)
+	}
+	// Pretend one was added before this rule (or by an older version).
+	iuser := account(t, attacker)["user"].(map[string]any)["id"].(string)
+	e.store.SetEmailVerified(context.Background(), iuser)
 	_, opts := attacker.api("POST", "/api/v1/account/passkeys/begin", acsrf, nil)
 	if st, out := attacker.api("POST", "/api/v1/account/passkeys/finish", acsrf, map[string]any{"name": "evil", "credential": auth.create(opts)}); st != 200 {
 		t.Fatalf("passkey %d %v", st, out)
 	}
+	unverify(t, e, iuser)
 
 	victim := e.browser()
 	victim.public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
@@ -329,10 +342,13 @@ func TestAccessTokenEmailNeedsScope(t *testing.T) {
 	}
 }
 
-// Findings 11 and info: DCR is capped atomically.
+// Findings 11 and info: DCR is capped atomically. (Review 2, N9: at the cap, never-used
+// clients make room, so the count stays at the cap however many register.)
 func TestDCRCap(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, "dcr: {enabled: true, max_clients: 3}\n")
+	var ids []string
+	var idsMu sync.Mutex
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	created := 0
@@ -342,15 +358,32 @@ func TestDCRCap(t *testing.T) {
 			defer wg.Done()
 			res, err := http.Post(e.issuer+"/register", "application/json", strings.NewReader(`{"redirect_uris":["http://127.0.0.1/cb"],"client_name":"Claude"}`))
 			if err == nil && res.StatusCode == 201 {
+				var out map[string]any
+				json.NewDecoder(res.Body).Decode(&out)
 				mu.Lock()
 				created++
 				mu.Unlock()
+				idsMu.Lock()
+				ids = append(ids, out["client_id"].(string))
+				idsMu.Unlock()
 			}
 		}()
 	}
 	wg.Wait()
-	if created != 3 {
-		t.Errorf("%d clients registered with max_clients 3", created)
+	left := 0
+	for _, id := range ids {
+		if _, err := e.store.DCRClient(context.Background(), id); err == nil {
+			left++
+			e.store.DCRClientUsed(context.Background(), id)
+		}
+	}
+	if created != 10 || left != 3 {
+		t.Errorf("%d registered, %d kept with max_clients 3", created, left)
+	}
+	// Once all of them have been used, the cap holds.
+	res, _ := http.Post(e.issuer+"/register", "application/json", strings.NewReader(`{"redirect_uris":["http://127.0.0.1/cb"],"client_name":"Claude"}`))
+	if res.StatusCode != 400 {
+		t.Errorf("registration past a cap of used clients: %d", res.StatusCode)
 	}
 }
 
@@ -437,5 +470,19 @@ func TestRedirectMatchingTricks(t *testing.T) {
 	}
 	if redirectMatches("https://app.example.com:444/callback", "https://app.example.com/callback") {
 		t.Error("https port must not float")
+	}
+}
+
+// unverify marks a user's address unconfirmed, through a second connection to the
+// harness's database (for setting up states the API no longer allows).
+func unverify(t *testing.T, e *env, userID string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(filepath.Dir(e.cfg.Database), "gh.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE users SET email_verified = 0 WHERE id = ?`, userID); err != nil {
+		t.Fatal(err)
 	}
 }

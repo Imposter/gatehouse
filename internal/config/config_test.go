@@ -57,8 +57,18 @@ func TestEnvExpansion(t *testing.T) {
 }
 
 func TestAccess(t *testing.T) {
-	a := &Access{Domains: []string{"Example.com"}, Emails: []string{"bob@other.com"}, Subjects: []string{"u1"}}
-	a.normalize()
+	a := &Access{Domains: []string{"Example.com"}, Emails: []string{"bob@other.com"}, Subjects: []string{"google:u1"}}
+	if err := a.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"1098765432101234567890", "u1"} {
+		if err := (&Access{Subjects: []string{bad}}).normalize(); err == nil {
+			t.Errorf("bare subject %q accepted", bad)
+		}
+	}
+	if err := (&Access{Subjects: []string{"AbCdEfGhIjKlMnOpQrStUv"}}).normalize(); err != nil {
+		t.Errorf("user ID refused: %v", err)
+	}
 	cases := []struct {
 		id, email string
 		verified  bool
@@ -70,7 +80,8 @@ func TestAccess(t *testing.T) {
 		{"x", "alice@sub.example.com", true, false},
 		{"x", "alice@example.com.evil", true, false},
 		{"x", "bob@other.com", true, true},
-		{"u1", "", false, true},
+		{"google:u1", "", false, true},
+		{"github:u1", "", false, false},
 		{"x", "", false, false},
 	}
 	for _, c := range cases {

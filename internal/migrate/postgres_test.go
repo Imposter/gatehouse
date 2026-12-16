@@ -57,7 +57,7 @@ func TestPostgres(t *testing.T) {
 	}
 	rows.Close()
 	want := []string{"audit", "auth_codes", "challenges", "cimd_cache", "consents", "dcr_clients", "email_tokens", "grants",
-		"identities", "interactions", "login_throttle", "passkeys", "passwords", "recovery_codes", "refresh_tokens",
+		"identities", "interactions", "login_sources", "login_throttle", "passkeys", "passwords", "recovery_codes", "refresh_tokens",
 		"schema_migrations", "sessions", "totp", "users"}
 	if !slices.Equal(tables, want) {
 		t.Errorf("tables %v", tables)

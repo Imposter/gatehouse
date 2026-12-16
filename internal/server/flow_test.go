@@ -628,9 +628,17 @@ func TestDCR(t *testing.T) {
 	if _, tok := e.exchange(a, e.codeFrom(u, a)); claims(t, tok["access_token"].(string))["aud"] != resourceURL {
 		t.Error("dcr token aud")
 	}
-	reg(`{"redirect_uris":["http://127.0.0.1/cb"]}`)
-	if st, _ := reg(`{"redirect_uris":["http://127.0.0.1/cb"]}`); st != 400 {
-		t.Errorf("client cap not enforced: %d", st)
+	// At the cap, a registration replaces the oldest client that was never used; the one
+	// that completed an authorization stays.
+	_, unused := reg(`{"redirect_uris":["http://127.0.0.1/cb"]}`)
+	if st, _ := reg(`{"redirect_uris":["http://127.0.0.1/cb"]}`); st != 201 {
+		t.Errorf("registration at the cap: %d", st)
+	}
+	if _, err := e.store.DCRClient(context.Background(), unused["client_id"].(string)); err == nil {
+		t.Error("unused client not replaced")
+	}
+	if _, err := e.store.DCRClient(context.Background(), a.clientID); err != nil {
+		t.Error("used client was replaced")
 	}
 }
 

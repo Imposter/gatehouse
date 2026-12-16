@@ -81,6 +81,7 @@ type Verifier struct {
 	fetchedAt time.Time     // last successful fetch
 	attemptAt time.Time     // last fetch attempt, successful or not
 	fetching  chan struct{} // closed when the fetch in progress ends
+	fetchErr  error         // how the last fetch ended
 }
 
 var (
@@ -142,19 +143,29 @@ func (v *Verifier) key(ctx context.Context, kid string) (*jose.JSONWebKey, error
 			}
 			return nil, ErrInvalid
 		}
+		// Fetch on behalf of everyone, apart from this request: a caller that goes away
+		// mustn't fail the fetch (which would then hold off fetching for 30 s). The HTTP
+		// client's timeout bounds it.
 		done := make(chan struct{})
 		v.fetching, v.attemptAt = done, time.Now()
 		v.mu.Unlock()
-
-		set, err := v.fetch(ctx)
-
-		v.mu.Lock()
-		if err == nil {
-			v.keys, v.fetchedAt = set, time.Now()
+		go func() {
+			set, err := v.fetch(context.WithoutCancel(ctx))
+			v.mu.Lock()
+			if err == nil {
+				v.keys, v.fetchedAt = set, time.Now()
+			}
+			v.fetching, v.fetchErr = nil, err
+			close(done)
+			v.mu.Unlock()
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		v.fetching = nil
-		close(done)
-		ks := v.keys.Key(kid)
+		v.mu.Lock()
+		ks, err := v.keys.Key(kid), v.fetchErr
 		v.mu.Unlock()
 		if len(ks) > 0 {
 			return &ks[0], nil

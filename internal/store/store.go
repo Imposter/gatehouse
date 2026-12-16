@@ -742,8 +742,29 @@ func (s *Store) AuditEvents(ctx context.Context, event string, limit int) ([]*Au
 }
 
 // Prune deletes expired, finished state. Run it periodically.
-func (s *Store) Prune(ctx context.Context) error {
+// PruneOptions are the configurable parts of Prune.
+type PruneOptions struct {
+	// UnverifiedAfter removes password sign-ups whose address was never confirmed, this
+	// long after they were made (0 keeps them: when unverified accounts can sign in).
+	UnverifiedAfter time.Duration
+	// DCRIdle removes registered clients that haven't been used for this long.
+	DCRIdle time.Duration
+}
+
+func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 	t := now()
+	if o.DCRIdle <= 0 {
+		o.DCRIdle = 90 * 24 * time.Hour
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM dcr_clients WHERE used_at < ?`, t-int64(o.DCRIdle.Seconds())); err != nil {
+		return err
+	}
+	if o.UnverifiedAfter > 0 {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE upstream = 'local' AND email_verified = 0 AND created_at < ?
+			AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = users.id)`, t-int64(o.UnverifiedAfter.Seconds())); err != nil {
+			return err
+		}
+	}
 	stmts := []string{
 		`DELETE FROM interactions WHERE expires_at < ?`,
 		`DELETE FROM auth_codes WHERE expires_at < ? - 86400`,
@@ -753,8 +774,9 @@ func (s *Store) Prune(ctx context.Context) error {
 		`DELETE FROM challenges WHERE expires_at < ?`,
 		`DELETE FROM email_tokens WHERE expires_at < ? - 86400`,
 		`DELETE FROM login_throttle WHERE locked_until < ? AND updated_at < ? - 86400`,
-		// Registered clients never used within a day, or unused for 90 days.
-		`DELETE FROM dcr_clients WHERE (used_at IS NULL AND created_at < ? - 86400) OR used_at < ? - 7776000`,
+		`DELETE FROM login_sources WHERE last_ok_at < ? - 7776000`,
+		// Registered clients never used within a day (idle ones above).
+		`DELETE FROM dcr_clients WHERE used_at IS NULL AND created_at < ? - 86400`,
 		`DELETE FROM audit WHERE ts < ? - 31536000`, // a year of audit history
 	}
 	for _, q := range stmts {

@@ -60,14 +60,17 @@ func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, t, userID); err != nil {
 			return err
 		}
-		// The email follows the provider only while no other account owns the address.
+		// The email follows the provider unless another account has confirmed the address.
+		// Then the account keeps its old address, but no longer as verified: the provider
+		// has stopped vouching for it.
 		email, verified := p.Email, p.EmailVerified
-		if taken, err := emailTaken(ctx, tx, normEmail(email), userID); err != nil {
+		if taken, err := emailVerifiedElsewhere(ctx, tx, normEmail(email), userID); err != nil {
 			return err
 		} else if taken {
-			if err := tx.QueryRowContext(ctx, `SELECT email, email_verified FROM users WHERE id = ?`, userID).Scan(&email, &verified); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT email FROM users WHERE id = ?`, userID).Scan(&email); err != nil {
 				return err
 			}
+			verified = false
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE users SET email = ?, email_verified = ?, name = ?, picture = ?
 			WHERE id = ? AND upstream = ? AND upstream_sub = ? AND profile_locked = 0`,
@@ -168,6 +171,17 @@ func emailTaken(ctx context.Context, q interface {
 	return n > 0, err
 }
 
+// emailVerifiedElsewhere reports whether another account has confirmed this address. Only
+// that blocks a provider's address from following the provider: an unconfirmed sign-up
+// for the address proves nothing.
+func emailVerifiedElsewhere(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, email, exceptUser string) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE email = ? AND id <> ? AND email_verified = 1`, email, exceptUser).Scan(&n)
+	return n > 0, err
+}
+
 // CreateLocalUser creates a password account (the password is set separately, by the
 // sign-up itself or by an invite link). ErrConflict if the email is already in use.
 func (s *Store) CreateLocalUser(ctx context.Context, email, name string, verified bool) (*User, error) {
@@ -263,9 +277,6 @@ func (s *Store) LoginFailed(ctx context.Context, userID string, max int, lock ti
 
 func (s *Store) LoginSucceeded(ctx context.Context, userID string) error {
 	t := now()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM login_throttle WHERE user_id = ?`, userID); err != nil {
-		return err
-	}
 	_, err := s.db.ExecContext(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, t, userID)
 	return err
 }

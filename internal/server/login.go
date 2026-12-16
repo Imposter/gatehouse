@@ -35,6 +35,8 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		return "", err
 	}
 	s.setCookie(w, cookieSession, sid, s.cfg.Tokens.SessionMax.D())
+	// This network is now known: guesses from elsewhere can't pause the account for it.
+	s.store.SignedInFrom(ctx, user.ID, sourceKey(ipFrom(ctx)))
 	s.audit(r, store.AuditEvent{Event: "login", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"method": method, "amr": amr}})
 
 	switch ix.Kind {
@@ -155,7 +157,10 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	login, err := s.store.PasswordLogin(ctx, body.Email)
 	if err != nil {
-		checkPassword(dummyHash, body.Password)
+		if _, err := checkPassword(ctx, dummyHash, body.Password); err != nil {
+			writeBusy(w)
+			return
+		}
 		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, Detail: map[string]any{"method": "local", "reason": "no_account"}})
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return
@@ -164,12 +169,18 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	// A paused account answers exactly like a wrong password (and costs the same), so the
 	// answer doesn't reveal which addresses have accounts.
 	if !s.attempt(r, u.ID, u.Email) {
-		checkPassword(dummyHash, body.Password)
+		if _, err := checkPassword(ctx, dummyHash, body.Password); err != nil {
+			writeBusy(w)
+			return
+		}
 		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "locked"}})
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return
 	}
-	if !checkPassword(login.Hash, body.Password) {
+	if ok, err := checkPassword(ctx, login.Hash, body.Password); err != nil {
+		writeBusy(w)
+		return
+	} else if !ok {
 		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "password"}})
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return
@@ -220,7 +231,7 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
-	if !s.attempt(r, u.ID, u.Email) {
+	if !s.attemptCode(r, u.ID) {
 		writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
 		return
 	}
@@ -362,7 +373,11 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	hash := hashPassword(body.Password) // before the uniqueness check: same cost either way
+	hash, err := hashPassword(ctx, body.Password) // before the uniqueness check: same cost either way
+	if err != nil {
+		writeBusy(w)
+		return
+	}
 	u, err := s.store.CreateLocalUser(ctx, email, name, false)
 	if errors.Is(err, store.ErrConflict) {
 		if s.mailer != nil {
