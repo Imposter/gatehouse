@@ -1,6 +1,6 @@
 # Gatehouse CI on GitHub-hosted runners.
 #
-#   go     vet, gofmt and the test suite with the race detector, in the Go image
+#   go     vet, gofmt and the test suite with the race detector (migrations on SQLite and PostgreSQL)
 #   ui     type-check and build the UI, and check the committed ui/dist matches the source
 #   image  build linux/amd64 and linux/arm64 (arm64 under QEMU) images and
 #          publish them to GHCR: main → :edge and :sha-<short>, tag vX.Y.Z → :X.Y.Z, :X.Y,
@@ -25,6 +25,18 @@ jobs:
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The schema migrations also run against PostgreSQL (internal/migrate).
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: gatehouse_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      GATEHOUSE_TEST_POSTGRES: postgres://postgres:test@localhost:5432/gatehouse_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v6

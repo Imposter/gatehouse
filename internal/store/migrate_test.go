@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+
+	"github.com/Imposter/gatehouse/internal/migrate"
 )
 
 // A database created before local accounts existed keeps its users: each one's provider
@@ -15,20 +17,13 @@ func TestMigrateExistingDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	init, _ := migrations.ReadFile("migrations/001_init.sql")
-	if _, err := raw.Exec(string(init)); err != nil {
+	// A database as Gatehouse left it at the first schema version.
+	if err := migrate.UpTo(context.Background(), raw, migrate.SQLite, "001_init"); err != nil {
 		t.Fatal(err)
 	}
-	stmts := []string{
-		`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`,
-		`INSERT INTO schema_migrations VALUES ('001_init', 1)`,
-		`INSERT INTO users (id, upstream, upstream_sub, email, email_verified, name, created_at, last_login_at)
-		 VALUES ('u-old', 'google', 'g-123', 'old@example.com', 1, 'Old User', 1, 1)`,
-	}
-	for _, q := range stmts {
-		if _, err := raw.Exec(q); err != nil {
-			t.Fatal(q, err)
-		}
+	if _, err := raw.Exec(`INSERT INTO users (id, upstream, upstream_sub, email, email_verified, name, created_at, last_login_at)
+		 VALUES ('u-old', 'google', 'g-123', 'old@example.com', 1, 'Old User', 1, 1)`); err != nil {
+		t.Fatal(err)
 	}
 	raw.Close()
 
