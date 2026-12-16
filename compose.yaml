@@ -1,40 +1,23 @@
-# Example deployment: wicket behind a TLS-terminating reverse proxy at https://auth.example.com.
+# docker compose up -d   (put gatehouse.yaml next to this file; see gatehouse.example.yaml)
 services:
-  wicket:
+  gatehouse:
     build: .
-    image: wicket:latest
+    image: gatehouse:latest
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8000:8000"   # only the reverse proxy should reach this
-    volumes:
-      - wicket-data:/data
+    ports: ["127.0.0.1:8080:8080"]   # put a TLS reverse proxy (Caddy, nginx, Traefik) in front
     environment:
-      WICKET_ISSUER: https://auth.example.com
-      WICKET_UPSTREAM_ISSUER: https://accounts.google.com
-      WICKET_UPSTREAM_CLIENT_ID: 1234567890-abc.apps.googleusercontent.com
-      WICKET_UPSTREAM_CLIENT_SECRET_FILE: /run/secrets/upstream_client_secret
-      WICKET_SECRET_KEY_FILE: /run/secrets/session_secret
-      WICKET_SIGNING_KEY_FILE: /run/secrets/signing_key
-      WICKET_RESOURCES_FILE: /run/config/resources.json
-    secrets:
-      - upstream_client_secret
-      - session_secret
-      - signing_key
-    configs:
-      - source: resources
-        target: /run/config/resources.json
-
-secrets:
-  upstream_client_secret:
-    file: ./secrets/upstream_client_secret
-  session_secret:
-    file: ./secrets/session_secret      # openssl rand -base64 48 > secrets/session_secret
-  signing_key:
-    file: ./secrets/signing_key.pem     # docker run --rm wicket:latest wicket keygen > secrets/signing_key.pem
-
-configs:
-  resources:
-    file: ./resources.json
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      GATEHOUSE_ADMIN_TOKEN_HASH: ${GATEHOUSE_ADMIN_TOKEN_HASH}
+    volumes:
+      - ./gatehouse.yaml:/etc/gatehouse/gatehouse.yaml:ro
+      - gatehouse-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/gatehouse", "check-config"]
+      interval: 1m
 
 volumes:
-  wicket-data:
+  gatehouse-data:

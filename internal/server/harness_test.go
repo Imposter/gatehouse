@@ -1,0 +1,488 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/keys"
+	"github.com/Imposter/gatehouse/internal/store"
+)
+
+// ---- fake upstream OpenID provider --------------------------------------------------------
+
+type fakeUser struct {
+	Sub, Email, Name string
+	Verified         bool
+}
+
+type fakeIdP struct {
+	t      *testing.T
+	srv    *httptest.Server
+	key    *rsa.PrivateKey
+	mu     sync.Mutex
+	user   fakeUser
+	codes  map[string]fakeCode
+	logins int
+	deny   bool
+}
+
+type fakeCode struct {
+	user      fakeUser
+	nonce     string
+	challenge string
+	redirect  string
+}
+
+var testKey = func() *rsa.PrivateKey {
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return k
+}()
+
+func newFakeIdP(t *testing.T) *fakeIdP {
+	f := &fakeIdP{t: t, key: testKey, codes: map[string]fakeCode{}, user: fakeUser{Sub: "alice-sub", Email: "alice@example.com", Name: "Alice", Verified: true}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                                f.srv.URL,
+			"authorization_endpoint":                f.srv.URL + "/authorize",
+			"token_endpoint":                        f.srv.URL + "/token",
+			"jwks_uri":                              f.srv.URL + "/jwks",
+			"id_token_signing_alg_values_supported": []string{"RS256"},
+			"response_types_supported":              []string{"code"},
+			"subject_types_supported":               []string{"public"},
+		})
+	})
+	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &f.key.PublicKey, KeyID: "up1", Algorithm: "RS256", Use: "sig"}}})
+	})
+	// /authorize signs the current fake user in without a page.
+	mux.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" {
+			http.Error(w, "upstream expects PKCE and a nonce", 400)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.logins++
+		u, _ := url.Parse(q.Get("redirect_uri"))
+		v := url.Values{"state": {q.Get("state")}}
+		if f.deny {
+			v.Set("error", "access_denied")
+		} else {
+			code := store.NewSecret()
+			f.codes[code] = fakeCode{user: f.user, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirect: q.Get("redirect_uri")}
+			v.Set("code", code)
+		}
+		u.RawQuery = v.Encode()
+		http.Redirect(w, r, u.String(), http.StatusFound)
+	})
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		f.mu.Lock()
+		c, ok := f.codes[r.PostForm.Get("code")]
+		delete(f.codes, r.PostForm.Get("code"))
+		f.mu.Unlock()
+		sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
+		if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge || r.PostForm.Get("redirect_uri") != c.redirect {
+			w.WriteHeader(400)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
+			return
+		}
+		signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: f.key, KeyID: "up1"}}, nil)
+		now := time.Now()
+		idt, _ := jwt.Signed(signer).Claims(map[string]any{
+			"iss": f.srv.URL, "sub": c.user.Sub, "aud": "upstream-client", "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
+			"nonce": c.nonce, "email": c.user.Email, "email_verified": c.user.Verified, "name": c.user.Name,
+		}).Serialize()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"access_token": "upstream-at", "token_type": "Bearer", "expires_in": 300, "id_token": idt})
+	})
+	f.srv = httptest.NewServer(mux)
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeIdP) setUser(u fakeUser) { f.mu.Lock(); f.user = u; f.mu.Unlock() }
+
+// ---- CIMD documents served through a fake transport --------------------------------------
+
+type cimdDocs struct {
+	mu    sync.Mutex
+	docs  map[string]string
+	hits  map[string]int
+	extra func(*http.Request) *http.Response
+}
+
+func (c *cimdDocs) RoundTrip(r *http.Request) (*http.Response, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.hits[r.URL.String()]++
+	body, ok := c.docs[r.URL.String()]
+	if !ok {
+		return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}, Request: r}, nil
+	}
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)),
+		Header: http.Header{"Content-Type": {"application/json"}, "Cache-Control": {"max-age=600"}}, Request: r}, nil
+}
+
+const claudeCodeCIMD = "https://claude.ai/oauth/claude-code-client-metadata"
+const claudeWebCIMD = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+
+func defaultCIMD() *cimdDocs {
+	return &cimdDocs{hits: map[string]int{}, docs: map[string]string{
+		claudeCodeCIMD: `{"client_id":"` + claudeCodeCIMD + `","client_name":"Claude Code","redirect_uris":["http://localhost/callback","http://127.0.0.1/callback"],
+			"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}`,
+		claudeWebCIMD: `{"client_id":"` + claudeWebCIMD + `","client_name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],
+			"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}`,
+	}}
+}
+
+// ---- Gatehouse under test -----------------------------------------------------------------
+
+type env struct {
+	t       *testing.T
+	idp     *fakeIdP
+	srv     *httptest.Server
+	gh      *Server
+	cfg     *config.Config
+	store   *store.Store
+	keys    *keys.Set
+	cimd    *cimdDocs
+	issuer  string
+	webCSec string // the web client's secret
+}
+
+const (
+	resourceURL = "https://mcp.example.com/mcp"
+	otherRes    = "https://other.example.com/api"
+	webRedirect = "https://app.example.com/callback"
+	adminToken  = "admin-token-for-tests"
+)
+
+type envOpt func(cfg *string)
+
+func newEnv(t *testing.T, extraYAML ...string) *env {
+	t.Helper()
+	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), webCSec: "web-secret-value"}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.issuer = "http://" + ln.Addr().String()
+	dir := t.TempDir()
+	yaml := fmt.Sprintf(`
+issuer: %s
+data_dir: %s
+upstreams:
+  - id: test
+    name: Test IdP
+    issuer: %s
+    client_id: upstream-client
+    client_secret: upstream-secret
+    scopes: [openid, email, profile]
+resources:
+  - url: %s
+    name: Example MCP
+    scopes: [mcp:tools]
+    access: {domains: [example.com]}
+  - url: %s
+    name: Other API
+    access: {emails: [bob@example.com]}
+clients:
+  - client_id: web
+    name: Web App
+    secret_hash: %s
+    redirect_uris: [%s]
+    post_logout_redirect_uris: [https://app.example.com/bye]
+    access: {any_user: true}
+    first_party: true
+  - client_id: spa
+    name: Single Page App
+    redirect_uris: [https://spa.example.com/cb]
+    resources: [%s]
+    access: {domains: [example.com]}
+roles:
+  admin: {emails: [alice@example.com]}
+admin:
+  token_hash: %s
+rate_limits: {authorize: 1000, token: 1000, api: 1000, register: 1000}
+`, e.issuer, dir, e.idp.srv.URL, resourceURL, otherRes, config.HashSecret(e.webCSec), webRedirect, resourceURL, config.HashSecret(adminToken))
+	for _, x := range extraYAML {
+		yaml += x
+	}
+	cfg, err := config.Parse([]byte(yaml), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.cfg = cfg
+	os.MkdirAll(cfg.DataDir, 0o700)
+	st, err := store.Open(filepath.Join(dir, "gh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e.store = st
+	ks, err := keys.Load(cfg.SigningKeyFile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.keys = ks
+	ui := fstest.MapFS{
+		"index.html":      {Data: []byte("<!doctype html><title>ui</title>")},
+		"assets/app-1.js": {Data: []byte("console.log(1)")},
+	}
+	gh, err := New(cfg, st, ks, Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, UI: ui, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.gh = gh
+	e.srv = &httptest.Server{Listener: ln, Config: &http.Server{Handler: gh}}
+	e.srv.Start()
+	t.Cleanup(e.srv.Close)
+	return e
+}
+
+// ---- a browser: a cookie jar, redirects followed by hand ----------------------------------
+
+type browser struct {
+	e   *env
+	c   *http.Client
+	jar *cookiejar.Jar
+}
+
+func (e *env) browser() *browser {
+	jar, _ := cookiejar.New(nil)
+	return &browser{e: e, jar: jar, c: &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+func (b *browser) get(u string) *http.Response {
+	b.e.t.Helper()
+	res, err := b.c.Get(u)
+	if err != nil {
+		b.e.t.Fatal(err)
+	}
+	res.Body.Close()
+	return res
+}
+
+// follow follows redirects until one leaves Gatehouse and the fake IdP (the client's
+// redirect URI) or lands on a UI page; it returns that final URL.
+func (b *browser) follow(u string) *url.URL {
+	b.e.t.Helper()
+	for range 20 {
+		res := b.get(u)
+		if res.StatusCode != http.StatusFound && res.StatusCode != http.StatusSeeOther {
+			b.e.t.Fatalf("GET %s: status %d, want a redirect", u, res.StatusCode)
+		}
+		next, _ := res.Request.URL.Parse(res.Header.Get("Location"))
+		if !strings.HasPrefix(next.String(), b.e.issuer) && !strings.HasPrefix(next.String(), b.e.idp.srv.URL) {
+			return next
+		}
+		if strings.HasPrefix(next.String(), b.e.issuer+"/ui/") {
+			return next
+		}
+		u = next.String()
+	}
+	b.e.t.Fatal("too many redirects")
+	return nil
+}
+
+func (b *browser) api(method, path, csrf string, body any) (int, map[string]any) {
+	b.e.t.Helper()
+	var r io.Reader
+	if body != nil {
+		raw, _ := json.Marshal(body)
+		r = strings.NewReader(string(raw))
+	}
+	req, _ := http.NewRequest(method, b.e.issuer+path, r)
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := b.c.Do(req)
+	if err != nil {
+		b.e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out map[string]any
+	json.NewDecoder(res.Body).Decode(&out)
+	return res.StatusCode, out
+}
+
+// ---- OAuth client helpers -----------------------------------------------------------------
+
+type authReq struct {
+	clientID, redirect, scope, resource, state, nonce, prompt string
+	verifier                                                  string
+	extra                                                     url.Values
+}
+
+func pkce() (verifier, challenge string) {
+	verifier = store.NewSecret() + store.NewSecret()[:11]
+	sum := sha256.Sum256([]byte(verifier))
+	return verifier, base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func (e *env) authorizeURL(a *authReq) string {
+	if a.verifier == "" {
+		a.verifier, _ = pkce()
+	}
+	sum := sha256.Sum256([]byte(a.verifier))
+	q := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {a.clientID},
+		"redirect_uri":          {a.redirect},
+		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
+		"code_challenge_method": {"S256"},
+	}
+	if a.state == "" {
+		a.state = "st-" + store.NewID()
+	}
+	q.Set("state", a.state)
+	for k, v := range map[string]string{"scope": a.scope, "resource": a.resource, "nonce": a.nonce, "prompt": a.prompt} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	for k, v := range a.extra {
+		q[k] = v
+	}
+	return e.issuer + "/authorize?" + q.Encode()
+}
+
+// consent approves the consent page the browser landed on and returns the client redirect.
+func (b *browser) consent(at *url.URL, decision string, remember bool) *url.URL {
+	b.e.t.Helper()
+	if at.Path != "/ui/consent" {
+		b.e.t.Fatalf("expected the consent page, got %s", at)
+	}
+	id := at.Query().Get("i")
+	st, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
+	if st != 200 || ix["stage"] != "consent" {
+		b.e.t.Fatalf("interaction: %d %v", st, ix)
+	}
+	st, out := b.api("POST", "/api/v1/interactions/"+id+"/consent", ix["csrf"].(string), map[string]any{"decision": decision, "remember": remember})
+	if st != 200 {
+		b.e.t.Fatalf("consent: %d %v", st, out)
+	}
+	u, _ := url.Parse(out["redirect"].(string))
+	return u
+}
+
+// codeFrom checks the redirect back to the client and returns the code.
+func (e *env) codeFrom(u *url.URL, a *authReq) string {
+	e.t.Helper()
+	q := u.Query()
+	if q.Get("error") != "" {
+		e.t.Fatalf("authorization error: %s (%s)", q.Get("error"), q.Get("error_description"))
+	}
+	if q.Get("state") != a.state || q.Get("iss") != e.issuer || q.Get("code") == "" {
+		e.t.Fatalf("bad redirect %s", u)
+	}
+	return q.Get("code")
+}
+
+func (e *env) token(form url.Values, basicUser, basicPass string) (int, map[string]any) {
+	e.t.Helper()
+	req, _ := http.NewRequest("POST", e.issuer+"/token", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if basicUser != "" {
+		req.SetBasicAuth(url.QueryEscape(basicUser), url.QueryEscape(basicPass))
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out map[string]any
+	json.NewDecoder(res.Body).Decode(&out)
+	if res.Header.Get("Cache-Control") != "no-store" {
+		e.t.Errorf("token response Cache-Control = %q", res.Header.Get("Cache-Control"))
+	}
+	return res.StatusCode, out
+}
+
+func (e *env) exchange(a *authReq, code string) (int, map[string]any) {
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {a.redirect}, "code_verifier": {a.verifier}}
+	if a.resource != "" {
+		form.Set("resource", a.resource)
+	}
+	if a.clientID == "web" {
+		return e.token(form, "web", e.webCSec)
+	}
+	form.Set("client_id", a.clientID)
+	return e.token(form, "", "")
+}
+
+func (e *env) refresh(clientID, rt, resource string) (int, map[string]any) {
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}}
+	if resource != "" {
+		form.Set("resource", resource)
+	}
+	if clientID == "web" {
+		return e.token(form, "web", e.webCSec)
+	}
+	form.Set("client_id", clientID)
+	return e.token(form, "", "")
+}
+
+// claims decodes a JWT's payload without verifying it (tests verify separately).
+func claims(t *testing.T, tok string) map[string]any {
+	t.Helper()
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatalf("not a JWT: %q", tok)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	json.Unmarshal(raw, &out)
+	return out
+}
+
+func (e *env) ctx() context.Context { return context.Background() }
+
+// fullLogin runs the authorization request through login (and consent, when shown) and
+// returns the tokens.
+func (b *browser) fullLogin(a *authReq) map[string]any {
+	b.e.t.Helper()
+	u := b.follow(b.e.authorizeURL(a))
+	if u.Path == "/ui/consent" {
+		u = b.consent(u, "allow", false)
+	}
+	code := b.e.codeFrom(u, a)
+	st, tok := b.e.exchange(a, code)
+	if st != 200 {
+		b.e.t.Fatalf("token: %d %v", st, tok)
+	}
+	return tok
+}

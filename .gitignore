@@ -1,13 +1,8 @@
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-.venv/
-.pytest_cache/
-data/
-secrets/
-resources.json
+/data/
+/secrets/
+/gatehouse
+/gatehouse.yaml
 .env
 .DS_Store
+ui/node_modules/
+# ui/dist is committed on purpose: `go build` embeds it without needing Node.

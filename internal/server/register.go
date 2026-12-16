@@ -1,0 +1,118 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/store"
+)
+
+// RFC 7591 Dynamic Client Registration (off unless dcr.enabled). Kept narrow: redirect
+// hosts are allowlisted, registrations are capped, and secrets are stored hashed.
+
+type dcrMetadata struct {
+	RedirectURIs            []string `json:"redirect_uris"`
+	ClientName              string   `json:"client_name,omitempty"`
+	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
+	GrantTypes              []string `json:"grant_types"`
+	ResponseTypes           []string `json:"response_types"`
+	Scope                   string   `json:"scope,omitempty"`
+}
+
+func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeOAuthError(w, http.StatusMethodNotAllowed, "invalid_request", "POST required")
+		return
+	}
+	var meta dcrMetadata
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(&meta); err != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "body must be JSON client metadata")
+		return
+	}
+	bad := func(code, desc string) { writeOAuthError(w, http.StatusBadRequest, code, desc) }
+	if len(meta.RedirectURIs) == 0 {
+		bad("invalid_redirect_uri", "redirect_uris is required")
+		return
+	}
+	for _, ru := range meta.RedirectURIs {
+		u, err := url.Parse(ru)
+		if err != nil || u.Fragment != "" || strings.Contains(ru, "#") {
+			bad("invalid_redirect_uri", "invalid redirect URI")
+			return
+		}
+		switch {
+		case u.Scheme == "http" && config.IsLoopbackHost(u.Hostname()):
+			if !*s.cfg.DCR.AllowLoopbackRedirect {
+				bad("invalid_redirect_uri", "loopback redirect URIs are not allowed")
+				return
+			}
+		case u.Scheme == "https" && slices.Contains(s.cfg.DCR.RedirectHosts, strings.ToLower(u.Hostname())):
+		default:
+			bad("invalid_redirect_uri", "redirect host is not allowed")
+			return
+		}
+	}
+	switch meta.TokenEndpointAuthMethod {
+	case "":
+		meta.TokenEndpointAuthMethod = "none"
+	case "none", "client_secret_basic", "client_secret_post":
+	default:
+		bad("invalid_client_metadata", "unsupported token_endpoint_auth_method")
+		return
+	}
+	if len(meta.GrantTypes) == 0 {
+		meta.GrantTypes = []string{"authorization_code", "refresh_token"}
+	}
+	for _, g := range meta.GrantTypes {
+		if g != "authorization_code" && g != "refresh_token" {
+			bad("invalid_client_metadata", "unsupported grant type")
+			return
+		}
+	}
+	if len(meta.ResponseTypes) == 0 {
+		meta.ResponseTypes = []string{"code"}
+	}
+	if !slices.Equal(meta.ResponseTypes, []string{"code"}) {
+		bad("invalid_client_metadata", "response_types must be [\"code\"]")
+		return
+	}
+	if len(meta.ClientName) > 128 {
+		meta.ClientName = meta.ClientName[:128]
+	}
+	if n, err := s.store.CountDCRClients(r.Context()); err != nil || n >= s.cfg.DCR.MaxClients {
+		bad("invalid_client_metadata", "client registration limit reached")
+		return
+	}
+	id := "dcr_" + store.NewID()
+	secret, secretHash := "", ""
+	if meta.TokenEndpointAuthMethod != "none" {
+		secret = store.NewSecret()
+		secretHash = store.Hash(secret)
+	}
+	raw, _ := json.Marshal(meta)
+	if err := s.store.CreateDCRClient(r.Context(), &store.DCRClient{ClientID: id, SecretHash: secretHash, Metadata: raw}); err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
+		return
+	}
+	s.audit(r, store.AuditEvent{Event: "client_registered", ClientID: id, Detail: map[string]any{"name": meta.ClientName}})
+	resp := map[string]any{
+		"client_id":                  id,
+		"client_id_issued_at":        time.Now().Unix(),
+		"redirect_uris":              meta.RedirectURIs,
+		"client_name":                meta.ClientName,
+		"token_endpoint_auth_method": meta.TokenEndpointAuthMethod,
+		"grant_types":                meta.GrantTypes,
+		"response_types":             meta.ResponseTypes,
+	}
+	if secret != "" {
+		resp["client_secret"] = secret
+		resp["client_secret_expires_at"] = 0
+	}
+	writeJSON(w, http.StatusCreated, resp)
+}

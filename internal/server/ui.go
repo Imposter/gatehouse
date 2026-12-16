@@ -1,0 +1,53 @@
+package server
+
+import (
+	"io/fs"
+	"net/http"
+	"os"
+	"slices"
+)
+
+// The UI's pages. All are one level below /ui/ so the app can use relative asset URLs
+// whatever the issuer's path is.
+var uiPages = []string{"login", "consent", "account", "logout", "logged-out", "error"}
+
+func osDirFS(dir string) fs.FS { return os.DirFS(dir) }
+
+func (s *Server) handleUIPage(w http.ResponseWriter, r *http.Request) {
+	page := r.PathValue("page")
+	if page == "" {
+		http.Redirect(w, r, s.cfg.URL("/account"), http.StatusSeeOther)
+		return
+	}
+	if !slices.Contains(uiPages, page) || s.ui == nil {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := fs.ReadFile(s.ui, "index.html")
+	if err != nil {
+		http.Error(w, "UI is not built", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(b)
+}
+
+func (s *Server) handleUIAsset(w http.ResponseWriter, r *http.Request) {
+	if s.ui == nil {
+		http.NotFound(w, r)
+		return
+	}
+	name := "assets/" + r.PathValue("file")
+	if !fs.ValidPath(name) {
+		http.NotFound(w, r)
+		return
+	}
+	if st, err := fs.Stat(s.ui, name); err != nil || st.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	// Vite puts a content hash in every asset name, so they can be cached forever.
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	http.ServeFileFS(w, r, s.ui, name)
+}

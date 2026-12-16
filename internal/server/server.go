@@ -1,0 +1,346 @@
+// Package server is Gatehouse's HTTP layer: the OAuth 2.1 / OpenID Connect provider
+// endpoints, upstream login, the JSON API behind the React UI, themes and the admin API.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Imposter/gatehouse/internal/cimd"
+	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/keys"
+	"github.com/Imposter/gatehouse/internal/store"
+)
+
+const (
+	cookieSession = "gh_session"
+	cookieBrowser = "gh_browser"
+	maxBodyBytes  = 64 << 10
+
+	// The UI's pages; strict, and identical for every HTML and API response.
+	contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
+		"connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
+
+// Options are the parts tests (and unusual deployments) replace.
+type Options struct {
+	// UpstreamHTTPClient talks to upstream identity providers.
+	UpstreamHTTPClient *http.Client
+	// CIMDTransport fetches client metadata documents. nil: the address-guarded transport.
+	CIMDTransport http.RoundTripper
+	// UI is the built React app (index.html and assets/). Overridden by ui.dir in config.
+	UI     fs.FS
+	Logger *slog.Logger
+}
+
+type Server struct {
+	cfg       *config.Config
+	store     *store.Store
+	keys      *keys.Set
+	cimd      *cimd.Fetcher
+	log       *slog.Logger
+	ui        fs.FS
+	themes    *themeSet
+	upHTTP    *http.Client
+	upMu      sync.Mutex
+	upstreams map[string]*upstreamClient
+	limits    map[string]*limiter
+	mux       *http.ServeMux
+}
+
+func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Server, error) {
+	s := &Server{
+		cfg:       cfg,
+		store:     st,
+		keys:      ks,
+		log:       opts.Logger,
+		upHTTP:    opts.UpstreamHTTPClient,
+		upstreams: map[string]*upstreamClient{},
+	}
+	if s.log == nil {
+		s.log = slog.Default()
+	}
+	if s.upHTTP == nil {
+		s.upHTTP = &http.Client{Timeout: 10 * time.Second}
+	}
+	s.cimd = cimd.New(&cfg.CIMD, st, opts.CIMDTransport)
+	s.ui = opts.UI
+	if cfg.UI.Dir != "" {
+		s.ui = osDirFS(cfg.UI.Dir)
+	}
+	themes, err := loadThemes(cfg.UI.ThemesDir)
+	if err != nil {
+		return nil, err
+	}
+	s.themes = themes
+	for _, name := range []string{cfg.UI.Theme, cfg.CIMD.Theme} {
+		if name != "" && !themes.has(name) {
+			return nil, errors.New("theme " + name + " is not defined")
+		}
+	}
+	for _, c := range cfg.Clients {
+		if c.Theme != "" && !themes.has(c.Theme) {
+			return nil, errors.New("client " + c.ID + ": theme " + c.Theme + " is not defined")
+		}
+	}
+	s.limits = map[string]*limiter{
+		"authorize": newLimiter(cfg.RateLimits.Authorize),
+		"token":     newLimiter(cfg.RateLimits.Token),
+		"api":       newLimiter(cfg.RateLimits.API),
+		"register":  newLimiter(cfg.RateLimits.Register),
+	}
+	s.routes()
+	return s, nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Content-Security-Policy", contentSecurityPolicy)
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	if strings.HasPrefix(s.cfg.Issuer, "https://") {
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+	}
+	r = r.WithContext(context.WithValue(r.Context(), ipKey{}, s.clientIP(r)))
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) routes() {
+	p := s.cfg.IssuerPath()
+	m := http.NewServeMux()
+	s.mux = m
+
+	disc := cors(http.HandlerFunc(s.handleDiscovery))
+	m.Handle("GET "+p+"/.well-known/openid-configuration", disc)
+	m.Handle("GET /.well-known/oauth-authorization-server"+p, disc)
+	if p != "" {
+		m.Handle("GET /.well-known/openid-configuration"+p, disc)
+		m.Handle("GET "+p+"/.well-known/oauth-authorization-server", disc)
+	}
+	m.Handle("GET "+p+"/jwks.json", cors(http.HandlerFunc(s.handleJWKS)))
+	m.Handle(p+"/authorize", s.limit("authorize", http.HandlerFunc(s.handleAuthorize)))
+	m.Handle(p+"/token", cors(s.limit("token", http.HandlerFunc(s.handleToken))))
+	m.Handle(p+"/revoke", cors(s.limit("token", http.HandlerFunc(s.handleRevoke))))
+	m.Handle(p+"/userinfo", cors(s.limit("api", http.HandlerFunc(s.handleUserinfo))))
+	m.Handle(p+"/logout", s.limit("api", http.HandlerFunc(s.handleEndSession)))
+	if s.cfg.DCR.Enabled {
+		m.Handle(p+"/register", cors(s.limit("register", http.HandlerFunc(s.handleRegister))))
+	}
+	m.Handle("GET "+p+"/login/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamLogin)))
+	m.Handle("GET "+p+"/callback/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamCallback)))
+	m.Handle("GET "+p+"/account", s.limit("authorize", http.HandlerFunc(s.handleAccountEntry)))
+
+	api := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("api", h)) }
+	api("GET "+p+"/api/v1/interactions/{id}", s.apiInteraction)
+	api("POST "+p+"/api/v1/interactions/{id}/consent", s.apiConsent)
+	api("POST "+p+"/api/v1/interactions/{id}/logout", s.apiLogoutConfirm)
+	api("GET "+p+"/api/v1/account", s.apiAccount)
+	api("DELETE "+p+"/api/v1/account/grants/{id}", s.apiAccountRevokeGrant)
+	api("DELETE "+p+"/api/v1/account/sessions/{id}", s.apiAccountRevokeSession)
+	api("POST "+p+"/api/v1/account/logout", s.apiAccountLogout)
+	api("GET "+p+"/api/v1/config", s.apiConfig)
+
+	m.HandleFunc("GET "+p+"/theme/{name}/theme.css", s.handleThemeCSS)
+	m.HandleFunc("GET "+p+"/theme/{name}/theme.json", s.handleThemeJSON)
+	m.HandleFunc("GET "+p+"/theme/{name}/assets/{file}", s.handleThemeAsset)
+
+	m.HandleFunc("GET "+p+"/ui/assets/{file...}", s.handleUIAsset)
+	m.HandleFunc("GET "+p+"/ui/{page}", s.handleUIPage)
+	m.HandleFunc("GET "+p+"/ui/{$}", s.handleUIPage)
+
+	if s.cfg.Admin.Enabled() {
+		admin := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("api", s.requireAdmin(h))) }
+		admin("GET "+p+"/admin/api/v1/users", s.adminUsers)
+		admin("POST "+p+"/admin/api/v1/users/{id}/disable", s.adminSetDisabled(true))
+		admin("POST "+p+"/admin/api/v1/users/{id}/enable", s.adminSetDisabled(false))
+		admin("GET "+p+"/admin/api/v1/grants", s.adminGrants)
+		admin("POST "+p+"/admin/api/v1/grants/{id}/revoke", s.adminRevokeGrant)
+		admin("GET "+p+"/admin/api/v1/audit", s.adminAudit)
+		admin("GET "+p+"/admin/api/v1/clients", s.adminClients)
+	}
+	m.HandleFunc("GET "+p+"/healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+}
+
+// ---- request helpers -----------------------------------------------------------------------
+
+type ipKey struct{}
+
+func ipFrom(ctx context.Context) string { v, _ := ctx.Value(ipKey{}).(string); return v }
+
+// clientIP is the peer address, or the nearest untrusted X-Forwarded-For entry when the
+// peer is a trusted proxy.
+func (s *Server) clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !s.cfg.TrustedProxy(ip) {
+		return host
+	}
+	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		cand := net.ParseIP(strings.TrimSpace(parts[i]))
+		if cand == nil {
+			break
+		}
+		if !s.cfg.TrustedProxy(cand) {
+			return cand.String()
+		}
+		host = cand.String()
+	}
+	return host
+}
+
+func cors(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") != "" {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Max-Age", "600")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+type oauthError struct {
+	Error       string `json:"error"`
+	Description string `json:"error_description,omitempty"`
+}
+
+func writeOAuthError(w http.ResponseWriter, status int, code, desc string) {
+	w.Header().Set("Pragma", "no-cache")
+	writeJSON(w, status, oauthError{code, desc})
+}
+
+// parseForm reads a size-limited urlencoded body (or the query, for GET).
+func parseForm(w http.ResponseWriter, r *http.Request) (url.Values, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		return nil, err
+	}
+	if r.Method == http.MethodPost {
+		return r.PostForm, nil
+	}
+	return r.Form, nil
+}
+
+// single returns a parameter that must appear at most once (RFC 6749 §3.1).
+func single(v url.Values, key string) (string, bool) {
+	vals := v[key]
+	if len(vals) > 1 {
+		return "", false
+	}
+	if len(vals) == 0 {
+		return "", true
+	}
+	return vals[0], true
+}
+
+func (s *Server) secureCookies() bool { return strings.HasPrefix(s.cfg.Issuer, "https://") }
+
+func (s *Server) cookiePath() string {
+	if p := s.cfg.IssuerPath(); p != "" {
+		return p + "/"
+	}
+	return "/"
+}
+
+func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     s.cookiePath(),
+		MaxAge:   int(maxAge.Seconds()),
+		HttpOnly: true,
+		Secure:   s.secureCookies(),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Server) clearCookie(w http.ResponseWriter, name string) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: s.cookiePath(), MaxAge: -1, HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode})
+}
+
+func cookieValue(r *http.Request, name string) string {
+	c, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+// browserID returns the browser-binding cookie, creating it if needed. Interactions are
+// bound to it so that a login started in one browser can't be finished in another.
+func (s *Server) browserID(w http.ResponseWriter, r *http.Request) string {
+	if v := cookieValue(r, cookieBrowser); len(v) >= 32 {
+		return v
+	}
+	v := store.NewSecret()
+	s.setCookie(w, cookieBrowser, v, 365*24*time.Hour)
+	return v
+}
+
+func (s *Server) currentSession(r *http.Request) (*store.Session, *store.User) {
+	sess, user, err := s.store.ActiveSession(r.Context(), cookieValue(r, cookieSession), s.cfg.Tokens.SessionIdle.D())
+	if err != nil {
+		return nil, nil
+	}
+	return sess, user
+}
+
+func (s *Server) audit(r *http.Request, e store.AuditEvent) {
+	e.IP = ipFrom(r.Context())
+	if err := s.store.Audit(r.Context(), &e); err != nil {
+		s.log.Error("audit write failed", "err", err)
+	}
+	s.log.Info("audit", "event", e.Event, "client", e.ClientID, "user", e.UserID, "resource", e.Resource, "grant", e.GrantID, "ip", e.IP)
+}
+
+// uiURL builds a link to a UI page with query parameters.
+func (s *Server) uiURL(page string, q url.Values) string {
+	u := s.cfg.URL("/ui/" + page)
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	return u
+}
+
+// errorPage sends the browser to the UI's error page. The code is one of a fixed set the
+// UI knows how to explain; nothing from the request is reflected.
+func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, code string) {
+	http.Redirect(w, r, s.uiURL("error", url.Values{"code": {code}}), http.StatusSeeOther)
+}
+
+func (s *Server) Prune(ctx context.Context) error { return s.store.Prune(ctx) }
+
+// writeJSONPublic writes JSON without overriding the caller's Cache-Control.
+func writeJSONPublic(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(v)
+}

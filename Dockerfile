@@ -1,24 +1,26 @@
-FROM python:3.12-slim AS build
-COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
-WORKDIR /app
-COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
-COPY README.md ./
-COPY src ./src
-RUN uv sync --locked --no-dev --no-editable
+# Build the UI, then a static Go binary, then a tiny image that holds only the binary and
+# CA certificates.
+FROM node:24-alpine AS ui
+WORKDIR /src/ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY ui/ ./
+RUN npm run build
 
-FROM python:3.12-slim
-RUN useradd --system --uid 10001 --home-dir /data wicket && mkdir -p /data && chown wicket /data
-COPY --from=build /app/.venv /app/.venv
-ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONUNBUFFERED=1 \
-    WICKET_DATA_DIR=/data \
-    WICKET_DATABASE_URL=sqlite:////data/wicket.db
-USER wicket
-WORKDIR /data
-VOLUME /data
-EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request,os; urllib.request.urlopen('http://127.0.0.1:8000' + os.environ.get('WICKET_HEALTH_PATH', '/healthz'))"
-# --forwarded-allow-ips: the reverse proxy's address, so rate limits and the audit log see client IPs.
-CMD ["wicket", "serve", "--host", "0.0.0.0", "--port", "8000", "--forwarded-allow-ips", "*"]
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+COPY --from=ui /src/ui/dist ./ui/dist
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /gatehouse ./cmd/gatehouse
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /gatehouse /gatehouse
+USER nonroot:nonroot
+EXPOSE 8080
+VOLUME ["/data"]
+ENV GATEHOUSE_CONFIG=/etc/gatehouse/gatehouse.yaml
+ENTRYPOINT ["/gatehouse"]
+CMD ["serve"]
