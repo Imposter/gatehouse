@@ -60,7 +60,7 @@ func (s *Server) handleUpstreamLogin(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, "expired")
 		return
 	}
-	if ix.BrowserHash != store.Hash(cookieValue(r, cookieBrowser)) {
+	if ix.BrowserHash != store.Hash(s.cookieValue(r, cookieBrowser)) {
 		s.errorPage(w, r, "wrong_browser")
 		return
 	}
@@ -112,7 +112,7 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 		s.errorPage(w, r, "expired")
 		return
 	}
-	if ix.BrowserHash != store.Hash(cookieValue(r, cookieBrowser)) {
+	if ix.BrowserHash != store.Hash(s.cookieValue(r, cookieBrowser)) {
 		s.errorPage(w, r, "wrong_browser")
 		return
 	}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/netip"
 
@@ -13,13 +14,22 @@ func sourceKey(ip string) string {
 	return prefixKey(ip, 32, 64)
 }
 
+// nat64 is the well-known NAT64 prefix: an IPv6-only server behind a NAT64 gateway sees
+// IPv4 clients as 64:ff9b::<IPv4 address>.
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
 // prefixKey is the address's network: the first v4 bits of an IPv4 address, v6 of IPv6.
+// IPv4-mapped and NAT64 addresses count as the IPv4 address they carry.
 func prefixKey(ip string, v4, v6 int) string {
 	a, err := netip.ParseAddr(ip)
 	if err != nil {
 		return ip
 	}
 	a = a.Unmap()
+	if nat64.Contains(a) {
+		b := a.As16()
+		a = netip.AddrFrom4([4]byte(b[12:]))
+	}
 	bits := v4
 	if a.Is6() {
 		bits = v6
@@ -38,14 +48,13 @@ func prefixKey(ip string, v4, v6 int) string {
 // the owner hasn't signed in from before, and emails the owner when it trips.
 func (s *Server) attempt(r *http.Request, userID, email string) bool {
 	max := s.cfg.Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, 10*max, s.cfg.Local.Lockout.D())
+	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, s.cfg.Local.Lockout.D())
 	if err != nil {
 		return false
 	}
-	s.alert(r, userID, email, a)
 	if a.AccountLocked && email != "" {
 		s.audit(r, store.AuditEvent{Event: "account_locked", UserID: userID})
-		s.sendMail(r, email, "Too many sign-in attempts",
+		s.sendMail(r, mailSecurity, email, "Too many sign-in attempts",
 			"There were many wrong passwords for your account from networks you haven't signed in from, so signing in with a password from new networks is paused for "+
 				human(s.cfg.Local.Lockout.D())+". Networks you have signed in from before still work, and so do passkeys and linked sign-ins. If this wasn't you, consider changing your password.")
 	}
@@ -53,29 +62,36 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 }
 
 // attemptCode reserves one second-factor guess. Whoever gets this far knows the password,
-// so the budget is max_failed_logins for the whole account, wherever the guesses come from
-// (the owner's known networks keep their own budget).
-func (s *Server) attemptCode(r *http.Request, userID string) bool {
+// so the budget is max_failed_logins for the whole account, wherever the guesses come from.
+// When it runs out the owner is told: someone has their password.
+func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
 	max := s.cfg.Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, 2*max, s.cfg.Local.Lockout.D())
+	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg.Local.Lockout.D())
 	if err != nil {
 		return false
 	}
-	if a.Alert {
-		if u, err := s.store.User(r.Context(), userID); err == nil {
-			s.alert(r, userID, u.Email, a)
-		}
+	if a.AccountLocked && u.Email != "" {
+		s.audit(r, store.AuditEvent{Event: "second_factor_locked", UserID: u.ID})
+		s.sendMail(r, mailSecurity, u.Email, "Someone has your password",
+			"Someone signed in to your account with your password, then entered wrong codes for the second step, so the second step is paused for "+
+				human(s.cfg.Local.Lockout.D())+". If this wasn't you, reset your password now: whoever it was knows it. Passkeys still work.")
 	}
 	return a.Allowed
 }
 
-// alert tells the owner when a day's wrong guesses reach the alert level without having
-// tripped a lock: slow guessing is still noticed.
-func (s *Server) alert(r *http.Request, userID, email string, a store.Attempt) {
-	if !a.Alert || a.AccountLocked || email == "" {
+// failed records a wrong password or code in the account's day window, and emails the
+// owner the first time in a day the count reaches the alert level: guessing slow enough
+// never to lock is still noticed. Only checked guesses that were wrong count.
+func (s *Server) failed(r *http.Request, u *store.User, kind string) {
+	alertAt := 10 * s.cfg.Local.MaxFailedLogins
+	if kind == store.ThrottleCode {
+		alertAt = 2 * s.cfg.Local.MaxFailedLogins
+	}
+	alert, err := s.store.RecordFailure(context.WithoutCancel(r.Context()), u.ID, kind, alertAt)
+	if err != nil || !alert || u.Email == "" {
 		return
 	}
-	s.audit(r, store.AuditEvent{Event: "many_failed_logins", UserID: userID})
-	s.sendMail(r, email, "Many failed sign-in attempts",
+	s.audit(r, store.AuditEvent{Event: "many_failed_logins", UserID: u.ID})
+	s.sendMail(r, mailSecurity, u.Email, "Many failed sign-in attempts",
 		"There were many wrong passwords or codes for your account today. If this wasn't you, someone may be guessing: consider changing your password, and adding a passkey or an authenticator app.")
 }

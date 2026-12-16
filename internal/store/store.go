@@ -293,6 +293,9 @@ type AuthParams struct {
 	MaxAge        *int64   `json:"max_age,omitempty"`
 	// For kind "account": where to send the browser after login.
 	ReturnTo string `json:"return_to,omitempty"`
+	// For kind "account": the hash of an email link this sign-in confirms, for an account
+	// without a password (see confirmMode).
+	ConfirmEmail string `json:"confirm_email,omitempty"`
 }
 
 type Interaction struct {
@@ -762,12 +765,15 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		return err
 	}
 	if o.UnverifiedAfter > 0 {
+		// A reset link doesn't keep a sign-up: anyone can ask for one, so it would keep a
+		// squat on an address forever. (Invites and confirmations come from an admin or
+		// the sign-up itself.)
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE upstream = 'local' AND email_verified = 0 AND last_login_at = 0 AND created_at < ?
 			AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM sessions x WHERE x.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = users.id)
-			AND NOT EXISTS (SELECT 1 FROM email_tokens e WHERE e.user_id = users.id AND e.expires_at > ?)`,
+			AND NOT EXISTS (SELECT 1 FROM email_tokens e WHERE e.user_id = users.id AND e.expires_at > ? AND e.kind <> 'reset')`,
 			t-int64(o.UnverifiedAfter.Seconds()), t); err != nil {
 			return err
 		}

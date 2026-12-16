@@ -135,9 +135,24 @@ export function Verify() {
         <h1>{t(change ? "verify.change_title" : "verify.title")}</h1>
         <p className="gh-muted">{t("verify.sign_in_first", { email: info.email })}</p>
         <div className="gh-actions">
-          <a className="gh-button gh-button-primary" href={`${basePath}/account`}>
-            {t("login.submit")}
-          </a>
+          {change ? (
+            <a className="gh-button gh-button-primary" href={`${basePath}/account`}>
+              {t("login.submit")}
+            </a>
+          ) : (
+            // Signing in from the link confirms it: only its own account can finish that.
+            <button
+              className="gh-button gh-button-primary"
+              onClick={() =>
+                api.public<Redirect>("/api/v1/email/verify/login", { token }).then(
+                  (r) => window.location.assign(r.redirect),
+                  () => setErr("expired"),
+                )
+              }
+            >
+              {t("login.submit")}
+            </button>
+          )}
         </div>
       </Card>
     );

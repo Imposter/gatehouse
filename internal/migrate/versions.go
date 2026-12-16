@@ -263,4 +263,12 @@ var All = []Migration{
 		// The network that registered a client, to limit unused registrations per network.
 		AddColumn("dcr_clients", text("source", "")),
 	}},
+
+	{Version: "006_wider_sources", Ops: []Op{
+		// The registrant's wider network (an IPv6 /48; an IPv4 address itself), so unused
+		// registrations are limited per allocation too.
+		AddColumn("dcr_clients", text("source_wide", "")),
+		// Set once a day-window alert has been sent for a login_throttle "day" row.
+		AddColumn("login_throttle", boolean("alerted", false)),
+	}},
 }

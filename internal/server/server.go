@@ -197,6 +197,7 @@ func (s *Server) routes() {
 	auth("POST "+p+"/api/v1/links/inspect", s.apiInspectLink)
 	auth("POST "+p+"/api/v1/password/reset", s.apiSetPassword)
 	auth("POST "+p+"/api/v1/email/verify", s.apiVerifyEmail)
+	auth("POST "+p+"/api/v1/email/verify/login", s.apiVerifyByLogin)
 	// Managing the account.
 	api("PATCH "+p+"/api/v1/account/profile", s.apiUpdateProfile)
 	api("POST "+p+"/api/v1/account/email", s.apiChangeEmail)
@@ -338,9 +339,19 @@ func (s *Server) cookiePath() string {
 	return "/"
 }
 
+// cookieName adds the __Host- prefix when the cookies are Secure and site-wide: a browser
+// then refuses one set by a sibling subdomain or over plain HTTP, so nobody can plant a
+// session or browser cookie from elsewhere.
+func (s *Server) cookieName(name string) string {
+	if s.secureCookies() && s.cookiePath() == "/" {
+		return "__Host-" + name
+	}
+	return name
+}
+
 func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     name,
+		Name:     s.cookieName(name),
 		Value:    value,
 		Path:     s.cookiePath(),
 		MaxAge:   int(maxAge.Seconds()),
@@ -351,11 +362,11 @@ func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge tim
 }
 
 func (s *Server) clearCookie(w http.ResponseWriter, name string) {
-	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: s.cookiePath(), MaxAge: -1, HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(name), Value: "", Path: s.cookiePath(), MaxAge: -1, HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode})
 }
 
-func cookieValue(r *http.Request, name string) string {
-	c, err := r.Cookie(name)
+func (s *Server) cookieValue(r *http.Request, name string) string {
+	c, err := r.Cookie(s.cookieName(name))
 	if err != nil {
 		return ""
 	}
@@ -365,7 +376,7 @@ func cookieValue(r *http.Request, name string) string {
 // browserID returns the browser-binding cookie, creating it if needed. Interactions are
 // bound to it so that a login started in one browser can't be finished in another.
 func (s *Server) browserID(w http.ResponseWriter, r *http.Request) string {
-	if v := cookieValue(r, cookieBrowser); len(v) >= 32 {
+	if v := s.cookieValue(r, cookieBrowser); len(v) >= 32 {
 		return v
 	}
 	v := store.NewSecret()
@@ -374,7 +385,7 @@ func (s *Server) browserID(w http.ResponseWriter, r *http.Request) string {
 }
 
 func (s *Server) currentSession(r *http.Request) (*store.Session, *store.User) {
-	sess, user, err := s.store.ActiveSession(r.Context(), cookieValue(r, cookieSession), s.cfg.Tokens.SessionIdle.D())
+	sess, user, err := s.store.ActiveSession(r.Context(), s.cookieValue(r, cookieSession), s.cfg.Tokens.SessionIdle.D())
 	if err != nil {
 		return nil, nil
 	}

@@ -244,7 +244,8 @@ func TestRightCodesDoNotLock(t *testing.T) {
 	}
 }
 
-// R8: guessing slowly enough never to lock still gets the owner told.
+// R8, F2: guessing slowly enough never to lock still gets the owner told, once a day
+// (a fixed window), and again the next day.
 func TestSlowGuessingAlerts(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, accountsYAML)
@@ -252,22 +253,28 @@ func TestSlowGuessingAlerts(t *testing.T) {
 	b.signup("quiet@example.com")
 	uid := account(t, b)["user"].(map[string]any)["id"].(string)
 	ctx := context.Background()
-	lock := time.Second
 	alerts := 0
-	for round := range 3 {
-		for i := range 20 {
-			a, err := e.store.ReserveAttempt(ctx, uid, store.ThrottlePassword, fmt.Sprintf("192.0.%d.%d", round, i), 5, 50, 50, lock)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if a.Alert {
-				alerts++
-			}
+	for range 60 {
+		alert, err := e.store.RecordFailure(ctx, uid, store.ThrottlePassword, 50)
+		if err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(lock + 1100*time.Millisecond) // the lock-period counts age out
+		if alert {
+			alerts++
+		}
 	}
 	if alerts != 1 {
-		t.Errorf("%d alerts for 60 guesses in a day (alert at 50)", alerts)
+		t.Errorf("%d alerts for 60 failures in a day (alert at 50)", alerts)
+	}
+	// The next day's window starts afresh, even though guessing never stopped.
+	execDB(t, e, `UPDATE login_throttle SET locked_until = ? WHERE user_id = ? AND source = 'day'`, time.Now().Unix()-1, uid)
+	for range 50 {
+		if alert, _ := e.store.RecordFailure(ctx, uid, store.ThrottlePassword, 50); alert {
+			alerts++
+		}
+	}
+	if alerts != 2 {
+		t.Errorf("%d alerts after a second day of guessing", alerts)
 	}
 }
 
@@ -299,7 +306,7 @@ func TestMailPerRecipientLimit(t *testing.T) {
 		b.api("POST", "/api/v1/account/email/resend", acsrf, nil)
 	}
 	time.Sleep(300 * time.Millisecond)
-	if n := e.mail.countTo("victim@example.com"); n > mailPerHour {
+	if n := e.mail.countTo("victim@example.com"); n > mailPerHour[mailRequested]+1 { // the links, plus the welcome confirmation
 		t.Errorf("%d emails to one address", n)
 	}
 }

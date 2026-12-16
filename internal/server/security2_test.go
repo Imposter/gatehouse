@@ -54,7 +54,7 @@ func TestAccountWideLockSparesKnownNetworks(t *testing.T) {
 	if st, _ := e.from("198.51.100.1").tryPassword("owner@example.com", strongPW); st != 200 {
 		t.Fatal("owner sign-in")
 	}
-	for n := range 10 {
+	for n := range 11 { // the 51st finds the limit reached and starts the lock
 		for i := range 5 {
 			// Spread over IPv4 addresses so the wider rate limits don't stop it first.
 			e.from(fmt.Sprintf("192.0.%d.%d", n, i+1)).tryPassword("owner@example.com", "wrong wrong wrong")

@@ -346,43 +346,44 @@ func TestAccessTokenEmailNeedsScope(t *testing.T) {
 // clients make room, so the count stays at the cap however many register.)
 func TestDCRCap(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, "dcr: {enabled: true, max_clients: 3}\n")
-	var ids []string
-	var idsMu sync.Mutex
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	created := 0
-	for range 10 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			res, err := http.Post(e.issuer+"/register", "application/json", strings.NewReader(`{"redirect_uris":["http://127.0.0.1/cb"],"client_name":"Claude"}`))
-			if err == nil && res.StatusCode == 201 {
-				var out map[string]any
-				json.NewDecoder(res.Body).Decode(&out)
-				mu.Lock()
-				created++
-				mu.Unlock()
-				idsMu.Lock()
-				ids = append(ids, out["client_id"].(string))
-				idsMu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	left := 0
-	for _, id := range ids {
-		if _, err := e.store.DCRClient(context.Background(), id); err == nil {
-			left++
-			e.store.DCRClientUsed(context.Background(), id)
+	e := newEnv(t, "dcr: {enabled: true, max_clients: 4}\n")
+	burst := func() (created, kept int) {
+		var ids []string
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for range 10 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res, err := http.Post(e.issuer+"/register", "application/json", strings.NewReader(`{"redirect_uris":["http://127.0.0.1/cb"],"client_name":"Claude"}`))
+				if err == nil && res.StatusCode == 201 {
+					var out map[string]any
+					json.NewDecoder(res.Body).Decode(&out)
+					mu.Lock()
+					ids = append(ids, out["client_id"].(string))
+					mu.Unlock()
+				}
+			}()
 		}
+		wg.Wait()
+		for _, id := range ids {
+			if _, err := e.store.DCRClient(context.Background(), id); err == nil {
+				kept++
+				e.store.DCRClientUsed(context.Background(), id)
+			}
+		}
+		return len(ids), kept
 	}
-	// Review 3, R5: clients still within their grace period are never evicted, so the
-	// burst fills the cap and the rest are refused.
-	if created != 3 || left != 3 {
-		t.Errorf("%d registered, %d kept with max_clients 3", created, left)
+	// Review 3, R5 and review 4, F5: clients within their grace period are never evicted,
+	// and unused clients may fill only half the table, so a burst gets 2 of 4.
+	if created, kept := burst(); created != 2 || kept != 2 {
+		t.Errorf("%d registered, %d kept with max_clients 4", created, kept)
 	}
-	// Once all of them have been used, the cap holds.
+	// Those were used; the next burst fills the rest of the table.
+	if created, kept := burst(); created != 2 || kept != 2 {
+		t.Errorf("second burst: %d registered, %d kept", created, kept)
+	}
+	// With every client used, the cap holds.
 	res, _ := http.Post(e.issuer+"/register", "application/json", strings.NewReader(`{"redirect_uris":["http://127.0.0.1/cb"],"client_name":"Claude"}`))
 	if res.StatusCode != 400 {
 		t.Errorf("registration past a cap of used clients: %d", res.StatusCode)

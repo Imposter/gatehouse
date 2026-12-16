@@ -506,9 +506,15 @@ func (s *Store) CreateEmailToken(ctx context.Context, userID, kind, email string
 
 // UseEmailToken redeems a token of one of the given kinds, once.
 func (s *Store) UseEmailToken(ctx context.Context, token string, kinds ...string) (*EmailToken, error) {
+	return s.UseEmailTokenHash(ctx, Hash(token), kinds...)
+}
+
+// UseEmailTokenHash is UseEmailToken for a token known only by its stored hash (one held
+// across a sign-in, see AuthParams.ConfirmEmail).
+func (s *Store) UseEmailTokenHash(ctx context.Context, tokenHash string, kinds ...string) (*EmailToken, error) {
 	var e EmailToken
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT user_id, kind, email FROM email_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`, Hash(token), now()).
+		err := tx.QueryRowContext(ctx, `SELECT user_id, kind, email FROM email_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`, tokenHash, now()).
 			Scan(&e.UserID, &e.Kind, &e.Email)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
@@ -523,7 +529,7 @@ func (s *Store) UseEmailToken(ctx context.Context, token string, kinds ...string
 		if !ok {
 			return ErrNotFound
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE email_tokens SET used_at = ? WHERE token_hash = ?`, now(), Hash(token))
+		_, err = tx.ExecContext(ctx, `UPDATE email_tokens SET used_at = ? WHERE token_hash = ?`, now(), tokenHash)
 		return err
 	})
 	if err != nil {
@@ -534,8 +540,13 @@ func (s *Store) UseEmailToken(ctx context.Context, token string, kinds ...string
 
 // PeekEmailToken returns a token's kind without using it (so the page can say what it's for).
 func (s *Store) PeekEmailToken(ctx context.Context, token string) (*EmailToken, error) {
+	return s.PeekEmailTokenHash(ctx, Hash(token))
+}
+
+// PeekEmailTokenHash is PeekEmailToken by the token's stored hash.
+func (s *Store) PeekEmailTokenHash(ctx context.Context, tokenHash string) (*EmailToken, error) {
 	var e EmailToken
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, kind, email FROM email_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`, Hash(token), now()).
+	err := s.db.QueryRowContext(ctx, `SELECT user_id, kind, email FROM email_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`, tokenHash, now()).
 		Scan(&e.UserID, &e.Kind, &e.Email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

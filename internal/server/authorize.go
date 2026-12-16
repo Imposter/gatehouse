@@ -249,12 +249,16 @@ func hasPrompt(p *store.AuthParams, v string) bool {
 
 // startLogin goes straight to the only upstream, or to the UI's provider picker.
 func (s *Server) startLogin(w http.ResponseWriter, r *http.Request, interactionID string) {
-	// Straight to the provider when it's the only way to sign in.
+	http.Redirect(w, r, s.loginURL(interactionID), http.StatusSeeOther)
+}
+
+// loginURL is where a sign-in for the interaction starts: straight at the provider when
+// it's the only way to sign in, else the sign-in page.
+func (s *Server) loginURL(interactionID string) string {
 	if len(s.cfg.Upstreams) == 1 && !s.cfg.LocalEnabled() && !s.cfg.PasskeysEnabled() {
-		http.Redirect(w, r, s.cfg.URL("/login/"+s.cfg.Upstreams[0].ID+"?"+url.Values{"interaction": {interactionID}}.Encode()), http.StatusSeeOther)
-		return
+		return s.cfg.URL("/login/" + s.cfg.Upstreams[0].ID + "?" + url.Values{"interaction": {interactionID}}.Encode())
 	}
-	http.Redirect(w, r, s.uiURL("login", url.Values{"i": {interactionID}}), http.StatusSeeOther)
+	return s.uiURL("login", url.Values{"i": {interactionID}})
 }
 
 func (s *Server) resolveScopes(cl *client, res *config.Resource, raw string) ([]string, error) {

@@ -12,12 +12,9 @@ import (
 // Attempt is the result of reserving a password or second-factor guess.
 type Attempt struct {
 	Allowed bool
-	// AccountLocked is set when this attempt reached the account-wide limit (so the owner
-	// can be told once).
+	// AccountLocked is set when this request found the account-wide limit reached and
+	// started the lock (so the owner can be told once).
 	AccountLocked bool
-	// Alert is set when the day's failures for the account reach the alert level: guesses
-	// slow enough never to lock still get the owner told.
-	Alert bool
 }
 
 // Throttle kinds: password guesses and second-factor codes are counted apart, so the
@@ -36,14 +33,18 @@ const (
 
 // ReserveAttempt counts a guess against userID before it is checked: once per source
 // network (perSource) and once for the whole account (perAccount, a ceiling for guesses
-// spread over many networks). It refuses when either is locked. For passwords, the
-// account-wide lock doesn't apply to a network the user has signed in from recently, so
-// strangers elsewhere can't lock the owner out; second-factor codes get no such exception
-// (whoever is guessing has the password, and may have signed in from those networks).
-// Counting first and in one transaction means concurrent guesses can't all slip in before
-// the first failure is recorded. Counts older than one lock period are forgotten, but a
-// day's failures are also counted, and reaching alertAt sets Alert.
-func (s *Store) ReserveAttempt(ctx context.Context, userID, kind, source string, perSource, perAccount, alertAt int, lock time.Duration) (Attempt, error) {
+// spread over many networks). A count includes guesses still being checked, and a right
+// guess is given back when its sign-in completes (SignedInFrom). A request that finds a
+// count at its limit starts the lock and is refused, so the guesses that reached the limit
+// were all checked, and a right one among them never locks anything.
+//
+// For passwords, the account-wide lock doesn't apply to a network the user has signed in
+// from recently, so strangers elsewhere can't lock the owner out; second-factor codes get
+// no such exception (whoever is guessing has the password, and may have signed in from
+// those networks). Counting first and in one transaction means concurrent guesses can't all
+// slip in before the first failure is recorded. Counts older than one lock period are
+// forgotten; RecordFailure keeps the day's count for alerts.
+func (s *Store) ReserveAttempt(ctx context.Context, userID, kind, source string, perSource, perAccount int, lock time.Duration) (Attempt, error) {
 	var a Attempt
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		t := now()
@@ -57,47 +58,55 @@ func (s *Store) ReserveAttempt(ctx context.Context, userID, kind, source string,
 		type row struct {
 			source  string
 			max     int
-			window  int64
 			count   int
 			until   int64
 			updated int64
+			skip    bool // the account-wide lock, which a known network passes
 		}
 		lockS := int64(lock.Seconds())
-		rows := []*row{
-			{source: kind + source, max: perSource, window: lockS},
-			{source: kind + "*", max: perAccount, window: lockS},
-			{source: kind + "day", window: 86400}, // counts only, never locks
+		rows := []*row{{source: kind + source, max: perSource}, {source: kind + "*", max: perAccount}}
+		save := func(r *row) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO login_throttle (user_id, source, failed_count, locked_until, updated_at) VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT (user_id, source) DO UPDATE SET failed_count = excluded.failed_count, locked_until = excluded.locked_until, updated_at = excluded.updated_at`,
+				userID, r.source, r.count, r.until, t)
+			return err
 		}
 		for _, r := range rows {
 			err := tx.QueryRowContext(ctx, `SELECT failed_count, locked_until, updated_at FROM login_throttle WHERE user_id = ? AND source = ?`, userID, r.source).Scan(&r.count, &r.until, &r.updated)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if r.until > t && !(known > 0 && r.source == kind+"*") {
+			known := known > 0 && r.source == kind+"*"
+			switch {
+			case r.until > t && known:
+				r.skip = true
+			case r.until > t:
 				return nil // locked: not allowed
-			}
-			if r.until != 0 && r.until <= t || r.until == 0 && r.updated < t-r.window {
+			case r.until != 0 || r.updated < t-lockS:
 				r.count, r.until = 0, 0 // an expired lock, or old guesses: start a fresh count
 			}
-		}
-		for _, r := range rows {
-			if r.until > t {
-				continue // the account-wide lock, which a known network passes; leave it running
-			}
-			r.count++
-			switch {
-			case r.max > 0 && r.count >= r.max:
-				r.until = t + lockS
-				r.count = 0
+			if !r.skip && r.count >= r.max {
+				if known {
+					r.skip = true // the account is paused for everyone else; this network goes on
+				}
+				r.until, r.count = t+lockS, 0
 				if r.source == kind+"*" {
 					a.AccountLocked = true
 				}
-			case r.max == 0 && r.count == alertAt:
-				a.Alert = true
+				if err := save(r); err != nil {
+					return err
+				}
+				if !known {
+					return nil // this request found the limit reached: refused
+				}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO login_throttle (user_id, source, failed_count, locked_until, updated_at) VALUES (?, ?, ?, ?, ?)
-				ON CONFLICT (user_id, source) DO UPDATE SET failed_count = excluded.failed_count, locked_until = excluded.locked_until, updated_at = excluded.updated_at`,
-				userID, r.source, r.count, r.until, t); err != nil {
+		}
+		for _, r := range rows {
+			if r.skip {
+				continue
+			}
+			r.count++
+			if err := save(r); err != nil {
 				return err
 			}
 		}
@@ -105,6 +114,35 @@ func (s *Store) ReserveAttempt(ctx context.Context, userID, kind, source string,
 		return nil
 	})
 	return a, err
+}
+
+// RecordFailure counts a wrong guess in the account's day window (a fixed 24 hours from the
+// first failure) and reports whether this one reached alertAt for the first time in the
+// window: guessing slow enough never to lock still gets the owner told, once a day.
+func (s *Store) RecordFailure(ctx context.Context, userID, kind string, alertAt int) (alert bool, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		t := now()
+		src := kind + "day"
+		var count int
+		var windowEnd int64
+		var alerted bool
+		err := tx.QueryRowContext(ctx, `SELECT failed_count, locked_until, alerted FROM login_throttle WHERE user_id = ? AND source = ?`, userID, src).Scan(&count, &windowEnd, &alerted)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if windowEnd <= t { // (locked_until holds the window's end for a day row)
+			count, windowEnd, alerted = 0, t+86400, false
+		}
+		count++
+		if count >= alertAt && !alerted {
+			alert, alerted = true, true
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO login_throttle (user_id, source, failed_count, locked_until, updated_at, alerted) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (user_id, source) DO UPDATE SET failed_count = excluded.failed_count, locked_until = excluded.locked_until, updated_at = excluded.updated_at, alerted = excluded.alerted`,
+			userID, src, count, windowEnd, t, alerted)
+		return err
+	})
+	return alert, err
 }
 
 // AttemptSucceeded clears all of a user's guess counters, after something only the owner
@@ -130,7 +168,7 @@ func (s *Store) SignedInFrom(ctx context.Context, userID, source string, usedPas
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE login_throttle SET failed_count = failed_count - 1
-				WHERE user_id = ? AND source IN (?, ?) AND failed_count > 0 AND locked_until <= ?`, userID, kind+"*", kind+"day", t); err != nil {
+				WHERE user_id = ? AND source = ? AND failed_count > 0 AND locked_until <= ?`, userID, kind+"*", t); err != nil {
 				return err
 			}
 		}
@@ -149,7 +187,7 @@ func (s *Store) SignedInFrom(ctx context.Context, userID, source string, usedPas
 // RevokeUserGrants ends every app's access to the account: grants are revoked (their
 // refresh tokens stop working), authorization codes not yet redeemed are spent, and
 // remembered consents are forgotten, so the next authorization asks again. Known networks
-// are forgotten too (see ReserveAttempt).
+// are forgotten too (see ReserveAttempt), and sign-ins waiting for their second step end.
 func (s *Store) RevokeUserGrants(ctx context.Context, userID, reason string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		t := now()
@@ -162,6 +200,8 @@ func (s *Store) RevokeUserGrants(ctx context.Context, userID, reason string) err
 			{`DELETE FROM consents WHERE user_id = ?`, []any{userID}},
 			// Networks signed in from with the old password are no longer the owner's.
 			{`DELETE FROM login_sources WHERE user_id = ?`, []any{userID}},
+			// Sign-ins that got past the old password and wait for their second step end.
+			{`UPDATE interactions SET pending_user_id = '', pending_amr = '' WHERE pending_user_id = ?`, []any{userID}},
 		} {
 			if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
 				return err
@@ -210,46 +250,102 @@ func (s *Store) IdentityKeys(ctx context.Context, userID string) ([]string, erro
 
 var ErrFull = errors.New("store: limit reached")
 
-// DCR limits: a network may hold at most dcrUnusedPerSource clients that haven't completed
-// an authorization yet, and a new client is safe from eviction for dcrGrace (time to finish
-// its first sign-in).
+// DCR limits. A network (an IPv6 /64 or IPv4 address) may hold dcrUnusedPerSource clients
+// that haven't completed an authorization yet, its wider allocation (an IPv6 /48)
+// dcrUnusedPerWide, and unused clients together at most half the table, so they can never
+// crowd out clients in use. A new client is safe from eviction for dcrGrace, time to
+// finish its first sign-in.
 const (
 	dcrUnusedPerSource = 5
+	dcrUnusedPerWide   = 10
 	dcrGrace           = 30 * 60
 )
 
-// CreateDCRClientCapped registers a client from source (the registrant's network), keeping
-// at most max (checked and inserted in one transaction). When full, the oldest client that
-// has never completed an authorization and is past its grace period makes room, the
-// registrant's own first. ErrFull when nothing can, or when source already has
-// dcrUnusedPerSource unused clients.
-func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, max int, source string) error {
+// CreateDCRClientCapped registers a client from source (and its wider network wide),
+// keeping at most limit. Where a limit is reached, an unused client makes room:
+//   - at a network's own limit, that network's oldest unused client past its grace;
+//   - at the unused or total limit, the oldest unused client past its grace (the
+//     registrant's own first), or failing that, the oldest unused client of the wider
+//     network holding the most, if it holds more than the registrant's: whoever floods
+//     the table pays for it, and newcomers with equal shares don't evict each other.
+//
+// ErrFull when nothing can make room. Everything runs in one transaction.
+func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit int, source, wide string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		t := now()
-		var mine int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM dcr_clients WHERE source = ? AND used_at IS NULL`, source).Scan(&mine); err != nil {
-			return err
+		count := func(q string, args ...any) (int, error) {
+			var n int
+			err := tx.QueryRowContext(ctx, q, args...).Scan(&n)
+			return n, err
 		}
-		if mine >= dcrUnusedPerSource {
-			return ErrFull
+		evict := func(q string, args ...any) (bool, error) {
+			res, err := tx.ExecContext(ctx, `DELETE FROM dcr_clients WHERE client_id IN (`+q+` LIMIT 1)`, args...)
+			if err != nil {
+				return false, err
+			}
+			n, _ := res.RowsAffected()
+			return n > 0, nil
 		}
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM dcr_clients`).Scan(&n); err != nil {
-			return err
-		}
-		if n >= max {
-			res, err := tx.ExecContext(ctx, `DELETE FROM dcr_clients WHERE client_id IN (
-				SELECT client_id FROM dcr_clients WHERE used_at IS NULL AND created_at < ?
-				ORDER BY CASE WHEN source = ? THEN 0 ELSE 1 END, created_at, client_id LIMIT ?)`, t-dcrGrace, source, n-max+1)
+		const unusedOld = `SELECT client_id FROM dcr_clients WHERE used_at IS NULL AND created_at < ?`
+		for _, lim := range []struct {
+			col string
+			key string
+			max int
+		}{{"source", source, dcrUnusedPerSource}, {"source_wide", wide, dcrUnusedPerWide}} {
+			n, err := count(`SELECT count(*) FROM dcr_clients WHERE used_at IS NULL AND `+lim.col+` = ?`, lim.key)
 			if err != nil {
 				return err
 			}
-			if k, _ := res.RowsAffected(); n-int(k) >= max {
+			if n >= lim.max {
+				ok, err := evict(unusedOld+` AND `+lim.col+` = ? ORDER BY created_at, client_id`, t-dcrGrace, lim.key)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return ErrFull
+				}
+			}
+		}
+		total, err := count(`SELECT count(*) FROM dcr_clients`)
+		if err != nil {
+			return err
+		}
+		unused, err := count(`SELECT count(*) FROM dcr_clients WHERE used_at IS NULL`)
+		if err != nil {
+			return err
+		}
+		if total >= limit || unused >= max(1, limit/2) {
+			ok, err := evict(unusedOld+` ORDER BY CASE WHEN source = ? THEN 0 ELSE 1 END, created_at, client_id`, t-dcrGrace, source)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				// Everything unused is still in its grace. A network holding more than its
+				// share pays: the oldest client of the wider network holding the most goes,
+				// if that is more than the registrant's own network holds.
+				var top string
+				var topN int
+				err := tx.QueryRowContext(ctx, `SELECT source_wide, count(*) FROM dcr_clients WHERE used_at IS NULL
+					GROUP BY source_wide ORDER BY count(*) DESC, min(created_at) LIMIT 1`).Scan(&top, &topN)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				mine, err := count(`SELECT count(*) FROM dcr_clients WHERE used_at IS NULL AND source_wide = ?`, wide)
+				if err != nil {
+					return err
+				}
+				if topN > mine+1 {
+					if ok, err = evict(`SELECT client_id FROM dcr_clients WHERE used_at IS NULL AND source_wide = ? ORDER BY created_at, client_id`, top); err != nil {
+						return err
+					}
+				}
+			}
+			if !ok {
 				return ErrFull
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO dcr_clients (client_id, secret_hash, metadata, created_at, source) VALUES (?, ?, ?, ?, ?)`,
-			c.ClientID, c.SecretHash, string(c.Metadata), t, source)
+		_, err = tx.ExecContext(ctx, `INSERT INTO dcr_clients (client_id, secret_hash, metadata, created_at, source, source_wide) VALUES (?, ?, ?, ?, ?, ?)`,
+			c.ClientID, c.SecretHash, string(c.Metadata), t, source, wide)
 		return err
 	})
 }
