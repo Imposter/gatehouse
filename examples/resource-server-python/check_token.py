@@ -3,7 +3,7 @@
     pip install "pyjwt[crypto]"
 
     from check_token import GatehouseVerifier
-    verify = GatehouseVerifier("https://auth.example.com", "https://api.example.com/mcp")
+    verify = GatehouseVerifier("https://auth.example.com", "https://api.example.com/notes")
     claims = verify(request.headers["Authorization"].removeprefix("Bearer "))
 
 The checks are the ones Gatehouse's contract asks for: an asymmetric alg that matches the key (ES256 by default), typ at+jwt, the exact
@@ -52,7 +52,7 @@ class GatehouseVerifier:
 
 
 def www_authenticate(resource_metadata_url: str, error: str | None = None) -> str:
-    """The WWW-Authenticate value for a 401, pointing MCP clients at the PRM document."""
+    """The WWW-Authenticate value for a 401, pointing clients at the PRM document."""
     parts = [f'resource_metadata="{resource_metadata_url}"']
     if error:
         parts.append(f'error="{error}"')

@@ -80,10 +80,10 @@ try {
   await sleep(500);
   await shot("account");
 
-  // The consent page for a third-party app asking for an MCP resource.
+  // The consent page for a third-party app asking for an API resource.
   const q = new URLSearchParams({
     response_type: "code", client_id: "notes-desktop", redirect_uri: "http://127.0.0.1/callback",
-    scope: "openid profile email notes:read notes:write", resource: "https://notes.example.com/mcp",
+    scope: "openid profile email notes:read notes:write", resource: "https://api.example.com/notes",
     code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256", state: "demo",
   });
   await go(issuer + "/authorize?" + q);

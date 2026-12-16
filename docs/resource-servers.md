@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-This applies to an API or MCP server that accepts Gatehouse access tokens.
+This applies to any API that accepts Gatehouse access tokens.
 
 ## URLs
 
@@ -42,7 +42,7 @@ Every request needs these checks:
 | Claim | |
 |---|---|
 | `sub` | The stable Gatehouse user ID. It is not the upstream subject, and it doesn't change when people link or unlink providers. |
-| `client_id` | The OAuth client, for example a claude.ai metadata URL or `notes`. |
+| `client_id` | The OAuth client, for example a metadata document URL or `notes`. |
 | `scope` | Granted scopes, space-separated. |
 | `roles` | Role names from `roles`. Omitted when there are none. |
 | `grant_id` | The grant, which is what users and admins revoke. |
@@ -56,21 +56,21 @@ valid until its `exp`, unless the resource server checks with Gatehouse.
 ## Protected resource metadata and the 401
 
 Serve RFC 9728 metadata at `/.well-known/oauth-protected-resource<path of the resource URL>`.
-For `https://mcp.example.com/mcp`, that is `https://mcp.example.com/.well-known/oauth-protected-resource/mcp`:
+For `https://api.example.com/notes`, that is `https://api.example.com/.well-known/oauth-protected-resource/notes`:
 
 ```json
 {
-  "resource": "https://mcp.example.com/mcp",
+  "resource": "https://api.example.com/notes",
   "authorization_servers": ["https://auth.example.com"],
   "bearer_methods_supported": ["header"],
-  "scopes_supported": ["mcp:tools"]
+  "scopes_supported": ["notes:read"]
 }
 ```
 
 Answer a request without a valid token with `401` and:
 
 ```
-WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+WWW-Authenticate: Bearer resource_metadata="https://api.example.com/.well-known/oauth-protected-resource/notes"
 ```
 
 Add `error="invalid_token"` when a token was sent but failed the checks. Answer missing
@@ -83,13 +83,13 @@ import "github.com/Imposter/gatehouse/verifier"
 
 v, err := verifier.New(verifier.Config{
 	Issuer:          "https://auth.example.com",
-	Audience:        "https://mcp.example.com/mcp",
-	ResourceName:    "My MCP server",
-	ScopesSupported: []string{"mcp:tools"},
+	Audience:        "https://api.example.com/notes",
+	ResourceName:    "Notes API",
+	ScopesSupported: []string{"notes:read"},
 	// Algorithms: default all ten asymmetric ones; Leeway: default 30s
 })
-mux.Handle("GET /.well-known/oauth-protected-resource/mcp", v.MetadataHandler())
-mux.Handle("/mcp", v.Middleware(mcpHandler, "mcp:tools"))   // required scopes are optional
+mux.Handle("GET /.well-known/oauth-protected-resource/notes", v.MetadataHandler())
+mux.Handle("/notes/", v.Middleware(notesHandler, "notes:read"))   // required scopes are optional
 
 // in a handler:
 claims := verifier.FromContext(r.Context())   // claims.Subject, claims.HasRole("admin"), ...

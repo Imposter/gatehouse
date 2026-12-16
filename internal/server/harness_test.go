@@ -245,6 +245,7 @@ admin:
   token_hash: %s
 rate_limits: {authorize: 1000, token: 1000, api: 1000, register: 1000, login: 1000}
 signing: {algorithms: [ES256, RS256, EdDSA]}
+cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 `, e.issuer, dir, e.idp.srv.URL, resourceURL, otherRes, config.HashSecret(e.webCSec), webRedirect, resourceURL, config.HashSecret(adminToken))
 	accounts := false
 	for _, x := range extraYAML {

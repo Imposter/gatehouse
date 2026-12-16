@@ -144,9 +144,9 @@ Roles go into every access token as `roles`, and into ID tokens and userinfo whe
 
 ```yaml
 resources:
-  - url: https://mcp.example.com/mcp   # becomes the access token's aud
-    name: My MCP server
-    scopes: [mcp:tools]                # scopes clients may request for it
+  - url: https://api.example.com/notes   # becomes the access token's aud
+    name: Notes API
+    scopes: [notes:read, notes:write]                # scopes clients may request for it
     access: {domains: [example.com]}   # required
     signing_alg: RS256                 # optional; default signing.default
     theme: mine                        # optional
@@ -169,7 +169,7 @@ clients:
     access: {any_user: true}          # required
     first_party: true                 # skip consent (never for loopback redirect URIs)
     scopes: [notes:admin]             # extra scopes besides openid profile email roles offline_access
-    resources: [https://mcp.example.com/mcp]   # resources it may request; empty = any
+    resources: [https://api.example.com/notes]   # resources it may request; empty = any
     signing_alg: EdDSA                # its ID tokens, and its access tokens when no resource is requested
     theme: notes
 ```
@@ -184,16 +184,17 @@ clients:
 
 ## CIMD (client metadata documents)
 
-A `client_id` that is an `https://` URL is treated as a Client ID Metadata Document. This is
-how Claude registers.
+A `client_id` that is an `https://` URL is treated as a Client ID Metadata Document: Gatehouse
+fetches the URL and uses the document as the client's registration. No host is trusted by
+default, so the feature is off until `allowed_hosts` names one.
 
 | Key | Default | |
 |---|---|---|
-| `cimd.enabled` | `true` | |
-| `cimd.allowed_hosts` | `[claude.ai]` | Hosts whose documents Gatehouse will fetch. |
-| `cimd.consent_skip_hosts` | `[claude.ai]` | Treated as first party, except with loopback redirects. |
+| `cimd.enabled` | `true` when `allowed_hosts` is set | |
+| `cimd.allowed_hosts` | none | Hosts whose documents Gatehouse will fetch. |
+| `cimd.consent_skip_hosts` | none | Treated as first party, except with loopback redirects. |
 | `cimd.redirect_hosts` | `[]` | Hosts redirect URIs may use besides the `client_id`'s own host. |
-| `cimd.allow_loopback_redirects` | `true` | Loopback redirect URIs, which Claude Code uses. |
+| `cimd.allow_loopback_redirects` | `true` | Loopback redirect URIs, which native apps and CLIs use. Consent is always shown for them. |
 | `cimd.theme` | none | Theme for CIMD clients. |
 | `cimd.max_bytes`, `timeout`, `cache_min`, `cache_max`, `negative_cache` | 16 KiB, 5s, 5m, 24h, 1m | Fetch limits and caching. The document's `Cache-Control max-age` is clamped to the range. |
 
@@ -213,9 +214,9 @@ audience.
 | Key | Default | |
 |---|---|---|
 | `dcr.enabled` | `false` | Serves `POST <issuer>/register` (RFC 7591) and adds `registration_endpoint` to discovery. |
-| `dcr.redirect_hosts` | `[claude.ai, claude.com]` | https redirect hosts allowed. |
+| `dcr.redirect_hosts` | none | https redirect hosts allowed. With none, only loopback redirects can register. |
 | `dcr.allow_loopback_redirects` | `true` | |
-| `dcr.max_clients` | `50` | Clients that haven't completed an authorization yet are limited: 5 per network (IPv4 address or IPv6 /64), 10 per IPv6 /48, and half the table in all, so they can't crowd out clients in use. At a limit, a registration replaces the oldest such client that is more than 30 minutes old (the registrant network's own first); one younger than that, which may be mid-sign-in, is never replaced. These limits protect the database, not availability: someone with about 25 addresses can keep the unused half full. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. Open registration can't be made safe against a patient attacker with many networks; deployments that care should prefer client ID metadata documents. |
+| `dcr.max_clients` | `50` | Clients that haven't completed an authorization yet are limited: 5 per network (IPv4 address or IPv6 /64), 10 per IPv6 /48, and half the table in all, so they can't crowd out clients in use. At a limit, a registration replaces the oldest such client that is more than 30 minutes old (the registrant network's own first). One younger than that, which may be mid-sign-in, is never replaced. These limits protect the database, not availability: someone with about 25 addresses can keep the unused half full. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. Open registration can't be made safe against a patient attacker with many networks. Deployments that care should prefer client ID metadata documents. |
 
 Registered clients may set `token_endpoint_auth_method` (`none`, `client_secret_basic` or
 `client_secret_post`) and `id_token_signed_response_alg`. Gatehouse stores their secrets

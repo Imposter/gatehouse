@@ -1,15 +1,15 @@
 // Package verifier checks Gatehouse access tokens in a Go resource server (an API or an
-// MCP server). It verifies the signature (any asymmetric JOSE algorithm Gatehouse signs
+// API). It verifies the signature (any asymmetric JOSE algorithm Gatehouse signs
 // with: ES256/384/512, EdDSA, RS256/384/512, PS256/384/512) against the issuer's JWKS, the at+jwt type,
 // the exact issuer, an exact audience match, and the time claims; and it serves the RFC
-// 9728 protected resource metadata MCP clients use to find the authorization server.
+// 9728 protected resource metadata clients use to find the authorization server.
 //
 //	v, err := verifier.New(verifier.Config{
 //		Issuer:   "https://auth.example.com",
-//		Audience: "https://api.example.com/mcp",
+//		Audience: "https://api.example.com/notes",
 //	})
-//	mux.Handle("/.well-known/oauth-protected-resource/mcp", v.MetadataHandler())
-//	mux.Handle("/mcp", v.Middleware(mcpHandler))
+//	mux.Handle("/.well-known/oauth-protected-resource/notes", v.MetadataHandler())
+//	mux.Handle("/notes/", v.Middleware(notesHandler))
 package verifier
 
 import (
@@ -59,7 +59,7 @@ type Config struct {
 	// Issuer is Gatehouse's issuer URL, exactly as in its discovery document.
 	Issuer string
 	// Audience is this resource's URL, exactly as configured in Gatehouse's resources list
-	// (for an MCP server, the MCP endpoint URL such as https://api.example.com/mcp).
+	// (for example https://api.example.com/notes).
 	Audience string
 	// JWKSURL defaults to Issuer + "/jwks.json".
 	JWKSURL string
@@ -267,7 +267,7 @@ func (v *Verifier) MetadataHandler() http.Handler {
 }
 
 // Middleware requires a valid bearer token, and optionally the given scopes. Failures get
-// 401 (or 403 for missing scopes) with a WWW-Authenticate header that points MCP clients at
+// 401 (or 403 for missing scopes) with a WWW-Authenticate header that points clients at
 // the protected resource metadata.
 func (v *Verifier) Middleware(next http.Handler, requiredScopes ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1,7 +1,7 @@
-// A minimal resource server protected by Gatehouse: an MCP-style endpoint at /mcp that
+// A minimal resource server protected by Gatehouse: an API endpoint at /notes/ that
 // requires an access token whose audience is exactly RESOURCE_URL.
 //
-//	GATEHOUSE_ISSUER=https://auth.example.com RESOURCE_URL=https://api.example.com/mcp \
+//	GATEHOUSE_ISSUER=https://auth.example.com RESOURCE_URL=https://api.example.com/notes \
 //	  go run ./examples/resource-server-go
 package main
 

@@ -4,7 +4,7 @@
 
 # Gatehouse
 
-**A small identity server for your apps and MCP servers.**<br>
+**An identity server for your apps and APIs.**<br>
 OAuth 2.1 and OpenID Connect in one static Go binary, with a themeable sign-in UI built in.
 
 [![CI](https://github.com/Imposter/gatehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/Imposter/gatehouse/actions/workflows/ci.yml)
@@ -13,7 +13,7 @@ OAuth 2.1 and OpenID Connect in one static Go binary, with a themeable sign-in U
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS-lightgrey)](#-install)
 
-[Features](#-features) · [Install](#-install) · [Configure](#-configure) · [Connect Claude](#-connect-claude) · [Docs](#-documentation) · [Build from source](#-build-from-source)
+[Features](#-features) · [Install](#-install) · [Configure](#-configure) · [Protect an API](#-protect-an-api) · [Docs](#-documentation) · [Build from source](#-build-from-source)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-login-dark.png">
@@ -30,10 +30,10 @@ OAuth 2.1 and OpenID Connect in one static Go binary, with a themeable sign-in U
 
 ---
 
-Gatehouse replaces Keycloak when all you have is a handful of apps and MCP servers. It is one
-binary with SQLite inside (no CGO, no separate database), and the React UI is embedded.
-People sign in with Google or any other OpenID Connect provider, a password or a passkey.
-Claude and Claude Code connect to your MCP servers through it with no extra setup.
+Gatehouse signs people in to your web apps, single-page apps, native apps, CLIs and APIs.
+It is one binary with the React UI embedded, and it stores its data in SQLite or
+PostgreSQL. People sign in with Google or any other OpenID Connect provider, a password or a
+passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC library works.
 
 ## ✨ Features
 
@@ -48,9 +48,9 @@ and **passkeys**. TOTP and passkeys work as second factors, with recovery codes.
 </td>
 <td width="50%" valign="top">
 
-### 🤖 Built for MCP
-Claude registers with **Client ID Metadata Documents**. Tokens are bound to one resource
-with **RFC 8707**, and resource servers get **RFC 9728** metadata from a small Go package.
+### 🧩 Standards first
+**OAuth 2.1, OpenID Connect**, resource indicators (**RFC 8707**), client metadata documents,
+dynamic registration and protected resource metadata (**RFC 9728**) for your APIs.
 
 </td>
 </tr>
@@ -141,8 +141,8 @@ auth.example.com {
 ## ⚙️ Configure
 
 Configuration is one YAML file. Start from [`gatehouse.example.yaml`](gatehouse.example.yaml),
-which is commented and works as it is. A minimal setup with Google sign-in and one MCP
-server looks like this:
+which is commented and works as it is. A minimal setup with Google sign-in and one API
+looks like this:
 
 ```yaml
 issuer: https://auth.example.com
@@ -155,9 +155,9 @@ upstreams:
     client_secret: ${GOOGLE_CLIENT_SECRET}
 
 resources:
-  - url: https://mcp.example.com/mcp
-    name: My MCP server
-    scopes: [mcp:tools]
+  - url: https://api.example.com/notes
+    name: Notes API
+    scopes: [notes:read, notes:write]
     access: {domains: [example.com]}
 ```
 
@@ -194,34 +194,26 @@ admin API is described in [Administration](docs/admin.md).
 
 </details>
 
-## 🤖 Connect Claude
+## 🔌 Protect an API
 
-Register the MCP server under `resources` as above, and have it serve protected resource
-metadata ([how](docs/resource-servers.md)). Then:
+List each API under `resources`. Its URL becomes the `aud` of the access tokens issued for
+it, so a token for one API is refused by another. Web apps and SPAs go under `clients`, and
+their OIDC library finds everything else through `<issuer>/.well-known/openid-configuration`.
 
-- **claude.ai**: Settings → Connectors → Add custom connector, and enter
-  `https://mcp.example.com/mcp`. Claude finds Gatehouse, registers itself and sends people
-  straight back after they sign in.
-- **Claude Code**: run the command below, then authenticate from `/mcp`. Claude Code always
-  gets a consent screen, because it receives the code on a loopback port.
-
-```sh
-claude mcp add --transport http my-server https://mcp.example.com/mcp
-```
-
-For a Go resource server, the [`verifier`](verifier) package checks tokens, serves the
-metadata and writes the `401` challenge:
+For a Go API, the [`verifier`](verifier) package checks tokens, serves RFC 9728 protected
+resource metadata and writes the `401` challenge:
 
 ```go
 v, _ := verifier.New(verifier.Config{
 	Issuer:   "https://auth.example.com",
-	Audience: "https://mcp.example.com/mcp",
+	Audience: "https://api.example.com/notes",
 })
-mux.Handle("GET /.well-known/oauth-protected-resource/mcp", v.MetadataHandler())
-mux.Handle("/mcp", v.Middleware(mcpHandler, "mcp:tools"))
+mux.Handle("GET /.well-known/oauth-protected-resource/notes", v.MetadataHandler())
+mux.Handle("/notes/", v.Middleware(notesHandler, "notes:read"))
 ```
 
-There is a [Python example](examples/resource-server-python/check_token.py) too.
+There is a [Python example](examples/resource-server-python/check_token.py) too, and
+[Resource servers](docs/resource-servers.md) lists the checks for any other language.
 
 ## 📚 Documentation
 
@@ -232,9 +224,8 @@ There is a [Python example](examples/resource-server-python/check_token.py) too.
 | [Security](docs/security.md) | Protocol and browser protections, lockout, rate limits, email limits, reporting a vulnerability |
 | [Signing keys](docs/signing.md) | The ten algorithms, choosing one per client or resource, key rotation |
 | [Theming](docs/theming.md) | `theme.json`, tokens, strings, logos, CSP rules, replacing the UI |
-| [Connecting Claude](docs/connecting-claude.md) | claude.ai and Claude Code in detail |
 | [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, protected resource metadata |
-| [Web apps](docs/web-apps.md) | Using Gatehouse as a plain OpenID Connect provider, logout, revocation |
+| [Web apps](docs/web-apps.md) | Connecting an app with any OpenID Connect library, logout, revocation |
 | [Administration](docs/admin.md) | The CLI and the admin API |
 | [Development](docs/development.md) | Tests, the UI dev server, migrations, CI and images |
 
