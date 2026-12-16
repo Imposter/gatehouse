@@ -56,6 +56,53 @@ func (s *Server) adminSetDisabled(disabled bool) http.HandlerFunc {
 	}
 }
 
+func (s *Server) adminInvite(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email string `json:"email"`
+		Name  string `json:"name"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	u, link, emailed, err := s.Invite(r.Context(), body.Email, body.Name)
+	if errors.Is(err, store.ErrConflict) {
+		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_request"})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"user": u, "link": link, "emailed": emailed})
+}
+
+func (s *Server) adminResetLink(w http.ResponseWriter, r *http.Request) {
+	link, err := s.ResetLink(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"link": link})
+}
+
+func (s *Server) adminResetMFA(w http.ResponseWriter, r *http.Request) {
+	if err := s.ResetMFA(r.Context(), r.PathValue("id")); err != nil {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.store.DeleteUser(r.Context(), id); err != nil {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return
+	}
+	s.audit(r, store.AuditEvent{Event: "account_deleted", UserID: id, Detail: map[string]any{"by": "admin"}})
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) adminGrants(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	grants, err := s.store.Grants(r.Context(), store.GrantFilter{UserID: q.Get("user_id"), ClientID: q.Get("client_id"), All: q.Get("all") == "true"})

@@ -47,6 +47,16 @@ func (is *issuer) sign(t *testing.T, key int, typ string, claims map[string]any)
 	return tok
 }
 
+func (is *issuer) signAlg(t *testing.T, key int, alg jose.SignatureAlgorithm, typ string, claims map[string]any) string {
+	opts := (&jose.SignerOptions{}).WithType(jose.ContentType(typ))
+	s, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: jose.JSONWebKey{Key: is.keys[key], KeyID: string(rune('a' + key))}}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, _ := jwt.Signed(s).Claims(claims).Serialize()
+	return tok
+}
+
 func TestVerify(t *testing.T) {
 	is := newIssuer(t)
 	const aud = "https://api.example.com/mcp"

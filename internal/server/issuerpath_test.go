@@ -28,7 +28,7 @@ upstreams: [{id: g, issuer: "https://accounts.google.com", client_id: x, client_
 		t.Fatal(err)
 	}
 	defer st.Close()
-	ks, _ := keys.Load(filepath.Join(dir, "k.pem"), nil)
+	ks, _ := keys.Load(filepath.Join(dir, "keys"), cfg.Signing.Algs()[:1], cfg.Signing.Algs()[0], nil)
 	gh, err := New(cfg, st, ks, Options{Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)

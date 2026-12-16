@@ -122,9 +122,23 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 	case ix.Kind == "logout":
 		out["stage"] = "logout"
 		out["csrf"] = ix.CSRF
+	case ix.UserID == "" && ix.PendingUserID != "":
+		out["stage"] = "mfa"
+		out["methods"] = s.mfaMethods(r.Context(), ix.PendingUserID)
+		out["csrf"] = ix.CSRF
 	case ix.UserID == "":
 		out["stage"] = "login"
 		out["providers"] = s.providers(id)
+		out["csrf"] = ix.CSRF
+		out["reauth"] = hasPrompt(&ix.Params, "login") && ix.Kind == "account"
+		out["local"] = map[string]any{
+			"enabled":             s.cfg.LocalEnabled(),
+			"signup":              s.cfg.LocalEnabled() && s.cfg.Local.Signup != "invite",
+			"signup_domains":      s.signupDomains(),
+			"forgot":              s.cfg.LocalEnabled() && s.mailer != nil,
+			"password_min_length": s.cfg.Local.PasswordMinLength,
+		}
+		out["passkeys"] = s.cfg.PasskeysEnabled()
 	case ix.Kind == "authorize":
 		u, err := s.store.User(r.Context(), ix.UserID)
 		if err != nil {
@@ -340,11 +354,17 @@ func (s *Server) apiAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user":     toAPIUser(user),
-		"roles":    s.cfg.RolesFor(user.ID, user.UpstreamSub, user.Email, user.EmailVerified),
+		"roles":    append([]string{}, s.cfg.RolesFor(user.ID, user.UpstreamSub, user.Email, user.EmailVerified)...),
 		"sessions": outSessions,
 		"apps":     apps,
 		"csrf":     sess.CSRF,
 		"theme":    s.cfg.UI.Theme,
+		"profile": map[string]any{
+			"name":           user.Name,
+			"email":          user.Email,
+			"email_verified": user.EmailVerified,
+		},
+		"security": s.accountSecurity(r, sess, user),
 	})
 }
 
@@ -409,4 +429,11 @@ func (s *Server) apiAccountLogout(w http.ResponseWriter, r *http.Request) {
 // apiConfig is what every UI page needs before anything else.
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"issuer": s.cfg.Issuer, "theme": s.cfg.UI.Theme, "account_url": s.cfg.URL("/account")})
+}
+
+func (s *Server) signupDomains() []string {
+	if s.cfg.Local.Signup == "domains" {
+		return s.cfg.Local.SignupDomains
+	}
+	return nil
 }

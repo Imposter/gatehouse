@@ -7,6 +7,8 @@ import { Logout } from "./pages/Logout";
 import { LoggedOut } from "./pages/LoggedOut";
 import { Account } from "./pages/Account";
 import { ErrorPage } from "./pages/ErrorPage";
+import { Signup } from "./pages/Signup";
+import { Forgot, Reset, Verify } from "./pages/Links";
 import { api, ApiError, type Interaction } from "./api";
 
 interface Ctx {
@@ -50,6 +52,14 @@ function Router() {
       return <InteractionPage />;
     case "logged-out":
       return <LoggedOut />;
+    case "signup":
+      return <Signup />;
+    case "forgot":
+      return <Forgot />;
+    case "reset":
+      return <Reset />;
+    case "verify":
+      return <Verify />;
     case "account":
       return <Account />;
     case "error":
@@ -84,7 +94,8 @@ function InteractionPage() {
   if (!ix) return <Loading />;
   switch (ix.stage) {
     case "login":
-      return <Login ix={ix} />;
+    case "mfa":
+      return <Login ix={ix} id={id} />;
     case "consent":
       return <Consent ix={ix} id={id} />;
     case "logout":

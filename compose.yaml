@@ -5,10 +5,10 @@ services:
     image: gatehouse:latest
     restart: unless-stopped
     ports: ["127.0.0.1:8080:8080"]   # put a TLS reverse proxy (Caddy, nginx, Traefik) in front
-    environment:
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
-      GATEHOUSE_ADMIN_TOKEN_HASH: ${GATEHOUSE_ADMIN_TOKEN_HASH}
+    # Every variable your gatehouse.yaml uses (${GOOGLE_CLIENT_SECRET}, ${SMTP_PASSWORD}, ...).
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - ./gatehouse.yaml:/etc/gatehouse/gatehouse.yaml:ro
       - gatehouse-data:/data
@@ -16,7 +16,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "/gatehouse", "check-config"]
+      test: ["CMD", "/gatehouse", "health"]
       interval: 1m
 
 volumes:

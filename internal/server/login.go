@@ -1,0 +1,398 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/Imposter/gatehouse/internal/store"
+)
+
+// ---- finishing a sign-in, whatever the method -------------------------------------------
+
+var errLoginRefused = errors.New("login refused")
+
+// finishLogin starts a fresh session for user and returns where the browser goes next:
+// back into the authorization request (via /resume), or to the account page. method is
+// the upstream ID, "local" or "passkey"; amr lists RFC 8176 method references.
+func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string, ix *store.Interaction, user *store.User, method, amr string) (string, error) {
+	ctx := r.Context()
+	if user.Disabled {
+		s.store.CompleteInteraction(ctx, ix.IDHash)
+		s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"reason": "disabled"}})
+		return "", errLoginRefused
+	}
+	// A new sign-in always gets a new session (no fixation); the old one ends.
+	if old := cookieValue(r, cookieSession); old != "" {
+		s.store.RevokeSession(ctx, store.Hash(old), "")
+	}
+	sid, sess, err := s.store.CreateSession(ctx, user.ID, method, amr, r.UserAgent(), ipFrom(ctx), s.cfg.Tokens.SessionMax.D())
+	if err != nil {
+		return "", err
+	}
+	s.setCookie(w, cookieSession, sid, s.cfg.Tokens.SessionMax.D())
+	s.audit(r, store.AuditEvent{Event: "login", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"method": method, "amr": amr}})
+
+	switch ix.Kind {
+	case "authorize":
+		// The browser continues at /resume with an interaction ID it knows. (After an
+		// upstream callback only the old interaction's hash is known, so a new one is made.)
+		if ixID == "" {
+			nid, nix, err := s.store.CreateInteraction(ctx, "authorize", ix.Params, ix.BrowserHash, s.cfg.Tokens.InteractionTTL.D())
+			if err != nil {
+				return "", err
+			}
+			s.store.CompleteInteraction(ctx, ix.IDHash)
+			ixID, ix = nid, nix
+		}
+		if err := s.store.SetInteractionUser(ctx, ix.IDHash, user.ID, sess.IDHash); err != nil {
+			return "", err
+		}
+		return s.cfg.URL("/resume?" + url.Values{"interaction": {ixID}}.Encode()), nil
+	default: // account (including re-authentication for a sensitive change)
+		s.store.CompleteInteraction(ctx, ix.IDHash)
+		return s.uiURL("account", nil), nil
+	}
+}
+
+// handleResume continues an authorization request once the user has signed in.
+func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("interaction")
+	ix, err := s.store.PendingInteraction(r.Context(), id)
+	if err != nil || ix.Kind != "authorize" || ix.UserID == "" {
+		s.errorPage(w, r, "expired")
+		return
+	}
+	if ix.BrowserHash != store.Hash(cookieValue(r, cookieBrowser)) {
+		s.errorPage(w, r, "wrong_browser")
+		return
+	}
+	sess, user := s.currentSession(r)
+	if sess == nil || sess.IDHash != ix.SessionHash || user.ID != ix.UserID {
+		s.errorPage(w, r, "expired")
+		return
+	}
+	cl, err := s.resolveClient(r.Context(), ix.Params.ClientID)
+	if err != nil {
+		s.errorPage(w, r, "invalid_client")
+		return
+	}
+	s.proceed(w, r, id, ix, cl, user, sess)
+}
+
+// loginInteraction loads the interaction for a sign-in API call and checks its CSRF token.
+func (s *Server) loginInteraction(w http.ResponseWriter, r *http.Request) (*store.Interaction, bool) {
+	ix, ok := s.interaction(w, r)
+	if !ok {
+		return nil, false
+	}
+	if !s.checkCSRF(r, ix.CSRF) {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "csrf"})
+		return nil, false
+	}
+	if ix.UserID != "" || (ix.Kind != "authorize" && ix.Kind != "account") {
+		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
+		return nil, false
+	}
+	return ix, true
+}
+
+// loginDone answers a sign-in API call that finished the login.
+func (s *Server) loginDone(w http.ResponseWriter, r *http.Request, ix *store.Interaction, user *store.User, method, amr string) {
+	target, err := s.finishLogin(w, r, r.PathValue("id"), ix, user, method, amr)
+	if errors.Is(err, errLoginRefused) {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"redirect": target})
+}
+
+// mfaMethods lists the second factors a user has.
+func (s *Server) mfaMethods(ctx context.Context, userID string) []string {
+	var out []string
+	if _, err := s.store.TOTPSecret(ctx, userID); err == nil {
+		out = append(out, "totp")
+	}
+	if s.cfg.PasskeysEnabled() {
+		if keys, _ := s.store.Passkeys(ctx, userID); len(keys) > 0 {
+			out = append(out, "passkey")
+		}
+	}
+	if len(out) > 0 {
+		if n, _ := s.store.RecoveryCodesLeft(ctx, userID); n > 0 {
+			out = append(out, "recovery")
+		}
+	}
+	return out
+}
+
+// ---- password sign-in ---------------------------------------------------------------------
+
+func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.LocalEnabled() {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return
+	}
+	ix, ok := s.loginInteraction(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	ctx := r.Context()
+	login, err := s.store.PasswordLogin(ctx, body.Email)
+	if err != nil {
+		checkPassword(dummyHash, body.Password)
+		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, Detail: map[string]any{"method": "local", "reason": "no_account"}})
+		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
+		return
+	}
+	u := login.User
+	if login.LockedUntil > time.Now().Unix() {
+		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "locked"}})
+		writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
+		return
+	}
+	if !checkPassword(login.Hash, body.Password) {
+		s.store.LoginFailed(ctx, u.ID, s.cfg.Local.MaxFailedLogins, s.cfg.Local.Lockout.D())
+		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "password"}})
+		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
+		return
+	}
+	if u.Disabled {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
+		return
+	}
+	if s.cfg.RequireVerifiedEmail() && !u.EmailVerified {
+		s.sendVerification(r, u, u.Email)
+		writeJSON(w, http.StatusOK, map[string]any{"stage": "check_email", "reason": "unverified"})
+		return
+	}
+	if methods := s.mfaMethods(ctx, u.ID); len(methods) > 0 {
+		if err := s.store.SetInteractionPending(ctx, ix.IDHash, u.ID, "pwd"); err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"stage": "mfa", "methods": methods})
+		return
+	}
+	s.store.LoginSucceeded(ctx, u.ID)
+	s.loginDone(w, r, ix, u, "local", "pwd")
+}
+
+// apiMFA checks the second factor after a password: a TOTP code or a recovery code.
+func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
+	ix, ok := s.loginInteraction(w, r)
+	if !ok {
+		return
+	}
+	if ix.PendingUserID == "" {
+		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
+		return
+	}
+	var body struct {
+		Method string `json:"method"`
+		Code   string `json:"code"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	ctx := r.Context()
+	u, err := s.store.User(ctx, ix.PendingUserID)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
+		return
+	}
+	if login, err := s.store.PasswordLogin(ctx, u.Email); err == nil && login.User.ID == u.ID && login.LockedUntil > time.Now().Unix() {
+		writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
+		return
+	}
+	amr := ""
+	switch body.Method {
+	case "totp":
+		if s.checkTOTP(ctx, u.ID, body.Code) {
+			amr = "pwd otp mfa"
+		}
+	case "recovery":
+		if ok, _ := s.store.UseRecoveryCode(ctx, u.ID, store.Hash(normRecoveryCode(body.Code))); ok {
+			amr = "pwd mfa"
+			s.audit(r, store.AuditEvent{Event: "recovery_code_used", UserID: u.ID})
+		}
+	}
+	if amr == "" {
+		s.store.LoginFailed(ctx, u.ID, s.cfg.Local.MaxFailedLogins, s.cfg.Local.Lockout.D())
+		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": body.Method, "reason": "second_factor"}})
+		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_code"})
+		return
+	}
+	s.store.LoginSucceeded(ctx, u.ID)
+	s.loginDone(w, r, ix, u, "local", amr)
+}
+
+func (s *Server) checkTOTP(ctx context.Context, userID, code string) bool {
+	sealed, err := s.store.TOTPSecret(ctx, userID)
+	if err != nil {
+		return false
+	}
+	secret, err := s.box.open(sealed, "totp:"+userID)
+	if err != nil {
+		return false
+	}
+	step := totpMatch(secret, code, time.Now())
+	if step == 0 {
+		return false
+	}
+	ok, _ := s.store.UseTOTPStep(ctx, userID, step) // each code works once
+	return ok
+}
+
+// ---- passkey sign-in (alone, or as the second factor) -------------------------------------
+
+func (s *Server) apiPasskeyBegin(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.PasskeysEnabled() {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return
+	}
+	ix, ok := s.loginInteraction(w, r)
+	if !ok {
+		return
+	}
+	var user *store.User
+	if ix.PendingUserID != "" {
+		u, err := s.store.User(r.Context(), ix.PendingUserID)
+		if err != nil {
+			writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
+			return
+		}
+		user = u
+	}
+	opts, err := s.passkeyLoginOptions(r.Context(), "ix:"+ix.IDHash, user)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "no_passkey"})
+		return
+	}
+	writeJSON(w, http.StatusOK, opts)
+}
+
+func (s *Server) apiPasskeyFinish(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.PasskeysEnabled() {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return
+	}
+	ix, ok := s.loginInteraction(w, r)
+	if !ok {
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_request"})
+		return
+	}
+	ctx := r.Context()
+	var pending *store.User
+	if ix.PendingUserID != "" {
+		if pending, err = s.store.User(ctx, ix.PendingUserID); err != nil {
+			writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
+			return
+		}
+	}
+	u, err := s.finishPasskeyLogin(ctx, "ix:"+ix.IDHash, pending, body)
+	if err != nil {
+		s.log.Info("passkey sign-in refused", "err", err)
+		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, Detail: map[string]any{"method": "passkey"}})
+		writeJSON(w, http.StatusUnauthorized, apiError{Error: "passkey_failed"})
+		return
+	}
+	if pending != nil {
+		s.store.LoginSucceeded(ctx, u.ID)
+		s.loginDone(w, r, ix, u, "local", "pwd hwk mfa")
+		return
+	}
+	s.store.LoginSucceeded(ctx, u.ID)
+	s.loginDone(w, r, ix, u, "passkey", "hwk user mfa")
+}
+
+// ---- sign-up ------------------------------------------------------------------------------
+
+func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
+	ix, ok := s.loginInteraction(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Email    string `json:"email"`
+		Name     string `json:"name"`
+		Password string `json:"password"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(body.Email))
+	name := strings.TrimSpace(body.Name)
+	if !validEmail(email) || len(name) > 128 {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_email"})
+		return
+	}
+	if !s.cfg.SignupAllowed(email) {
+		code := "signup_closed"
+		if s.cfg.Local.Signup == "domains" {
+			code = "domain_not_allowed"
+		}
+		writeJSON(w, http.StatusForbidden, apiError{Error: code})
+		return
+	}
+	if err := s.checkPasswordPolicy(body.Password, email); err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "weak_password"})
+		return
+	}
+	ctx := r.Context()
+	u, err := s.store.CreateLocalUser(ctx, email, name, false)
+	if errors.Is(err, store.ErrConflict) {
+		if s.mailer != nil {
+			// Don't reveal that the address has an account: tell its owner instead.
+			s.sendMail(r, email, "You already have an account",
+				"Someone (hopefully you) tried to create an account with this address, but you already have one.\n\n"+
+					"Sign in, or reset your password here:\n"+s.cfg.URL("/ui/forgot")+"\n\nIf this wasn't you, you can ignore this email.")
+			writeJSON(w, http.StatusOK, map[string]any{"stage": "check_email"})
+			return
+		}
+		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+		return
+	}
+	if err := s.store.SetPassword(ctx, u.ID, hashPassword(body.Password)); err != nil {
+		s.store.DeleteUser(ctx, u.ID)
+		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
+		return
+	}
+	s.audit(r, store.AuditEvent{Event: "signup", ClientID: ix.Params.ClientID, UserID: u.ID})
+	if s.mailer != nil {
+		s.sendVerification(r, u, email)
+	}
+	if s.cfg.RequireVerifiedEmail() {
+		writeJSON(w, http.StatusOK, map[string]any{"stage": "check_email"})
+		return
+	}
+	s.loginDone(w, r, ix, u, "local", "pwd")
+}
+
+func validEmail(e string) bool {
+	at := strings.LastIndexByte(e, '@')
+	return at > 0 && at < len(e)-3 && strings.Contains(e[at:], ".") && len(e) <= 254 && !strings.ContainsAny(e, " \t\r\n<>,;\"")
+}

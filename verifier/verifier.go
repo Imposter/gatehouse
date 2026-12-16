@@ -1,5 +1,6 @@
 // Package verifier checks Gatehouse access tokens in a Go resource server (an API or an
-// MCP server). It verifies the RS256 signature against the issuer's JWKS, the at+jwt type,
+// MCP server). It verifies the signature (any asymmetric JOSE algorithm Gatehouse signs
+// with: ES256/384/512, EdDSA, RS256/384/512, PS256/384/512) against the issuer's JWKS, the at+jwt type,
 // the exact issuer, an exact audience match, and the time claims; and it serves the RFC
 // 9728 protected resource metadata MCP clients use to find the authorization server.
 //
@@ -65,6 +66,9 @@ type Config struct {
 	// ResourceName and ScopesSupported go into the protected resource metadata.
 	ResourceName    string
 	ScopesSupported []string
+	// Algorithms accepted; default all asymmetric JOSE algorithms. HS* and none are
+	// never accepted.
+	Algorithms []jose.SignatureAlgorithm
 	// Leeway for exp and nbf; default 30s.
 	Leeway     time.Duration
 	HTTPClient *http.Client
@@ -88,6 +92,15 @@ func New(cfg Config) (*Verifier, error) {
 	}
 	if cfg.JWKSURL == "" {
 		cfg.JWKSURL = strings.TrimSuffix(cfg.Issuer, "/") + "/jwks.json"
+	}
+	if len(cfg.Algorithms) == 0 {
+		cfg.Algorithms = []jose.SignatureAlgorithm{jose.ES256, jose.ES384, jose.ES512, jose.EdDSA,
+			jose.RS256, jose.RS384, jose.RS512, jose.PS256, jose.PS384, jose.PS512}
+	}
+	for _, a := range cfg.Algorithms {
+		if strings.HasPrefix(string(a), "HS") || a == "none" {
+			return nil, errors.New("verifier: only asymmetric algorithms can be accepted")
+		}
 	}
 	if cfg.Leeway == 0 {
 		cfg.Leeway = 30 * time.Second
@@ -137,7 +150,7 @@ func (v *Verifier) key(ctx context.Context, kid string) (*jose.JSONWebKey, error
 
 // Verify checks a raw access token and returns its claims.
 func (v *Verifier) Verify(ctx context.Context, raw string) (*Claims, error) {
-	tok, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256})
+	tok, err := jwt.ParseSigned(raw, v.cfg.Algorithms)
 	if err != nil || len(tok.Headers) != 1 {
 		return nil, ErrInvalid
 	}
@@ -148,6 +161,9 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Claims, error) {
 	key, err := v.key(ctx, h.KeyID)
 	if err != nil {
 		return nil, err
+	}
+	if key.Algorithm != "" && key.Algorithm != h.Algorithm {
+		return nil, ErrInvalid // a key is only ever valid for the algorithm it is published with
 	}
 	var c Claims
 	var std jwt.Claims

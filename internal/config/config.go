@@ -1,7 +1,7 @@
 // Package config loads Gatehouse's YAML configuration.
 //
 // Values may reference environment variables as ${NAME}. Secrets can be read from files
-// (client_secret_file, secret_file, admin.token_file, signing_key_file), for Docker secrets.
+// (client_secret_file, secret_file, admin.token_file, smtp.password_file), for Docker secrets.
 package config
 
 import (
@@ -111,6 +111,9 @@ type Client struct {
 	// FirstParty clients skip the consent page.
 	FirstParty bool   `yaml:"first_party"`
 	Theme      string `yaml:"theme"`
+	// SigningAlg signs this client's ID tokens (and its access tokens when no resource is
+	// requested). Default: signing.default.
+	SigningAlg string `yaml:"signing_alg"`
 
 	secretDigest []byte
 }
@@ -134,6 +137,8 @@ type Resource struct {
 	Scopes []string `yaml:"scopes"`
 	Access *Access  `yaml:"access"`
 	Theme  string   `yaml:"theme"`
+	// SigningAlg signs access tokens for this resource. Default: signing.default.
+	SigningAlg string `yaml:"signing_alg"`
 }
 
 func (r *Resource) DisplayName() string {
@@ -189,6 +194,8 @@ type RateLimits struct {
 	Token     int `yaml:"token"`
 	API       int `yaml:"api"`
 	Register  int `yaml:"register"`
+	// Login covers password, second-factor, sign-up and email-link calls. Default 20.
+	Login int `yaml:"login"`
 }
 
 type Admin struct {
@@ -208,24 +215,76 @@ func (a *Admin) Check(token string) bool {
 	return subtle.ConstantTimeCompare(sum[:], a.digest) == 1
 }
 
+// Local is password sign-in, accounts created in Gatehouse itself.
+type Local struct {
+	Enabled *bool `yaml:"enabled"` // default true
+	// Signup: "invite" (only admins create accounts: CLI or admin API), "domains" (anyone
+	// with a verified address at signup_domains; needs smtp), or "open".
+	Signup        string   `yaml:"signup"`
+	SignupDomains []string `yaml:"signup_domains"`
+	// RequireVerifiedEmail refuses password sign-in until the address is verified.
+	// Default: true when smtp is configured.
+	RequireVerifiedEmail *bool    `yaml:"require_verified_email"`
+	PasswordMinLength    int      `yaml:"password_min_length"` // default 10
+	MaxFailedLogins      int      `yaml:"max_failed_logins"`   // default 5
+	Lockout              Duration `yaml:"lockout"`             // default 15m
+	// LinkTTL is how long email links (verify, reset, invite) work. Default 24h; invites 7d.
+	LinkTTL   Duration `yaml:"link_ttl"`
+	InviteTTL Duration `yaml:"invite_ttl"`
+}
+
+// Passkeys are WebAuthn credentials: a sign-in method on their own and a second factor.
+type Passkeys struct {
+	Enabled *bool  `yaml:"enabled"` // default true
+	RPID    string `yaml:"rp_id"`   // default: the issuer's host
+	RPName  string `yaml:"rp_name"` // default "Gatehouse"
+}
+
+// Account is what users may change themselves.
+type Account struct {
+	AllowDelete *bool `yaml:"allow_delete"` // default true
+	AllowLink   *bool `yaml:"allow_link"`   // default true: link providers to an account
+	// ReauthWindow: sensitive changes need a sign-in this recent. Default 10m.
+	ReauthWindow Duration `yaml:"reauth_window"`
+}
+
+// SMTP sends verification, reset and invite emails. Without it, admins hand out links.
+type SMTP struct {
+	Host         string `yaml:"host"`
+	Port         int    `yaml:"port"` // default 587
+	Username     string `yaml:"username"`
+	Password     string `yaml:"password"`
+	PasswordFile string `yaml:"password_file"`
+	From         string `yaml:"from"`
+	// TLS: "starttls" (default), "tls" (implicit, port 465) or "none" (local relay only).
+	TLS string `yaml:"tls"`
+}
+
+func (s *SMTP) Enabled() bool { return s.Host != "" }
+
 type Config struct {
-	Issuer              string             `yaml:"issuer"`
-	Listen              string             `yaml:"listen"`
-	DataDir             string             `yaml:"data_dir"`
-	Database            string             `yaml:"database"`
-	SigningKeyFile      string             `yaml:"signing_key_file"`
-	PreviousSigningKeys []string           `yaml:"previous_signing_key_files"`
-	TrustedProxies      []string           `yaml:"trusted_proxies"`
-	Upstreams           []*Upstream        `yaml:"upstreams"`
-	Clients             []*Client          `yaml:"clients"`
-	Resources           []*Resource        `yaml:"resources"`
-	Roles               map[string]*Access `yaml:"roles"`
-	CIMD                CIMD               `yaml:"cimd"`
-	DCR                 DCR                `yaml:"dcr"`
-	Tokens              Tokens             `yaml:"tokens"`
-	UI                  UI                 `yaml:"ui"`
-	RateLimits          RateLimits         `yaml:"rate_limits"`
-	Admin               Admin              `yaml:"admin"`
+	Issuer         string             `yaml:"issuer"`
+	Listen         string             `yaml:"listen"`
+	DataDir        string             `yaml:"data_dir"`
+	Database       string             `yaml:"database"`
+	Signing        Signing            `yaml:"signing"`
+	TrustedProxies []string           `yaml:"trusted_proxies"`
+	Upstreams      []*Upstream        `yaml:"upstreams"`
+	Clients        []*Client          `yaml:"clients"`
+	Resources      []*Resource        `yaml:"resources"`
+	Roles          map[string]*Access `yaml:"roles"`
+	CIMD           CIMD               `yaml:"cimd"`
+	DCR            DCR                `yaml:"dcr"`
+	Tokens         Tokens             `yaml:"tokens"`
+	UI             UI                 `yaml:"ui"`
+	RateLimits     RateLimits         `yaml:"rate_limits"`
+	Admin          Admin              `yaml:"admin"`
+	Local          Local              `yaml:"local"`
+	Passkeys       Passkeys           `yaml:"passkeys"`
+	Account        Account            `yaml:"account"`
+	SMTP           SMTP               `yaml:"smtp"`
+	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
+	SecretKeyFile string `yaml:"secret_key_file"`
 
 	issuerPath     string
 	clients        map[string]*Client
@@ -336,6 +395,7 @@ func (c *Config) finish(baseDir string) error {
 	c.issuerPath = u.Path
 
 	def(&c.Listen, ":8080")
+	def(&c.DataDir, os.Getenv("GATEHOUSE_DATA_DIR")) // the Docker image sets /data
 	def(&c.DataDir, "data")
 	if !filepath.IsAbs(c.DataDir) {
 		c.DataDir = filepath.Join(baseDir, c.DataDir)
@@ -388,15 +448,17 @@ func (c *Config) finish(baseDir string) error {
 	def(&c.RateLimits.Token, 120)
 	def(&c.RateLimits.API, 120)
 	def(&c.RateLimits.Register, 10)
+	def(&c.RateLimits.Login, 20)
 
-	if c.SigningKeyFile != "" && !filepath.IsAbs(c.SigningKeyFile) {
-		c.SigningKeyFile = filepath.Join(baseDir, c.SigningKeyFile)
+	if err := c.finishSigning(baseDir); err != nil {
+		return err
 	}
-	def(&c.SigningKeyFile, filepath.Join(c.DataDir, "signing-key.pem"))
-	for i, p := range c.PreviousSigningKeys {
-		if !filepath.IsAbs(p) {
-			c.PreviousSigningKeys[i] = filepath.Join(baseDir, p)
-		}
+	if c.SecretKeyFile != "" && !filepath.IsAbs(c.SecretKeyFile) {
+		c.SecretKeyFile = filepath.Join(baseDir, c.SecretKeyFile)
+	}
+	def(&c.SecretKeyFile, filepath.Join(c.DataDir, "secret.key"))
+	if err := c.finishAccounts(baseDir); err != nil {
+		return err
 	}
 
 	for _, cidr := range c.TrustedProxies {
@@ -414,8 +476,8 @@ func (c *Config) finish(baseDir string) error {
 		c.trustedProxies = append(c.trustedProxies, n)
 	}
 
-	if len(c.Upstreams) == 0 {
-		return errors.New("configure at least one upstream identity provider")
+	if len(c.Upstreams) == 0 && !c.LocalEnabled() && !c.PasskeysEnabled() {
+		return errors.New("configure an upstream identity provider, or enable local (password) accounts")
 	}
 	c.upstreams = map[string]*Upstream{}
 	for _, up := range c.Upstreams {

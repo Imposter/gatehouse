@@ -9,7 +9,7 @@ import (
 
 // The UI's pages. All are one level below /ui/ so the app can use relative asset URLs
 // whatever the issuer's path is.
-var uiPages = []string{"login", "consent", "account", "logout", "logged-out", "error"}
+var uiPages = []string{"login", "signup", "forgot", "reset", "verify", "consent", "account", "logout", "logged-out", "error"}
 
 func osDirFS(dir string) fs.FS { return os.DirFS(dir) }
 

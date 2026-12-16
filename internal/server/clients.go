@@ -35,6 +35,7 @@ type client struct {
 	Access                 *config.Access
 	FirstParty             bool
 	Theme                  string
+	SigningAlg             string // for ID tokens, and access tokens without a resource; "" = default
 	public                 bool
 	checkSecret            func(string) bool
 }
@@ -50,7 +51,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			ID: c.ID, Name: c.Name, Kind: kindConfig,
 			RedirectURIs: c.RedirectURIs, PostLogoutRedirectURIs: c.PostLogoutRedirectURIs,
 			ExtraScopes: c.Scopes, Resources: c.Resources, Access: c.Access,
-			FirstParty: c.FirstParty, Theme: c.Theme,
+			FirstParty: c.FirstParty, Theme: c.Theme, SigningAlg: c.SigningAlg,
 			public: c.Public(), checkSecret: c.CheckSecret,
 		}, nil
 	}
@@ -60,7 +61,11 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			s.log.Warn("refused client metadata document", "client_id", id, "reason", err.Error())
 			return nil, errUnknownClient
 		}
-		return &client{ID: id, Name: doc.ClientName, Kind: kindCIMD, Host: doc.Host, RedirectURIs: doc.RedirectURIs, Theme: s.cfg.CIMD.Theme, public: true}, nil
+		if doc.IDTokenAlg != "" && !s.keys.Enabled(doc.IDTokenAlg) {
+			s.log.Warn("refused client metadata document", "client_id", id, "reason", "id_token_signed_response_alg is not enabled: "+doc.IDTokenAlg)
+			return nil, errUnknownClient
+		}
+		return &client{ID: id, Name: doc.ClientName, Kind: kindCIMD, Host: doc.Host, RedirectURIs: doc.RedirectURIs, Theme: s.cfg.CIMD.Theme, SigningAlg: doc.IDTokenAlg, public: true}, nil
 	}
 	if s.cfg.DCR.Enabled {
 		d, err := s.store.DCRClient(ctx, id)
@@ -74,7 +79,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 		secretHash := d.SecretHash
 		return &client{
 			ID: id, Name: meta.ClientName, Kind: kindDCR, RedirectURIs: meta.RedirectURIs,
-			public: secretHash == "",
+			SigningAlg: meta.IDTokenAlg, public: secretHash == "",
 			checkSecret: func(sec string) bool {
 				return secretHash != "" && subtle.ConstantTimeCompare([]byte(store.Hash(sec)), []byte(secretHash)) == 1
 			},

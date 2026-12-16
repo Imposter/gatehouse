@@ -6,13 +6,16 @@
     verify = GatehouseVerifier("https://auth.example.com", "https://api.example.com/mcp")
     claims = verify(request.headers["Authorization"].removeprefix("Bearer "))
 
-The checks are the ones Gatehouse's contract asks for: RS256 only, typ at+jwt, the exact
+The checks are the ones Gatehouse's contract asks for: an asymmetric alg that matches the key (ES256 by default), typ at+jwt, the exact
 issuer, an exact audience match (a token for another resource is refused), exp/nbf, and a
 JWKS that is refetched when an unknown kid appears (key rotation).
 """
 
 import jwt  # PyJWT
 
+
+# Every asymmetric algorithm Gatehouse can sign with. Never HS* or "none".
+ALGORITHMS = {"ES256", "ES384", "ES512", "EdDSA", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512"}
 
 class InvalidToken(Exception):
     pass
@@ -31,10 +34,13 @@ class GatehouseVerifier:
             if header.get("typ", "").lower() not in ("at+jwt", "application/at+jwt"):
                 raise InvalidToken("not an access token")
             key = self.jwks.get_signing_key_from_jwt(token)
+            # The token's alg must be the one its key was made for (no algorithm confusion).
+            if header.get("alg") not in ALGORITHMS or key.algorithm_name != header.get("alg"):
+                raise InvalidToken("unexpected signing algorithm")
             claims = jwt.decode(
                 token,
                 key.key,
-                algorithms=["RS256"],
+                algorithms=[header["alg"]],
                 issuer=self.issuer,
                 audience=self.audience,
                 leeway=self.leeway,

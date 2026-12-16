@@ -1,0 +1,127 @@
+import { useEffect, useState } from "react";
+import { Card, Loading, useUI } from "../App";
+import { api, ApiError, basePath, go, linkToken, type Redirect } from "../api";
+import { Field, Form } from "../ui";
+import { ErrorPage } from "./ErrorPage";
+
+/** Pages reached from email links and the forgot-password form. */
+
+export function Forgot() {
+  const { t, setTheme } = useUI();
+  const [email, setEmail] = useState("");
+  const [result, setResult] = useState<"sent" | "no_email">();
+  useEffect(() => setTheme("default"), []);
+  if (result)
+    return (
+      <Card>
+        <h1>{t("forgot.title")}</h1>
+        <p className="gh-muted" role="status">
+          {t(result === "sent" ? "forgot.sent" : "forgot.no_email")}
+        </p>
+        <div className="gh-actions">
+          <a className="gh-button gh-button-secondary" href={`${basePath}/account`}>
+            {t("logged_out.account")}
+          </a>
+        </div>
+      </Card>
+    );
+  return (
+    <Card>
+      <h1>{t("forgot.title")}</h1>
+      <p className="gh-muted">{t("forgot.body")}</p>
+      <Form
+        submit={t("forgot.submit")}
+        onSubmit={async () => {
+          const r = await api.public<{ email: boolean }>("/api/v1/password/forgot", { email });
+          setResult(r.email ? "sent" : "no_email");
+        }}
+      >
+        <Field label={t("login.email")} type="email" value={email} onChange={setEmail} autoComplete="email" autoFocus inputMode="email" />
+      </Form>
+    </Card>
+  );
+}
+
+interface LinkInfo {
+  kind: "reset" | "invite" | "verify" | "email_change";
+  email: string;
+  name?: string;
+  password_min_length: number;
+}
+
+export function Reset() {
+  const { t, setTheme } = useUI();
+  const token = linkToken();
+  const [info, setInfo] = useState<LinkInfo>();
+  const [err, setErr] = useState<string>();
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  useEffect(() => {
+    setTheme("default");
+    api.public<LinkInfo>("/api/v1/links/inspect", { token }).then(
+      (i) => {
+        setInfo(i);
+        setName(i.name ?? "");
+      },
+      (e) => setErr(e instanceof ApiError ? e.code : "server_error"),
+    );
+  }, []);
+  if (err || !token) return <ErrorPage code={err ?? "expired"} />;
+  if (!info) return <Loading />;
+  const invite = info.kind === "invite";
+  return (
+    <Card>
+      <h1>{t(invite ? "invite.title" : "reset.title")}</h1>
+      <p className="gh-muted">{info.email}</p>
+      <Form
+        submit={t("reset.submit")}
+        onSubmit={async () => {
+          const r = await api.public<Redirect>("/api/v1/password/reset", { token, password, name });
+          go(r.redirect);
+        }}
+      >
+        {/* A hidden username field lets password managers save the new password correctly. */}
+        <input className="gh-hidden" type="email" autoComplete="username" value={info.email} readOnly tabIndex={-1} aria-hidden="true" />
+        {invite && <Field label={t("signup.name")} value={name} onChange={setName} autoComplete="name" required={false} />}
+        <Field
+          label={t("account.password_new")}
+          type="password"
+          value={password}
+          onChange={setPassword}
+          autoComplete="new-password"
+          minLength={info.password_min_length}
+          hint={t("password.hint", { n: String(info.password_min_length) })}
+          autoFocus
+        />
+      </Form>
+    </Card>
+  );
+}
+
+export function Verify() {
+  const { t, setTheme } = useUI();
+  const token = linkToken();
+  const [err, setErr] = useState<string>();
+  const [target, setTarget] = useState<string>();
+  useEffect(() => {
+    setTheme("default");
+    if (!token) return setErr("expired");
+    api.public<Redirect>("/api/v1/email/verify", { token }).then(
+      (r) => setTarget(r.redirect),
+      (e) => setErr(e instanceof ApiError ? e.code : "server_error"),
+    );
+  }, []);
+  if (err) return <ErrorPage code={err} />;
+  return (
+    <Card>
+      <h1>{t(target ? "verify.done" : "verify.title")}</h1>
+      {target && (
+        <div className="gh-actions">
+          <a className="gh-button gh-button-primary" href={target}>
+            {t("continue")}
+          </a>
+        </div>
+      )}
+    </Card>
+  );
+}

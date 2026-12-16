@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Card, Loading, useUI } from "../App";
 import { api, ApiError, go, type Account as AccountData, type Redirect } from "../api";
 import { ErrorPage } from "./ErrorPage";
+import { Alert } from "../ui";
+import { DeleteAccount, Linked, Passkeys, Password, Profile, TwoStep } from "./Security";
 
 function when(unix: number) {
   return new Date(unix * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -18,7 +20,8 @@ export function Account() {
   const { t, setTheme } = useUI();
   const [data, setData] = useState<AccountData>();
   const [err, setErr] = useState<string>();
-  const load = () =>
+  const notice = new URLSearchParams(window.location.search).get("notice");
+  const load = (): Promise<void> =>
     api.get<AccountData>("/api/v1/account").then(
       (d) => {
         setTheme(d.theme);
@@ -48,16 +51,26 @@ export function Account() {
   return (
     <Card wide>
       <h1>{t("account.title")}</h1>
-      <div className="gh-user">        <div>
+      {notice === "linked" && <Alert kind="info" code="account.notice_linked" />}
+      {notice === "already_linked" && <Alert code="account.notice_already_linked" kind="info" />}
+      <div className="gh-user">
+        <div>
           <div className="gh-strong">{data.user.name || data.user.email}</div>
           {data.user.name && data.user.email && <div className="gh-muted">{data.user.email}</div>}
         </div>
       </div>
-      {data.roles.length > 0 && (
+      {data.roles?.length > 0 && (
         <p className="gh-muted gh-small">
           {t("account.roles")}: {data.roles.join(", ")}
         </p>
       )}
+
+      <Profile data={data} reload={load} />
+      <h2 className="gh-section-title">{t("account.security")}</h2>
+      <Password data={data} reload={load} />
+      <TwoStep data={data} reload={load} />
+      <Passkeys data={data} reload={load} />
+      <Linked data={data} reload={load} />
 
       <h2>{t("account.apps")}</h2>
       {data.apps.length === 0 ? (
@@ -123,6 +136,7 @@ export function Account() {
           {t("account.sign_out")}
         </button>
       </div>
+      <DeleteAccount data={data} />
     </Card>
   );
 }

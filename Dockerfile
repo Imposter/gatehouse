@@ -21,6 +21,6 @@ COPY --from=build /gatehouse /gatehouse
 USER nonroot:nonroot
 EXPOSE 8080
 VOLUME ["/data"]
-ENV GATEHOUSE_CONFIG=/etc/gatehouse/gatehouse.yaml
+ENV GATEHOUSE_CONFIG=/etc/gatehouse/gatehouse.yaml GATEHOUSE_DATA_DIR=/data
 ENTRYPOINT ["/gatehouse"]
 CMD ["serve"]

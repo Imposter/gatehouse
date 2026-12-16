@@ -32,7 +32,7 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"response_modes_supported":                       []string{"query"},
 		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
 		"subject_types_supported":                        []string{"public"},
-		"id_token_signing_alg_values_supported":          []string{"RS256"},
+		"id_token_signing_alg_values_supported":          s.keys.Algorithms(),
 		"token_endpoint_auth_methods_supported":          authMethods,
 		"revocation_endpoint_auth_methods_supported":     authMethods,
 		"code_challenge_methods_supported":               []string{"S256"},
@@ -248,7 +248,8 @@ func hasPrompt(p *store.AuthParams, v string) bool {
 
 // startLogin goes straight to the only upstream, or to the UI's provider picker.
 func (s *Server) startLogin(w http.ResponseWriter, r *http.Request, interactionID string) {
-	if len(s.cfg.Upstreams) == 1 {
+	// Straight to the provider when it's the only way to sign in.
+	if len(s.cfg.Upstreams) == 1 && !s.cfg.LocalEnabled() && !s.cfg.PasskeysEnabled() {
 		http.Redirect(w, r, s.cfg.URL("/login/"+s.cfg.Upstreams[0].ID+"?"+url.Values{"interaction": {interactionID}}.Encode()), http.StatusSeeOther)
 		return
 	}
@@ -345,7 +346,7 @@ func (s *Server) codeRedirect(r *http.Request, ix *store.Interaction, cl *client
 	}
 	code, err := s.store.CreateCode(r.Context(), &store.AuthCode{
 		ClientID: cl.ID, UserID: u.ID, SessionHash: sess.IDHash, RedirectURI: p.RedirectURI,
-		CodeChallenge: p.CodeChallenge, Scopes: p.Scopes, Resource: p.Resource, Nonce: p.Nonce, AuthTime: sess.AuthTime,
+		CodeChallenge: p.CodeChallenge, Scopes: p.Scopes, Resource: p.Resource, Nonce: p.Nonce, AuthTime: sess.AuthTime, AMR: sess.AMR,
 	}, s.cfg.Tokens.CodeTTL.D())
 	if err != nil {
 		return s.clientRedirectURL(p.RedirectURI, p.State, authErrorParams("server_error", "")), nil

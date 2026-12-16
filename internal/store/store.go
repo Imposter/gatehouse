@@ -145,33 +145,18 @@ type User struct {
 	CreatedAt     int64  `json:"created_at"`
 	LastLoginAt   int64  `json:"last_login_at"`
 	Disabled      bool   `json:"disabled"`
+	ProfileLocked bool   `json:"-"` // the user edited their profile; upstream logins don't overwrite it
 }
 
-const userCols = `id, upstream, upstream_sub, email, email_verified, name, picture, created_at, last_login_at, disabled`
+const userCols = `id, upstream, upstream_sub, email, email_verified, name, picture, created_at, last_login_at, disabled, profile_locked`
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Upstream, &u.UpstreamSub, &u.Email, &u.EmailVerified, &u.Name, &u.Picture, &u.CreatedAt, &u.LastLoginAt, &u.Disabled)
+	err := row.Scan(&u.ID, &u.Upstream, &u.UpstreamSub, &u.Email, &u.EmailVerified, &u.Name, &u.Picture, &u.CreatedAt, &u.LastLoginAt, &u.Disabled, &u.ProfileLocked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return &u, err
-}
-
-// UpsertUser records a login from an upstream identity, creating the user on first login.
-// Users are keyed by (upstream, upstream subject); profile fields are refreshed each time.
-func (s *Store) UpsertUser(ctx context.Context, u *User) (*User, error) {
-	t := now()
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-		ON CONFLICT (upstream, upstream_sub) DO UPDATE SET
-			email = excluded.email, email_verified = excluded.email_verified,
-			name = excluded.name, picture = excluded.picture, last_login_at = excluded.last_login_at`,
-		NewID(), u.Upstream, u.UpstreamSub, u.Email, u.EmailVerified, u.Name, u.Picture, t, t)
-	if err != nil {
-		return nil, err
-	}
-	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE upstream = ? AND upstream_sub = ?`, u.Upstream, u.UpstreamSub))
 }
 
 func (s *Store) User(ctx context.Context, id string) (*User, error) {
@@ -237,13 +222,14 @@ type Session struct {
 	ExpiresAt  int64  `json:"expires_at"`
 	UserAgent  string `json:"user_agent"`
 	IP         string `json:"ip"`
+	AMR        string `json:"amr"` // space-separated RFC 8176 methods: pwd otp hwk fed ...
 }
 
-const sessionCols = `id_hash, user_id, csrf, upstream, auth_time, created_at, last_seen_at, expires_at, user_agent, ip`
+const sessionCols = `id_hash, user_id, csrf, upstream, auth_time, created_at, last_seen_at, expires_at, user_agent, ip, amr`
 
 func scanSession(row interface{ Scan(...any) error }) (*Session, error) {
 	var x Session
-	err := row.Scan(&x.IDHash, &x.UserID, &x.CSRF, &x.Upstream, &x.AuthTime, &x.CreatedAt, &x.LastSeenAt, &x.ExpiresAt, &x.UserAgent, &x.IP)
+	err := row.Scan(&x.IDHash, &x.UserID, &x.CSRF, &x.Upstream, &x.AuthTime, &x.CreatedAt, &x.LastSeenAt, &x.ExpiresAt, &x.UserAgent, &x.IP, &x.AMR)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -251,15 +237,15 @@ func scanSession(row interface{ Scan(...any) error }) (*Session, error) {
 }
 
 // CreateSession starts a browser SSO session and returns its (unhashed) ID for the cookie.
-func (s *Store) CreateSession(ctx context.Context, userID, upstream, userAgent, ip string, maxTTL time.Duration) (string, *Session, error) {
+func (s *Store) CreateSession(ctx context.Context, userID, upstream, amr, userAgent, ip string, maxTTL time.Duration) (string, *Session, error) {
 	id := NewSecret()
 	t := now()
 	if len(userAgent) > 256 {
 		userAgent = userAgent[:256]
 	}
-	x := &Session{IDHash: Hash(id), UserID: userID, CSRF: NewSecret(), Upstream: upstream, AuthTime: t, CreatedAt: t, LastSeenAt: t, ExpiresAt: t + int64(maxTTL.Seconds()), UserAgent: userAgent, IP: ip}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		x.IDHash, x.UserID, x.CSRF, x.Upstream, x.AuthTime, x.CreatedAt, x.LastSeenAt, x.ExpiresAt, x.UserAgent, x.IP)
+	x := &Session{IDHash: Hash(id), UserID: userID, CSRF: NewSecret(), Upstream: upstream, AuthTime: t, CreatedAt: t, LastSeenAt: t, ExpiresAt: t + int64(maxTTL.Seconds()), UserAgent: userAgent, IP: ip, AMR: amr}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		x.IDHash, x.UserID, x.CSRF, x.Upstream, x.AuthTime, x.CreatedAt, x.LastSeenAt, x.ExpiresAt, x.UserAgent, x.IP, x.AMR)
 	return id, x, err
 }
 
@@ -350,18 +336,20 @@ type Interaction struct {
 	UpstreamVerifier  string
 	UserID            string
 	SessionHash       string
+	PendingUserID     string // password accepted, second factor still to come
+	PendingAMR        string
 	CreatedAt         int64
 	ExpiresAt         int64
 	CompletedAt       *int64
 }
 
-const interactionCols = `id_hash, kind, params, browser_hash, csrf, upstream_id, upstream_state_hash, upstream_nonce, upstream_verifier, user_id, session_hash, created_at, expires_at, completed_at`
+const interactionCols = `id_hash, kind, params, browser_hash, csrf, upstream_id, upstream_state_hash, upstream_nonce, upstream_verifier, user_id, session_hash, created_at, expires_at, completed_at, pending_user_id, pending_amr`
 
 func scanInteraction(row interface{ Scan(...any) error }) (*Interaction, error) {
 	var x Interaction
 	var params string
 	var completed sql.NullInt64
-	err := row.Scan(&x.IDHash, &x.Kind, &params, &x.BrowserHash, &x.CSRF, &x.UpstreamID, &x.UpstreamStateHash, &x.UpstreamNonce, &x.UpstreamVerifier, &x.UserID, &x.SessionHash, &x.CreatedAt, &x.ExpiresAt, &completed)
+	err := row.Scan(&x.IDHash, &x.Kind, &params, &x.BrowserHash, &x.CSRF, &x.UpstreamID, &x.UpstreamStateHash, &x.UpstreamNonce, &x.UpstreamVerifier, &x.UserID, &x.SessionHash, &x.CreatedAt, &x.ExpiresAt, &completed, &x.PendingUserID, &x.PendingAMR)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -379,7 +367,7 @@ func (s *Store) CreateInteraction(ctx context.Context, kind string, p AuthParams
 	id := NewSecret()
 	t := now()
 	x := &Interaction{IDHash: Hash(id), Kind: kind, Params: p, BrowserHash: browserHash, CSRF: NewSecret(), CreatedAt: t, ExpiresAt: t + int64(ttl.Seconds())}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO interactions (`+interactionCols+`) VALUES (?, ?, ?, ?, ?, '', '', '', '', '', '', ?, ?, NULL)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO interactions (`+interactionCols+`) VALUES (?, ?, ?, ?, ?, '', '', '', '', '', '', ?, ?, NULL, '', '')`,
 		x.IDHash, kind, jsonText(p), browserHash, x.CSRF, t, x.ExpiresAt)
 	return id, x, err
 }
@@ -405,7 +393,7 @@ func (s *Store) SetInteractionUpstream(ctx context.Context, idHash, upstreamID, 
 
 // SetInteractionUser records who signed in; the upstream state can't be replayed after this.
 func (s *Store) SetInteractionUser(ctx context.Context, idHash, userID, sessionHash string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE interactions SET user_id = ?, session_hash = ?, upstream_state_hash = '', upstream_verifier = '' WHERE id_hash = ?`, userID, sessionHash, idHash)
+	_, err := s.db.ExecContext(ctx, `UPDATE interactions SET user_id = ?, session_hash = ?, upstream_state_hash = '', upstream_verifier = '', pending_user_id = '', pending_amr = '' WHERE id_hash = ?`, userID, sessionHash, idHash)
 	return err
 }
 
@@ -432,6 +420,7 @@ type AuthCode struct {
 	Resource      string
 	Nonce         string
 	AuthTime      int64
+	AMR           string
 	ExpiresAt     int64
 	UsedAt        *int64
 	GrantID       string
@@ -441,9 +430,9 @@ type AuthCode struct {
 func (s *Store) CreateCode(ctx context.Context, c *AuthCode, ttl time.Duration) (string, error) {
 	code := NewSecret()
 	t := now()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO auth_codes (code_hash, client_id, user_id, session_hash, redirect_uri, code_challenge, scopes, resource, nonce, auth_time, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		Hash(code), c.ClientID, c.UserID, c.SessionHash, c.RedirectURI, c.CodeChallenge, jsonText(c.Scopes), c.Resource, c.Nonce, c.AuthTime, t, t+int64(ttl.Seconds()))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO auth_codes (code_hash, client_id, user_id, session_hash, redirect_uri, code_challenge, scopes, resource, nonce, auth_time, created_at, expires_at, amr)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		Hash(code), c.ClientID, c.UserID, c.SessionHash, c.RedirectURI, c.CodeChallenge, jsonText(c.Scopes), c.Resource, c.Nonce, c.AuthTime, t, t+int64(ttl.Seconds()), c.AMR)
 	return code, err
 }
 
@@ -451,8 +440,8 @@ func (s *Store) Code(ctx context.Context, code string) (*AuthCode, error) {
 	var c AuthCode
 	var scopes string
 	var used sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT code_hash, client_id, user_id, session_hash, redirect_uri, code_challenge, scopes, resource, nonce, auth_time, expires_at, used_at, grant_id FROM auth_codes WHERE code_hash = ?`, Hash(code)).
-		Scan(&c.CodeHash, &c.ClientID, &c.UserID, &c.SessionHash, &c.RedirectURI, &c.CodeChallenge, &scopes, &c.Resource, &c.Nonce, &c.AuthTime, &c.ExpiresAt, &used, &c.GrantID)
+	err := s.db.QueryRowContext(ctx, `SELECT code_hash, client_id, user_id, session_hash, redirect_uri, code_challenge, scopes, resource, nonce, auth_time, expires_at, used_at, grant_id, amr FROM auth_codes WHERE code_hash = ?`, Hash(code)).
+		Scan(&c.CodeHash, &c.ClientID, &c.UserID, &c.SessionHash, &c.RedirectURI, &c.CodeChallenge, &scopes, &c.Resource, &c.Nonce, &c.AuthTime, &c.ExpiresAt, &used, &c.GrantID, &c.AMR)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -790,6 +779,8 @@ func (s *Store) Prune(ctx context.Context) error {
 		`DELETE FROM sessions WHERE expires_at < ? OR revoked_at < ? - 86400`,
 		`DELETE FROM refresh_tokens WHERE expires_at < ?`,
 		`DELETE FROM cimd_cache WHERE expires_at < ?`,
+		`DELETE FROM challenges WHERE expires_at < ?`,
+		`DELETE FROM email_tokens WHERE expires_at < ? - 86400`,
 	}
 	for _, q := range stmts {
 		args := []any{t}
