@@ -744,8 +744,10 @@ func (s *Store) AuditEvents(ctx context.Context, event string, limit int) ([]*Au
 // Prune deletes expired, finished state. Run it periodically.
 // PruneOptions are the configurable parts of Prune.
 type PruneOptions struct {
-	// UnverifiedAfter removes password sign-ups whose address was never confirmed, this
-	// long after they were made (0 keeps them: when unverified accounts can sign in).
+	// UnverifiedAfter removes password sign-ups that were never usable, this long after
+	// they were made (0 keeps them): address never confirmed, never signed in, and nothing
+	// attached (no session, grant, passkey, linked provider, or link still valid, such as
+	// an invite).
 	UnverifiedAfter time.Duration
 	// DCRIdle removes registered clients that haven't been used for this long.
 	DCRIdle time.Duration
@@ -760,8 +762,13 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		return err
 	}
 	if o.UnverifiedAfter > 0 {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE upstream = 'local' AND email_verified = 0 AND created_at < ?
-			AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = users.id)`, t-int64(o.UnverifiedAfter.Seconds())); err != nil {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE upstream = 'local' AND email_verified = 0 AND last_login_at = 0 AND created_at < ?
+			AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = users.id)
+			AND NOT EXISTS (SELECT 1 FROM sessions x WHERE x.user_id = users.id)
+			AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.user_id = users.id)
+			AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = users.id)
+			AND NOT EXISTS (SELECT 1 FROM email_tokens e WHERE e.user_id = users.id AND e.expires_at > ?)`,
+			t-int64(o.UnverifiedAfter.Seconds()), t); err != nil {
 			return err
 		}
 	}

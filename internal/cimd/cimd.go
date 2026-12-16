@@ -185,6 +185,10 @@ func (f *Fetcher) Get(ctx context.Context, clientID string) (*Document, error) {
 	if !*f.cfg.Enabled {
 		return nil, refuse("client metadata documents are disabled")
 	}
+	// Nothing here stops when the request does: a dropped request must neither leave a
+	// refusal in the negative cache nor make the next one fetch again. The HTTP client's
+	// timeout bounds the fetch.
+	ctx = context.WithoutCancel(ctx)
 	host, err := f.CheckURL(clientID)
 	if err != nil {
 		return nil, err
@@ -221,9 +225,6 @@ func (f *Fetcher) Get(ctx context.Context, clientID string) (*Document, error) {
 	if raw, err := f.cache.CachedCIMD(ctx, clientID); err == nil {
 		return f.validate(clientID, host, raw)
 	}
-	// The fetch doesn't stop when this request does: a dropped request must not leave a
-	// refusal in the negative cache. The client's timeout bounds it.
-	ctx = context.WithoutCancel(ctx)
 	raw, ttl, err := f.fetch(ctx, clientID)
 	var doc *Document
 	if err == nil {

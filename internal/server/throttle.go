@@ -38,10 +38,11 @@ func prefixKey(ip string, v4, v6 int) string {
 // the owner hasn't signed in from before, and emails the owner when it trips.
 func (s *Server) attempt(r *http.Request, userID, email string) bool {
 	max := s.cfg.Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, s.cfg.Local.Lockout.D())
+	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, 10*max, s.cfg.Local.Lockout.D())
 	if err != nil {
 		return false
 	}
+	s.alert(r, userID, email, a)
 	if a.AccountLocked && email != "" {
 		s.audit(r, store.AuditEvent{Event: "account_locked", UserID: userID})
 		s.sendMail(r, email, "Too many sign-in attempts",
@@ -56,6 +57,25 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 // (the owner's known networks keep their own budget).
 func (s *Server) attemptCode(r *http.Request, userID string) bool {
 	max := s.cfg.Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg.Local.Lockout.D())
-	return err == nil && a.Allowed
+	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, 2*max, s.cfg.Local.Lockout.D())
+	if err != nil {
+		return false
+	}
+	if a.Alert {
+		if u, err := s.store.User(r.Context(), userID); err == nil {
+			s.alert(r, userID, u.Email, a)
+		}
+	}
+	return a.Allowed
+}
+
+// alert tells the owner when a day's wrong guesses reach the alert level without having
+// tripped a lock: slow guessing is still noticed.
+func (s *Server) alert(r *http.Request, userID, email string, a store.Attempt) {
+	if !a.Alert || a.AccountLocked || email == "" {
+		return
+	}
+	s.audit(r, store.AuditEvent{Event: "many_failed_logins", UserID: userID})
+	s.sendMail(r, email, "Many failed sign-in attempts",
+		"There were many wrong passwords or codes for your account today. If this wasn't you, someone may be guessing: consider changing your password, and adding a passkey or an authenticator app.")
 }

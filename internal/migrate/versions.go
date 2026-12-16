@@ -258,4 +258,9 @@ var All = []Migration{
 			integer("last_ok_at"),
 		}, PrimaryKey: []string{"user_id", "source"}}),
 	}},
+
+	{Version: "005_dcr_source", Ops: []Op{
+		// The network that registered a client, to limit unused registrations per network.
+		AddColumn("dcr_clients", text("source", "")),
+	}},
 }

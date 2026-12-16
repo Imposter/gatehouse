@@ -61,6 +61,7 @@ type Server struct {
 	limits    map[string]*limiter
 	mux       *http.ServeMux
 	mailer    mail.Sender
+	mailQuota mailQuota
 	box       *secretBox
 	webauthn  *webauthn.WebAuthn
 }
@@ -406,7 +407,7 @@ func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, code string) 
 func (s *Server) Prune(ctx context.Context) error {
 	o := store.PruneOptions{DCRIdle: max(90*24*time.Hour, s.cfg.Tokens.RefreshAbsolute.D())}
 	if s.cfg.RequireVerifiedEmail() {
-		o.UnverifiedAfter = s.cfg.Local.LinkTTL.D() + 24*time.Hour
+		o.UnverifiedAfter = max(s.cfg.Local.LinkTTL.D(), s.cfg.Local.InviteTTL.D()) + 24*time.Hour
 	}
 	return s.store.Prune(ctx, o)
 }
