@@ -1,0 +1,658 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/Imposter/gatehouse/verifier"
+)
+
+func TestDiscovery(t *testing.T) {
+	e := newEnv(t)
+	for _, path := range []string{"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"} {
+		res, err := http.Get(e.issuer + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		json.NewDecoder(res.Body).Decode(&m)
+		res.Body.Close()
+		if m["issuer"] != e.issuer || m["client_id_metadata_document_supported"] != true ||
+			m["authorization_response_iss_parameter_supported"] != true {
+			t.Errorf("%s: %v", path, m)
+		}
+		if got := m["code_challenge_methods_supported"].([]any); len(got) != 1 || got[0] != "S256" {
+			t.Errorf("PKCE methods %v", got)
+		}
+		if _, ok := m["registration_endpoint"]; ok {
+			t.Error("DCR must be off by default")
+		}
+	}
+	res, _ := http.Get(e.issuer + "/jwks.json")
+	var jwks struct{ Keys []map[string]any }
+	json.NewDecoder(res.Body).Decode(&jwks)
+	if len(jwks.Keys) != 1 || jwks.Keys[0]["kid"] != e.keys.KID() || jwks.Keys[0]["d"] != nil {
+		t.Errorf("jwks %v", jwks)
+	}
+}
+
+// A confidential OIDC web client: ID token with nonce, userinfo, roles, SSO reuse.
+func TestOIDCWebClient(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid email profile offline_access", nonce: "n-123"}
+	tok := b.fullLogin(a) // first-party: no consent page
+	if tok["token_type"] != "Bearer" || tok["refresh_token"] == nil || tok["id_token"] == nil {
+		t.Fatalf("tokens %v", tok)
+	}
+	id := claims(t, tok["id_token"].(string))
+	if id["aud"] != "web" || id["nonce"] != "n-123" || id["email"] != "alice@example.com" || id["iss"] != e.issuer || id["at_hash"] == nil {
+		t.Errorf("id token %v", id)
+	}
+	at := claims(t, tok["access_token"].(string))
+	if at["aud"] != "web" || at["client_id"] != "web" || at["sub"] != id["sub"] {
+		t.Errorf("access token %v", at)
+	}
+	if roles, _ := at["roles"].([]any); len(roles) != 1 || roles[0] != "admin" {
+		t.Errorf("roles %v", at["roles"])
+	}
+
+	req, _ := http.NewRequest("GET", e.issuer+"/userinfo", nil)
+	req.Header.Set("Authorization", "Bearer "+tok["access_token"].(string))
+	res, _ := http.DefaultClient.Do(req)
+	var ui map[string]any
+	json.NewDecoder(res.Body).Decode(&ui)
+	if res.StatusCode != 200 || ui["sub"] != id["sub"] || ui["email"] != "alice@example.com" || ui["name"] != "Alice" {
+		t.Errorf("userinfo %d %v", res.StatusCode, ui)
+	}
+
+	// Second authorization in the same browser: SSO, no new upstream login.
+	logins := e.idp.logins
+	a2 := &authReq{clientID: "web", redirect: webRedirect, scope: "openid"}
+	u := b.follow(e.authorizeURL(a2))
+	e.codeFrom(u, a2)
+	if e.idp.logins != logins {
+		t.Error("SSO session was not reused")
+	}
+	// prompt=login forces a new upstream login.
+	a3 := &authReq{clientID: "web", redirect: webRedirect, scope: "openid", prompt: "login"}
+	e.codeFrom(b.follow(e.authorizeURL(a3)), a3)
+	if e.idp.logins != logins+1 {
+		t.Error("prompt=login did not log in again")
+	}
+	// prompt=none in a fresh browser fails with login_required at the client.
+	a4 := &authReq{clientID: "web", redirect: webRedirect, scope: "openid", prompt: "none"}
+	u = e.browser().follow(e.authorizeURL(a4))
+	if u.Query().Get("error") != "login_required" || u.Query().Get("iss") != e.issuer {
+		t.Errorf("prompt=none: %s", u)
+	}
+}
+
+// The MCP flow: a CIMD client (Claude Code, loopback redirect on any port) with a resource.
+func TestMCPClientCIMD(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	a := &authReq{clientID: claudeCodeCIMD, redirect: "http://127.0.0.1:53111/callback", resource: resourceURL, scope: "mcp:tools"}
+	u := b.follow(e.authorizeURL(a))
+	if u.Path != "/ui/consent" {
+		t.Fatalf("loopback clients always see consent, got %s", u)
+	}
+	_, ix := b.api("GET", "/api/v1/interactions/"+u.Query().Get("i"), "", nil)
+	if ix["loopback"] != true || ix["resource"].(map[string]any)["url"] != resourceURL || ix["client"].(map[string]any)["name"] != "Claude Code" {
+		t.Errorf("interaction %v", ix)
+	}
+	u = b.consent(u, "allow", true)
+	if u.Host != "127.0.0.1:53111" {
+		t.Fatalf("redirected to %s", u)
+	}
+	_, tok := e.exchange(a, e.codeFrom(u, a))
+	at := claims(t, tok["access_token"].(string))
+	if at["aud"] != resourceURL || at["scope"] != "mcp:tools" || at["client_id"] != claudeCodeCIMD {
+		t.Errorf("access token %v", at)
+	}
+	if tok["id_token"] != nil {
+		t.Error("no openid scope, so no ID token")
+	}
+
+	// Loopback consent is never remembered: the next authorization asks again.
+	a2 := &authReq{clientID: claudeCodeCIMD, redirect: "http://localhost:4000/callback", resource: resourceURL}
+	if u := b.follow(e.authorizeURL(a2)); u.Path != "/ui/consent" {
+		t.Errorf("consent was skipped for a loopback client: %s", u)
+	}
+
+	// The resource server accepts it with an exact audience check.
+	rs := newResourceServer(t, e, resourceURL)
+	if st := rs.call(tok["access_token"].(string)); st != 200 {
+		t.Errorf("resource server: %d", st)
+	}
+	other := newResourceServer(t, e, otherRes)
+	if st := other.call(tok["access_token"].(string)); st != 401 {
+		t.Errorf("a token for %s was accepted by %s: %d", resourceURL, otherRes, st)
+	}
+}
+
+// Claude on the web (claude.ai CIMD, consent skipped by consent_skip_hosts).
+func TestMCPClaudeWebSkipsConsent(t *testing.T) {
+	e := newEnv(t)
+	a := &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL}
+	tok := e.browser().fullLogin(a)
+	if claims(t, tok["access_token"].(string))["aud"] != resourceURL {
+		t.Error("aud")
+	}
+	if e.cimd.hits[claudeWebCIMD] != 1 {
+		t.Errorf("metadata fetched %d times, want 1 (cached)", e.cimd.hits[claudeWebCIMD])
+	}
+}
+
+func TestAuthorizeRejections(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	errAt := func(a *authReq) string {
+		t.Helper()
+		res := b.get(e.authorizeURL(a))
+		loc, _ := url.Parse(res.Header.Get("Location"))
+		if loc.Path == "/ui/error" {
+			return "page:" + loc.Query().Get("code")
+		}
+		return loc.Query().Get("error")
+	}
+	cases := []struct {
+		name string
+		a    *authReq
+		want string
+	}{
+		{"unknown client", &authReq{clientID: "nope", redirect: webRedirect}, "page:invalid_client"},
+		{"wrong redirect", &authReq{clientID: "web", redirect: "https://evil.example.com/cb"}, "page:invalid_redirect_uri"},
+		{"redirect prefix", &authReq{clientID: "web", redirect: webRedirect + "/x"}, "page:invalid_redirect_uri"},
+		{"CIMD redirect on another host", &authReq{clientID: claudeWebCIMD, redirect: "https://evil.example.com/cb", resource: resourceURL}, "page:invalid_redirect_uri"},
+		{"CIMD not allowlisted", &authReq{clientID: "https://evil.example.com/meta.json", redirect: "https://evil.example.com/cb"}, "page:invalid_client"},
+		{"MCP client without resource", &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback"}, "invalid_target"},
+		{"unknown resource", &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: "https://unknown.example.com/mcp"}, "invalid_target"},
+		{"resource not allowed for client", &authReq{clientID: "spa", redirect: "https://spa.example.com/cb", resource: otherRes}, "invalid_target"},
+		{"unknown scope", &authReq{clientID: "web", redirect: webRedirect, scope: "openid admin:all"}, "invalid_scope"},
+		{"plain PKCE", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"code_challenge_method": {"plain"}}}, "invalid_request"},
+		{"no PKCE", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"code_challenge": {""}}}, "invalid_request"},
+		{"implicit", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"response_type": {"token"}}}, "unsupported_response_type"},
+		{"request object", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"request": {"x.y.z"}}}, "request_not_supported"},
+		{"duplicate param", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"scope": {"openid", "email"}}}, "invalid_request"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := errAt(c.a); got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAccessPolicy(t *testing.T) {
+	e := newEnv(t)
+	e.idp.setUser(fakeUser{Sub: "mallory", Email: "mallory@evil.test", Verified: true})
+	a := &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL}
+	u := e.browser().follow(e.authorizeURL(a))
+	if u.Query().Get("error") != "access_denied" {
+		t.Errorf("outsider got %s", u)
+	}
+	// An unverified email never matches a domain rule.
+	e.idp.setUser(fakeUser{Sub: "eve", Email: "eve@example.com", Verified: false})
+	u = e.browser().follow(e.authorizeURL(a))
+	if u.Query().Get("error") != "access_denied" {
+		t.Errorf("unverified email got %s", u)
+	}
+}
+
+func TestConsentDenyAndCSRF(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	a := &authReq{clientID: "spa", redirect: "https://spa.example.com/cb", resource: resourceURL}
+	u := b.follow(e.authorizeURL(a))
+	id := u.Query().Get("i")
+	_, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
+
+	if st, _ := b.api("POST", "/api/v1/interactions/"+id+"/consent", "", map[string]any{"decision": "allow"}); st != 403 {
+		t.Errorf("no CSRF token: %d", st)
+	}
+	if st, _ := b.api("POST", "/api/v1/interactions/"+id+"/consent", "wrong", map[string]any{"decision": "allow"}); st != 403 {
+		t.Errorf("wrong CSRF token: %d", st)
+	}
+	// Cross-site request with the right token is still refused.
+	req, _ := http.NewRequest("POST", e.issuer+"/api/v1/interactions/"+id+"/consent", strings.NewReader(`{"decision":"allow"}`))
+	req.Header.Set("X-CSRF-Token", ix["csrf"].(string))
+	req.Header.Set("Origin", "https://evil.example.com")
+	if res, _ := b.c.Do(req); res.StatusCode != 403 {
+		t.Errorf("foreign Origin: %d", res.StatusCode)
+	}
+	// Another browser cannot see or answer the interaction.
+	other := e.browser()
+	if st, _ := other.api("GET", "/api/v1/interactions/"+id, "", nil); st != 403 {
+		t.Errorf("other browser: %d", st)
+	}
+	u = b.consent(u, "deny", false)
+	if u.Query().Get("error") != "access_denied" || u.Query().Get("state") != a.state || u.Query().Get("iss") != e.issuer {
+		t.Errorf("deny redirect %s", u)
+	}
+	// The interaction is finished.
+	if st, _ := b.api("GET", "/api/v1/interactions/"+id, "", nil); st != 404 {
+		t.Errorf("finished interaction: %d", st)
+	}
+}
+
+func TestRememberedConsent(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	a := &authReq{clientID: "spa", redirect: "https://spa.example.com/cb", resource: resourceURL, scope: "mcp:tools"}
+	u := b.consent(b.follow(e.authorizeURL(a)), "allow", true)
+	e.codeFrom(u, a)
+	a2 := &authReq{clientID: "spa", redirect: "https://spa.example.com/cb", resource: resourceURL, scope: "mcp:tools"}
+	e.codeFrom(b.follow(e.authorizeURL(a2)), a2) // no consent page
+	// More scopes than remembered: ask again.
+	a3 := &authReq{clientID: "spa", redirect: "https://spa.example.com/cb", resource: resourceURL, scope: "mcp:tools email"}
+	if u := b.follow(e.authorizeURL(a3)); u.Path != "/ui/consent" {
+		t.Errorf("new scope did not ask for consent: %s", u)
+	}
+}
+
+func TestTokenEndpoint(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	newCode := func() (*authReq, string) {
+		a := &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL}
+		return a, e.codeFrom(b.follow(e.authorizeURL(a)), a)
+	}
+
+	t.Run("wrong verifier", func(t *testing.T) {
+		a, code := newCode()
+		a.verifier, _ = pkce()
+		if st, out := e.exchange(a, code); st != 400 || out["error"] != "invalid_grant" {
+			t.Errorf("%d %v", st, out)
+		}
+	})
+	t.Run("wrong redirect", func(t *testing.T) {
+		a, code := newCode()
+		a.redirect = "https://claude.ai/other"
+		if st, out := e.exchange(a, code); st != 400 || out["error"] != "invalid_grant" {
+			t.Errorf("%d %v", st, out)
+		}
+	})
+	t.Run("wrong resource", func(t *testing.T) {
+		a, code := newCode()
+		a.resource = otherRes
+		if st, out := e.exchange(a, code); st != 400 || out["error"] != "invalid_target" {
+			t.Errorf("%d %v", st, out)
+		}
+	})
+	t.Run("other client", func(t *testing.T) {
+		a, code := newCode()
+		a.clientID = claudeCodeCIMD
+		if st, _ := e.exchange(a, code); st != 400 {
+			t.Errorf("%d", st)
+		}
+	})
+	t.Run("code reuse revokes the grant", func(t *testing.T) {
+		a, code := newCode()
+		_, tok := e.exchange(a, code)
+		if st, out := e.exchange(a, code); st != 400 || out["error"] != "invalid_grant" {
+			t.Fatalf("reuse: %d %v", st, out)
+		}
+		if st, _ := e.refresh(a.clientID, tok["refresh_token"].(string), ""); st != 400 {
+			t.Errorf("refresh after code reuse: %d", st)
+		}
+	})
+	t.Run("refresh rotation and reuse detection", func(t *testing.T) {
+		a, code := newCode()
+		_, tok := e.exchange(a, code)
+		rt1 := tok["refresh_token"].(string)
+		st, tok2 := e.refresh(a.clientID, rt1, "")
+		if st != 200 || tok2["refresh_token"] == rt1 {
+			t.Fatalf("rotate: %d %v", st, tok2)
+		}
+		if claims(t, tok2["access_token"].(string))["aud"] != resourceURL {
+			t.Error("refreshed token lost its audience")
+		}
+		rt2 := tok2["refresh_token"].(string)
+		// Replaying rt1 is detected and kills the family, rt2 included.
+		if st, _ := e.refresh(a.clientID, rt1, ""); st != 400 {
+			t.Errorf("replay: %d", st)
+		}
+		if st, _ := e.refresh(a.clientID, rt2, ""); st != 400 {
+			t.Errorf("rt2 after replay: %d", st)
+		}
+		events, _ := e.store.AuditEvents(context.Background(), "refresh_reuse_detected", 10)
+		if len(events) == 0 {
+			t.Error("reuse not audited")
+		}
+	})
+	t.Run("refresh with another resource", func(t *testing.T) {
+		a, code := newCode()
+		_, tok := e.exchange(a, code)
+		if st, out := e.refresh(a.clientID, tok["refresh_token"].(string), otherRes); st != 400 || out["error"] != "invalid_target" {
+			t.Errorf("%d %v", st, out)
+		}
+	})
+	t.Run("confidential client needs its secret", func(t *testing.T) {
+		a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid"}
+		code := e.codeFrom(b.follow(e.authorizeURL(a)), a)
+		form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {a.redirect}, "code_verifier": {a.verifier}}
+		if st, out := e.token(form, "web", "wrong"); st != 401 || out["error"] != "invalid_client" {
+			t.Errorf("%d %v", st, out)
+		}
+	})
+	t.Run("revocation", func(t *testing.T) {
+		a, code := newCode()
+		_, tok := e.exchange(a, code)
+		form := url.Values{"token": {tok["refresh_token"].(string)}, "client_id": {a.clientID}}
+		res, _ := http.PostForm(e.issuer+"/revoke", form)
+		if res.StatusCode != 200 {
+			t.Errorf("revoke: %d", res.StatusCode)
+		}
+		if st, _ := e.refresh(a.clientID, tok["refresh_token"].(string), ""); st != 400 {
+			t.Errorf("refresh after revoke: %d", st)
+		}
+	})
+}
+
+func TestUserinfoNeedsOpenID(t *testing.T) {
+	e := newEnv(t)
+	a := &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL}
+	tok := e.browser().fullLogin(a)
+	req, _ := http.NewRequest("GET", e.issuer+"/userinfo", nil)
+	req.Header.Set("Authorization", "Bearer "+tok["access_token"].(string))
+	res, _ := http.DefaultClient.Do(req)
+	if res.StatusCode != 403 {
+		t.Errorf("userinfo without openid: %d", res.StatusCode)
+	}
+	req.Header.Set("Authorization", "Bearer nope")
+	res, _ = http.DefaultClient.Do(req)
+	if res.StatusCode != 401 {
+		t.Errorf("bad token: %d", res.StatusCode)
+	}
+}
+
+func TestAccountAndLogout(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	if st, out := b.api("GET", "/api/v1/account", "", nil); st != 401 || out["login_url"] == nil {
+		t.Fatalf("signed out: %d %v", st, out)
+	}
+	a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid email"}
+	tok := b.fullLogin(a)
+	st, acc := b.api("GET", "/api/v1/account", "", nil)
+	if st != 200 || len(acc["apps"].([]any)) != 1 || len(acc["sessions"].([]any)) != 1 {
+		t.Fatalf("account %d %v", st, acc)
+	}
+	app := acc["apps"].([]any)[0].(map[string]any)
+	csrf := acc["csrf"].(string)
+	if st, _ := b.api("DELETE", "/api/v1/account/grants/"+app["grant_id"].(string), "", nil); st != 403 {
+		t.Errorf("revoke without CSRF: %d", st)
+	}
+	if st, _ := b.api("DELETE", "/api/v1/account/grants/"+app["grant_id"].(string), csrf, nil); st != 204 {
+		t.Errorf("revoke: %d", st)
+	}
+	if st, _ := e.refresh("web", tok["refresh_token"].(string), ""); st != 400 {
+		t.Errorf("refresh after the user revoked the app: %d", st)
+	}
+
+	// RP-initiated logout with a matching id_token_hint logs out at once.
+	tok = b.fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid"})
+	q := url.Values{"id_token_hint": {tok["id_token"].(string)}, "post_logout_redirect_uri": {"https://app.example.com/bye"}, "state": {"s1"}}
+	u := b.follow(e.issuer + "/logout?" + q.Encode())
+	if u.String() != "https://app.example.com/bye?state=s1" {
+		t.Errorf("logout redirect %s", u)
+	}
+	if st, _ := b.api("GET", "/api/v1/account", "", nil); st != 401 {
+		t.Errorf("still signed in after logout: %d", st)
+	}
+	// An unregistered post-logout URI is refused.
+	q.Set("post_logout_redirect_uri", "https://evil.example.com/")
+	if u := b.follow(e.issuer + "/logout?" + q.Encode()); u.Query().Get("code") != "invalid_redirect_uri" {
+		t.Errorf("open redirect on logout: %s", u)
+	}
+	// Without a hint the user confirms in the UI.
+	b.fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid"})
+	u = b.follow(e.issuer + "/logout")
+	if u.Path != "/ui/logout" {
+		t.Fatalf("logout without hint: %s", u)
+	}
+	id := u.Query().Get("i")
+	_, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
+	if st, out := b.api("POST", "/api/v1/interactions/"+id+"/logout", ix["csrf"].(string), nil); st != 200 || !strings.HasSuffix(out["redirect"].(string), "/ui/logged-out") {
+		t.Errorf("confirm logout %d %v", st, out)
+	}
+}
+
+func TestDisabledUser(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	tok := b.fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid"})
+	sub := claims(t, tok["access_token"].(string))["sub"].(string)
+	req, _ := http.NewRequest("POST", e.issuer+"/admin/api/v1/users/"+sub+"/disable", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	if res, _ := http.DefaultClient.Do(req); res.StatusCode != 204 {
+		t.Fatalf("disable: %d", res.StatusCode)
+	}
+	if st, _ := e.refresh("web", tok["refresh_token"].(string), ""); st != 400 {
+		t.Errorf("disabled user refreshed: %d", st)
+	}
+	a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid"}
+	if u := b.follow(e.authorizeURL(a)); u.Query().Get("error") != "access_denied" && u.Query().Get("code") != "access_denied" {
+		t.Errorf("disabled user signed in: %s", u)
+	}
+}
+
+func TestAdminAPI(t *testing.T) {
+	e := newEnv(t)
+	e.browser().fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid"})
+	get := func(token, path string) (int, map[string]any) {
+		req, _ := http.NewRequest("GET", e.issuer+path, nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, _ := http.DefaultClient.Do(req)
+		var out map[string]any
+		json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	if st, _ := get("", "/admin/api/v1/users"); st != 401 {
+		t.Errorf("no token: %d", st)
+	}
+	if st, _ := get("wrong", "/admin/api/v1/users"); st != 401 {
+		t.Errorf("wrong token: %d", st)
+	}
+	st, out := get(adminToken, "/admin/api/v1/users")
+	if st != 200 || len(out["users"].([]any)) != 1 {
+		t.Errorf("users %d %v", st, out)
+	}
+	st, out = get(adminToken, "/admin/api/v1/audit?event=login")
+	if st != 200 || len(out["events"].([]any)) == 0 {
+		t.Errorf("audit %d %v", st, out)
+	}
+	if st, _ := get(adminToken, "/admin/api/v1/grants"); st != 200 {
+		t.Errorf("grants %d", st)
+	}
+}
+
+func TestUpstreamDenied(t *testing.T) {
+	e := newEnv(t)
+	e.idp.deny = true
+	a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid"}
+	u := e.browser().follow(e.authorizeURL(a))
+	if u.Query().Get("error") != "access_denied" || u.Query().Get("state") != a.state {
+		t.Errorf("upstream denial: %s", u)
+	}
+}
+
+func TestUpstreamCallbackNeedsSameBrowser(t *testing.T) {
+	e := newEnv(t)
+	b := e.browser()
+	a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid"}
+	// Walk to the upstream redirect by hand, then complete it in another browser.
+	res := b.get(e.authorizeURL(a))
+	res = b.get(res.Header.Get("Location")) // /login/test
+	res = b.get(res.Header.Get("Location")) // fake IdP authorize
+	callback := res.Header.Get("Location")  // /callback/test?code=...
+	res = e.browser().get(callback)
+	loc, _ := url.Parse(res.Header.Get("Location"))
+	if loc.Query().Get("code") != "wrong_browser" && loc.Query().Get("code") != "expired" {
+		t.Errorf("login CSRF: callback in another browser went to %s", loc)
+	}
+}
+
+func TestSecurityHeadersAndUI(t *testing.T) {
+	e := newEnv(t)
+	res, _ := http.Get(e.issuer + "/ui/consent")
+	if res.StatusCode != 200 || res.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("ui page %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
+	}
+	csp := res.Header.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "script-src 'self'", "frame-ancestors 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("CSP %q lacks %q", csp, want)
+		}
+	}
+	if strings.Contains(csp, "unsafe-inline") {
+		t.Error("CSP allows inline code")
+	}
+	if res.Header.Get("X-Frame-Options") != "DENY" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Error("frame/nosniff headers")
+	}
+	if res, _ := http.Get(e.issuer + "/ui/../../etc/passwd"); res.StatusCode == 200 {
+		t.Error("path traversal")
+	}
+	if res, _ := http.Get(e.issuer + "/ui/nope"); res.StatusCode != 404 {
+		t.Errorf("unknown page %d", res.StatusCode)
+	}
+	res, _ = http.Get(e.issuer + "/ui/assets/app-1.js")
+	if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
+		t.Errorf("asset %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
+	}
+}
+
+func TestThemes(t *testing.T) {
+	e := newEnv(t)
+	res, _ := http.Get(e.issuer + "/theme/default/theme.css")
+	buf := new(strings.Builder)
+	b := make([]byte, 1<<16)
+	n, _ := res.Body.Read(b)
+	buf.Write(b[:n])
+	css := buf.String()
+	if res.Header.Get("Content-Type") != "text/css; charset=utf-8" || !strings.Contains(css, "--gh-color-primary:") || !strings.Contains(css, "prefers-color-scheme: dark") {
+		t.Errorf("theme.css %q: %s", res.Header.Get("Content-Type"), css)
+	}
+	res, _ = http.Get(e.issuer + "/theme/default/theme.json")
+	var th map[string]any
+	json.NewDecoder(res.Body).Decode(&th)
+	if th["id"] != "default" || !strings.HasSuffix(th["logo"].(string), "/theme/default/assets/logo.svg") {
+		t.Errorf("theme.json %v", th)
+	}
+	res, _ = http.Get(th["logo"].(string))
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/svg+xml" {
+		t.Errorf("logo %d %q", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	if !strings.Contains(res.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Error("theme assets must be sandboxed (SVG can carry script)")
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	e := newEnv(t, "")
+	l := newLimiter(3)
+	for i := range 3 {
+		if !l.allow("1.2.3.4") {
+			t.Fatalf("request %d refused", i)
+		}
+	}
+	if l.allow("1.2.3.4") {
+		t.Error("4th request allowed")
+	}
+	if !l.allow("5.6.7.8") {
+		t.Error("limit leaked across IPs")
+	}
+	_ = e
+}
+
+func TestDCR(t *testing.T) {
+	e := newEnv(t, "dcr: {enabled: true, max_clients: 2}\n")
+	reg := func(body string) (int, map[string]any) {
+		res, err := http.Post(e.issuer+"/register", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	if st, _ := reg(`{"redirect_uris":["https://evil.example.com/cb"]}`); st != 400 {
+		t.Errorf("foreign redirect host: %d", st)
+	}
+	st, out := reg(`{"client_name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"]}`)
+	if st != 201 || !strings.HasPrefix(out["client_id"].(string), "dcr_") || out["client_secret"] != nil {
+		t.Fatalf("register: %d %v", st, out)
+	}
+	a := &authReq{clientID: out["client_id"].(string), redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL}
+	b := e.browser()
+	u := b.follow(e.authorizeURL(a))
+	if u.Path == "/ui/consent" {
+		u = b.consent(u, "allow", false)
+	}
+	if _, tok := e.exchange(a, e.codeFrom(u, a)); claims(t, tok["access_token"].(string))["aud"] != resourceURL {
+		t.Error("dcr token aud")
+	}
+	reg(`{"redirect_uris":["http://127.0.0.1/cb"]}`)
+	if st, _ := reg(`{"redirect_uris":["http://127.0.0.1/cb"]}`); st != 400 {
+		t.Errorf("client cap not enforced: %d", st)
+	}
+}
+
+// ---- resource server for the end-to-end audience check ----------------------------------
+
+type resourceServer struct {
+	t   *testing.T
+	srv *httptest.Server
+}
+
+func newResourceServer(t *testing.T, e *env, audience string) *resourceServer {
+	v, err := verifier.New(verifier.Config{Issuer: e.issuer, Audience: audience})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", v.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if verifier.FromContext(r.Context()).Subject == "" {
+			w.WriteHeader(500)
+		}
+	})))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return &resourceServer{t: t, srv: srv}
+}
+
+func (rs *resourceServer) call(token string) int {
+	req, _ := http.NewRequest("POST", rs.srv.URL+"/mcp", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		rs.t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode == 401 && !strings.Contains(res.Header.Get("WWW-Authenticate"), "resource_metadata=") {
+		rs.t.Error("401 without resource_metadata")
+	}
+	return res.StatusCode
+}
+
+func TestRateLimitHTTP(t *testing.T) {
+	e := newEnv(t, "")
+	e.gh.limits["token"].perMinute = 2
+	var last int
+	for range 3 {
+		last, _ = e.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}, "client_id": {"spa"}}, "", "")
+	}
+	if last != http.StatusTooManyRequests {
+		t.Errorf("third request: %d, want 429", last)
+	}
+}

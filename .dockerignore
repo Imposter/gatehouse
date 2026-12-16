@@ -1,8 +1,7 @@
-.venv
 .git
 data
 secrets
-tests
-.pytest_cache
-**/__pycache__
+ui/node_modules
+ui/dist
+gatehouse.yaml
 .env

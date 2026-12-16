@@ -1,0 +1,671 @@
+// Package config loads Gatehouse's YAML configuration.
+//
+// Values may reference environment variables as ${NAME}. Secrets can be read from files
+// (client_secret_file, secret_file, admin.token_file, signing_key_file), for Docker secrets.
+package config
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Duration is a time.Duration that reads "10m" style strings from YAML.
+type Duration time.Duration
+
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	v, err := time.ParseDuration(n.Value)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", n.Line, err)
+	}
+	*d = Duration(v)
+	return nil
+}
+
+func (d Duration) D() time.Duration { return time.Duration(d) }
+
+// Access says which users may use a client or resource. A user matches if their
+// Gatehouse user ID or upstream subject is in Subjects, or their verified email (or its
+// domain) is listed. AnyUser lets every user who can sign in upstream through.
+type Access struct {
+	Emails   []string `yaml:"emails"`
+	Subjects []string `yaml:"subjects"`
+	Domains  []string `yaml:"domains"`
+	AnyUser  bool     `yaml:"any_user"`
+}
+
+func (a *Access) empty() bool {
+	return a == nil || (!a.AnyUser && len(a.Emails) == 0 && len(a.Subjects) == 0 && len(a.Domains) == 0)
+}
+
+// Allows reports whether a user matches. emailVerified must be true for email rules.
+func (a *Access) Allows(userID, upstreamSub, email string, emailVerified bool) bool {
+	if a == nil {
+		return false
+	}
+	if a.AnyUser {
+		return true
+	}
+	if slices.Contains(a.Subjects, userID) || (upstreamSub != "" && slices.Contains(a.Subjects, upstreamSub)) {
+		return true
+	}
+	if email == "" || !emailVerified {
+		return false
+	}
+	email = strings.ToLower(email)
+	if slices.Contains(a.Emails, email) {
+		return true
+	}
+	if at := strings.LastIndexByte(email, '@'); at >= 0 && slices.Contains(a.Domains, email[at+1:]) {
+		return true
+	}
+	return false
+}
+
+func (a *Access) normalize() {
+	for i, e := range a.Emails {
+		a.Emails[i] = strings.ToLower(strings.TrimSpace(e))
+	}
+	for i, d := range a.Domains {
+		a.Domains[i] = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(d), "@"))
+	}
+}
+
+// Upstream is an external OpenID Connect identity provider users sign in with.
+type Upstream struct {
+	ID               string   `yaml:"id"`
+	Name             string   `yaml:"name"`
+	Issuer           string   `yaml:"issuer"`
+	ClientID         string   `yaml:"client_id"`
+	ClientSecret     string   `yaml:"client_secret"`
+	ClientSecretFile string   `yaml:"client_secret_file"`
+	Scopes           []string `yaml:"scopes"`
+}
+
+// Client is a pre-registered OAuth/OIDC client (a web app, a CLI, a service).
+type Client struct {
+	ID                     string   `yaml:"client_id"`
+	Name                   string   `yaml:"name"`
+	SecretHash             string   `yaml:"secret_hash"` // "sha256:<hex>", from `gatehouse secret`
+	SecretFile             string   `yaml:"secret_file"` // or the plaintext secret, in a file
+	RedirectURIs           []string `yaml:"redirect_uris"`
+	PostLogoutRedirectURIs []string `yaml:"post_logout_redirect_uris"`
+	// Scopes the client may request, besides the standard OIDC ones. Defaults to
+	// openid profile email roles offline_access.
+	Scopes []string `yaml:"scopes"`
+	// Resources (RFC 8707) the client may request tokens for. Empty: any configured resource.
+	Resources []string `yaml:"resources"`
+	Access    *Access  `yaml:"access"`
+	// FirstParty clients skip the consent page.
+	FirstParty bool   `yaml:"first_party"`
+	Theme      string `yaml:"theme"`
+
+	secretDigest []byte
+}
+
+// Public reports whether the client has no secret (PKCE only).
+func (c *Client) Public() bool { return c.secretDigest == nil }
+
+// CheckSecret compares a presented secret with the configured one in constant time.
+func (c *Client) CheckSecret(secret string) bool {
+	if c.secretDigest == nil || secret == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(secret))
+	return subtle.ConstantTimeCompare(sum[:], c.secretDigest) == 1
+}
+
+// Resource is a protected API, such as an MCP server. Its URL becomes the access token's aud.
+type Resource struct {
+	URL    string   `yaml:"url"`
+	Name   string   `yaml:"name"`
+	Scopes []string `yaml:"scopes"`
+	Access *Access  `yaml:"access"`
+	Theme  string   `yaml:"theme"`
+}
+
+func (r *Resource) DisplayName() string {
+	if r.Name != "" {
+		return r.Name
+	}
+	return r.URL
+}
+
+type CIMD struct {
+	Enabled               *bool    `yaml:"enabled"`
+	AllowedHosts          []string `yaml:"allowed_hosts"`
+	RedirectHosts         []string `yaml:"redirect_hosts"`
+	AllowLoopbackRedirect *bool    `yaml:"allow_loopback_redirects"`
+	ConsentSkipHosts      []string `yaml:"consent_skip_hosts"`
+	MaxBytes              int64    `yaml:"max_bytes"`
+	Timeout               Duration `yaml:"timeout"`
+	CacheMin              Duration `yaml:"cache_min"`
+	CacheMax              Duration `yaml:"cache_max"`
+	NegativeCache         Duration `yaml:"negative_cache"`
+	Theme                 string   `yaml:"theme"`
+}
+
+type DCR struct {
+	Enabled               bool     `yaml:"enabled"`
+	RedirectHosts         []string `yaml:"redirect_hosts"`
+	AllowLoopbackRedirect *bool    `yaml:"allow_loopback_redirects"`
+	MaxClients            int      `yaml:"max_clients"`
+}
+
+type Tokens struct {
+	AccessTTL       Duration `yaml:"access_ttl"`
+	IDTokenTTL      Duration `yaml:"id_token_ttl"`
+	RefreshSliding  Duration `yaml:"refresh_sliding_ttl"`
+	RefreshAbsolute Duration `yaml:"refresh_absolute_ttl"`
+	CodeTTL         Duration `yaml:"code_ttl"`
+	InteractionTTL  Duration `yaml:"interaction_ttl"`
+	SessionIdle     Duration `yaml:"session_idle_ttl"`
+	SessionMax      Duration `yaml:"session_max_ttl"`
+}
+
+type UI struct {
+	// Dir serves your own build of the UI instead of the embedded one.
+	Dir string `yaml:"dir"`
+	// ThemesDir holds theme folders (<name>/theme.json, logo, extra CSS).
+	ThemesDir string `yaml:"themes_dir"`
+	// Theme is the default theme name.
+	Theme string `yaml:"theme"`
+}
+
+type RateLimits struct {
+	Authorize int `yaml:"authorize"`
+	Token     int `yaml:"token"`
+	API       int `yaml:"api"`
+	Register  int `yaml:"register"`
+}
+
+type Admin struct {
+	TokenHash string `yaml:"token_hash"`
+	TokenFile string `yaml:"token_file"`
+
+	digest []byte
+}
+
+func (a *Admin) Enabled() bool { return a.digest != nil }
+
+func (a *Admin) Check(token string) bool {
+	if a.digest == nil || token == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(token))
+	return subtle.ConstantTimeCompare(sum[:], a.digest) == 1
+}
+
+type Config struct {
+	Issuer              string             `yaml:"issuer"`
+	Listen              string             `yaml:"listen"`
+	DataDir             string             `yaml:"data_dir"`
+	Database            string             `yaml:"database"`
+	SigningKeyFile      string             `yaml:"signing_key_file"`
+	PreviousSigningKeys []string           `yaml:"previous_signing_key_files"`
+	TrustedProxies      []string           `yaml:"trusted_proxies"`
+	Upstreams           []*Upstream        `yaml:"upstreams"`
+	Clients             []*Client          `yaml:"clients"`
+	Resources           []*Resource        `yaml:"resources"`
+	Roles               map[string]*Access `yaml:"roles"`
+	CIMD                CIMD               `yaml:"cimd"`
+	DCR                 DCR                `yaml:"dcr"`
+	Tokens              Tokens             `yaml:"tokens"`
+	UI                  UI                 `yaml:"ui"`
+	RateLimits          RateLimits         `yaml:"rate_limits"`
+	Admin               Admin              `yaml:"admin"`
+
+	issuerPath     string
+	clients        map[string]*Client
+	resources      map[string]*Resource
+	upstreams      map[string]*Upstream
+	trustedProxies []*net.IPNet
+}
+
+var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// Load reads and validates a configuration file.
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(raw, filepath.Dir(path))
+}
+
+// Parse parses YAML configuration. Relative file paths are resolved against baseDir.
+func Parse(raw []byte, baseDir string) (*Config, error) {
+	var missing []string
+	expanded := envRef.ReplaceAllStringFunc(string(raw), func(m string) string {
+		name := envRef.FindStringSubmatch(m)[1]
+		v, ok := os.LookupEnv(name)
+		if !ok {
+			missing = append(missing, name)
+		}
+		return v
+	})
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("config references unset environment variables: %s", strings.Join(missing, ", "))
+	}
+	var c Config
+	dec := yaml.NewDecoder(strings.NewReader(expanded))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	if err := c.finish(baseDir); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	return &c, nil
+}
+
+func readSecretFile(baseDir, path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(baseDir, path)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(b), "\r\n"), nil
+}
+
+func parseDigest(h string) ([]byte, error) {
+	hexDigest, ok := strings.CutPrefix(h, "sha256:")
+	if !ok {
+		return nil, errors.New(`secret hashes look like "sha256:<hex>" (see: gatehouse secret)`)
+	}
+	d, err := hex.DecodeString(hexDigest)
+	if err != nil || len(d) != sha256.Size {
+		return nil, errors.New("invalid sha256 secret hash")
+	}
+	return d, nil
+}
+
+// HashSecret returns the "sha256:<hex>" form used in the config.
+func HashSecret(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func def[T comparable](v *T, d T) {
+	var zero T
+	if *v == zero {
+		*v = d
+	}
+}
+
+func boolDefault(p **bool, d bool) {
+	if *p == nil {
+		*p = &d
+	}
+}
+
+func lowerAll(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if s = strings.ToLower(strings.TrimSpace(s)); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (c *Config) finish(baseDir string) error {
+	iss, err := CanonicalURL(c.Issuer)
+	if err != nil {
+		return fmt.Errorf("issuer: %w", err)
+	}
+	if err := requireHTTPS(iss); err != nil {
+		return fmt.Errorf("issuer: %w", err)
+	}
+	c.Issuer = iss
+	u, _ := url.Parse(iss)
+	c.issuerPath = u.Path
+
+	def(&c.Listen, ":8080")
+	def(&c.DataDir, "data")
+	if !filepath.IsAbs(c.DataDir) {
+		c.DataDir = filepath.Join(baseDir, c.DataDir)
+	}
+	def(&c.Database, filepath.Join(c.DataDir, "gatehouse.db"))
+	def(&c.Tokens.AccessTTL, Duration(10*time.Minute))
+	def(&c.Tokens.IDTokenTTL, Duration(10*time.Minute))
+	def(&c.Tokens.RefreshSliding, Duration(14*24*time.Hour))
+	def(&c.Tokens.RefreshAbsolute, Duration(90*24*time.Hour))
+	def(&c.Tokens.CodeTTL, Duration(2*time.Minute))
+	def(&c.Tokens.InteractionTTL, Duration(15*time.Minute))
+	def(&c.Tokens.SessionIdle, Duration(24*time.Hour))
+	def(&c.Tokens.SessionMax, Duration(14*24*time.Hour))
+	if c.Tokens.RefreshSliding > c.Tokens.RefreshAbsolute {
+		return errors.New("tokens.refresh_sliding_ttl must not exceed refresh_absolute_ttl")
+	}
+
+	boolDefault(&c.CIMD.Enabled, true)
+	boolDefault(&c.CIMD.AllowLoopbackRedirect, true)
+	if c.CIMD.AllowedHosts == nil {
+		c.CIMD.AllowedHosts = []string{"claude.ai"}
+	}
+	if c.CIMD.ConsentSkipHosts == nil {
+		c.CIMD.ConsentSkipHosts = []string{"claude.ai"}
+	}
+	c.CIMD.AllowedHosts = lowerAll(c.CIMD.AllowedHosts)
+	c.CIMD.RedirectHosts = lowerAll(c.CIMD.RedirectHosts)
+	c.CIMD.ConsentSkipHosts = lowerAll(c.CIMD.ConsentSkipHosts)
+	def(&c.CIMD.MaxBytes, 16*1024)
+	def(&c.CIMD.Timeout, Duration(5*time.Second))
+	def(&c.CIMD.CacheMin, Duration(5*time.Minute))
+	def(&c.CIMD.CacheMax, Duration(24*time.Hour))
+	def(&c.CIMD.NegativeCache, Duration(time.Minute))
+
+	boolDefault(&c.DCR.AllowLoopbackRedirect, true)
+	if c.DCR.RedirectHosts == nil {
+		c.DCR.RedirectHosts = []string{"claude.ai", "claude.com"}
+	}
+	c.DCR.RedirectHosts = lowerAll(c.DCR.RedirectHosts)
+	def(&c.DCR.MaxClients, 50)
+
+	def(&c.UI.Theme, "default")
+	if c.UI.ThemesDir != "" && !filepath.IsAbs(c.UI.ThemesDir) {
+		c.UI.ThemesDir = filepath.Join(baseDir, c.UI.ThemesDir)
+	}
+	if c.UI.Dir != "" && !filepath.IsAbs(c.UI.Dir) {
+		c.UI.Dir = filepath.Join(baseDir, c.UI.Dir)
+	}
+	def(&c.RateLimits.Authorize, 60)
+	def(&c.RateLimits.Token, 120)
+	def(&c.RateLimits.API, 120)
+	def(&c.RateLimits.Register, 10)
+
+	if c.SigningKeyFile != "" && !filepath.IsAbs(c.SigningKeyFile) {
+		c.SigningKeyFile = filepath.Join(baseDir, c.SigningKeyFile)
+	}
+	def(&c.SigningKeyFile, filepath.Join(c.DataDir, "signing-key.pem"))
+	for i, p := range c.PreviousSigningKeys {
+		if !filepath.IsAbs(p) {
+			c.PreviousSigningKeys[i] = filepath.Join(baseDir, p)
+		}
+	}
+
+	for _, cidr := range c.TrustedProxies {
+		if !strings.Contains(cidr, "/") {
+			if strings.Contains(cidr, ":") {
+				cidr += "/128"
+			} else {
+				cidr += "/32"
+			}
+		}
+		_, n, err := net.ParseCIDR(cidr)
+		if err != nil {
+			return fmt.Errorf("trusted_proxies: %w", err)
+		}
+		c.trustedProxies = append(c.trustedProxies, n)
+	}
+
+	if len(c.Upstreams) == 0 {
+		return errors.New("configure at least one upstream identity provider")
+	}
+	c.upstreams = map[string]*Upstream{}
+	for _, up := range c.Upstreams {
+		if up.ID == "" || up.Issuer == "" || up.ClientID == "" {
+			return errors.New("each upstream needs id, issuer and client_id")
+		}
+		if !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`).MatchString(up.ID) {
+			return fmt.Errorf("upstream id %q: use lowercase letters, digits, - and _", up.ID)
+		}
+		if _, dup := c.upstreams[up.ID]; dup {
+			return fmt.Errorf("duplicate upstream %q", up.ID)
+		}
+		if up.ClientSecretFile != "" {
+			s, err := readSecretFile(baseDir, up.ClientSecretFile)
+			if err != nil {
+				return fmt.Errorf("upstream %s: %w", up.ID, err)
+			}
+			up.ClientSecret = s
+		}
+		def(&up.Name, up.ID)
+		if len(up.Scopes) == 0 {
+			up.Scopes = []string{"openid", "email", "profile"}
+		}
+		c.upstreams[up.ID] = up
+	}
+
+	c.resources = map[string]*Resource{}
+	for _, r := range c.Resources {
+		u, err := CanonicalURL(r.URL)
+		if err != nil {
+			return fmt.Errorf("resource %q: %w", r.URL, err)
+		}
+		if err := requireHTTPS(u); err != nil {
+			return fmt.Errorf("resource %q: %w", r.URL, err)
+		}
+		r.URL = u
+		if r.Access.empty() {
+			return fmt.Errorf("resource %s: set access (emails, subjects, domains or any_user: true)", u)
+		}
+		r.Access.normalize()
+		if _, dup := c.resources[u]; dup {
+			return fmt.Errorf("duplicate resource %s", u)
+		}
+		c.resources[u] = r
+	}
+
+	c.clients = map[string]*Client{}
+	for _, cl := range c.Clients {
+		if cl.ID == "" {
+			return errors.New("each client needs a client_id")
+		}
+		if strings.Contains(cl.ID, "://") {
+			return fmt.Errorf("client %q: URL client IDs are reserved for client metadata documents", cl.ID)
+		}
+		if _, dup := c.clients[cl.ID]; dup {
+			return fmt.Errorf("duplicate client %q", cl.ID)
+		}
+		if len(cl.RedirectURIs) == 0 {
+			return fmt.Errorf("client %s: redirect_uris is required", cl.ID)
+		}
+		for _, ru := range append(slices.Clone(cl.RedirectURIs), cl.PostLogoutRedirectURIs...) {
+			if err := ValidateRedirectURI(ru); err != nil {
+				return fmt.Errorf("client %s: %w", cl.ID, err)
+			}
+		}
+		switch {
+		case cl.SecretHash != "" && cl.SecretFile != "":
+			return fmt.Errorf("client %s: set secret_hash or secret_file, not both", cl.ID)
+		case cl.SecretHash != "":
+			d, err := parseDigest(cl.SecretHash)
+			if err != nil {
+				return fmt.Errorf("client %s: %w", cl.ID, err)
+			}
+			cl.secretDigest = d
+		case cl.SecretFile != "":
+			s, err := readSecretFile(baseDir, cl.SecretFile)
+			if err != nil {
+				return fmt.Errorf("client %s: %w", cl.ID, err)
+			}
+			sum := sha256.Sum256([]byte(s))
+			cl.secretDigest = sum[:]
+		}
+		for i, res := range cl.Resources {
+			u, err := CanonicalURL(res)
+			if err != nil || c.resources[u] == nil {
+				return fmt.Errorf("client %s: resource %q is not configured", cl.ID, res)
+			}
+			cl.Resources[i] = u
+		}
+		if cl.Access == nil {
+			return fmt.Errorf("client %s: set access (emails, subjects, domains or any_user: true)", cl.ID)
+		}
+		if cl.Access != nil {
+			if cl.Access.empty() {
+				return fmt.Errorf("client %s: access is empty", cl.ID)
+			}
+			cl.Access.normalize()
+		}
+		def(&cl.Name, cl.ID)
+		c.clients[cl.ID] = cl
+	}
+
+	for name, a := range c.Roles {
+		if a.empty() {
+			return fmt.Errorf("role %s: no members", name)
+		}
+		a.normalize()
+	}
+
+	switch {
+	case c.Admin.TokenHash != "" && c.Admin.TokenFile != "":
+		return errors.New("admin: set token_hash or token_file, not both")
+	case c.Admin.TokenHash != "":
+		d, err := parseDigest(c.Admin.TokenHash)
+		if err != nil {
+			return fmt.Errorf("admin: %w", err)
+		}
+		c.Admin.digest = d
+	case c.Admin.TokenFile != "":
+		s, err := readSecretFile(baseDir, c.Admin.TokenFile)
+		if err != nil {
+			return fmt.Errorf("admin: %w", err)
+		}
+		sum := sha256.Sum256([]byte(s))
+		c.Admin.digest = sum[:]
+	}
+	return nil
+}
+
+func (c *Config) IssuerPath() string { return c.issuerPath }
+
+// URL returns an absolute URL under the issuer.
+func (c *Config) URL(path string) string { return c.Issuer + path }
+
+func (c *Config) Client(id string) *Client { return c.clients[id] }
+
+func (c *Config) Upstream(id string) *Upstream { return c.upstreams[id] }
+
+// Resource looks a resource up by URL, tolerating case and a trailing slash.
+func (c *Config) Resource(raw string) *Resource {
+	if raw == "" {
+		return nil
+	}
+	u, err := CanonicalURL(raw)
+	if err != nil {
+		return nil
+	}
+	return c.resources[u]
+}
+
+// TrustedProxy reports whether a peer address may set X-Forwarded-For.
+func (c *Config) TrustedProxy(ip net.IP) bool {
+	for _, n := range c.trustedProxies {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// RolesFor returns the role names a user has.
+func (c *Config) RolesFor(userID, upstreamSub, email string, emailVerified bool) []string {
+	var roles []string
+	for name, a := range c.Roles {
+		if a.Allows(userID, upstreamSub, email, emailVerified) {
+			roles = append(roles, name)
+		}
+	}
+	slices.Sort(roles)
+	return roles
+}
+
+// AllScopes lists the scopes for discovery metadata.
+func (c *Config) AllScopes() []string {
+	seen := map[string]bool{}
+	out := []string{"openid", "profile", "email", "roles", "offline_access"}
+	for _, s := range out {
+		seen[s] = true
+	}
+	for _, r := range c.Resources {
+		for _, s := range r.Scopes {
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// CanonicalURL lowercases scheme and host and drops a trailing slash. It refuses
+// relative URLs, userinfo, queries and fragments.
+func CanonicalURL(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", err
+	}
+	if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", errors.New("must be an absolute http(s) URL")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return "", errors.New("must not have userinfo, a query or a fragment")
+	}
+	host := strings.ToLower(u.Host)
+	return strings.ToLower(u.Scheme) + "://" + host + strings.TrimRight(u.EscapedPath(), "/"), nil
+}
+
+func requireHTTPS(u string) error {
+	p, _ := url.Parse(u)
+	if p.Scheme == "https" || IsLoopbackHost(p.Hostname()) {
+		return nil
+	}
+	return errors.New("must be https (http is allowed for localhost only)")
+}
+
+// IsLoopbackHost reports whether host is localhost or a loopback IP literal.
+func IsLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// ValidateRedirectURI checks a registered redirect URI: absolute, no fragment, https or
+// http on loopback, or a private-use scheme (com.example.app:/cb) for native apps.
+func ValidateRedirectURI(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" {
+		return fmt.Errorf("redirect URI %q is not absolute", raw)
+	}
+	if u.Fragment != "" {
+		return fmt.Errorf("redirect URI %q must not have a fragment", raw)
+	}
+	switch u.Scheme {
+	case "https":
+		if u.Host == "" {
+			return fmt.Errorf("redirect URI %q has no host", raw)
+		}
+		if strings.ContainsAny(u.Host, "*") || u.User != nil {
+			return fmt.Errorf("redirect URI %q: no wildcards or userinfo; redirect URIs match exactly", raw)
+		}
+	case "http":
+		if !IsLoopbackHost(u.Hostname()) {
+			return fmt.Errorf("redirect URI %q: http is allowed for loopback addresses only", raw)
+		}
+	default:
+		if !strings.Contains(u.Scheme, ".") {
+			return fmt.Errorf("redirect URI %q: custom schemes must be reverse-domain (com.example.app)", raw)
+		}
+	}
+	return nil
+}

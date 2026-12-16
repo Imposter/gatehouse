@@ -1,0 +1,85 @@
+# Gatehouse configuration. ${VAR} is replaced from the environment (an unset variable is an
+# error). Relative paths are relative to this file. Durations: 10m, 14d, 90d, 1h30m.
+
+# The public URL people and clients reach Gatehouse at. https (http only for localhost).
+# A path is fine (https://example.com/auth); discovery then follows RFC 8414 path insertion.
+issuer: https://auth.example.com
+listen: ":8080"
+data_dir: data                 # SQLite database and the generated signing key
+# signing_key_file: data/signing-key.pem
+# previous_signing_key_files: [data/old-key.pem]   # still published in JWKS after a rotation
+
+# When behind a reverse proxy, the proxies whose X-Forwarded-For is trusted (for rate limits
+# and the audit log).
+trusted_proxies: [172.16.0.0/12]
+
+# Where people actually sign in. Any OpenID Connect provider works; with more than one,
+# the login page offers a choice. Redirect URI to register at the provider:
+#   <issuer>/callback/<id>      e.g. https://auth.example.com/callback/google
+upstreams:
+  - id: google
+    name: Google
+    issuer: https://accounts.google.com
+    client_id: ${GOOGLE_CLIENT_ID}
+    client_secret: ${GOOGLE_CLIENT_SECRET}
+    # scopes: [openid, email, profile]
+
+# Who may use what. Rules match any of: emails, domains (verified email only), subjects
+# (Gatehouse user IDs or upstream "sub" values), any_user.
+roles:
+  admin: {emails: [you@example.com]}       # goes into tokens as "roles": ["admin"]
+
+# APIs and MCP servers that accept Gatehouse access tokens. The URL is the token audience
+# and must be exactly what the resource server checks. Each needs an access rule.
+resources:
+  - url: https://mcp.example.com/mcp
+    name: My MCP server
+    scopes: [mcp:tools]
+    access: {domains: [example.com]}
+
+# OAuth/OIDC clients you register yourself (web apps, SPAs, native apps). MCP clients such as
+# Claude don't need an entry: they identify themselves with a client metadata document (CIMD).
+clients:
+  - client_id: cairn
+    name: Cairn
+    secret_hash: sha256:REPLACE_WITH_OUTPUT_OF_gatehouse_secret   # omit for a public client (SPA)
+    redirect_uris: [https://cairn.example.com/auth/callback]
+    post_logout_redirect_uris: [https://cairn.example.com/]
+    access: {any_user: true}
+    first_party: true      # skip the consent screen
+    # resources: [https://api.example.com]   # resources this client may request tokens for
+    # theme: cairn
+
+# Client ID metadata documents (how Claude and Claude Code register). Only these hosts may
+# publish client metadata Gatehouse will fetch.
+cimd:
+  allowed_hosts: [claude.ai]
+  consent_skip_hosts: [claude.ai]   # treated as first party (no consent screen); never for localhost redirects
+  # redirect_hosts: []              # extra hosts redirect URIs may use besides the client's own
+  # allow_loopback_redirects: true  # Claude Code listens on http://localhost:<port>/callback
+
+# Dynamic client registration (RFC 7591). Off: CIMD covers Claude. Turn on only for MCP
+# clients that need it.
+dcr:
+  enabled: false
+  redirect_hosts: [claude.ai, claude.com]
+  max_clients: 50
+
+tokens:
+  access_ttl: 10m
+  id_token_ttl: 10m
+  refresh_sliding_ttl: 14d
+  refresh_absolute_ttl: 90d
+  session_idle_ttl: 24h
+  session_max_ttl: 14d
+
+ui:
+  theme: default
+  # themes_dir: themes        # your own themes (see README, "Theming")
+  # dir: ui-build             # replace the whole UI with your own build
+
+rate_limits: {authorize: 60, token: 120, api: 120, register: 10}   # per IP per minute
+
+# The admin API (/admin/api/v1/...). Create a token with `gatehouse secret`.
+admin:
+  token_hash: ${GATEHOUSE_ADMIN_TOKEN_HASH}

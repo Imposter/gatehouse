@@ -1,0 +1,92 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+const base = `
+issuer: https://auth.example.com
+upstreams: [{id: google, issuer: "https://accounts.google.com", client_id: x, client_secret: y}]
+`
+
+func TestParseDefaults(t *testing.T) {
+	c, err := Parse([]byte(base), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Tokens.AccessTTL.D().Minutes() != 10 || c.DCR.Enabled || !*c.CIMD.Enabled || c.CIMD.AllowedHosts[0] != "claude.ai" {
+		t.Errorf("defaults: %+v %+v", c.Tokens, c.CIMD)
+	}
+	if c.SigningKeyFile == "" || c.Database == "" {
+		t.Error("paths not defaulted")
+	}
+}
+
+func TestParseRejects(t *testing.T) {
+	cases := map[string]string{
+		"http issuer":          "issuer: http://auth.example.com\nupstreams: [{id: g, issuer: \"https://a.example\", client_id: x, client_secret: y}]",
+		"no upstream":          "issuer: https://auth.example.com",
+		"unknown field":        base + "bogus: 1\n",
+		"unset env var":        base + "admin: {token_hash: ${GATEHOUSE_TEST_UNSET_VAR}}\n",
+		"http resource":        base + "resources: [{url: \"http://api.example.com\", access: {any_user: true}}]\n",
+		"resource no access":   base + "resources: [{url: \"https://api.example.com\"}]\n",
+		"client no access":     base + "clients: [{client_id: a, redirect_uris: [\"https://a.example.com/cb\"]}]\n",
+		"client http redirect": base + "clients: [{client_id: a, redirect_uris: [\"http://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"client url id":        base + "clients: [{client_id: \"https://a.example.com/m\", redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"unknown resource":     base + "clients: [{client_id: a, redirect_uris: [\"https://a.example.com/cb\"], resources: [\"https://x.example.com\"], access: {any_user: true}}]\n",
+	}
+	for name, raw := range cases {
+		if _, err := Parse([]byte(raw), t.TempDir()); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestEnvExpansion(t *testing.T) {
+	t.Setenv("GH_TEST_SECRET", "s3cret")
+	c, err := Parse([]byte(strings.Replace(base, "client_secret: y", "client_secret: ${GH_TEST_SECRET}", 1)), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Upstreams[0].ClientSecret != "s3cret" {
+		t.Error("env not expanded")
+	}
+}
+
+func TestAccess(t *testing.T) {
+	a := &Access{Domains: []string{"Example.com"}, Emails: []string{"bob@other.com"}, Subjects: []string{"u1"}}
+	a.normalize()
+	cases := []struct {
+		id, email string
+		verified  bool
+		want      bool
+	}{
+		{"x", "alice@example.com", true, true},
+		{"x", "alice@EXAMPLE.com", true, true},
+		{"x", "alice@example.com", false, false},
+		{"x", "alice@sub.example.com", true, false},
+		{"x", "alice@example.com.evil", true, false},
+		{"x", "bob@other.com", true, true},
+		{"u1", "", false, true},
+		{"x", "", false, false},
+	}
+	for _, c := range cases {
+		if got := a.Allows(c.id, "", c.email, c.verified); got != c.want {
+			t.Errorf("%+v: got %v", c, got)
+		}
+	}
+}
+
+func TestValidateRedirectURI(t *testing.T) {
+	for _, ok := range []string{"https://a.example.com/cb", "http://127.0.0.1/cb", "http://localhost:3000/cb", "com.example.app:/cb"} {
+		if err := ValidateRedirectURI(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"http://a.example.com/cb", "https://a.example.com/cb#x", "javascript:alert(1)", "data:text/html,x", "", "https://*.example.com/cb"} {
+		if err := ValidateRedirectURI(bad); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}

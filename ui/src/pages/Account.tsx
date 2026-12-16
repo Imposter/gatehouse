@@ -1,0 +1,128 @@
+import { useEffect, useState } from "react";
+import { Card, Loading, useUI } from "../App";
+import { api, ApiError, go, type Account as AccountData, type Redirect } from "../api";
+import { ErrorPage } from "./ErrorPage";
+
+function when(unix: number) {
+  return new Date(unix * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function browserName(ua: string) {
+  const m = /(Edg|Firefox|Chrome|Safari)\/[\d.]+/.exec(ua);
+  const os = /(Windows|Mac OS X|Android|iPhone|iPad|Linux)/.exec(ua);
+  const b = m ? (m[1] === "Edg" ? "Edge" : m[1]) : "Browser";
+  return os ? `${b} on ${os[1].replace("Mac OS X", "macOS")}` : b;
+}
+
+export function Account() {
+  const { t, setTheme } = useUI();
+  const [data, setData] = useState<AccountData>();
+  const [err, setErr] = useState<string>();
+  const load = () =>
+    api.get<AccountData>("/api/v1/account").then(
+      (d) => {
+        setTheme(d.theme);
+        setData(d);
+      },
+      (e) => {
+        if (e instanceof ApiError && e.code === "login_required" && e.loginUrl) return go(e.loginUrl);
+        setTheme("default");
+        setErr(e instanceof ApiError ? e.code : "server_error");
+      },
+    );
+  useEffect(() => {
+    load();
+  }, []);
+  if (err) return <ErrorPage code={err} />;
+  if (!data) return <Loading />;
+
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.code : "server_error");
+    }
+  };
+
+  return (
+    <Card wide>
+      <h1>{t("account.title")}</h1>
+      <div className="gh-user">        <div>
+          <div className="gh-strong">{data.user.name || data.user.email}</div>
+          {data.user.name && data.user.email && <div className="gh-muted">{data.user.email}</div>}
+        </div>
+      </div>
+      {data.roles.length > 0 && (
+        <p className="gh-muted gh-small">
+          {t("account.roles")}: {data.roles.join(", ")}
+        </p>
+      )}
+
+      <h2>{t("account.apps")}</h2>
+      {data.apps.length === 0 ? (
+        <p className="gh-muted">{t("account.apps_empty")}</p>
+      ) : (
+        <ul className="gh-list">
+          {data.apps.map((a) => (
+            <li key={a.grant_id}>
+              <div>
+                <div className="gh-strong">{a.client.name}</div>
+                <div className="gh-muted gh-small">
+                  {[a.resource?.name, t("account.app_last_used", { when: when(a.last_used_at) })].filter(Boolean).join(" · ")}
+                </div>
+              </div>
+              <button
+                className="gh-button gh-button-small gh-button-danger"
+                onClick={() => act(() => api.del(`/api/v1/account/grants/${encodeURIComponent(a.grant_id)}`, data.csrf))}
+              >
+                {t("account.app_revoke")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h2>{t("account.sessions")}</h2>
+      <ul className="gh-list">
+        {data.sessions.map((s) => (
+          <li key={s.id}>
+            <div>
+              <div className="gh-strong">
+                {browserName(s.user_agent)}
+                {s.current && <span className="gh-badge">{t("account.session_current")}</span>}
+              </div>
+              <div className="gh-muted gh-small">
+                {s.ip} · {when(s.last_seen_at)}
+              </div>
+            </div>
+            {!s.current && (
+              <button
+                className="gh-button gh-button-small gh-button-secondary"
+                onClick={() => act(() => api.del(`/api/v1/account/sessions/${encodeURIComponent(s.id)}`, data.csrf))}
+              >
+                {t("account.session_revoke")}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      <div className="gh-actions">
+        <button
+          className="gh-button gh-button-secondary"
+          onClick={async () => {
+            try {
+              const r = await api.post<Redirect>("/api/v1/account/logout", data.csrf);
+              go(r.redirect);
+            } catch (e) {
+              setErr(e instanceof ApiError ? e.code : "server_error");
+            }
+          }}
+        >
+          {t("account.sign_out")}
+        </button>
+      </div>
+    </Card>
+  );
+}
