@@ -811,7 +811,7 @@ hash is `admin.token_hash`. The paths are under the issuer:
 ## Development
 
 ```sh
-go test ./...                       # Go tests (server flows, config, keys, CIMD, verifier)
+go test ./...                       # Go tests (server flows, config, keys, CIMD, migrations, verifier)
 cd ui && npm ci && npm run dev      # Vite dev server for the UI
 cd ui && npm run build              # rebuild ui/dist (commit it)
 ```
@@ -820,3 +820,18 @@ The Vite dev server proxies `/api`, `/theme`, `/login`, `/callback`, `/account`,
 `/authorize` and `/logout` to a Gatehouse running on `http://localhost:8080`. See
 `ui/vite.config.ts`. `npm run typecheck` type-checks the UI. The UI build emits no inline
 scripts or styles, which keeps it compatible with the CSP.
+
+**Schema migrations** are Go code in `internal/migrate`. Each one is a list of portable
+operations (create a table, add a column, create an index, run plain SQL), and a dialect
+turns them into SQL for one database system. SQLite and PostgreSQL dialects exist. Never edit
+a migration that has shipped: append a new `Migration` to `All`. The tests check that the
+SQLite schema matches the SQL files the migrations replaced (`internal/migrate/testdata`),
+and run the migrations against PostgreSQL when `GATEHOUSE_TEST_POSTGRES` is set, as CI does:
+
+```sh
+docker run -d --rm --name gh-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=gatehouse_test -p 127.0.0.1:55432:5432 postgres:17-alpine
+GATEHOUSE_TEST_POSTGRES='postgres://postgres:test@127.0.0.1:55432/gatehouse_test?sslmode=disable' go test ./internal/migrate
+```
+
+The server itself still runs on SQLite only: the store's queries use `?` placeholders and
+rely on SQLite's serialized transactions.
