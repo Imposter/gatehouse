@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ title }}{% endblock %}</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1c1c1e; --muted: #6b6b70; --bg: #f6f6f4; --card: #fff; --line: #e2e2de; --accent: #2b5fd9; --warn: #8a5a00; --warnbg: #fff4dc; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #ececec; --muted: #a0a0a6; --bg: #161617; --card: #1f1f21; --line: #333336; --accent: #7aa2ff; --warn: #ffcf70; --warnbg: #3a2e12; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+  main { max-width: 28rem; margin: 10vh auto; padding: 2rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  h1 { font-size: 1.25rem; margin: 0 0 1rem; }
+  p { margin: 0 0 1rem; }
+  .muted { color: var(--muted); font-size: .875rem; }
+  dl { margin: 0 0 1.25rem; display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+  .warn { background: var(--warnbg); color: var(--warn); padding: .75rem 1rem; border-radius: 8px; font-size: .9rem; }
+  .actions { display: flex; gap: .75rem; justify-content: flex-end; }
+  button { font: inherit; padding: .55rem 1.1rem; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  code { font-size: .85em; }
+</style>
+</head>
+<body><main>{% block content %}{% endblock %}</main></body>
+</html>
