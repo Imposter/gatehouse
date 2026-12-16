@@ -765,15 +765,15 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		return err
 	}
 	if o.UnverifiedAfter > 0 {
-		// A reset link doesn't keep a sign-up: anyone can ask for one, so it would keep a
-		// squat on an address forever. (Invites and confirmations come from an admin or
-		// the sign-up itself.)
+		// Only a valid invite keeps a sign-up: reset and confirmation links can be asked
+		// for again and again (by anyone, or by whoever made the sign-up), so they would
+		// keep a squat on an address forever. The age is past the links' lifetime anyway.
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE upstream = 'local' AND email_verified = 0 AND last_login_at = 0 AND created_at < ?
 			AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM sessions x WHERE x.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = users.id)
-			AND NOT EXISTS (SELECT 1 FROM email_tokens e WHERE e.user_id = users.id AND e.expires_at > ? AND e.kind <> 'reset')`,
+			AND NOT EXISTS (SELECT 1 FROM email_tokens e WHERE e.user_id = users.id AND e.expires_at > ? AND e.kind = 'invite')`,
 			t-int64(o.UnverifiedAfter.Seconds()), t); err != nil {
 			return err
 		}

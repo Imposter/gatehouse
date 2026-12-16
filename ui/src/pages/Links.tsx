@@ -98,9 +98,13 @@ export function Reset() {
   );
 }
 
+// A confirmation link's token, kept in this tab while it signs in from the link (the
+// sign-in comes back to /ui/verify without it).
+const pendingKey = "gh_confirm_token";
+
 export function Verify() {
   const { t, setTheme } = useUI();
-  const token = linkToken();
+  const token = linkToken() || sessionStorage.getItem(pendingKey) || "";
   const [info, setInfo] = useState<LinkInfo & { confirm?: "session" | "password" | "login"; account?: string }>();
   const [err, setErr] = useState<string>();
   const [password, setPassword] = useState("");
@@ -133,19 +137,22 @@ export function Verify() {
     return (
       <Card>
         <h1>{t(change ? "verify.change_title" : "verify.title")}</h1>
-        <p className="gh-muted">{t("verify.sign_in_first", { email: info.email })}</p>
+        <p className="gh-muted">{t(change ? "verify.sign_in_first_change" : "verify.sign_in_first", { email: info.email })}</p>
         <div className="gh-actions">
           {change ? (
             <a className="gh-button gh-button-primary" href={`${basePath}/account`}>
               {t("login.submit")}
             </a>
           ) : (
-            // Signing in from the link confirms it: only its own account can finish that.
+            // Sign in from the link, then come back here to confirm.
             <button
               className="gh-button gh-button-primary"
               onClick={() =>
                 api.public<Redirect>("/api/v1/email/verify/login", { token }).then(
-                  (r) => window.location.assign(r.redirect),
+                  (r) => {
+                    sessionStorage.setItem(pendingKey, token);
+                    window.location.assign(r.redirect);
+                  },
                   () => setErr("expired"),
                 )
               }
@@ -160,11 +167,14 @@ export function Verify() {
     <Card>
       <h1>{t(change ? "verify.change_title" : "verify.title")}</h1>
       <p className="gh-muted">{t(change ? "verify.change_body" : "verify.body", { email: info.email })}</p>
-      {change && info.account && <p className="gh-muted gh-small">{t("verify.change_account", { account: info.account })}</p>}
+      {info.account && (
+        <p className="gh-muted gh-small">{t(change ? "verify.change_account" : "verify.signed_in_as", { account: info.account })}</p>
+      )}
       <Form
         submit={t("verify.confirm")}
         onSubmit={async () => {
           const r = await api.public<Redirect>("/api/v1/email/verify", { token, password });
+          sessionStorage.removeItem(pendingKey);
           setTarget(r.redirect);
         }}
       >

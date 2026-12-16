@@ -144,3 +144,20 @@ func TestRightGuessAtLimitDoesNotLock(t *testing.T) {
 		t.Errorf("while locked: %+v", a)
 	}
 }
+
+// Review 5, G3: registrations from many addresses never evict a client inside its grace.
+func TestDCRInGraceNeverEvicted(t *testing.T) {
+	s := openDCR(t)
+	ctx := context.Background()
+	office := &DCRClient{ClientID: NewID(), Metadata: []byte(`{}`)}
+	if err := s.CreateDCRClientCapped(ctx, office, 10, "192.0.2.1", "192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 30 {
+		src := fmt.Sprintf("203.0.113.%d", i+1)
+		s.CreateDCRClientCapped(ctx, &DCRClient{ClientID: NewID(), Metadata: []byte(`{}`)}, 10, src, src)
+	}
+	if _, err := s.DCRClient(ctx, office.ClientID); err != nil {
+		t.Error("a client inside its grace was evicted")
+	}
+}
