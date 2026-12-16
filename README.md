@@ -189,6 +189,7 @@ local:
   max_failed_logins: 5         # default 5
   lockout: 15m                 # default 15m
   link_ttl: 24h                # verify, email-change and admin reset links; default 24h
+  reset_ttl: 1h                # forgot-password links; default 1h
   invite_ttl: 168h             # invite links; default 7 days
 ```
 
@@ -262,7 +263,7 @@ any of its parts match:
 |---|---|
 | `emails: [a@example.com]` | the user's email, only if it is verified |
 | `domains: [example.com]` | the domain of a **verified** email; subdomains don't match |
-| `subjects: [...]` | a Gatehouse user ID, or the user's original upstream `sub` |
+| `subjects: [...]` | a Gatehouse user ID, or `<upstream id>:<sub>` for a provider sign-in the user currently has linked (for example `google:1098...`) |
 | `any_user: true` | everyone who can sign in |
 
 ```yaml
@@ -463,8 +464,17 @@ passkeys.
   `POST /admin/api/v1/users {"email": ..., "name": ...}`, creates the account and returns a
   one-time set-password link, which is also emailed when SMTP is set. Opening the link and
   choosing a password verifies the email.
-- **Forgot password** emails a reset link that works once for an hour. A reset signs out
-  every session.
+- **Forgot password** emails a reset link that works once, for `reset_ttl` (an hour by
+  default). A reset signs out every session and revokes every app's grant. If the address
+  had never been confirmed, the reset also removes passkeys, authenticator apps and linked
+  providers that were added before, since they may belong to someone else.
+- **Confirming an email link** (a new account's address, or an email change) takes a click
+  on the page, by the account that asked: its signed-in session or its password. Opening
+  the link alone, as a mail scanner does, confirms nothing, and the owner of an address
+  can't be tricked into confirming it for a stranger's account.
+- **Changing the password** signs out other devices and revokes every app's grant; apps
+  ask the user to sign in again.
+- Adding a passkey, an authenticator app or a linked provider emails the user.
 - **Without SMTP**, admins hand out links. `gatehouse users reset-link ID` (or
   `POST /admin/api/v1/users/{id}/reset-link`) returns a one-time set-password link.
 
@@ -472,8 +482,14 @@ Put `--config` before positional arguments
 (`gatehouse users invite --config gatehouse.yaml a@example.com Alice`), or set
 `GATEHOUSE_CONFIG`.
 
-**Lockout.** After `max_failed_logins` wrong passwords or second-factor codes, password
-sign-in is locked for `lockout`.
+**Lockout.** Guesses are counted before they are checked, so a burst of parallel requests
+can't get past the limit. After `max_failed_logins` wrong passwords or second-factor codes
+from one network (an IPv4 address or an IPv6 /64), password sign-in for that account is
+paused from that network for `lockout`; a stranger elsewhere can't lock the owner out. A
+ceiling of ten times `max_failed_logins` across all networks pauses it everywhere and emails
+the owner. A paused account answers exactly like a wrong password, so the answer doesn't
+reveal which addresses have accounts. Rate limits also group IPv6 clients by /64, and all
+sign-in traffic together has a ceiling of 50 times `rate_limits.login`.
 
 **Multi-factor authentication**
 
@@ -652,7 +668,7 @@ Every request needs these checks:
 | `scope` | Granted scopes, space-separated. |
 | `roles` | Role names from `roles`. Omitted when there are none. |
 | `grant_id` | The grant, which is what users and admins revoke. |
-| `email`, `email_verified` | Present only when the email is verified. |
+| `email`, `email_verified` | Present only when the `email` scope was granted and the email is verified. Add `email` to a resource's `scopes` if its server needs the address. |
 | `auth_time` | When the user signed in. |
 | `iat`, `nbf`, `exp`, `jti` | `exp` is 10 minutes after `iat` by default. |
 

@@ -53,7 +53,7 @@ export const api = {
 export interface Provider {
   id: string;
   name: string;
-  login_url: string;
+  login_url?: string;
 }
 export interface Client {
   id: string;

@@ -41,7 +41,13 @@ export const defaults: Record<string, string> = {
   "invite.title": "Welcome! Choose a password",
   "reset.submit": "Save password",
   "reset.done": "Your password is saved.",
-  "verify.title": "Confirming your email…",
+  "verify.title": "Confirm your email address",
+  "verify.body": "Confirm that {email} is your address.",
+  "verify.change_title": "Confirm your new email address",
+  "verify.change_body": "Confirm that your account's email should become {email}.",
+  "verify.password": "To make sure it's your account, enter its password.",
+  "verify.sign_in_first": "Sign in to the account that asked for this, then open the link again to confirm {email}.",
+  "verify.confirm": "Confirm",
   "verify.done": "Your email address is confirmed.",
   "continue": "Continue",
   "consent.title": "{client} wants access",
@@ -151,6 +157,8 @@ export const defaults: Record<string, string> = {
   "error.reauth_required": "Confirm it's you to make this change.",
   "error.not_allowed": "That isn't allowed here.",
   "error.passkey_cancelled": "The passkey prompt was closed.",
+  "error.password_required": "Enter the account's password to confirm.",
+  "error.login_required": "Sign in first.",
 };
 
 export type Strings = (key: string, vars?: Record<string, string>) => string;

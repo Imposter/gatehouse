@@ -50,16 +50,20 @@ func (a *Access) empty() bool {
 	return a == nil || (!a.AnyUser && len(a.Emails) == 0 && len(a.Subjects) == 0 && len(a.Domains) == 0)
 }
 
-// Allows reports whether a user matches. emailVerified must be true for email rules.
-func (a *Access) Allows(userID, upstreamSub, email string, emailVerified bool) bool {
+// Allows reports whether a user matches. ids are the user's Gatehouse ID and, for each
+// provider sign-in they have now, "<upstream>:<sub>" (a bare provider sub would match the
+// same value at any provider). emailVerified must be true for email rules.
+func (a *Access) Allows(ids []string, email string, emailVerified bool) bool {
 	if a == nil {
 		return false
 	}
 	if a.AnyUser {
 		return true
 	}
-	if slices.Contains(a.Subjects, userID) || (upstreamSub != "" && slices.Contains(a.Subjects, upstreamSub)) {
-		return true
+	for _, id := range ids {
+		if id != "" && slices.Contains(a.Subjects, id) {
+			return true
+		}
 	}
 	if email == "" || !emailVerified {
 		return false
@@ -229,7 +233,9 @@ type Local struct {
 	MaxFailedLogins      int      `yaml:"max_failed_logins"`   // default 5
 	Lockout              Duration `yaml:"lockout"`             // default 15m
 	// LinkTTL is how long email links (verify, reset, invite) work. Default 24h; invites 7d.
-	LinkTTL   Duration `yaml:"link_ttl"`
+	LinkTTL Duration `yaml:"link_ttl"`
+	// ResetTTL is how long a forgot-password link works. Default 1h.
+	ResetTTL  Duration `yaml:"reset_ttl"`
 	InviteTTL Duration `yaml:"invite_ttl"`
 }
 
@@ -639,10 +645,10 @@ func (c *Config) TrustedProxy(ip net.IP) bool {
 }
 
 // RolesFor returns the role names a user has.
-func (c *Config) RolesFor(userID, upstreamSub, email string, emailVerified bool) []string {
-	var roles []string
+func (c *Config) RolesFor(ids []string, email string, emailVerified bool) []string {
+	roles := []string{}
 	for name, a := range c.Roles {
-		if a.Allows(userID, upstreamSub, email, emailVerified) {
+		if a.Allows(ids, email, emailVerified) {
 			roles = append(roles, name)
 		}
 	}

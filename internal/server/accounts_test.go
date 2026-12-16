@@ -81,7 +81,7 @@ func (b *browser) signup(email string) map[string]any {
 		b.e.t.Fatalf("signup %d %v", st, out)
 	}
 	tok := linkToken(b.e.t, b.e.mail.waitFor(b.e.t, email, "Confirm your email").Body)
-	if st, out := b.public("/api/v1/email/verify", map[string]any{"token": tok}); st != 200 {
+	if st, out := b.public("/api/v1/email/verify", map[string]any{"token": tok, "password": strongPW}); st != 200 {
 		b.e.t.Fatalf("verify %d %v", st, out)
 	}
 	return b.passwordLogin(email, strongPW)
@@ -121,10 +121,21 @@ func TestSignupVerifyAndPasswordLogin(t *testing.T) {
 		t.Errorf("unverified login: %v", out)
 	}
 	tok := linkToken(t, e.mail.waitFor(t, "pat@example.com", "Confirm your email").Body)
-	if st, _ := b.public("/api/v1/email/verify", map[string]any{"token": tok}); st != 200 {
+	// Opening the link alone confirms nothing: the account's password is needed (a mail
+	// scanner, or the address's owner clicking a stranger's sign-up link, can't verify it).
+	if st, out := b.public("/api/v1/links/inspect", map[string]any{"token": tok}); st != 200 || out["confirm"] != "password" {
+		t.Errorf("inspect: %d %v", st, out)
+	}
+	if st, out := e.browser().public("/api/v1/email/verify", map[string]any{"token": tok}); st != 401 || out["error"] != "password_required" {
+		t.Errorf("verified without the password: %d %v", st, out)
+	}
+	if st, _ := e.browser().public("/api/v1/email/verify", map[string]any{"token": tok, "password": "not the password"}); st != 401 {
+		t.Errorf("verified with a wrong password: %d", st)
+	}
+	if st, _ := b.public("/api/v1/email/verify", map[string]any{"token": tok, "password": strongPW}); st != 200 {
 		t.Fatalf("verify: %d", st)
 	}
-	if st, _ := b.public("/api/v1/email/verify", map[string]any{"token": tok}); st != 404 {
+	if st, _ := b.public("/api/v1/email/verify", map[string]any{"token": tok, "password": strongPW}); st != 404 {
 		t.Errorf("verification link reused: %d", st)
 	}
 	tokens := b.passwordLogin("pat@example.com", strongPW)
@@ -171,8 +182,10 @@ func TestWrongPasswordLockout(t *testing.T) {
 	for range 3 {
 		attempt("wrong wrong wrong")
 	}
-	if st, out := attempt(strongPW); st != 429 || out["error"] != "locked" {
-		t.Errorf("after 5 failures the right password should be locked out: %d %v", st, out)
+	// Paused: even the right password is refused, with the same answer as a wrong one (so
+	// the response doesn't reveal that the account exists).
+	if st, out := attempt(strongPW); st != 401 || out["error"] != "invalid_credentials" {
+		t.Errorf("after 5 failures the right password should be refused like a wrong one: %d %v", st, out)
 	}
 }
 
@@ -432,7 +445,7 @@ func TestLinkedSignIns(t *testing.T) {
 	userID := acc["user"].(map[string]any)["id"].(string)
 	// Linking goes through the provider and back to the account page.
 	e.idp.setUser(fakeUser{Sub: "lin-google", Email: "lin@gmail.example", Verified: true})
-	u := b.follow(linkable[0].(map[string]any)["login_url"].(string))
+	u := b.link(linkable[0].(map[string]any)["id"].(string))
 	if u.Path != "/ui/account" || u.Query().Get("notice") != "linked" {
 		t.Fatalf("link ended at %s", u)
 	}
@@ -459,7 +472,7 @@ func TestLinkedSignIns(t *testing.T) {
 	// A provider account can belong to one user only.
 	b3 := e.browser()
 	b3.signup("other@example.com")
-	u = b3.follow(e.issuer + "/account/link/test")
+	u = b3.link("test")
 	if u.Query().Get("notice") != "already_linked" {
 		t.Errorf("double link: %s", u)
 	}
@@ -562,4 +575,34 @@ func TestPasskeys(t *testing.T) {
 		t.Fatalf("passkey mfa %d %v", st, out)
 	}
 	b5.finish(out, a)
+}
+
+// link starts linking a provider the way the account page does (POST with the CSRF token).
+func (b *browser) link(upstream string) *url.URL {
+	b.e.t.Helper()
+	csrf := account(b.e.t, b)["csrf"].(string)
+	st, out := b.api("POST", "/api/v1/account/link/"+upstream, csrf, nil)
+	if st != 200 {
+		b.e.t.Fatalf("link start %d %v", st, out)
+	}
+	return b.follow(out["redirect"].(string))
+}
+
+// Linking can't be started by another site: it needs the session's CSRF token, and the old
+// GET entry point is gone.
+func TestLinkNeedsCSRF(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, accountsYAML)
+	b := e.browser()
+	b.signup("csrf@example.com")
+	if st, _ := b.api("POST", "/api/v1/account/link/test", "", nil); st != 403 {
+		t.Errorf("link without CSRF token: %d", st)
+	}
+	res, err := b.c.Get(e.issuer + "/account/link/test")
+	if err == nil && res.Request.URL.Query().Get("notice") == "linked" {
+		t.Error("GET still links a provider")
+	}
+	if ids := account(t, b)["security"].(map[string]any)["identities"].([]any); len(ids) != 0 {
+		t.Errorf("identities %v", ids)
+	}
 }

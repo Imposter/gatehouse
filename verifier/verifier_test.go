@@ -98,6 +98,7 @@ func TestVerify(t *testing.T) {
 	k2, _ := rsa.GenerateKey(rand.Reader, 2048)
 	is.keys = append(is.keys, k2)
 	v.fetchedAt = time.Now().Add(-time.Minute)
+	v.attemptAt = v.fetchedAt
 	if _, err := v.Verify(context.Background(), is.sign(t, 1, "at+jwt", good)); err != nil {
 		t.Errorf("rotated key: %v", err)
 	}

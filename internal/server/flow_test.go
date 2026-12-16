@@ -379,8 +379,9 @@ func TestUserinfoNeedsOpenID(t *testing.T) {
 	req, _ := http.NewRequest("GET", e.issuer+"/userinfo", nil)
 	req.Header.Set("Authorization", "Bearer "+tok["access_token"].(string))
 	res, _ := http.DefaultClient.Do(req)
-	if res.StatusCode != 403 {
-		t.Errorf("userinfo without openid: %d", res.StatusCode)
+	// A token for a resource server is refused outright (that server could replay it).
+	if res.StatusCode != 401 {
+		t.Errorf("userinfo with a resource token: %d", res.StatusCode)
 	}
 	req.Header.Set("Authorization", "Bearer nope")
 	res, _ = http.DefaultClient.Do(req)

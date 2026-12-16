@@ -61,7 +61,7 @@ type Fetcher struct {
 	client   *http.Client
 	mu       sync.Mutex
 	negative map[string]negativeEntry
-	inflight map[string]*sync.Mutex
+	inflight map[string]*inflight
 }
 
 type negativeEntry struct {
@@ -88,7 +88,7 @@ func New(cfg *config.CIMD, cache Cache, transport http.RoundTripper) *Fetcher {
 			},
 		},
 		negative: map[string]negativeEntry{},
-		inflight: map[string]*sync.Mutex{},
+		inflight: map[string]*inflight{},
 	}
 }
 
@@ -127,8 +127,17 @@ var nonPublic = []netip.Prefix{
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b::/96"), // NAT64 can reach IPv4 internals
+	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64 can reach IPv4 internals
+	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
+	netip.MustParsePrefix("::/96"),          // IPv4-compatible (deprecated)
+	netip.MustParsePrefix("100::/64"),       // discard
+	netip.MustParsePrefix("2001::/23"),      // IETF protocol assignments, incl. Teredo 2001::/32
 	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),      // 6to4 embeds an IPv4 address (e.g. 127.0.0.1)
+	netip.MustParsePrefix("fec0::/10"),      // site-local (deprecated)
+	netip.MustParsePrefix("3fff::/20"),      // documentation
+	netip.MustParsePrefix("5f00::/16"),      // SRv6 SIDs
+	netip.MustParsePrefix("192.88.99.0/24"), // 6to4 relay anycast
 }
 
 // IsPublic reports whether an address is a globally routable unicast address.
@@ -185,19 +194,30 @@ func (f *Fetcher) Get(ctx context.Context, clientID string) (*Document, error) {
 		f.mu.Unlock()
 		return nil, refuse("%s", neg.reason)
 	}
-	lock, ok := f.inflight[clientID]
-	if !ok {
-		lock = &sync.Mutex{}
-		f.inflight[clientID] = lock
-	}
 	f.mu.Unlock()
 
 	if raw, err := f.cache.CachedCIMD(ctx, clientID); err == nil {
 		return f.validate(clientID, host, raw)
 	}
-	// One fetch per client_id at a time; others wait and then read the cache.
-	lock.Lock()
-	defer lock.Unlock()
+	// One fetch per client_id at a time; others wait and then read the cache. The entry
+	// lives only while someone is fetching or waiting, so the map can't grow without bound.
+	f.mu.Lock()
+	fl, ok := f.inflight[clientID]
+	if !ok {
+		fl = &inflight{}
+		f.inflight[clientID] = fl
+	}
+	fl.waiters++
+	f.mu.Unlock()
+	fl.mu.Lock()
+	defer func() {
+		fl.mu.Unlock()
+		f.mu.Lock()
+		if fl.waiters--; fl.waiters == 0 {
+			delete(f.inflight, clientID)
+		}
+		f.mu.Unlock()
+	}()
 	if raw, err := f.cache.CachedCIMD(ctx, clientID); err == nil {
 		return f.validate(clientID, host, raw)
 	}
@@ -219,6 +239,12 @@ func (f *Fetcher) Get(ctx context.Context, clientID string) (*Document, error) {
 				if time.Now().After(v.until) {
 					delete(f.negative, k)
 				}
+			}
+			for k := range f.negative { // still too many: drop arbitrary entries
+				if len(f.negative) <= 1000 {
+					break
+				}
+				delete(f.negative, k)
 			}
 		}
 		f.mu.Unlock()
@@ -356,4 +382,9 @@ func (f *Fetcher) validate(clientID, host string, raw []byte) (*Document, error)
 		out.LogoURI = v
 	}
 	return out, nil
+}
+
+type inflight struct {
+	mu      sync.Mutex
+	waiters int // guarded by Fetcher.mu
 }

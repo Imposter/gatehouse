@@ -78,7 +78,9 @@ type Verifier struct {
 	cfg       Config
 	mu        sync.Mutex
 	keys      jose.JSONWebKeySet
-	fetchedAt time.Time
+	fetchedAt time.Time     // last successful fetch
+	attemptAt time.Time     // last fetch attempt, successful or not
+	fetching  chan struct{} // closed when the fetch in progress ends
 }
 
 var (
@@ -111,41 +113,77 @@ func New(cfg Config) (*Verifier, error) {
 	return &Verifier{cfg: cfg}, nil
 }
 
-// key returns the public key for kid, refetching the JWKS (at most every 30 seconds) when
-// the kid is unknown, so key rotation needs no restart.
+// key returns the public key for kid, refetching the JWKS when the kid is unknown (at most
+// one fetch at a time, and at most every 30 seconds even when fetches fail), so key
+// rotation needs no restart and a slow or down issuer can't pile up requests. Cached keys
+// keep working while a fetch fails.
 func (v *Verifier) key(ctx context.Context, kid string) (*jose.JSONWebKey, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if ks := v.keys.Key(kid); len(ks) > 0 && time.Since(v.fetchedAt) < 24*time.Hour {
-		return &ks[0], nil
-	}
-	if time.Since(v.fetchedAt) < 30*time.Second {
-		if ks := v.keys.Key(kid); len(ks) > 0 {
+	for {
+		v.mu.Lock()
+		if ks := v.keys.Key(kid); len(ks) > 0 && time.Since(v.fetchedAt) < 24*time.Hour {
+			v.mu.Unlock()
 			return &ks[0], nil
+		}
+		if v.fetching != nil { // someone else is fetching: wait for it, then look again
+			done := v.fetching
+			v.mu.Unlock()
+			select {
+			case <-done:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if time.Since(v.attemptAt) < 30*time.Second {
+			ks := v.keys.Key(kid)
+			v.mu.Unlock()
+			if len(ks) > 0 {
+				return &ks[0], nil
+			}
+			return nil, ErrInvalid
+		}
+		done := make(chan struct{})
+		v.fetching, v.attemptAt = done, time.Now()
+		v.mu.Unlock()
+
+		set, err := v.fetch(ctx)
+
+		v.mu.Lock()
+		if err == nil {
+			v.keys, v.fetchedAt = set, time.Now()
+		}
+		v.fetching = nil
+		close(done)
+		ks := v.keys.Key(kid)
+		v.mu.Unlock()
+		if len(ks) > 0 {
+			return &ks[0], nil
+		}
+		if err != nil {
+			return nil, err
 		}
 		return nil, ErrInvalid
 	}
+}
+
+func (v *Verifier) fetch(ctx context.Context) (jose.JSONWebKeySet, error) {
+	var set jose.JSONWebKeySet
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.cfg.JWKSURL, nil)
 	if err != nil {
-		return nil, err
+		return set, err
 	}
 	res, err := v.cfg.HTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("verifier: fetch JWKS: %w", err)
+		return set, fmt.Errorf("verifier: fetch JWKS: %w", err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("verifier: fetch JWKS: status %d", res.StatusCode)
+		return set, fmt.Errorf("verifier: fetch JWKS: status %d", res.StatusCode)
 	}
-	var set jose.JSONWebKeySet
 	if err := json.NewDecoder(http.MaxBytesReader(nil, res.Body, 1<<20)).Decode(&set); err != nil {
-		return nil, fmt.Errorf("verifier: decode JWKS: %w", err)
+		return set, fmt.Errorf("verifier: decode JWKS: %w", err)
 	}
-	v.keys, v.fetchedAt = set, time.Now()
-	if ks := v.keys.Key(kid); len(ks) > 0 {
-		return &ks[0], nil
-	}
-	return nil, ErrInvalid
+	return set, nil
 }
 
 // Verify checks a raw access token and returns its claims.

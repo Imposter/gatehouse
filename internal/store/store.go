@@ -74,6 +74,12 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	if path != ":memory:" {
+		// The database holds hashes, sessions and personal data: owner only.
+		for _, f := range []string{path, path + "-wal", path + "-shm"} {
+			os.Chmod(f, 0o600)
+		}
+	}
 	return s, nil
 }
 
@@ -781,6 +787,10 @@ func (s *Store) Prune(ctx context.Context) error {
 		`DELETE FROM cimd_cache WHERE expires_at < ?`,
 		`DELETE FROM challenges WHERE expires_at < ?`,
 		`DELETE FROM email_tokens WHERE expires_at < ? - 86400`,
+		`DELETE FROM login_throttle WHERE locked_until < ? AND updated_at < ? - 86400`,
+		// Registered clients never used within a day, or unused for 90 days.
+		`DELETE FROM dcr_clients WHERE (used_at IS NULL AND created_at < ? - 86400) OR used_at < ? - 7776000`,
+		`DELETE FROM audit WHERE ts < ? - 31536000`, // a year of audit history
 	}
 	for _, q := range stmts {
 		args := []any{t}

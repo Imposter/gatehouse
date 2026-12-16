@@ -93,12 +93,13 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// The answer is the same whether or not the address has an account.
 	if login, err := s.store.PasswordLogin(r.Context(), body.Email); err == nil && !login.User.Disabled {
-		tok, err := s.store.CreateEmailToken(r.Context(), login.User.ID, "reset", login.User.Email, time.Duration(s.cfg.Local.LinkTTL))
+		ttl := s.cfg.Local.ResetTTL.D()
+		tok, err := s.store.CreateEmailToken(r.Context(), login.User.ID, "reset", login.User.Email, ttl)
 		if err == nil {
 			s.audit(r, store.AuditEvent{Event: "password_reset_requested", UserID: login.User.ID})
 			s.sendMail(r, login.User.Email, "Reset your password",
 				"Choose a new password here:\n\n"+s.link("reset", tok)+
-					"\n\nThe link works once and expires in an hour. If you didn't ask for this, ignore this email; your password hasn't changed.")
+					"\n\nThe link works once and expires in "+human(ttl)+". If you didn't ask for this, ignore this email; your password hasn't changed.")
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"email": true})
@@ -121,6 +122,11 @@ func (s *Server) apiInspectLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"kind": t.Kind, "email": t.Email, "password_min_length": s.cfg.Local.PasswordMinLength}
+	if t.Kind == "verify" || t.Kind == "email_change" {
+		// What confirming takes: the signed-in session of the account that asked, or its
+		// password; otherwise the user signs in first.
+		out["confirm"] = s.confirmMode(r, t.UserID)
+	}
 	if t.Kind == "invite" {
 		if u, err := s.store.User(r.Context(), t.UserID); err == nil {
 			out["name"] = u.Name
@@ -167,14 +173,24 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
 		return
 	}
+	wasVerified := u.EmailVerified
 	s.store.SetEmailVerified(ctx, u.ID)
+	s.store.AttemptSucceeded(ctx, u.ID)
 	if name := strings.TrimSpace(body.Name); t.Kind == "invite" && name != "" && len(name) <= 128 {
 		s.store.UpdateName(ctx, u.ID, name)
 	}
 	if t.Kind == "reset" {
-		s.store.RevokeOtherSessions(ctx, u.ID, "") // every session, everywhere
-		s.sendMail(r, u.Email, "Your password was changed",
-			"The password for your account was just reset. If this wasn't you, contact your administrator.")
+		// Every session and every app's grant ends: whoever had the old password is out.
+		s.store.RevokeOtherSessions(ctx, u.ID, "")
+		s.store.RevokeUserGrants(ctx, u.ID, "password_reset")
+		msg := "The password for your account was just reset, and every device and app was signed out."
+		if !wasVerified {
+			// The reset is the first proof that this person owns the address: anything set
+			// up before it (passkeys, an authenticator, linked providers) may be someone else's.
+			s.store.RemoveOtherSignIns(ctx, u.ID)
+			msg += " Passkeys, authenticator apps and linked sign-ins added before your address was confirmed were removed."
+		}
+		s.sendMail(r, u.Email, "Your password was changed", msg+" If this wasn't you, contact your administrator.")
 	}
 	s.audit(r, store.AuditEvent{Event: "password_set", UserID: u.ID, Detail: map[string]any{"via": t.Kind}})
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/account")})
@@ -185,12 +201,24 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Token string `json:"token"`
+		Token    string `json:"token"`
+		Password string `json:"password"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
 	ctx := r.Context()
+	peek, err := s.store.PeekEmailToken(ctx, body.Token)
+	if err != nil || (peek.Kind != "verify" && peek.Kind != "email_change") {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
+		return
+	}
+	// Clicking the link proves the inbox; the account that asked must be the one confirming
+	// it (its session, or its password), or anyone could get an address they don't own
+	// verified on their account by getting its owner to click once.
+	if !s.confirmedBy(w, r, peek.UserID, body.Password) {
+		return
+	}
 	t, err := s.store.UseEmailToken(ctx, body.Token, "verify", "email_change")
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
@@ -221,6 +249,46 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, store.AuditEvent{Event: "email_verified", UserID: u.ID, Detail: map[string]any{"kind": t.Kind}})
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/account")})
+}
+
+// confirmMode says how the user who asked for an email link must confirm it here:
+// "session" (already signed in as them), "password", or "login" (sign in first).
+func (s *Server) confirmMode(r *http.Request, userID string) string {
+	if _, u := s.currentSession(r); u != nil && u.ID == userID {
+		return "session"
+	}
+	if _, err := s.store.PasswordHash(r.Context(), userID); err == nil && s.cfg.LocalEnabled() {
+		return "password"
+	}
+	return "login"
+}
+
+// confirmedBy checks that the request comes from the account userID: its session, or its
+// password (guesses count against the same limits as sign-in).
+func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, password string) bool {
+	switch s.confirmMode(r, userID) {
+	case "session":
+		return true
+	case "password":
+		if password == "" {
+			writeJSON(w, http.StatusUnauthorized, apiError{Error: "password_required"})
+			return false
+		}
+		u, err := s.store.User(r.Context(), userID)
+		if err != nil || !s.attempt(r, userID, "") {
+			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
+			return false
+		}
+		hash, err := s.store.PasswordHash(r.Context(), userID)
+		if err != nil || !checkPassword(hash, password) {
+			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
+			return false
+		}
+		s.store.AttemptSucceeded(r.Context(), u.ID)
+		return true
+	}
+	writeJSON(w, http.StatusUnauthorized, apiError{Error: "login_required", LoginURL: s.cfg.URL("/account")})
+	return false
 }
 
 // ---- for admins (CLI and admin API) -------------------------------------------------------

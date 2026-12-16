@@ -200,6 +200,9 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
+	if cl.Kind == kindDCR {
+		s.store.DCRClientUsed(ctx, cl.ID) // used clients are kept; unused ones are pruned
+	}
 	s.audit(r, store.AuditEvent{Event: "grant_created", ClientID: cl.ID, UserID: user.ID, Resource: grant.Resource, GrantID: grant.ID})
 	s.respondTokens(w, cl, user, grant, grant.Scopes, refresh, code.Nonce, code.SessionHash, code.AMR)
 }
@@ -273,13 +276,15 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 	if aud == "" {
 		aud = cl.ID
 	}
-	roles := s.cfg.RolesFor(u.ID, u.UpstreamSub, u.Email, u.EmailVerified)
+	roles := s.rolesFor(u)
 	at := AccessClaims{
 		Issuer: s.cfg.Issuer, Subject: u.ID, Audience: aud, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
 		IssuedAt: now, NotBefore: now, Expiry: now + ttl, JTI: store.NewID(), AuthTime: g.AuthTime, GrantID: g.ID,
 		Roles: roles,
 	}
-	if u.EmailVerified {
+	// The email goes to the client and resource only when the email scope was granted
+	// (and shown on the consent screen).
+	if u.EmailVerified && slices.Contains(scopes, "email") {
 		at.Email, at.EmailVerified = u.Email, true
 	}
 	accessAlg := cl.SigningAlg
@@ -357,7 +362,9 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := s.verifyAccess(token)
-	if err != nil {
+	// Only a token issued for the client itself: one meant for a resource server could
+	// otherwise be replayed here by that server.
+	if err != nil || c.Audience != c.ClientID {
 		deny("invalid_token")
 		return
 	}
@@ -378,7 +385,7 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out idClaims
-	s.profileClaims(&out, u, scopes, s.cfg.RolesFor(u.ID, u.UpstreamSub, u.Email, u.EmailVerified))
+	s.profileClaims(&out, u, scopes, s.rolesFor(u))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sub": u.ID, "email": out.Email, "email_verified": out.EmailVerified, "name": out.Name, "picture": out.Picture, "roles": out.Roles,
 	})

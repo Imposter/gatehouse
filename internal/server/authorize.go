@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -286,13 +287,25 @@ func (s *Server) mayUse(cl *client, res *config.Resource, u *store.User) bool {
 	if u.Disabled {
 		return false
 	}
-	if cl.Access != nil && !cl.Access.Allows(u.ID, u.UpstreamSub, u.Email, u.EmailVerified) {
+	ids := s.userIDs(u)
+	if cl.Access != nil && !cl.Access.Allows(ids, u.Email, u.EmailVerified) {
 		return false
 	}
-	if res != nil && !res.Access.Allows(u.ID, u.UpstreamSub, u.Email, u.EmailVerified) {
+	if res != nil && !res.Access.Allows(ids, u.Email, u.EmailVerified) {
 		return false
 	}
 	return true
+}
+
+// userIDs are what access and role `subjects` rules match: the Gatehouse user ID and
+// "<upstream>:<sub>" for each provider sign-in the user has now.
+func (s *Server) userIDs(u *store.User) []string {
+	keys, _ := s.store.IdentityKeys(context.Background(), u.ID)
+	return append([]string{u.ID}, keys...)
+}
+
+func (s *Server) rolesFor(u *store.User) []string {
+	return s.cfg.RolesFor(s.userIDs(u), u.Email, u.EmailVerified)
 }
 
 // proceed runs once the user is known: policy, then consent, then the code.
