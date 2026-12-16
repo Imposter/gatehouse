@@ -1,0 +1,109 @@
+# Integrating a resource server
+
+[← Back to the README](../README.md)
+
+This applies to an API or MCP server that accepts Gatehouse access tokens.
+
+## URLs
+
+| What | URL |
+|---|---|
+| OpenID discovery | `<issuer>/.well-known/openid-configuration` |
+| OAuth AS metadata (RFC 8414) | `/.well-known/oauth-authorization-server<issuer path>` |
+| JWKS | `<issuer>/jwks.json` |
+
+For `issuer: https://auth.example.com` these are
+`https://auth.example.com/.well-known/openid-configuration`,
+`https://auth.example.com/.well-known/oauth-authorization-server` and
+`https://auth.example.com/jwks.json`. With an issuer path (`https://example.com/auth`),
+Gatehouse also answers the other two forms:
+`https://example.com/.well-known/oauth-authorization-server/auth` and
+`https://example.com/.well-known/openid-configuration/auth`, as well as
+`https://example.com/auth/.well-known/oauth-authorization-server`. The JWKS is then at
+`https://example.com/auth/jwks.json`.
+
+## Checks
+
+Every request needs these checks:
+
+1. **Header.** `typ` is `at+jwt`, which is how you tell an access token from an ID token.
+   `alg` must be on your allowlist of asymmetric algorithms (never HS\* or `none`), and must
+   equal the `alg` of the JWK found by `kid`.
+2. **Signature.** It verifies against the JWKS. Refetch the JWKS when a `kid` is unknown
+   (rate-limit the refetches), so key rotations need no restart.
+3. **`iss`** equals the issuer exactly.
+4. **`aud`** is a single string and equals your resource URL exactly, as configured, with
+   no trailing slash. A token for another resource must be refused.
+5. **`exp`** and **`nbf`** hold, with at most 30 seconds of leeway.
+6. **`scope`** (space-separated) contains what the endpoint needs.
+
+## Claims
+
+| Claim | |
+|---|---|
+| `sub` | The stable Gatehouse user ID. It is not the upstream subject, and it doesn't change when people link or unlink providers. |
+| `client_id` | The OAuth client, for example a claude.ai metadata URL or `notes`. |
+| `scope` | Granted scopes, space-separated. |
+| `roles` | Role names from `roles`. Omitted when there are none. |
+| `grant_id` | The grant, which is what users and admins revoke. |
+| `email`, `email_verified` | Present only when the `email` scope was granted and the email is verified. Add `email` to a resource's `scopes` if its server needs the address. |
+| `auth_time` | When the user signed in. |
+| `iat`, `nbf`, `exp`, `jti` | `exp` is 10 minutes after `iat` by default. |
+
+Revoking a grant stops refreshes at once. An access token that was already issued stays
+valid until its `exp`, unless the resource server checks with Gatehouse.
+
+## Protected resource metadata and the 401
+
+Serve RFC 9728 metadata at `/.well-known/oauth-protected-resource<path of the resource URL>`.
+For `https://mcp.example.com/mcp`, that is `https://mcp.example.com/.well-known/oauth-protected-resource/mcp`:
+
+```json
+{
+  "resource": "https://mcp.example.com/mcp",
+  "authorization_servers": ["https://auth.example.com"],
+  "bearer_methods_supported": ["header"],
+  "scopes_supported": ["mcp:tools"]
+}
+```
+
+Answer a request without a valid token with `401` and:
+
+```
+WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+```
+
+Add `error="invalid_token"` when a token was sent but failed the checks. Answer missing
+scopes with `403` and `error="insufficient_scope"`.
+
+## Go: the `verifier` package
+
+```go
+import "github.com/Imposter/gatehouse/verifier"
+
+v, err := verifier.New(verifier.Config{
+	Issuer:          "https://auth.example.com",
+	Audience:        "https://mcp.example.com/mcp",
+	ResourceName:    "My MCP server",
+	ScopesSupported: []string{"mcp:tools"},
+	// Algorithms: default all ten asymmetric ones; Leeway: default 30s
+})
+mux.Handle("GET /.well-known/oauth-protected-resource/mcp", v.MetadataHandler())
+mux.Handle("/mcp", v.Middleware(mcpHandler, "mcp:tools"))   // required scopes are optional
+
+// in a handler:
+claims := verifier.FromContext(r.Context())   // claims.Subject, claims.HasRole("admin"), ...
+```
+
+The package makes every check above. It refetches the JWKS on an unknown `kid` (at most
+every 30 seconds) and serves the metadata document. `Middleware` writes the
+`WWW-Authenticate` challenges. `v.Verify(ctx, raw)` checks a token without the middleware.
+There is a runnable example in
+[`examples/resource-server-go`](../examples/resource-server-go/main.go).
+
+## Python
+
+[`examples/resource-server-python/check_token.py`](../examples/resource-server-python/check_token.py)
+does the same with PyJWT: `GatehouseVerifier(issuer, audience)(token)`, plus a
+`www_authenticate()` helper. It accepts every asymmetric algorithm Gatehouse signs with and
+requires the token's `alg` to match the algorithm of the key it names.
