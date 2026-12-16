@@ -98,7 +98,7 @@ func (c *client) DisplayName() string {
 	return c.ID
 }
 
-// requiresResource: clients that aren't configured here (MCP clients, typically) must say
+// requiresResource: clients that aren't configured here (metadata-document and registered clients) must say
 // which resource they want, so their tokens are always audience-restricted.
 func (c *client) requiresResource() bool { return c.Kind != kindConfig }
 

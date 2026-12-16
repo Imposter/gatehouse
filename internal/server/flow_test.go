@@ -602,7 +602,7 @@ func TestRateLimit(t *testing.T) {
 
 func TestDCR(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, "dcr: {enabled: true, max_clients: 2}\n")
+	e := newEnv(t, "dcr: {enabled: true, max_clients: 2, redirect_hosts: [claude.ai]}\n")
 	reg := func(body string) (int, map[string]any) {
 		res, err := http.Post(e.issuer+"/register", "application/json", strings.NewReader(body))
 		if err != nil {

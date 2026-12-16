@@ -15,8 +15,17 @@ func TestParseDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Tokens.AccessTTL.D().Minutes() != 10 || c.DCR.Enabled || !*c.CIMD.Enabled || c.CIMD.AllowedHosts[0] != "claude.ai" {
-		t.Errorf("defaults: %+v %+v", c.Tokens, c.CIMD)
+	// No client host is trusted by default: CIMD stays off until allowed_hosts names one.
+	if c.Tokens.AccessTTL.D().Minutes() != 10 || c.DCR.Enabled || *c.CIMD.Enabled || len(c.CIMD.AllowedHosts) != 0 ||
+		len(c.CIMD.ConsentSkipHosts) != 0 || len(c.DCR.RedirectHosts) != 0 {
+		t.Errorf("defaults: %+v %+v %+v", c.Tokens, c.CIMD, c.DCR)
+	}
+	c, err = Parse([]byte(base+"cimd: {allowed_hosts: [Apps.Example.com]}\n"), t.TempDir())
+	if err != nil || !*c.CIMD.Enabled || c.CIMD.AllowedHosts[0] != "apps.example.com" {
+		t.Errorf("cimd with hosts: %v %+v", err, c.CIMD)
+	}
+	if _, err := Parse([]byte(base+"cimd: {enabled: true}\n"), t.TempDir()); err == nil {
+		t.Error("cimd.enabled without allowed_hosts was accepted")
 	}
 	if c.Signing.KeysDir == "" || c.Database == "" {
 		t.Error("paths not defaulted")

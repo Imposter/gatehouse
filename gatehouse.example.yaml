@@ -81,42 +81,41 @@ account:
 roles:
   admin: {emails: [you@example.com]}
 
-# APIs and MCP servers that accept Gatehouse access tokens. The URL is the token audience
+# APIs that accept Gatehouse access tokens. The URL is the token audience
 # (aud) and must be exactly what the resource server checks. Each needs an access rule.
 resources:
-  - url: https://mcp.example.com/mcp
-    name: My MCP server
-    scopes: [mcp:tools]
+  - url: https://api.example.com/notes
+    name: Notes API
+    scopes: [notes:read, notes:write]
     access: {domains: [example.com]}
     # signing_alg: RS256       # for a resource server that can only verify RSA
     # theme: mine
 
-# OAuth/OIDC clients you register yourself (web apps, SPAs, native apps, CLIs). MCP clients
-# such as Claude don't need an entry: they identify themselves with a client metadata
-# document (CIMD). Redirect URIs match exactly; http://localhost or 127.0.0.1 URIs match on
+# OAuth/OIDC clients you register yourself (web apps, SPAs, native apps, CLIs). Clients can
+# also identify themselves with a client metadata document (cimd below) or register
+# themselves (dcr below). Redirect URIs match exactly; http://localhost or 127.0.0.1 URIs match on
 # any port (RFC 8252).
 clients:
-  - client_id: cairn
-    name: Cairn
-    secret_hash: ${CAIRN_SECRET_HASH}   # "sha256:<hex>" from `gatehouse secret`; or secret_file;
+  - client_id: notes
+    name: Notes
+    secret_hash: ${NOTES_SECRET_HASH}   # "sha256:<hex>" from `gatehouse secret`; or secret_file;
                                         # omit both for a public client (SPA, native app)
-    redirect_uris: [https://cairn.example.com/auth/callback]
-    post_logout_redirect_uris: [https://cairn.example.com/]
+    redirect_uris: [https://notes.example.com/auth/callback]
+    post_logout_redirect_uris: [https://notes.example.com/]
     access: {any_user: true}
     first_party: true          # skip the consent screen
-    # scopes: [cairn:admin]    # extra scopes besides openid profile email roles offline_access
-    # resources: [https://mcp.example.com/mcp]   # resources it may request; default any
+    # scopes: [notes:admin]    # extra scopes besides openid profile email roles offline_access
+    # resources: [https://api.example.com/notes]   # resources it may request; default any
     # signing_alg: EdDSA       # its ID tokens (and access tokens without a resource)
-    # theme: cairn
+    # theme: notes
 
-# Client ID metadata documents (how claude.ai and Claude Code register). Only these hosts
-# may publish client metadata Gatehouse will fetch.
-cimd:
-  # enabled: true
-  allowed_hosts: [claude.ai]
-  consent_skip_hosts: [claude.ai]   # no consent screen; never for loopback redirects
+# Client ID metadata documents: a client_id that is an https URL is fetched and used as the
+# client's registration. Off until allowed_hosts names the hosts you trust to publish them.
+# cimd:
+  # allowed_hosts: [apps.example.com]
+  # consent_skip_hosts: []          # treated as first party; never for loopback redirects
   # redirect_hosts: []              # extra hosts redirect URIs may use besides the client_id host
-  # allow_loopback_redirects: true  # Claude Code listens on http://localhost:<port>/callback
+  # allow_loopback_redirects: true  # native apps and CLIs listening on http://localhost:<port>
   # theme: mine
   # max_bytes: 16384
   # timeout: 5s
@@ -124,13 +123,13 @@ cimd:
   # cache_max: 24h
   # negative_cache: 1m
 
-# Dynamic client registration (RFC 7591) at <issuer>/register. Off: CIMD covers Claude.
-# Turn on only for MCP clients that need it.
-dcr:
-  enabled: false
-  redirect_hosts: [claude.ai, claude.com]
+# Dynamic client registration (RFC 7591) at <issuer>/register. Off by default: anyone can
+# register, so prefer configured clients or metadata documents.
+# dcr:
+  # enabled: true
+  # redirect_hosts: [apps.example.com]   # https redirect hosts allowed; default none
   # allow_loopback_redirects: true
-  max_clients: 50
+  # max_clients: 50
 
 tokens:
   access_ttl: 10m

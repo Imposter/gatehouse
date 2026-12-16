@@ -11,8 +11,8 @@ upstreams:
     client_id: demo
     client_secret: demo
 resources:
-  - url: https://notes.example.com/mcp
-    name: Notes MCP
+  - url: https://api.example.com/notes
+    name: Notes API
     scopes: [notes:read, notes:write]
     access: {any_user: true}
 clients:

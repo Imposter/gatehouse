@@ -144,7 +144,7 @@ func (c *Client) CheckSecret(secret string) bool {
 	return subtle.ConstantTimeCompare(sum[:], c.secretDigest) == 1
 }
 
-// Resource is a protected API, such as an MCP server. Its URL becomes the access token's aud.
+// Resource is a protected API. Its URL becomes the access token's aud.
 type Resource struct {
 	URL    string   `yaml:"url"`
 	Name   string   `yaml:"name"`
@@ -429,13 +429,12 @@ func (c *Config) finish(baseDir string) error {
 		return errors.New("tokens.refresh_sliding_ttl must not exceed refresh_absolute_ttl")
 	}
 
-	boolDefault(&c.CIMD.Enabled, true)
+	// Client ID metadata documents are fetched only from hosts the operator lists, so the
+	// feature is on exactly when allowed_hosts names one (unless enabled says otherwise).
+	boolDefault(&c.CIMD.Enabled, len(c.CIMD.AllowedHosts) > 0)
 	boolDefault(&c.CIMD.AllowLoopbackRedirect, true)
-	if c.CIMD.AllowedHosts == nil {
-		c.CIMD.AllowedHosts = []string{"claude.ai"}
-	}
-	if c.CIMD.ConsentSkipHosts == nil {
-		c.CIMD.ConsentSkipHosts = []string{"claude.ai"}
+	if *c.CIMD.Enabled && len(c.CIMD.AllowedHosts) == 0 {
+		return errors.New("cimd.enabled needs cimd.allowed_hosts: the hosts whose metadata documents may be fetched")
 	}
 	c.CIMD.AllowedHosts = lowerAll(c.CIMD.AllowedHosts)
 	c.CIMD.RedirectHosts = lowerAll(c.CIMD.RedirectHosts)
@@ -447,9 +446,6 @@ func (c *Config) finish(baseDir string) error {
 	def(&c.CIMD.NegativeCache, Duration(time.Minute))
 
 	boolDefault(&c.DCR.AllowLoopbackRedirect, true)
-	if c.DCR.RedirectHosts == nil {
-		c.DCR.RedirectHosts = []string{"claude.ai", "claude.com"}
-	}
 	c.DCR.RedirectHosts = lowerAll(c.DCR.RedirectHosts)
 	def(&c.DCR.MaxClients, 50)
 
