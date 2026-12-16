@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,7 +37,9 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 	}
 	s.setCookie(w, cookieSession, sid, s.cfg.Tokens.SessionMax.D())
 	// This network is now known: guesses from elsewhere can't pause the account for it.
-	s.store.SignedInFrom(ctx, user.ID, sourceKey(ipFrom(ctx)))
+	f := strings.Fields(amr)
+	usedCode := slices.Contains(f, "mfa") && slices.Contains(f, "pwd") && !slices.Contains(f, "hwk") // TOTP or a recovery code
+	s.store.SignedInFrom(ctx, user.ID, sourceKey(ipFrom(ctx)), slices.Contains(f, "pwd"), usedCode)
 	s.audit(r, store.AuditEvent{Event: "login", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"method": method, "amr": amr}})
 
 	switch ix.Kind {
@@ -155,12 +158,16 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// The hash slot comes first: a request turned away for lack of one has counted nothing.
+	release, err := acquireHash(ctx)
+	if err != nil {
+		writeBusy(w)
+		return
+	}
+	defer release()
 	login, err := s.store.PasswordLogin(ctx, body.Email)
 	if err != nil {
-		if _, err := checkPassword(ctx, dummyHash, body.Password); err != nil {
-			writeBusy(w)
-			return
-		}
+		checkPasswordHeld(dummyHash, body.Password)
 		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, Detail: map[string]any{"method": "local", "reason": "no_account"}})
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return
@@ -169,18 +176,12 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	// A paused account answers exactly like a wrong password (and costs the same), so the
 	// answer doesn't reveal which addresses have accounts.
 	if !s.attempt(r, u.ID, u.Email) {
-		if _, err := checkPassword(ctx, dummyHash, body.Password); err != nil {
-			writeBusy(w)
-			return
-		}
+		checkPasswordHeld(dummyHash, body.Password)
 		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "locked"}})
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return
 	}
-	if ok, err := checkPassword(ctx, login.Hash, body.Password); err != nil {
-		writeBusy(w)
-		return
-	} else if !ok {
+	if !checkPasswordHeld(login.Hash, body.Password) {
 		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "password"}})
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -31,20 +33,73 @@ var errBusy = errors.New("busy")
 
 const hashWait = 3 * time.Second
 
+// One network can hold at most hashPerSource of the slots, waiting or hashing, so it can't
+// crowd everyone else out. Loopback (and an unknown address) is exempt: there it's a local
+// proxy speaking for every client, or the CLI.
+const hashPerSource = 2
+
+type sourceSem struct {
+	ch   chan struct{}
+	refs int
+}
+
+var (
+	hashMu      sync.Mutex
+	hashSources = map[string]*sourceSem{}
+)
+
 // acquireHash takes a hash slot. Only the hash itself holds one (the request has been read
-// by then), so slow clients can't hold slots, and a waiter gives up after hashWait or when
-// its request ends.
+// by then), so slow clients can't hold slots; a waiter gives up after hashWait or when its
+// request ends.
 func acquireHash(ctx context.Context) (release func(), err error) {
 	t := time.NewTimer(hashWait)
 	defer t.Stop()
-	select {
-	case hashSlots <- struct{}{}:
-		return func() { <-hashSlots }, nil
-	case <-ctx.Done():
-		return nil, errBusy
-	case <-t.C:
+	ip := ipFrom(ctx)
+	if a, err := netip.ParseAddr(ip); err != nil || a.Unmap().IsLoopback() {
+		select {
+		case hashSlots <- struct{}{}:
+			return func() { <-hashSlots }, nil
+		case <-ctx.Done():
+		case <-t.C:
+		}
 		return nil, errBusy
 	}
+	src := sourceKey(ip)
+	hashMu.Lock()
+	sem := hashSources[src]
+	if sem == nil {
+		sem = &sourceSem{ch: make(chan struct{}, hashPerSource)}
+		hashSources[src] = sem
+	}
+	sem.refs++
+	hashMu.Unlock()
+	done := func(held bool) {
+		if held {
+			<-sem.ch
+		}
+		hashMu.Lock()
+		if sem.refs--; sem.refs == 0 {
+			delete(hashSources, src)
+		}
+		hashMu.Unlock()
+	}
+	select {
+	case sem.ch <- struct{}{}:
+	case <-ctx.Done():
+		done(false)
+		return nil, errBusy
+	case <-t.C:
+		done(false)
+		return nil, errBusy
+	}
+	select {
+	case hashSlots <- struct{}{}:
+		return func() { <-hashSlots; done(true) }, nil
+	case <-ctx.Done():
+	case <-t.C:
+	}
+	done(true)
+	return nil, errBusy
 }
 
 func hashPassword(ctx context.Context, pw string) (string, error) {
@@ -66,27 +121,34 @@ var dummyHash, _ = hashPassword(context.Background(), "gatehouse-timing-equalise
 
 // checkPassword reports whether pw matches; errBusy when no hash slot came free.
 func checkPassword(ctx context.Context, encoded, pw string) (bool, error) {
-	parts := strings.Split(encoded, "$")
-	if len(parts) != 6 || parts[1] != "argon2id" {
-		return false, nil
-	}
-	var m, t uint32
-	var p uint8
-	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || m > 256*1024 || t > 10 || p == 0 {
-		return false, nil
-	}
-	salt, err1 := base64.RawStdEncoding.DecodeString(parts[4])
-	want, err2 := base64.RawStdEncoding.DecodeString(parts[5])
-	if err1 != nil || err2 != nil || len(want) == 0 {
-		return false, nil
-	}
 	release, err := acquireHash(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer release()
+	return checkPasswordHeld(encoded, pw), nil
+}
+
+// checkPasswordHeld is checkPassword for a caller that already holds a hash slot. Handlers
+// that count a guess take the slot first, so being turned away for lack of one never counts
+// as a wrong password.
+func checkPasswordHeld(encoded, pw string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 6 || parts[1] != "argon2id" {
+		return false
+	}
+	var m, t uint32
+	var p uint8
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || m > 256*1024 || t > 10 || p == 0 {
+		return false
+	}
+	salt, err1 := base64.RawStdEncoding.DecodeString(parts[4])
+	want, err2 := base64.RawStdEncoding.DecodeString(parts[5])
+	if err1 != nil || err2 != nil || len(want) == 0 {
+		return false
+	}
 	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
-	return subtle.ConstantTimeCompare(got, want) == 1, nil
+	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
 // writeBusy answers a request that found no hash slot.

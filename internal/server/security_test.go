@@ -377,7 +377,9 @@ func TestDCRCap(t *testing.T) {
 			e.store.DCRClientUsed(context.Background(), id)
 		}
 	}
-	if created != 10 || left != 3 {
+	// Review 3, R5: clients still within their grace period are never evicted, so the
+	// burst fills the cap and the rest are refused.
+	if created != 3 || left != 3 {
 		t.Errorf("%d registered, %d kept with max_clients 3", created, left)
 	}
 	// Once all of them have been used, the cap holds.
@@ -473,16 +475,21 @@ func TestRedirectMatchingTricks(t *testing.T) {
 	}
 }
 
-// unverify marks a user's address unconfirmed, through a second connection to the
-// harness's database (for setting up states the API no longer allows).
+// unverify marks a user's address unconfirmed (a state the API no longer allows).
 func unverify(t *testing.T, e *env, userID string) {
+	execDB(t, e, `UPDATE users SET email_verified = 0 WHERE id = ?`, userID)
+}
+
+// execDB runs a statement on the harness's database through a second connection, for
+// setting up states the API doesn't produce (old data, the passage of time).
+func execDB(t *testing.T, e *env, query string, args ...any) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(filepath.Dir(e.cfg.Database), "gh.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`UPDATE users SET email_verified = 0 WHERE id = ?`, userID); err != nil {
+	if _, err := db.Exec(query, args...); err != nil {
 		t.Fatal(err)
 	}
 }

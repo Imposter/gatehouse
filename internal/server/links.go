@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/store"
@@ -15,12 +16,55 @@ import (
 // (#token=...), which browsers never send to servers or put in Referer headers; the page
 // posts it to the API.
 
+const mailPerHour = 10
+
+// mailQuota counts messages per recipient over a sliding hour.
+type mailQuota struct {
+	mu   sync.Mutex
+	sent map[string][]time.Time
+}
+
+func (q *mailQuota) allow(to string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := time.Now()
+	if q.sent == nil {
+		q.sent = map[string][]time.Time{}
+	}
+	if len(q.sent) > 10000 { // forget idle addresses
+		for k, v := range q.sent {
+			if now.Sub(v[len(v)-1]) > time.Hour {
+				delete(q.sent, k)
+			}
+		}
+	}
+	recent := q.sent[to][:0]
+	for _, t := range q.sent[to] {
+		if now.Sub(t) < time.Hour {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= mailPerHour {
+		q.sent[to] = recent
+		return false
+	}
+	q.sent[to] = append(recent, now)
+	return true
+}
+
 func (s *Server) link(page, token string) string { return s.cfg.URL("/ui/" + page + "#token=" + token) }
 
 // sendMail sends in the background: a slow mail server must not slow sign-up down, or let
 // response timing reveal whether an address has an account.
+//
+// Each address gets at most mailPerHour messages an hour, whoever triggers them, so
+// Gatehouse can't be used to flood someone's inbox. Extra ones are dropped (and logged).
 func (s *Server) sendMail(r *http.Request, to, subject, body string) {
 	if s.mailer == nil {
+		return
+	}
+	if !s.mailQuota.allow(strings.ToLower(to)) {
+		s.log.Warn("email dropped: too many to one address this hour")
 		return
 	}
 	name := s.cfg.Passkeys.RPName
@@ -265,13 +309,16 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 
 // confirmMode says how the user who asked for an email link must confirm it here:
 // "session" (already signed in as them), "password", or "login" (sign in first). A new
-// account's address always takes the password: such an account is the address's own name,
-// so a session put in the reader's browser by someone else would look like theirs.
+// account's address takes the password when the account has one: such an account is the
+// address's own name, so a session put in the reader's browser by someone else would look
+// like theirs. An account without a password (a provider sign-in) confirms with its session.
 func (s *Server) confirmMode(r *http.Request, userID, kind string) string {
-	if _, u := s.currentSession(r); u != nil && u.ID == userID && kind == "email_change" {
+	_, pwErr := s.store.PasswordHash(r.Context(), userID)
+	hasPassword := pwErr == nil && s.cfg.LocalEnabled()
+	if _, u := s.currentSession(r); u != nil && u.ID == userID && (kind == "email_change" || !hasPassword) {
 		return "session"
 	}
-	if _, err := s.store.PasswordHash(r.Context(), userID); err == nil && s.cfg.LocalEnabled() {
+	if hasPassword {
 		return "password"
 	}
 	return "login"
@@ -288,20 +335,19 @@ func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kin
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "password_required"})
 			return false
 		}
+		release, err := acquireHash(r.Context()) // before the guess is counted
+		if err != nil {
+			writeBusy(w)
+			return false
+		}
+		defer release()
 		u, err := s.store.User(r.Context(), userID)
 		if err != nil || !s.attempt(r, userID, "") {
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return false
 		}
 		hash, err := s.store.PasswordHash(r.Context(), userID)
-		if err != nil {
-			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
-			return false
-		}
-		if ok, err := checkPassword(r.Context(), hash, password); err != nil {
-			writeBusy(w)
-			return false
-		} else if !ok {
+		if err != nil || !checkPasswordHeld(hash, password) {
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return false
 		}

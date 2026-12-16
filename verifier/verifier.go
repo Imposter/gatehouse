@@ -150,7 +150,9 @@ func (v *Verifier) key(ctx context.Context, kid string) (*jose.JSONWebKey, error
 		v.fetching, v.attemptAt = done, time.Now()
 		v.mu.Unlock()
 		go func() {
-			set, err := v.fetch(context.WithoutCancel(ctx))
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second) // even with a client that has no timeout
+			set, err := v.fetch(fctx)
+			cancel()
 			v.mu.Lock()
 			if err == nil {
 				v.keys, v.fetchedAt = set, time.Now()

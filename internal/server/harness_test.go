@@ -543,6 +543,18 @@ func (m *fakeMailer) count() int {
 	return len(m.sent)
 }
 
+func (m *fakeMailer) countTo(to string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, x := range m.sent {
+		if x.To == to {
+			n++
+		}
+	}
+	return n
+}
+
 // linkToken pulls the #token=... out of an email.
 func linkToken(t *testing.T, body string) string {
 	t.Helper()

@@ -45,8 +45,11 @@ func (s *Server) accountChange(w http.ResponseWriter, r *http.Request, recent bo
 // linked provider) while the account's address is unconfirmed. Until then the account may
 // be someone else's pre-registration of the address, and the owner's password reset would
 // have to remove whatever was added (see apiSetPassword).
+//
+// Without SMTP no address can be confirmed, and no reset link can reach anyone (admins hand
+// them out), so the rule doesn't apply.
 func (s *Server) confirmedForNewSignIn(w http.ResponseWriter, u *store.User) bool {
-	if u.Email != "" && !u.EmailVerified {
+	if s.mailer != nil && u.Email != "" && !u.EmailVerified {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "email_unverified"})
 		return false
 	}
@@ -220,14 +223,19 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	hash, err := s.store.PasswordHash(ctx, user.ID)
 	switch {
 	case err == nil:
+		release, err := acquireHash(ctx) // before the guess is counted
+		if err != nil {
+			writeBusy(w)
+			return
+		}
 		if !s.attempt(r, user.ID, user.Email) {
+			release()
 			writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
 			return
 		}
-		if ok, err := checkPassword(ctx, hash, body.Current); err != nil {
-			writeBusy(w)
-			return
-		} else if !ok {
+		ok := checkPasswordHeld(hash, body.Current)
+		release()
+		if !ok {
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return
 		}

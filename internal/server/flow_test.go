@@ -628,9 +628,13 @@ func TestDCR(t *testing.T) {
 	if _, tok := e.exchange(a, e.codeFrom(u, a)); claims(t, tok["access_token"].(string))["aud"] != resourceURL {
 		t.Error("dcr token aud")
 	}
-	// At the cap, a registration replaces the oldest client that was never used; the one
-	// that completed an authorization stays.
+	// At the cap, a registration replaces the oldest client that was never used and is
+	// past its grace period; the one that completed an authorization stays.
 	_, unused := reg(`{"redirect_uris":["http://127.0.0.1/cb"]}`)
+	if st, _ := reg(`{"redirect_uris":["http://127.0.0.1/cb"]}`); st != 400 {
+		t.Errorf("registration evicted a client still in its grace period: %d", st)
+	}
+	execDB(t, e, `UPDATE dcr_clients SET created_at = created_at - 3600 WHERE client_id = ?`, unused["client_id"])
 	if st, _ := reg(`{"redirect_uris":["http://127.0.0.1/cb"]}`); st != 201 {
 		t.Errorf("registration at the cap: %d", st)
 	}

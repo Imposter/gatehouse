@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -52,14 +53,15 @@ func (l *limiter) allow(key string) bool {
 	return true
 }
 
-// Wider networks get a larger share each, so one allocation (an IPv6 /56 or /48, an IPv4
-// /24 or /16) can't multiply its allowance by using many addresses, while clients elsewhere are
-// unaffected.
+// IPv6 allocations get a larger share each, so one customer's /56 or a site's /48 can't
+// multiply its allowance by using many addresses, while clients elsewhere are unaffected.
+// IPv4 has no such step: an IPv4 /24 or /16 is often shared by strangers (carrier NAT, a
+// campus, a cloud region), and IPv4 addresses are scarce enough to limit one by one.
 var wider = []struct {
 	name   string
-	v4, v6 int
+	v6     int
 	factor int
-}{{"/56", 24, 56, 4}, {"/48", 16, 48, 16}}
+}{{"/56", 56, 4}, {"/48", 48, 16}}
 
 // widerGroups are the limits that also apply to wider networks: the ones an attacker gains
 // from spreading out (guessing passwords, filling the registration cap). Token and API
@@ -71,9 +73,11 @@ func (s *Server) limit(name string, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := ipFrom(r.Context())
 		ok := r.Method == http.MethodOptions || l.allow(sourceKey(ip)) // IPv6 by /64
-		for _, wd := range wider {
-			if ok && r.Method != http.MethodOptions && s.limits[name+wd.name] != nil {
-				ok = s.limits[name+wd.name].allow(prefixKey(ip, wd.v4, wd.v6))
+		if a, err := netip.ParseAddr(ip); err == nil && a.Unmap().Is6() {
+			for _, wd := range wider {
+				if ok && r.Method != http.MethodOptions && s.limits[name+wd.name] != nil {
+					ok = s.limits[name+wd.name].allow(prefixKey(ip, 32, wd.v6))
+				}
 			}
 		}
 		if !ok {

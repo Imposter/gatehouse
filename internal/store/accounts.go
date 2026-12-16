@@ -64,13 +64,17 @@ func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 		// Then the account keeps its old address, but no longer as verified: the provider
 		// has stopped vouching for it.
 		email, verified := p.Email, p.EmailVerified
-		if taken, err := emailVerifiedElsewhere(ctx, tx, normEmail(email), userID); err != nil {
+		var stored string
+		if err := tx.QueryRowContext(ctx, `SELECT email FROM users WHERE id = ?`, userID).Scan(&stored); err != nil {
+			return err
+		}
+		if normEmail(email) == normEmail(stored) {
+			// Unchanged at the provider: follow the provider, as at the first sign-in. That
+			// another account has confirmed the same address since changes nothing here.
+		} else if taken, err := emailVerifiedElsewhere(ctx, tx, normEmail(email), userID); err != nil {
 			return err
 		} else if taken {
-			if err := tx.QueryRowContext(ctx, `SELECT email FROM users WHERE id = ?`, userID).Scan(&email); err != nil {
-				return err
-			}
-			verified = false
+			email, verified = stored, false
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE users SET email = ?, email_verified = ?, name = ?, picture = ?
 			WHERE id = ? AND upstream = ? AND upstream_sub = ? AND profile_locked = 0`,
