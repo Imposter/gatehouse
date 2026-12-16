@@ -110,6 +110,7 @@ jobs:
       - name: Smoke test the amd64 image
         if: github.event_name != 'pull_request'
         run: |
-          img=ghcr.io/${{ github.repository_owner }}/gatehouse:sha-${GITHUB_SHA::7}
+          owner="${GITHUB_REPOSITORY_OWNER,,}"   # image names must be lowercase
+          img="ghcr.io/$owner/gatehouse:sha-${GITHUB_SHA::7}"
           docker pull -q "$img"
           docker run --rm "$img" version
