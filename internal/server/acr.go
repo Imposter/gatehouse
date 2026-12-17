@@ -216,7 +216,7 @@ func (s *Server) acrEnrolment(ctx context.Context, ix *store.Interaction, u *sto
 	if !s.cfg().ACREnabled() {
 		return false
 	}
-	cl, err := s.resolveClient(ctx, ix.Params.ClientID)
+	cl, err := s.interactionClient(ctx, ix.Params.ClientID)
 	if err != nil {
 		return false
 	}

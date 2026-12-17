@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -216,11 +217,24 @@ func (s *Server) deliver(ctx context.Context, d *store.Delivery) {
 		giveUp("expired", nil)
 		return
 	}
-	cl, cerr := s.resolveClient(ctx, d.ClientID)
+	var cl *client
+	var cerr error
+	saml := strings.HasPrefix(d.ClientID, samlClientPrefix)
+	if !saml {
+		cl, cerr = s.resolveClient(ctx, d.ClientID)
+	}
 	var req *http.Request
 	var err error
 	switch d.Kind {
 	case store.DeliverLogout:
+		if saml {
+			// A SAML service provider: a LogoutRequest over SOAP, if it takes one.
+			if req, err = s.samlLogoutDelivery(ctx, d); req == nil && err == nil {
+				finish()
+				return
+			}
+			break
+		}
 		// A logout of the whole user goes only to clients that take one without a sid, and
 		// none goes to a client that no longer takes back-channel logout.
 		if cerr != nil || cl.BackchannelLogoutURI == "" || (d.SID == "" && cl.BackchannelLogoutSessionRequired) {
@@ -229,7 +243,7 @@ func (s *Server) deliver(ctx context.Context, d *store.Delivery) {
 		}
 		req, err = s.logoutRequest(ctx, cl, d)
 	case store.DeliverCIBAPing:
-		if cerr != nil || cl.CIBAMode != store.CIBAPing || cl.CIBANotifyURI == "" {
+		if saml || cerr != nil || cl.CIBAMode != store.CIBAPing || cl.CIBANotifyURI == "" {
 			giveUp("the client no longer takes pings", cerr)
 			return
 		}
@@ -243,7 +257,7 @@ func (s *Server) deliver(ctx context.Context, d *store.Delivery) {
 		return
 	}
 	hc := s.bcOther
-	if cl.Kind == kindConfig {
+	if cl != nil && cl.Kind == kindConfig {
 		hc = s.bcConfigured
 	}
 	err = post(hc, req)

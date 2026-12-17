@@ -32,8 +32,8 @@ func (s *Server) upstream(ctx context.Context, id string) (*upstreamClient, erro
 		return u, nil
 	}
 	uc := s.cfg().Upstream(id)
-	if uc == nil {
-		return nil, errors.New("unknown upstream")
+	if uc == nil || uc.IsSAML() {
+		return nil, errors.New("unknown OAuth upstream")
 	}
 	if uc.IsOAuth2() {
 		u := s.oauth2Upstream(uc)
@@ -71,6 +71,10 @@ func (s *Server) handleUpstreamLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if ix.BrowserHash != store.Hash(s.cookieValue(r, cookieBrowser)) {
 		s.errorPage(w, r, "wrong_browser")
+		return
+	}
+	if uc := s.cfg().Upstream(r.PathValue("upstream")); uc != nil && uc.IsSAML() {
+		s.samlUpstreamLogin(w, r, ix, uc)
 		return
 	}
 	up, err := s.upstream(r.Context(), r.PathValue("upstream"))
@@ -150,7 +154,7 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 		s.errorPage(w, r, "wrong_browser")
 		return
 	}
-	cl, _ := s.resolveClient(r.Context(), ix.Params.ClientID)
+	cl, _ := s.interactionClient(r.Context(), ix.Params.ClientID)
 	if q.Get("error") != "" {
 		s.store.CompleteInteraction(r.Context(), ix.IDHash)
 		if ix.Kind == "authorize" && cl != nil {
@@ -193,6 +197,12 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 	} else if profile = s.oidcProfile(ctx, w, r, up, tok, ix); profile == nil {
 		return
 	}
+	s.upstreamSignedIn(w, r, ix, cl, up.cfg.ID, profile)
+}
+
+// upstreamSignedIn finishes a sign-in (or link) at an upstream provider once its answer
+// is verified: profile is who signed in there.
+func (s *Server) upstreamSignedIn(w http.ResponseWriter, r *http.Request, ix *store.Interaction, cl *client, upstreamID string, profile *store.Profile) {
 	if ix.Kind == "link" {
 		s.finishLink(w, r, ix, profile)
 		return
@@ -204,13 +214,13 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if created {
-		s.audit(r, store.AuditEvent{Event: "user_created", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"upstream": up.cfg.ID}})
+		s.audit(r, store.AuditEvent{Event: "user_created", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"upstream": upstreamID}})
 	}
 	if ix.Kind == "authorize" && cl == nil {
 		s.errorPage(w, r, "invalid_client")
 		return
 	}
-	target, err := s.finishLogin(w, r, "", ix, user, up.cfg.ID, "fed")
+	target, err := s.finishLogin(w, r, "", ix, user, upstreamID, "fed")
 	if errors.Is(err, errLoginRefused) {
 		if ix.Kind == "authorize" {
 			s.authError(w, r, &ix.Params, "access_denied", "this account is disabled")

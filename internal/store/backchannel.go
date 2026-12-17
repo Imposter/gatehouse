@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -70,6 +71,26 @@ func (s *Store) MoveRPSessions(ctx context.Context, fromHash, toHash string) err
 		}
 		return tx.Where("session_hash = ? AND realm = ?", fromHash, s.realm).Delete(&rpSession{}).Error
 	})
+}
+
+// RPSessionBySID finds the session that a client was told of by its sid (a SAML
+// service provider's SessionIndex): the session's hash and its user.
+func (s *Store) RPSessionBySID(ctx context.Context, clientID, sid string) (sessionHash, userID string, err error) {
+	var row rpSession
+	err = s.q(ctx).Take(&row, "realm = ? AND client_id = ? AND sid = ?", s.realm, clientID, sid).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return row.SessionHash, row.UserID, nil
+}
+
+// ForgetRPSession forgets that a session told a client of itself: the client asked to end
+// it, so it isn't sent a logout when the session ends.
+func (s *Store) ForgetRPSession(ctx context.Context, sessionHash, clientID string) error {
+	return s.q(ctx).Where("realm = ? AND session_hash = ? AND client_id = ?", s.realm, sessionHash, clientID).Delete(&rpSession{}).Error
 }
 
 // queueSessionLogouts queues a logout (sub and sid) for each recorded client of the

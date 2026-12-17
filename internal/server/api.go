@@ -122,7 +122,7 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 	var out apiInteractionState
 	var cl *client
 	if ix.Params.ClientID != "" {
-		cl, _ = s.resolveClient(r.Context(), ix.Params.ClientID)
+		cl, _ = s.interactionClient(r.Context(), ix.Params.ClientID)
 		if cl == nil {
 			writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 			return

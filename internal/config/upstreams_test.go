@@ -49,7 +49,7 @@ func TestUpstreamRejects(t *testing.T) {
 	cases := map[string]string{
 		"unknown preset":      "  - {id: a, preset: myspace, client_id: a, client_secret: b}\n",
 		"preset type clash":   "  - {id: a, preset: github, type: oidc, client_id: a, client_secret: b}\n",
-		"unknown type":        "  - {id: a, type: saml, issuer: https://p.example, client_id: a}\n",
+		"unknown type":        "  - {id: a, type: cas, issuer: https://p.example, client_id: a}\n",
 		"oidc no issuer":      "  - {id: a, client_id: a}\n",
 		"oidc with oauth2":    "  - {id: a, issuer: https://p.example, client_id: a, claims: {sub: id}}\n",
 		"oauth2 with issuer":  "  - {id: a, type: oauth2, issuer: https://p.example, client_id: a, client_secret: b, " + ep + ", claims: {sub: id}}\n",

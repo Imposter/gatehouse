@@ -43,7 +43,8 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 
 ### 🔑 Sign-in your way
 **Upstream OpenID Connect providers** (Google or any issuer) and **OAuth 2.0 providers**
-(GitHub, Discord, Facebook, X presets, or any with a user info API), **local password accounts**,
+(GitHub, Discord, Facebook, X presets, or any with a user info API), **SAML 2.0 identity
+providers** (ADFS, Okta, Entra ID, Shibboleth), **local password accounts**,
 **passkeys**, and optional **emailed codes and sign-in links** that only work in the browser
 that asked. TOTP and passkeys work as second factors, with recovery codes; **SMS codes**
 (Twilio Verify, Twilio or your own webhook, with toll-fraud limits) are an opt-in one.
@@ -62,7 +63,8 @@ TVs and CLIs: **device authorization** (**RFC 8628**); for call centers and till
 (poll and ping), approved on the account page. **Back-channel logout**. Hardening: **PAR** (**RFC 9126**),
 signed request objects (**RFC 9101**), **JARM** and **DPoP** (**RFC 9449**). **ACR levels**
 with `acr_values`, essential `acr` claims and **step-up** (**RFC 9470** helpers in the Go
-verifier).
+verifier). **SAML 2.0 identity provider** for apps that only speak SAML: pairwise NameIDs,
+signed and encrypted assertions, single logout.
 
 </td>
 </tr>
@@ -249,6 +251,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 | [Directories](docs/directory.md) | LDAP and Active Directory sign-in, group mapping and sync; SCIM 2.0 provisioning from Entra ID and Okta |
 | [Organizations](docs/organizations.md) | B2B organizations: members and roles, invitations, the organization picker, org claims, home realm discovery |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |
+| [SAML](docs/saml.md) | Gatehouse as a SAML 2.0 identity provider (service providers, NameIDs, attributes, encryption, IdP-initiated sign-in, logout) and SAML upstreams (strict response checks) |
 | [Security](docs/security.md) | Protocol and browser protections, password policy, captchas, lockout, rate limits, email limits, reporting a vulnerability |
 | [Signing keys](docs/signing.md) | The ten algorithms, choosing one per client or resource, key rotation |
 | [Theming](docs/theming.md) | `theme.json`, tokens, strings, logos, CSP rules, replacing the UI |
