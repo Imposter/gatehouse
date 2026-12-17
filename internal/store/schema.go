@@ -216,6 +216,22 @@ var migrations = []*gormigrate.Migration{
 			return tx.Table("device_codes").AutoMigrate(&device012{})
 		},
 	},
+	{
+		// DPoP (RFC 9449): a code bound to a key by dpop_jkt, and a public client's refresh
+		// tokens (its grant) bound to the key it first used.
+		ID: "013_dpop_jkt",
+		Migrate: func(tx *gorm.DB) error {
+			for _, t := range []string{"auth_codes", "grants"} {
+				if tx.Migrator().HasColumn(t, "dpop_jkt") {
+					continue
+				}
+				if err := tx.Exec(`ALTER TABLE ` + t + ` ADD COLUMN dpop_jkt TEXT NOT NULL DEFAULT ''`).Error; err != nil {
+					return fmt.Errorf("%s: %w", t, err)
+				}
+			}
+			return nil
+		},
+	},
 }
 
 // addUserReferences is migration 007. The tables are listed here, not taken from the

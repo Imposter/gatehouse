@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const base = `
@@ -295,6 +296,39 @@ func TestExchangeAndDeviceConfig(t *testing.T) {
 		"device with redirect":       "clients: [{client_id: tv, " + dc + ", access: {any_user: true}, redirect_uris: [\"https://a.example.com/cb\"]}]\n",
 		"service first_party":        res + "clients: [{client_id: svc, " + sec + ", grant_types: [client_credentials], resources: [\"https://api.example.com\"], first_party: true}]\n",
 		"refresh with only exchange": res + "clients: [" + web + ", {client_id: gw, " + sec + ", grant_types: [refresh_token, \"" + GrantTokenExchange + "\"], token_exchange: {from_clients: [web], resources: [\"https://api.example.com\"]}}]\n",
+	}
+	for name, raw := range bad {
+		if _, err := Parse([]byte(base+raw), t.TempDir()); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestAuthorizationHardeningConfig(t *testing.T) {
+	jwks := `{keys: [{kty: EC, crv: P-256, x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU", y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]}`
+	ok := map[string]string{
+		"par":      "par: {required: true, request_uri_ttl: 2m}\nclients: [{client_id: a, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}, require_pushed_authorization_requests: true}]\n",
+		"jar":      "clients: [{client_id: a, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}, jwks: " + jwks + ", require_signed_request_object: true}]\n",
+		"dpop":     "dpop: {require_nonce: true, nonce_ttl: 1m, proof_max_age: 2m}\nclients: [{client_id: a, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}, dpop_bound_access_tokens: true}]\n",
+		"defaults": "",
+	}
+	for name, raw := range ok {
+		c, err := Parse([]byte(base+raw), t.TempDir())
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if name == "defaults" && (c.PAR.RequestURITTL.D() != time.Minute || c.DPoP.ProofMaxAge.D() != 5*time.Minute || c.PAR.Required || c.DPoP.RequireNonce) {
+			t.Errorf("defaults: %+v %+v", c.PAR, c.DPoP)
+		}
+	}
+	bad := map[string]string{
+		"signed without keys": "clients: [{client_id: a, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}, require_signed_request_object: true}]\n",
+		"PAR without code":    "clients: [{client_id: a, grant_types: [\"" + GrantDeviceCode + "\"], access: {any_user: true}, require_pushed_authorization_requests: true}]\n",
+		"long ttl":            "par: {request_uri_ttl: 1h}\n",
+		"short ttl":           "par: {request_uri_ttl: 1s}\n",
+		"long proof age":      "dpop: {proof_max_age: 2h}\n",
+		"short nonce ttl":     "dpop: {nonce_ttl: 1s}\n",
 	}
 	for name, raw := range bad {
 		if _, err := Parse([]byte(base+raw), t.TempDir()); err == nil {

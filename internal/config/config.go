@@ -157,6 +157,15 @@ type Client struct {
 	// CertificateBoundTokens binds the client's access tokens to its TLS certificate
 	// (RFC 8705 §3, cnf x5t#S256).
 	CertificateBoundTokens bool `yaml:"tls_client_certificate_bound_access_tokens"`
+	// RequirePAR accepts the client's authorization requests only through the pushed
+	// authorization request endpoint (RFC 9126).
+	RequirePAR bool `yaml:"require_pushed_authorization_requests"`
+	// RequireSignedRequestObject accepts the client's authorization requests only as a
+	// signed request object (RFC 9101). Needs jwks or jwks_uri.
+	RequireSignedRequestObject bool `yaml:"require_signed_request_object"`
+	// DPoPBoundAccessTokens requires a DPoP proof (RFC 9449) on every token request, so
+	// all its access tokens are bound to the client's DPoP key.
+	DPoPBoundAccessTokens bool `yaml:"dpop_bound_access_tokens"`
 
 	secretDigest []byte
 	authMethod   string
@@ -215,6 +224,26 @@ type Tokens struct {
 	InteractionTTL Duration `yaml:"interaction_ttl"`
 	SessionIdle    Duration `yaml:"session_idle_ttl"`
 	SessionMax     Duration `yaml:"session_max_ttl"`
+}
+
+// PAR is pushed authorization requests (RFC 9126).
+type PAR struct {
+	// Required accepts authorization requests only through the PAR endpoint, for every
+	// client of the realm.
+	Required bool `yaml:"required"`
+	// RequestURITTL is how long a pushed request's request_uri works. Default 60s.
+	RequestURITTL Duration `yaml:"request_uri_ttl"`
+}
+
+// DPoP is proof of possession for tokens (RFC 9449).
+type DPoP struct {
+	// RequireNonce makes clients include a nonce Gatehouse handed out (DPoP-Nonce) in
+	// every proof, so a proof can't be made ahead of time.
+	RequireNonce bool `yaml:"require_nonce"`
+	// NonceTTL is how long a nonce is accepted. Default 5m.
+	NonceTTL Duration `yaml:"nonce_ttl"`
+	// ProofMaxAge is how old a proof's iat may be. Default 5m.
+	ProofMaxAge Duration `yaml:"proof_max_age"`
 }
 
 type UI struct {
@@ -335,6 +364,8 @@ type Config struct {
 	SMTP           SMTP               `yaml:"smtp"`
 	MTLS           MTLS               `yaml:"mtls"`
 	Redis          Redis              `yaml:"redis"`
+	PAR            PAR                `yaml:"par"`
+	DPoP           DPoP               `yaml:"dpop"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
 
@@ -511,6 +542,18 @@ func (c *Config) finish(baseDir string) error {
 	def(&c.Tokens.InteractionTTL, Duration(15*time.Minute))
 	def(&c.Tokens.SessionIdle, Duration(24*time.Hour))
 	def(&c.Tokens.SessionMax, Duration(14*24*time.Hour))
+	def(&c.PAR.RequestURITTL, Duration(60*time.Second))
+	if c.PAR.RequestURITTL.D() < 5*time.Second || c.PAR.RequestURITTL.D() > 10*time.Minute {
+		return errors.New("par.request_uri_ttl must be between 5s and 10m")
+	}
+	def(&c.DPoP.NonceTTL, Duration(5*time.Minute))
+	def(&c.DPoP.ProofMaxAge, Duration(5*time.Minute))
+	if c.DPoP.ProofMaxAge.D() < 10*time.Second || c.DPoP.ProofMaxAge.D() > time.Hour {
+		return errors.New("dpop.proof_max_age must be between 10s and 1h")
+	}
+	if c.DPoP.NonceTTL.D() < 10*time.Second || c.DPoP.NonceTTL.D() > time.Hour {
+		return errors.New("dpop.nonce_ttl must be between 10s and 1h")
+	}
 	if c.Tokens.RefreshSliding > c.Tokens.RefreshAbsolute {
 		return errors.New("tokens.refresh_sliding_ttl must not exceed refresh_absolute_ttl")
 	}

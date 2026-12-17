@@ -290,6 +290,12 @@ func (c *Config) finishClientAuth(cl *Client) error {
 			return errors.New("tls_client_certificate_bound_access_tokens needs mtls.client_cert_header")
 		}
 	}
+	if cl.RequireSignedRequestObject && !hasKeys {
+		return errors.New("require_signed_request_object needs jwks or jwks_uri: the keys its request objects are signed with")
+	}
+	if (cl.RequirePAR || cl.RequireSignedRequestObject) && !seen[GrantAuthCode] {
+		return errors.New("require_pushed_authorization_requests and require_signed_request_object are for clients with the authorization_code grant")
+	}
 	if seen[GrantClientCreds] {
 		if m == AuthNone {
 			return errors.New("client_credentials is for confidential clients only: give the client a secret, keys or a certificate")

@@ -211,6 +211,12 @@ type AuthParams struct {
 	ConfirmEmail string `json:"confirm_email,omitempty"`
 	// For kind "device": the hash of the device code the user is approving.
 	DeviceCode string `json:"device_code,omitempty"`
+	// ResponseMode is "" (query) or "jwt" (JARM: the response is a signed JWT).
+	ResponseMode string `json:"response_mode,omitempty"`
+	// ResponseAlg signs a JARM response.
+	ResponseAlg string `json:"response_alg,omitempty"`
+	// DPoPJKT binds the code to a DPoP key (RFC 9449 §10).
+	DPoPJKT string `json:"dpop_jkt,omitempty"`
 }
 
 // CreateInteraction stores a pending login/consent and returns its (unhashed) ID.
@@ -294,9 +300,10 @@ func (s *Store) Code(ctx context.Context, code string) (*AuthCode, error) {
 
 // RedeemCode atomically marks a code used and creates the grant and first refresh token.
 // It returns ErrNotFound if the code was already used (a race with another redemption).
-func (s *Store) RedeemCode(ctx context.Context, c *AuthCode, absolute, sliding time.Duration) (*Grant, string, error) {
+// dpopJKT, if set, binds the grant's refresh tokens to that DPoP key.
+func (s *Store) RedeemCode(ctx context.Context, c *AuthCode, dpopJKT string, absolute, sliding time.Duration) (*Grant, string, error) {
 	t := now()
-	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: c.ClientID, UserID: c.UserID, Resource: c.Resource, Scopes: c.Scopes, AuthTime: c.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds())}
+	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: c.ClientID, UserID: c.UserID, Resource: c.Resource, Scopes: c.Scopes, AuthTime: c.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT}
 	refresh := NewSecret()
 	err := s.tx(ctx, func(tx *gorm.DB) error {
 		res := tx.Model(&AuthCode{}).Where("code_hash = ? AND realm = ? AND used_at IS NULL", c.CodeHash, s.realm).Updates(map[string]any{"used_at": t, "grant_id": g.ID})
@@ -472,6 +479,8 @@ func (s *Store) CacheCIMD(ctx context.Context, clientID string, doc []byte, ttl 
 const (
 	JTIAssertion = "assertion" // a client assertion, used once
 	JTIRevoked   = "revoked"   // a revoked access token that has no grant
+	JTIRequest   = "request"   // a request object (RFC 9101), used once
+	JTIDPoP      = "dpop"      // a DPoP proof (RFC 9449), used once; the "client" is the key's thumbprint
 )
 
 func (s *Store) jtiKey(kind, clientID, jti string) string {

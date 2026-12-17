@@ -168,7 +168,7 @@ func (s *Server) tokenFromExchange(w http.ResponseWriter, r *http.Request, form 
 	}
 	s.audit(r, store.AuditEvent{Event: "token_exchanged", ClientID: cl.ID, UserID: sub.user.ID, Resource: res.URL, GrantID: sub.grant.ID, Detail: detail})
 	w.Header().Set("Pragma", "no-cache")
-	writeJSON(w, http.StatusOK, tokenResponse{AccessToken: access, TokenType: "Bearer", ExpiresIn: exp - now, Scope: at.Scope, IssuedTokenType: tokenTypeAccess})
+	writeJSON(w, http.StatusOK, tokenResponse{AccessToken: access, TokenType: tokenType(bind), ExpiresIn: exp - now, Scope: at.Scope, IssuedTokenType: tokenTypeAccess})
 }
 
 // exchangeTarget is the resource the new token is for: the resource or audience parameter

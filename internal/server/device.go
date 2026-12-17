@@ -83,14 +83,24 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 	}
 	s.audit(r, store.AuditEvent{Event: "device_code_issued", ClientID: cl.ID, Resource: d.Resource})
 	shown := store.FormatUserCode(userCode)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"device_code":               deviceCode,
-		"user_code":                 shown,
-		"verification_uri":          s.cfg.URL("/device"),
-		"verification_uri_complete": s.cfg.URL("/device?" + url.Values{"user_code": {shown}}.Encode()),
-		"expires_in":                int64(ttl.Seconds()),
-		"interval":                  devicePollInterval,
+	writeJSON(w, http.StatusOK, deviceAuthorization{
+		DeviceCode:              deviceCode,
+		UserCode:                shown,
+		VerificationURI:         s.cfg.URL("/device"),
+		VerificationURIComplete: s.cfg.URL("/device?" + url.Values{"user_code": {shown}}.Encode()),
+		ExpiresIn:               int64(ttl.Seconds()),
+		Interval:                devicePollInterval,
 	})
+}
+
+// deviceAuthorization is the device authorization response (RFC 8628 §3.2).
+type deviceAuthorization struct {
+	DeviceCode              string `json:"device_code"`
+	UserCode                string `json:"user_code"`
+	VerificationURI         string `json:"verification_uri"`
+	VerificationURIComplete string `json:"verification_uri_complete"`
+	ExpiresIn               int64  `json:"expires_in"`
+	Interval                int    `json:"interval"`
 }
 
 // handleDevicePage is the verification URI: the UI's code entry page, with the code filled
@@ -266,7 +276,7 @@ func (s *Server) apiDeviceDecision(w http.ResponseWriter, r *http.Request) {
 		s.store.CompleteInteraction(ctx, ix.IDHash)
 		s.store.DecideDevice(ctx, p.DeviceCode, store.DeviceDecision{UserID: u.ID})
 		s.audit(r, store.AuditEvent{Event: "device_denied", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
-		writeJSON(w, http.StatusOK, map[string]string{"redirect": s.uiURL("device", url.Values{"done": {"denied"}})})
+		writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.uiURL("device", url.Values{"done": {"denied"}})})
 		return
 	}
 	if !s.mayUse(cl, s.cfg.Resource(p.Resource), u) {
@@ -277,7 +287,7 @@ func (s *Server) apiDeviceDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.uiURL("device", url.Values{"done": {"approved"}})})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.uiURL("device", url.Values{"done": {"approved"}})})
 }
 
 // tokenFromDeviceCode is the device's poll of the token endpoint (RFC 8628 §3.4, §3.5).
@@ -333,7 +343,7 @@ func (s *Server) tokenFromDeviceCode(w http.ResponseWriter, r *http.Request, for
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the sign-in that approved this device has ended")
 		return
 	}
-	grant, refresh, err := s.store.RedeemDevice(ctx, d, s.cfg.Tokens.RefreshAbsolute.D(), s.cfg.Tokens.RefreshSliding.D())
+	grant, refresh, err := s.store.RedeemDevice(ctx, d, refreshBinding(cl, bind), s.cfg.Tokens.RefreshAbsolute.D(), s.cfg.Tokens.RefreshSliding.D())
 	if errors.Is(err, store.ErrNotFound) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid device code")
 		return
