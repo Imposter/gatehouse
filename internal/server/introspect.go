@@ -174,8 +174,15 @@ type accessIntrospection struct {
 	Email         string   `json:"email,omitempty"`
 	EmailVerified *bool    `json:"email_verified,omitempty"`
 	Roles         []string `json:"roles,omitempty"`
-	Cnf           *cnf     `json:"cnf,omitempty"`
-	Act           *actor   `json:"act,omitempty"`
+	// The authorization claims the token carries (not the mapped ones: read the token).
+	ResourceAccess resourceAccess `json:"resource_access,omitempty"`
+	Groups         []string       `json:"groups,omitempty"`
+	OrgID          string         `json:"org_id,omitempty"`
+	OrgSlug        string         `json:"org_slug,omitempty"`
+	OrgName        string         `json:"org_name,omitempty"`
+	OrgRoles       []string       `json:"org_roles,omitempty"`
+	Cnf            *cnf           `json:"cnf,omitempty"`
+	Act            *actor         `json:"act,omitempty"`
 }
 
 type refreshIntrospection struct {
@@ -217,6 +224,7 @@ func (s *Server) introspect(ctx context.Context, caller *introspector, token str
 		Active: true, TokenType: tokenType(c.Cnf), Issuer: c.Issuer, Subject: c.Subject, Audience: c.Audience,
 		ClientID: c.ClientID, Scope: c.Scope, IssuedAt: c.IssuedAt, NotBefore: c.NotBefore, Expiry: c.Expiry, JTI: c.JTI,
 		GrantID: c.GrantID, AuthTime: c.AuthTime, Roles: c.Roles, Cnf: c.Cnf, Act: c.Act,
+		ResourceAccess: c.ResourceAccess, Groups: c.Groups, OrgID: c.OrgID, OrgSlug: c.OrgSlug, OrgName: c.OrgName, OrgRoles: c.OrgRoles,
 	}
 	if c.Email != "" {
 		out.Email, out.EmailVerified = c.Email, &c.EmailVerified

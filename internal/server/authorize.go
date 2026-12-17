@@ -59,7 +59,7 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		CodeChallengeMethodsSupported:          []string{"S256"},
 		PromptValuesSupported:                  []string{"none", "login", "consent"},
 		UILocalesSupported:                     s.offeredLocales(),
-		ClaimsSupported:                        []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "email", "email_verified", "name", "picture", "locale", "roles"},
+		ClaimsSupported:                        s.claimsSupported(),
 		ClaimsParameterSupported:               false,
 		RequestParameterSupported:              true,  // signed request objects only
 		RequestURIParameterSupported:           false, // only PAR's URNs: request objects are never fetched
@@ -321,7 +321,7 @@ func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthPa
 	default:
 		return fail("invalid_request", "response_mode must be query, query.jwt or jwt")
 	}
-	for _, k := range []string{"state", "response_type", "code_challenge", "code_challenge_method", "scope", "nonce", "prompt", "max_age", "dpop_jkt", "ui_locales"} {
+	for _, k := range []string{"state", "response_type", "code_challenge", "code_challenge_method", "scope", "nonce", "prompt", "max_age", "dpop_jkt", "ui_locales", "organization"} {
 		if _, ok := get(k); !ok {
 			return fail("invalid_request", "duplicate parameter "+k)
 		}
@@ -384,6 +384,13 @@ func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthPa
 	p.Prompt = prompt
 	uiLocales, _ := get("ui_locales")
 	p.UILocales = cleanUILocales(uiLocales) // a hint: tags Gatehouse can't read are ignored
+	// The organization the sign-in is for (its ID or slug), for a client with organizations.
+	if org, _ := get("organization"); org != "" && cl.orgMode() != "" {
+		if len(org) > 128 {
+			return fail("invalid_request", "organization too long")
+		}
+		p.Organization = org
+	}
 	if ma, _ := get("max_age"); ma != "" {
 		n, err := strconv.ParseInt(ma, 10, 64)
 		if err != nil || n < 0 {
@@ -422,7 +429,8 @@ func (s *Server) resolveScopes(cl *client, res *config.Resource, raw string) ([]
 	}
 	var out []string
 	for _, sc := range requested {
-		ok := slices.Contains(standardScopes, sc) || slices.Contains(cl.ExtraScopes, sc) || (res != nil && slices.Contains(res.Scopes, sc))
+		ok := slices.Contains(standardScopes, sc) || slices.Contains(cl.ExtraScopes, sc) || (res != nil && slices.Contains(res.Scopes, sc)) ||
+			sc == "groups" && cl.groupsFormat() != "" || sc == "organization" && cl.orgMode() != ""
 		if !ok {
 			return nil, &scopeError{sc}
 		}
@@ -442,25 +450,14 @@ func (s *Server) mayUse(cl *client, res *config.Resource, u *store.User) bool {
 	if u.Disabled {
 		return false
 	}
-	ids := s.userIDs(u)
-	if cl.Access != nil && !cl.Access.Allows(ids, u.Email, u.EmailVerified) {
+	p := s.principalOf(context.Background(), u)
+	if cl.Access != nil && !cl.Access.Allows(&p.sub) {
 		return false
 	}
-	if res != nil && !res.Access.Allows(ids, u.Email, u.EmailVerified) {
+	if res != nil && !res.Access.Allows(&p.sub) {
 		return false
 	}
 	return true
-}
-
-// userIDs are what access and role `subjects` rules match: the Gatehouse user ID and
-// "<upstream>:<sub>" for each provider sign-in the user has now.
-func (s *Server) userIDs(u *store.User) []string {
-	keys, _ := s.store.IdentityKeys(context.Background(), u.ID)
-	return append([]string{u.ID}, keys...)
-}
-
-func (s *Server) rolesFor(u *store.User) []string {
-	return s.cfg.RolesFor(s.userIDs(u), u.Email, u.EmailVerified)
 }
 
 // proceed runs once the user is known: policy, then consent, then the code.
@@ -471,6 +468,9 @@ func (s *Server) proceed(w http.ResponseWriter, r *http.Request, interactionID s
 		s.store.CompleteInteraction(r.Context(), ix.IDHash)
 		s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
 		s.authError(w, r, p, "access_denied", "this account may not use this application")
+		return
+	}
+	if !s.proceedOrg(w, r, interactionID, ix, cl, u, sess) {
 		return
 	}
 	need := !s.skipsConsent(cl, p.RedirectURI)
@@ -515,7 +515,7 @@ func (s *Server) codeRedirect(r *http.Request, ix *store.Interaction, cl *client
 	code, err := s.store.CreateCode(r.Context(), &store.AuthCode{
 		ClientID: cl.ID, UserID: u.ID, SessionHash: sess.IDHash, RedirectURI: p.RedirectURI,
 		CodeChallenge: p.CodeChallenge, Scopes: p.Scopes, Resource: p.Resource, Nonce: p.Nonce, AuthTime: sess.AuthTime, AMR: sess.AMR,
-		DPoPJKT: p.DPoPJKT,
+		DPoPJKT: p.DPoPJKT, OrgID: p.OrgID,
 	}, s.cfg.Tokens.CodeTTL.D())
 	if err != nil {
 		return s.clientRedirectURL(p, authErrorParams("server_error", "")), nil

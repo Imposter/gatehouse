@@ -58,6 +58,8 @@ type client struct {
 	CIBARecentLogin, CIBAMFA bool
 	public                   bool
 	checkSecret              func(string) bool
+	// Config is the client's configuration, for a configured client (nil for the others).
+	Config *config.Client
 }
 
 func (c *client) allowsGrant(gt string) bool { return slices.Contains(c.GrantTypes, gt) }
@@ -84,7 +86,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			BackchannelLogoutURI: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
 			CIBAMode: c.BackchannelTokenDeliveryMode, CIBANotifyURI: c.BackchannelClientNotificationEndpoint,
 			CIBARecentLogin: c.CIBARequireRecentLogin, CIBAMFA: c.CIBARequireMFA,
-			public: c.Public(), checkSecret: c.CheckSecret,
+			public: c.Public(), checkSecret: c.CheckSecret, Config: c,
 		}
 		cl.TLSKind, cl.TLSValue = c.TLSIdentity()
 		return cl, nil

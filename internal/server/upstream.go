@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -249,10 +250,18 @@ func (s *Server) oidcProfile(ctx context.Context, w http.ResponseWriter, r *http
 	if !verified {
 		email = "" // only verified addresses are ever used or shown
 	}
-	return &store.Profile{
+	p := &store.Profile{
 		Upstream: up.cfg.ID, Subject: claims.Subject, Email: email, EmailVerified: verified && email != "",
 		Name: claims.Name, Picture: claims.Picture,
 	}
+	// The claims claim mappers use, kept with the sign-in.
+	if keep := s.cfg.KeptUpstreamClaims(); len(keep) > 0 {
+		var raw json.RawMessage
+		if idt.Claims(&raw) == nil {
+			p.Claims = store.KeepClaims(raw, keep)
+		}
+	}
+	return p
 }
 
 // handleAccountEntry is the account page's front door: sign in first if needed.

@@ -106,6 +106,11 @@ func (s *Server) oauth2Profile(ctx context.Context, up *upstreamClient, tok *oau
 		p.Email, p.EmailVerified = email, true
 	}
 
+	if keep := s.cfg.KeptUpstreamClaims(); len(keep) > 0 {
+		if raw, err := json.Marshal(info.v); err == nil {
+			p.Claims = store.KeepClaims(raw, keep)
+		}
+	}
 	if up.cfg.Preset == "discord" {
 		p.Picture = discordAvatar(sub, p.Picture)
 	}

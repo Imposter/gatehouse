@@ -63,15 +63,22 @@ var r7LegacyFKs = []string{
 	"consents.user_id -> users (CASCADE)",
 	"email_tokens.user_id -> users (CASCADE)",
 	"grants.user_id -> users (CASCADE)",
+	"group_members.group_id -> user_groups (CASCADE)", // (migration 016)
+	"group_members.user_id -> users (CASCADE)",
 	"identities.user_id -> users (CASCADE)",
 	"login_sources.user_id -> users (CASCADE)",
 	"login_throttle.user_id -> users (CASCADE)",
+	"org_invites.org_id -> organizations (CASCADE)", // (migration 019)
+	"org_members.org_id -> organizations (CASCADE)",
+	"org_members.user_id -> users (CASCADE)",
 	"passkeys.user_id -> users (CASCADE)",
 	"passwords.user_id -> users (CASCADE)",
 	"recovery_codes.user_id -> users (CASCADE)",
 	"refresh_tokens.grant_id -> grants (CASCADE)",
 	"sessions.user_id -> users (CASCADE)",
 	"totp.user_id -> users (CASCADE)",
+	"user_attributes.user_id -> users (CASCADE)", // (migration 018)
+	"user_roles.user_id -> users (CASCADE)",      // (migration 017)
 }
 
 // A fresh database must have every cascading reference the legacy schema had.
