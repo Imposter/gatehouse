@@ -60,9 +60,8 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 	}
 	if a.AccountLocked && email != "" {
 		s.audit(r, store.AuditEvent{Event: "account_locked", UserID: userID})
-		s.sendMail(r, mailSecurity, email, "Too many sign-in attempts",
-			"There were many wrong passwords for your account from networks you haven't signed in from, so signing in with a password from new networks is paused for "+
-				human(s.cfg.Local.Lockout.D())+". Networks you have signed in from before still work, and so do passkeys and linked sign-ins. If this wasn't you, consider changing your password.")
+		s.sendMail(r, mailSecurity, email, letter{Subject: "Too many sign-in attempts", Intro: "There were many wrong passwords for your account from networks you haven't signed in from, so signing in with a password from new networks is paused for " +
+			human(s.cfg.Local.Lockout.D()) + ". Networks you have signed in from before still work, and so do passkeys and linked sign-ins. If this wasn't you, consider changing your password."})
 	}
 	return a.Allowed
 }
@@ -91,9 +90,8 @@ func (s *Server) passwordKnown(r *http.Request, u *store.User) {
 	if u.Email == "" || !s.notices.allow("password_known:"+u.ID, s.cfg.Local.Lockout.D()) {
 		return
 	}
-	s.sendMail(r, mailSecurity, u.Email, "Someone has your password",
-		"Someone signed in to your account with your password, then entered wrong codes for the second step, so the second step may be paused for a while. "+
-			"If this wasn't you, reset your password now: whoever it was knows it. Passkeys still work.")
+	s.sendMail(r, mailSecurity, u.Email, letter{Subject: "Someone has your password", Intro: "Someone signed in to your account with your password, then entered wrong codes for the second step, so the second step may be paused for a while. " +
+		"If this wasn't you, reset your password now: whoever it was knows it. Passkeys still work."})
 }
 
 // failed records a wrong password or code in the account's day window, and emails the
@@ -117,8 +115,7 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) {
 		s.passwordKnown(r, u) // only someone with the password gets to guess codes
 		return
 	}
-	s.sendMail(r, mailSecurity, u.Email, "Many failed sign-in attempts",
-		"There were many wrong passwords or codes for your account today. If this wasn't you, someone may be guessing: consider changing your password, and adding a passkey or an authenticator app.")
+	s.sendMail(r, mailSecurity, u.Email, letter{Subject: "Many failed sign-in attempts", Intro: "There were many wrong passwords or codes for your account today. If this wasn't you, someone may be guessing: consider changing your password, and adding a passkey or an authenticator app."})
 }
 
 // onceEvery lets an event through at most once per period per key (in memory).

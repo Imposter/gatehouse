@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Card, useUI } from "../App";
 import { api, basePath, go, type Interaction, type LoginStep } from "../api";
 import { passkeyGet, passkeysSupported } from "../passkey";
-import { Alert, errorCode, Field, Form } from "../ui";
+import { Alert, errorCode, Field, Form, KeyIcon } from "../ui";
 
 /** The login page: providers, password, passkey; then a second factor or "check your email". */
 export function Login({ ix, id }: { ix: Interaction; id: string }) {
@@ -92,6 +92,7 @@ function PasskeyButton({ path, csrf, onDone, label }: { path: string; csrf: stri
     <>
       <Alert code={err} />
       <button className="gh-button gh-button-provider" type="button" disabled={busy} onClick={run}>
+        <KeyIcon />
         {label ?? t("login.passkey")}
       </button>
     </>

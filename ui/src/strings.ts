@@ -56,7 +56,7 @@ export const defaults: Record<string, string> = {
   "consent.title": "{client} wants access",
   "consent.signed_in_as": "Signed in as {name}",
   "consent.resource": "Access to {resource}",
-  "consent.scopes_heading": "This will let it:",
+  "consent.scopes_heading": "This will let it",
   "consent.redirect": "You will be sent back to {host}.",
   "consent.loopback_warning": "This app runs on your own computer. Only continue if you just started it.",
   "consent.unverified": "Gatehouse could not verify who publishes this app.",

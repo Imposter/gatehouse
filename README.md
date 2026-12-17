@@ -8,7 +8,7 @@
 OAuth 2.1 and OpenID Connect in one static Go binary, with a themeable sign-in UI built in.
 
 [![CI](https://github.com/Imposter/gatehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/Imposter/gatehouse/actions/workflows/ci.yml)
-[![Image](https://img.shields.io/badge/image-ghcr.io%2Fimposter%2Fgatehouse-2f5bd3?logo=docker&logoColor=white)](https://github.com/Imposter/gatehouse/pkgs/container/gatehouse)
+[![Image](https://img.shields.io/badge/image-ghcr.io%2Fimposter%2Fgatehouse-1f5c4a?logo=docker&logoColor=white)](https://github.com/Imposter/gatehouse/pkgs/container/gatehouse)
 [![Go](https://img.shields.io/github/go-mod/go-version/Imposter/gatehouse?logo=go&logoColor=white)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS-lightgrey)](#-install)

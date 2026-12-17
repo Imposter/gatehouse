@@ -8,11 +8,12 @@ import { Alert, errorCode, Field, Form } from "../ui";
 
 type Reload = () => Promise<void>;
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+/** A settings section: its label beside its content on wide screens, above it on narrow ones. */
+export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="gh-section">
       <h2>{title}</h2>
-      {children}
+      <div className="gh-section-body">{children}</div>
     </section>
   );
 }

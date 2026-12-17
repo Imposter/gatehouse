@@ -190,9 +190,13 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 			return
 		}
-		s.deliverMail(email, "Confirm your new email address",
-			"Confirm this address to make it your account's email:\n\n"+s.link("verify", tok)+
-				"\n\nThe link works once and expires in "+human(s.cfg.Local.LinkTTL.D())+". If you didn't ask for this, ignore this email.")
+		s.deliverMail(email, letter{
+			Subject: "Confirm your new email address",
+			Intro:   "Confirm this address to make it your account's email.",
+			Action:  "Confirm email address",
+			Link:    s.link("verify", tok),
+			Note:    "The link works once and expires in " + human(s.cfg.Local.LinkTTL.D()) + ". If you didn't ask for this, ignore this email.",
+		})
 		s.audit(r, store.AuditEvent{Event: "email_change_requested", UserID: user.ID})
 		writeJSON(w, http.StatusOK, map[string]any{"pending": true})
 		return
@@ -277,8 +281,13 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	s.store.RevokeUserGrants(ctx, user.ID, "password_changed")
 	s.audit(r, store.AuditEvent{Event: "password_changed", UserID: user.ID})
 	if user.Email != "" {
-		s.sendMail(r, mailChange, user.Email, "Your password was changed",
-			"The password for your account was just changed. Other devices and connected apps were signed out. If this wasn't you, reset your password: "+s.cfg.URL("/ui/forgot"))
+		s.sendMail(r, mailChange, user.Email, letter{
+			Subject: "Your password was changed",
+			Intro:   "The password for your account was just changed. Other devices and connected apps were signed out.",
+			Action:  "Reset your password",
+			Link:    s.cfg.URL("/ui/forgot"),
+			Note:    "If this wasn't you, reset your password now.",
+		})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -617,7 +626,7 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, store.AuditEvent{Event: "account_deleted", UserID: user.ID, Detail: map[string]any{"by": "user"}})
 	s.clearCookie(w, cookieSession)
 	if email != "" {
-		s.sendMail(r, mailChange, email, "Your account was deleted", "Your account and everything connected to it were deleted. Apps can no longer use it.")
+		s.sendMail(r, mailChange, email, letter{Subject: "Your account was deleted", Intro: "Your account and everything connected to it were deleted. Apps can no longer use it."})
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.uiURL("logged-out", nil)})
 }
@@ -669,6 +678,11 @@ func (s *Server) notifySignInAdded(r *http.Request, u *store.User, what string) 
 	if u.Email == "" {
 		return
 	}
-	s.sendMail(r, mailChange, u.Email, "A new sign-in method was added",
-		"Someone signed in to your account added "+what+" as a way to sign in. If this wasn't you, remove it on your account page and change your password: "+s.cfg.URL("/account"))
+	s.sendMail(r, mailChange, u.Email, letter{
+		Subject: "A new sign-in method was added",
+		Intro:   "Someone signed in to your account added " + what + " as a way to sign in.",
+		Action:  "Open your account",
+		Link:    s.cfg.URL("/account"),
+		Note:    "If this wasn't you, remove it on your account page and change your password.",
+	})
 }

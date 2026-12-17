@@ -3,10 +3,16 @@ import { Card, Loading, useUI } from "../App";
 import { api, ApiError, go, type Account as AccountData, type Redirect } from "../api";
 import { ErrorPage } from "./ErrorPage";
 import { Alert } from "../ui";
-import { DeleteAccount, Linked, Passkeys, Password, Profile, TwoStep } from "./Security";
+import { DeleteAccount, Linked, Passkeys, Password, Profile, Section, TwoStep } from "./Security";
 
 function when(unix: number) {
   return new Date(unix * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Up to two initials, for the avatar. */
+function initials(name: string) {
+  const parts = name.trim().split(/[\s@._-]+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
 }
 
 function browserName(ua: string) {
@@ -54,10 +60,26 @@ export function Account() {
       {notice === "linked" && <Alert kind="info" code="account.notice_linked" />}
       {notice === "already_linked" && <Alert code="account.notice_already_linked" kind="info" />}
       <div className="gh-user">
-        <div>
+        <span className="gh-avatar gh-avatar-initials" aria-hidden="true">
+          {initials(data.user.name || data.user.email || "")}
+        </span>
+        <div className="gh-push">
           <div className="gh-strong">{data.user.name || data.user.email}</div>
-          {data.user.name && data.user.email && <div className="gh-muted">{data.user.email}</div>}
+          {data.user.name && data.user.email && <div className="gh-muted gh-small">{data.user.email}</div>}
         </div>
+        <button
+          className="gh-button gh-button-small gh-button-secondary"
+          onClick={async () => {
+            try {
+              const r = await api.post<Redirect>("/api/v1/account/logout", data.csrf);
+              go(r.redirect);
+            } catch (e) {
+              setErr(e instanceof ApiError ? e.code : "server_error");
+            }
+          }}
+        >
+          {t("account.sign_out")}
+        </button>
       </div>
       {data.roles?.length > 0 && (
         <p className="gh-muted gh-small">
@@ -72,7 +94,7 @@ export function Account() {
       <Passkeys data={data} reload={load} />
       <Linked data={data} reload={load} />
 
-      <h2>{t("account.apps")}</h2>
+      <Section title={t("account.apps")}>
       {data.apps.length === 0 ? (
         <p className="gh-muted">{t("account.apps_empty")}</p>
       ) : (
@@ -96,7 +118,9 @@ export function Account() {
         </ul>
       )}
 
-      <h2>{t("account.sessions")}</h2>
+      </Section>
+
+      <Section title={t("account.sessions")}>
       <ul className="gh-list">
         {data.sessions.map((s) => (
           <li key={s.id}>
@@ -120,22 +144,8 @@ export function Account() {
           </li>
         ))}
       </ul>
+      </Section>
 
-      <div className="gh-actions">
-        <button
-          className="gh-button gh-button-secondary"
-          onClick={async () => {
-            try {
-              const r = await api.post<Redirect>("/api/v1/account/logout", data.csrf);
-              go(r.redirect);
-            } catch (e) {
-              setErr(e instanceof ApiError ? e.code : "server_error");
-            }
-          }}
-        >
-          {t("account.sign_out")}
-        </button>
-      </div>
       <DeleteAccount data={data} />
     </Card>
   );

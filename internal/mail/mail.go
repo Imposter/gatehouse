@@ -3,10 +3,13 @@ package mail
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -16,9 +19,16 @@ import (
 	"github.com/Imposter/gatehouse/internal/config"
 )
 
-// Sender sends one plain-text message.
+// Message is one email: a plain-text body, and optionally an HTML version of the same text.
+type Message struct {
+	Subject string
+	Text    string
+	HTML    string
+}
+
+// Sender sends one message.
 type Sender interface {
-	Send(ctx context.Context, to, subject, body string) error
+	Send(ctx context.Context, to string, m Message) error
 }
 
 type SMTP struct {
@@ -27,7 +37,7 @@ type SMTP struct {
 
 func NewSMTP(cfg *config.SMTP) *SMTP { return &SMTP{cfg: cfg} }
 
-func (m *SMTP) Send(ctx context.Context, to, subject, body string) error {
+func (m *SMTP) Send(ctx context.Context, to string, msg Message) error {
 	if _, err := mail.ParseAddress(to); err != nil || strings.ContainsAny(to, "\r\n") {
 		return errors.New("mail: bad recipient")
 	}
@@ -76,20 +86,51 @@ func (m *SMTP) Send(ctx context.Context, to, subject, body string) error {
 	if err != nil {
 		return err
 	}
-	msg := "From: " + m.cfg.From + "\r\n" +
+	head, body, err := encode(msg)
+	if err != nil {
+		return err
+	}
+	raw := "From: " + m.cfg.From + "\r\n" +
 		"To: " + to + "\r\n" +
-		"Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n" +
+		"Subject: " + mime.QEncoding.Encode("utf-8", msg.Subject) + "\r\n" +
 		"Date: " + time.Now().Format(time.RFC1123Z) + "\r\n" +
 		"MIME-Version: 1.0\r\n" +
-		"Content-Type: text/plain; charset=utf-8\r\n" +
-		"Content-Transfer-Encoding: 8bit\r\n" +
-		"Auto-Submitted: auto-generated\r\n\r\n" +
-		strings.ReplaceAll(body, "\n", "\r\n")
-	if _, err := w.Write([]byte(msg)); err != nil {
+		"Auto-Submitted: auto-generated\r\n" +
+		head + "\r\n" + body
+	if _, err := w.Write([]byte(raw)); err != nil {
 		return err
 	}
 	if err := w.Close(); err != nil {
 		return err
 	}
 	return c.Quit()
+}
+
+// encode returns the content headers and body of a message: plain text alone, or plain text
+// and HTML as multipart/alternative. Parts are quoted-printable, so no line is too long for SMTP.
+func encode(m Message) (head, body string, err error) {
+	if m.HTML == "" {
+		return "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n", qp(m.Text), nil
+	}
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", "", err
+	}
+	boundary := "gatehouse-" + hex.EncodeToString(b[:])
+	var sb strings.Builder
+	for _, p := range []struct{ typ, content string }{{"text/plain", m.Text}, {"text/html", m.HTML}} {
+		sb.WriteString("--" + boundary + "\r\n")
+		sb.WriteString("Content-Type: " + p.typ + "; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+		sb.WriteString(qp(p.content) + "\r\n")
+	}
+	sb.WriteString("--" + boundary + "--\r\n")
+	return "Content-Type: multipart/alternative; boundary=\"" + boundary + "\"\r\n", sb.String(), nil
+}
+
+func qp(s string) string {
+	var b strings.Builder
+	w := quotedprintable.NewWriter(&b)
+	w.Write([]byte(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n")))
+	w.Close()
+	return b.String()
 }
