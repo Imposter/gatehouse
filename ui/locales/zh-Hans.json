@@ -200,6 +200,7 @@
   "error.rate_limited": "尝试次数过多。请等一分钟后再试。",
   "error.server_error": "Gatehouse 出错了。请稍后再试。",
   "error.directory_account": "你的密码由所在组织的目录管理，请在那里更改或重置。",
+  "error.provisioned_account": "你的账户由所在组织管理，请通过组织的登录服务登录。此处没有密码。",
   "error.temporarily_unavailable": "目前无法登录，请稍后再试。",
   "error.not_found": "此页面不存在。",
   "error.invalid_credentials": "电子邮件和密码不匹配。",

@@ -176,7 +176,7 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 		ReauthURL:         s.cfg().URL("/account?reauth=1"),
 		AMR:               strings.Fields(sess.AMR),
 		Features: accountFeatures{
-			Password: s.cfg().LocalEnabled() && !s.directoryBacked(ctx, user.ID),
+			Password: s.cfg().LocalEnabled() && s.passwordOwner(ctx, user.ID) == "",
 			Passkeys: s.cfg().PasskeysEnabled(),
 			Link:     *s.cfg().Account.AllowLink && len(s.cfg().Upstreams) > 0,
 			Delete:   *s.cfg().Account.AllowDelete,
@@ -291,8 +291,8 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok || s.impersonating(w, sess) {
 		return
 	}
-	if s.directoryBacked(r.Context(), user.ID) {
-		writeJSON(w, http.StatusConflict, apiError{Error: "directory_account"}) // the directory owns the password
+	if owner := s.passwordOwner(r.Context(), user.ID); owner != "" {
+		writeJSON(w, http.StatusConflict, apiError{Error: owner}) // the directory or the provider owns the password
 		return
 	}
 	var body struct {

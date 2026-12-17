@@ -151,7 +151,8 @@ See [Directories](directory.md).
 | `GET /admin/api/v1/scim` | V | The SCIM endpoint, the delete mode, and each client with the users and groups it created. |
 
 Directory accounts have no Gatehouse password: `POST /admin/api/v1/users/{id}/reset-link`
-answers `409 directory_account`.
+answers `409 directory_account`, and for SCIM-provisioned accounts `409 provisioned_account`
+(unless `scim.local_passwords` is on).
 
 ### Organizations
 

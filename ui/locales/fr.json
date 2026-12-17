@@ -202,6 +202,7 @@
   "error.rate_limited": "Trop de tentatives. Attendez une minute et réessayez.",
   "error.server_error": "Gatehouse a rencontré une erreur. Réessayez dans un instant.",
   "error.directory_account": "Votre mot de passe est géré par l’annuaire de votre organisation : modifiez-le ou réinitialisez-le là-bas.",
+  "error.provisioned_account": "Votre compte est géré par votre organisation : connectez-vous avec son fournisseur de connexion. Il n’a pas de mot de passe ici.",
   "error.temporarily_unavailable": "La connexion est indisponible pour le moment. Réessayez dans un instant.",
   "error.not_found": "Cette page n'existe pas.",
   "error.invalid_credentials": "Cet e-mail et ce mot de passe ne correspondent pas.",

@@ -328,6 +328,11 @@ func (s *Store) ProvisionedUser(ctx context.Context, id string) (*ProvisionedUse
 	return &ProvisionedUser{User: u, SCIM: &su}, nil
 }
 
+// IsProvisioned reports whether SCIM provisioned the user (and hasn't deleted it).
+func (s *Store) IsProvisioned(ctx context.Context, id string) (bool, error) {
+	return exists(s.q(ctx).Model(&SCIMUser{}).Where("user_id = ? AND realm = ?", id, s.realm))
+}
+
 // ProvisionedUsers lists every user SCIM provisioned in the realm, oldest first.
 func (s *Store) ProvisionedUsers(ctx context.Context) ([]*ProvisionedUser, error) {
 	var rows []*SCIMUser

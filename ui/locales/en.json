@@ -202,6 +202,7 @@
   "error.rate_limited": "Too many attempts. Wait a minute and try again.",
   "error.server_error": "Gatehouse hit an error. Try again in a moment.",
   "error.directory_account": "Your password is managed by your organization's directory: change or reset it there.",
+  "error.provisioned_account": "Your account is managed by your organization: sign in with its sign-in provider. It has no password here.",
   "error.temporarily_unavailable": "Sign-in is unavailable right now. Try again in a moment.",
   "error.not_found": "This page doesn't exist.",
   "error.invalid_credentials": "That email and password don't match.",

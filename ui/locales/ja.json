@@ -200,6 +200,7 @@
   "error.rate_limited": "試行回数が多すぎます。1 分ほど待ってからもう一度お試しください。",
   "error.server_error": "Gatehouse でエラーが発生しました。しばらくしてからもう一度お試しください。",
   "error.directory_account": "パスワードは組織のディレクトリで管理されています。変更や再設定はそちらで行ってください。",
+  "error.provisioned_account": "このアカウントは組織によって管理されています。組織のサインインプロバイダーでサインインしてください。ここにはパスワードはありません。",
   "error.temporarily_unavailable": "現在サインインできません。しばらくしてからもう一度お試しください。",
   "error.not_found": "このページは存在しません。",
   "error.invalid_credentials": "メールアドレスとパスワードが一致しません。",
