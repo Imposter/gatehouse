@@ -157,7 +157,88 @@ At the provider, register the redirect URI **`<issuer>/callback/<id>`**, for exa
 
 Only a verified upstream email is stored. An unverified one is dropped. If you configure
 exactly one upstream and turn off both local accounts and passkeys, sign-in goes straight
-to that provider. Otherwise the login page lists every way to sign in.
+to that provider. Otherwise the login page lists every way to sign in. Each provider's
+button carries `data-provider="<id>"`, so a theme's CSS can give it an icon.
+
+### Plain OAuth 2.0 providers and presets
+
+Providers that don't speak OpenID Connect (GitHub, Discord, Facebook, X) are
+`type: oauth2`: there is no discovery and no ID token, so Gatehouse calls the provider's
+user info API with the access token and reads the profile from the fields you map. A
+`preset` fills in a well-known provider, so most configurations are just this:
+
+```yaml
+upstreams:
+  - id: github
+    preset: github             # github | gitlab | discord | facebook | x
+    client_id: ${GITHUB_CLIENT_ID}
+    client_secret: ${GITHUB_CLIENT_SECRET}
+```
+
+| Preset | Type | Account ID (`sub`) | Email |
+|---|---|---|---|
+| `github` | oauth2 | the numeric user `id` | from `/user/emails`: the primary address, only if verified |
+| `gitlab` | oidc | the ID token's `sub` | the ID token's, if verified. `issuer` defaults to `https://gitlab.com`; set it for a self-hosted GitLab |
+| `discord` | oauth2 | the user `id` (snowflake) | `email`, if `verified` is true |
+| `facebook` | oauth2 | the app-scoped `id` | none: the Graph API doesn't say if it is verified (see `trust_email`) |
+| `x` | oauth2 | `data.id` | none: X doesn't share it by default |
+
+Anything a preset sets can be overridden, for example the endpoints of GitHub Enterprise
+Server (`https://ghe.example.com/login/oauth/authorize`, `.../api/v3/user`, and so on). A
+provider without a preset is configured in full:
+
+```yaml
+upstreams:
+  - id: example
+    name: Example
+    type: oauth2
+    client_id: ${EXAMPLE_CLIENT_ID}
+    client_secret: ${EXAMPLE_CLIENT_SECRET}
+    authorization_endpoint: https://example.com/oauth/authorize
+    token_endpoint: https://example.com/oauth/token
+    userinfo_endpoint: https://api.example.com/me       # GET, with the access token as a Bearer token
+    # emails_endpoint: https://api.example.com/me/emails  # a GitHub-style [{email, primary, verified}] list
+    scopes: [profile, email]
+    token_endpoint_auth_method: client_secret_basic     # the default | client_secret_post | none (public client)
+    pkce: true                                          # the default: S256
+    claims:                                             # user info fields; dotted paths reach nested objects
+      sub: id                                           # required: the stable account ID
+      email: email
+      email_verified: email_verified                    # a boolean (or "true") field
+      name: name
+      picture: avatar.url
+      preferred_username: login                         # also the name when name is empty
+    # trust_email: false
+```
+
+- **`claims.sub` must be the provider's stable account ID**, a number or opaque string that
+  is never reassigned. Never an email or a username: those change hands, and the next owner
+  would sign in to the old owner's Gatehouse account. A path ending in `email`, or the same
+  as `email` or `preferred_username`, is refused. A numeric ID is kept exactly as its
+  digits; an ID that is missing, empty, fractional or not a string or number fails the
+  sign-in.
+- **Email.** The email is used only if the provider says it is verified: through
+  `claims.email_verified`, or, with `emails_endpoint`, only the primary address marked
+  verified (the profile's own `email` field is then ignored). Without either, the email is
+  dropped, unless you set `trust_email: true`, which counts the mapped address as verified.
+  Only set it for a provider that only ever returns addresses it has confirmed: an
+  unverified address taken as verified lets whoever controls it at the provider claim that
+  address here.
+- The endpoints must be https (http only for `localhost`), and a redirect away from https
+  is refused. State and PKCE protect the flow as with OIDC providers; there is no nonce,
+  since there is no ID token. A user info response over 1 MiB is refused. A picture that
+  isn't an https URL is dropped.
+- Plain OAuth 2.0 has no `prompt` or `max_age`, so Gatehouse can't ask such a provider for
+  a fresh sign-in: re-authentication there can be answered by the provider session already
+  in the browser, and a sign-in through one never confirms an email link.
+- `type: oidc` (the default) is for OpenID Connect providers, discovered from `issuer`; the
+  `type: oauth2` settings are refused on it. Google, GitLab and Microsoft are OpenID Connect
+  providers (for Microsoft, a tenant's issuer,
+  `https://login.microsoftonline.com/<tenant id>/v2.0`; personal accounts are the tenant
+  `9188040d-6c67-4c5b-b112-36a304b66dad`).
+- **Sign in with Apple** isn't supported: it returns the email and name only with
+  `response_mode=form_post`, a cross-site POST that can't carry Gatehouse's browser cookie,
+  and its client secret is a JWT you would have to re-sign every six months.
 
 ## Local accounts
 

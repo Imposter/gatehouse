@@ -251,6 +251,7 @@ upstreams:
     client_id: upstream-client
     client_secret: upstream-secret
     scopes: [openid, email, profile]
+#upstreams+
 resources:
   - url: %s
     name: Example MCP
@@ -280,11 +281,13 @@ rate_limits: {authorize: 1000, token: 1000, api: 1000, register: 1000, login: 10
 signing: {algorithms: [ES256, RS256, EdDSA]}
 cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 `, e.issuer, dir, e.idp.srv.URL, resourceURL, otherRes, "%s", config.HashSecret(e.webCSec), webRedirect, resourceURL, "%s", config.HashSecret(adminToken))
-	// Entries starting "resources+:" or "clients+:" add to those lists.
-	var moreResources, moreClients string
+	// Entries starting "upstreams+:", "resources+:" or "clients+:" add to those lists.
+	var moreUpstreams, moreResources, moreClients string
 	var rest []string
 	for _, x := range extraYAML {
-		if r, ok := strings.CutPrefix(x, "resources+:\n"); ok {
+		if u, ok := strings.CutPrefix(x, "upstreams+:\n"); ok {
+			moreUpstreams += u
+		} else if r, ok := strings.CutPrefix(x, "resources+:\n"); ok {
 			moreResources += r
 		} else if c, ok := strings.CutPrefix(x, "clients+:\n"); ok {
 			moreClients += c
@@ -292,6 +295,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 			rest = append(rest, x)
 		}
 	}
+	yaml = strings.Replace(yaml, "#upstreams+\n", moreUpstreams, 1)
 	yaml = strings.Replace(yaml, "%s", moreResources, 1)
 	yaml = strings.Replace(yaml, "%s", moreClients, 1)
 	extraYAML = rest

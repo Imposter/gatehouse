@@ -101,17 +101,6 @@ func (a *Access) normalize() error {
 	return nil
 }
 
-// Upstream is an external OpenID Connect identity provider users sign in with.
-type Upstream struct {
-	ID               string   `yaml:"id"`
-	Name             string   `yaml:"name"`
-	Issuer           string   `yaml:"issuer"`
-	ClientID         string   `yaml:"client_id"`
-	ClientSecret     string   `yaml:"client_secret"`
-	ClientSecretFile string   `yaml:"client_secret_file"`
-	Scopes           []string `yaml:"scopes"`
-}
-
 // Client is a pre-registered OAuth/OIDC client (a web app, a CLI, a service).
 type Client struct {
 	ID                     string   `yaml:"client_id"`
@@ -651,25 +640,11 @@ func (c *Config) finish(baseDir string) error {
 	}
 	c.upstreams = map[string]*Upstream{}
 	for _, up := range c.Upstreams {
-		if up.ID == "" || up.Issuer == "" || up.ClientID == "" {
-			return errors.New("each upstream needs id, issuer and client_id")
-		}
-		if !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`).MatchString(up.ID) {
-			return fmt.Errorf("upstream id %q: use lowercase letters, digits, - and _", up.ID)
+		if err := finishUpstream(up, baseDir); err != nil {
+			return err
 		}
 		if _, dup := c.upstreams[up.ID]; dup {
 			return fmt.Errorf("duplicate upstream %q", up.ID)
-		}
-		if up.ClientSecretFile != "" {
-			s, err := readSecretFile(baseDir, up.ClientSecretFile)
-			if err != nil {
-				return fmt.Errorf("upstream %s: %w", up.ID, err)
-			}
-			up.ClientSecret = s
-		}
-		def(&up.Name, up.ID)
-		if len(up.Scopes) == 0 {
-			up.Scopes = []string{"openid", "email", "profile"}
 		}
 		c.upstreams[up.ID] = up
 	}
