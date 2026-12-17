@@ -32,14 +32,23 @@ type Profile struct {
 // explicit (LinkIdentity), so an address someone controls at one provider can't take over
 // an account created elsewhere.
 func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
+	u, _, err := s.LoginIdentityCreated(ctx, p)
+	return u, err
+}
+
+// LoginIdentityCreated is LoginIdentity, and also reports whether the sign-in created the
+// user.
+func (s *Store) LoginIdentityCreated(ctx context.Context, p *Profile) (*User, bool, error) {
 	var userID string
+	var created bool
 	err := s.txInsert(ctx, func(tx *gorm.DB) error {
 		t := now()
+		created = false
 		var id Identity
 		err := tx.Take(&id, "realm = ? AND upstream = ? AND upstream_sub = ?", s.realm, p.Upstream, p.Subject).Error
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
-			userID = NewID()
+			userID, created = NewID(), true
 			u := &User{ID: userID, Realm: s.realm, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, EmailVerified: p.EmailVerified, Name: p.Name, Picture: p.Picture, CreatedAt: t, LastLoginAt: t}
 			if err := tx.Create(u).Error; err != nil {
 				return err
@@ -88,9 +97,10 @@ func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 			Updates(map[string]any{"email": email, "email_verified": verified, "name": p.Name, "picture": p.Picture}).Error
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return s.User(ctx, userID)
+	u, err := s.User(ctx, userID)
+	return u, created, err
 }
 
 // LinkIdentity adds an upstream sign-in to an existing user. ErrConflict if that provider

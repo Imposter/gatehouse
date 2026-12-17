@@ -156,12 +156,14 @@ func (s *Server) checkCaptcha(w http.ResponseWriter, r *http.Request, flow, toke
 		return true
 	}
 	if token == "" || len(token) > maxCaptchaToken {
+		s.metrics.Captcha(s.Realm(), flow, "missing")
 		writeJSON(w, http.StatusForbidden, apiError{Error: captchaRequired})
 		return false
 	}
 	ok, reason, err := s.captcha.verify(ctx, token, flow, binding)
 	if err != nil {
 		s.log.Warn("captcha not verified: the provider is unavailable", "flow", flow, "err", err)
+		s.metrics.Captcha(s.Realm(), flow, "unavailable")
 		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: captchaUnavailable})
 		return false
 	}
@@ -171,11 +173,13 @@ func (s *Server) checkCaptcha(w http.ResponseWriter, r *http.Request, flow, toke
 		ok, reason = false, "replayed"
 	}
 	if !ok {
+		s.metrics.Captcha(s.Realm(), flow, "failed")
 		s.log.Info("captcha refused", "flow", flow, "reason", reason)
 		s.audit(r, store.AuditEvent{Event: "captcha_failed", Detail: map[string]any{"flow": flow}})
 		writeJSON(w, http.StatusForbidden, apiError{Error: captchaFailed})
 		return false
 	}
+	s.metrics.Captcha(s.Realm(), flow, "passed")
 	return true
 }
 

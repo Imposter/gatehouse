@@ -102,7 +102,7 @@ other token settings), and anything else, a list or a value, is replaced (a real
 
 | | |
 |---|---|
-| Top level only | `listen`, `data_dir`, `database`, `secret_key_file`, `trusted_proxies`, `mtls`, `rate_limits`, `redis`, `ui.dir`, `ui.themes_dir`. |
+| Top level only | `listen`, `data_dir`, `database`, `secret_key_file`, `trusted_proxies`, `mtls`, `rate_limits`, `redis`, `metrics`, `telemetry`, `ui.dir`, `ui.themes_dir`. |
 | Realms only | `issuer`, `clients`, `resources`, `roles`, `signing.keys_dir`, `signing.previous_keys`. With `realms`, these are refused at the top level. |
 | `admin` | At the top level, a token for the admin API of every realm. In a realm, a token for that realm only. |
 | Everything else | Inherited, and can be set per realm: `upstreams`, `signing.algorithms`, `signing.default`, `local`, `passkeys`, `account`, `smtp`, `cimd`, `dcr`, `tokens`, `ui.theme`. |
@@ -118,7 +118,7 @@ but its data stays in the database.
 When the hosts differ, requests are routed by host as well as path, so a reverse proxy in
 front must pass the `Host` header on. Realms are told apart by host name and path, never by
 port. A realm can't sit directly under another's path at one of that realm's own routes
-(`/token`, `/ui`, `/api` and so on). `/healthz` answers for the whole server on any host.
+(`/token`, `/ui`, `/api` and so on). `/healthz` and `/readyz` answer for the whole server on any host.
 
 **Keys.** Each realm signs with its own keys, so a token from one realm never verifies at
 another. The `default` realm keeps its keys in `<data_dir>/keys`, as without realms; other
@@ -1313,6 +1313,76 @@ redis:
   Redis is set up.
 
 `gatehouse check-config` says whether the rate limits are in memory or in Redis.
+
+## Webhooks
+
+Per realm: send the realm's audited events (sign-ups, sign-ins, deletions, revocations,
+changes) to HTTP endpoints, signed as [Standard Webhooks](https://www.standardwebhooks.com).
+Off unless listed. See [Observability](observability.md#webhooks) for the messages, the
+event types and how to verify them.
+
+```yaml
+webhooks:
+  - id: crm
+    url: https://hooks.example.com/gatehouse
+    secret_file: secrets/webhook-crm     # whsec_..., from `gatehouse webhooks secret`
+    events: [user.created, user.deleted, grant.revoked]   # or ["*"]
+```
+
+| Key | |
+|---|---|
+| `id` | Names the webhook (1-63 lowercase letters, digits, `-`, `_`); unique in the realm. |
+| `url` | https (http for localhost only). No credentials or fragment. Redirects are not followed. |
+| `secret`, `secret_file` | The signing secret: `whsec_` and the base64 of 24 to 64 random bytes. One of the two is required. |
+| `previous_secret`, `previous_secret_file` | While rotating: deliveries carry a signature with each. |
+| `events` | The [event types](observability.md#event-types) to send, or `["*"]`. Required. |
+| `include_pii` | Default `false`. `true` adds the client's IP address and the user's email, name and state to each event. |
+| `timeout` | Each attempt's timeout. Default `10s`, `1s` to `30s`. |
+| `retry_for` | How long a failing delivery is retried, with exponential backoff (5s doubling to an hour). Default `24h`, `1m` to `168h`. |
+
+## Metrics
+
+Server-wide (top level). Off unless `listen` is set: Prometheus metrics at `/metrics`, and
+`/healthz` and `/readyz`, on a listener of their own. See
+[Observability](observability.md#metrics) for the metrics.
+
+```yaml
+metrics:
+  listen: 127.0.0.1:9090     # keep it private: it has no authentication
+```
+
+`/readyz` is also served on the main port, under each issuer.
+
+## Telemetry
+
+Server-wide (top level). OpenTelemetry export over OTLP: metrics (the same ones as
+`/metrics`) and traces. Off unless `otlp.endpoint` is set; traces also need
+`traces.enabled`. See [Observability](observability.md#tracing) for what spans hold and
+[what is never recorded](observability.md#what-is-never-recorded).
+
+```yaml
+telemetry:
+  otlp:
+    endpoint: https://otel.example.com:4318
+    headers_file: secrets/otlp-headers
+  traces: {enabled: true, sample_ratio: 0.1}
+```
+
+| Key | |
+|---|---|
+| `service_name` | The `service.name` resource attribute. Default `gatehouse`. |
+| `resource_attributes` | More resource attributes, e.g. `deployment.environment.name: production`. Names are lowercase, with dots and underscores. |
+| `otlp.endpoint` | The collector. For `http/protobuf`, its base URL (`https://host:4318`; `/v1/metrics` and `/v1/traces` are added), without credentials, query or fragment. For `grpc`, `host:port`. |
+| `otlp.protocol` | `http/protobuf` (default) or `grpc`. |
+| `otlp.headers` | Headers sent with every export (usually the collector's token; `${VAR}` works). |
+| `otlp.headers_file` | More headers, one `Name: value` per line (`#` comments), kept out of the config. |
+| `otlp.insecure` | Export without TLS (an `http://` endpoint, or plaintext gRPC). Only to a collector on localhost. Default `false`. |
+| `otlp.timeout` | Each export's timeout. Default `10s`, `1s` to `1m`. |
+| `metrics.enabled` | Push metrics over OTLP. Default `true` with an endpoint; `false` sends traces only. |
+| `metrics.export_interval` | How often metrics are pushed. Default `60s`, at least `5s`. |
+| `traces.enabled` | Record and export spans. Default `false`: nothing is instrumented. |
+| `traces.sample_ratio` | The share of traces kept, `0` to `1`. Default `0.1`. A `traceparent` from outside is continued but sampled by this ratio, never by its own flag. |
+| `traces.db_statements` | Add each database statement's SQL (placeholders, not values) to its span. Default `false`. |
 
 ## Admin
 

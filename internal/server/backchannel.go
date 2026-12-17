@@ -129,9 +129,17 @@ func (s *Server) recordRPSession(ctx context.Context, cl *client, sessionHash, u
 	s.deliveries.poke()
 }
 
-// RunDeliveries delivers queued notifications until ctx is done, then finishes the ones it
-// is delivering and returns. Run one per instance; they share the work.
+// RunDeliveries delivers queued notifications, back-channel and webhooks (RunWebhooks),
+// until ctx is done, then finishes the ones it is delivering and returns. Run one per
+// instance; they share the work.
 func (s *Server) RunDeliveries(ctx context.Context) {
+	var wg sync.WaitGroup
+	wg.Go(func() { s.RunWebhooks(ctx) })
+	defer wg.Wait()
+	s.runBackchannel(ctx)
+}
+
+func (s *Server) runBackchannel(ctx context.Context) {
 	for {
 		n, err := s.deliverRound(ctx)
 		if ctx.Err() != nil {
@@ -196,6 +204,7 @@ func (s *Server) deliver(ctx context.Context, d *store.Delivery) {
 	}
 	giveUp := func(reason string, err error) {
 		s.log.Warn("notification given up", "kind", d.Kind, "client", d.ClientID, "reason", reason, "attempts", d.Attempts, "err", err)
+		s.metrics.Delivery(s.Realm(), "backchannel", "failed")
 		s.store.Audit(ctx, &store.AuditEvent{Event: what + "_failed", ClientID: d.ClientID, UserID: d.Subject, Detail: detail(map[string]any{"reason": reason})})
 		finish()
 	}
@@ -237,11 +246,13 @@ func (s *Server) deliver(ctx context.Context, d *store.Delivery) {
 	var perm *errPermanent
 	switch {
 	case err == nil:
+		s.metrics.Delivery(s.Realm(), "backchannel", "delivered")
 		s.store.Audit(ctx, &store.AuditEvent{Event: what + "_delivered", ClientID: d.ClientID, UserID: d.Subject, Detail: detail(nil)})
 		finish()
 	case errors.As(err, &perm):
 		giveUp("rejected", err)
 	default:
+		s.metrics.Delivery(s.Realm(), "backchannel", "retry")
 		delay := deliveryRetryDelay(d.Attempts)
 		s.log.Info("notification not delivered; will retry", "kind", d.Kind, "client", d.ClientID, "err", err, "attempts", d.Attempts, "retry_in", delay.String())
 		if err := s.store.RetryDelivery(ctx, d, delay); err != nil {

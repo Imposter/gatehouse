@@ -197,11 +197,14 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 		s.finishLink(w, r, ix, profile)
 		return
 	}
-	user, err := s.store.LoginIdentity(r.Context(), profile)
+	user, created, err := s.store.LoginIdentityCreated(r.Context(), profile)
 	if err != nil {
 		s.log.Error("recording sign-in", "err", err)
 		s.errorPage(w, r, "server_error")
 		return
+	}
+	if created {
+		s.audit(r, store.AuditEvent{Event: "user_created", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"upstream": up.cfg.ID}})
 	}
 	if ix.Kind == "authorize" && cl == nil {
 		s.errorPage(w, r, "invalid_client")
