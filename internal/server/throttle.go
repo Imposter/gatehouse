@@ -50,6 +50,9 @@ func prefixKey(ip string, v4, v6 int) string {
 // guesses spread over many networks. That ceiling pauses password sign-in from networks
 // the owner hasn't signed in from before, and emails the owner when it trips.
 func (s *Server) attempt(r *http.Request, userID, email string) bool {
+	if s.lockedOut(r, userID) {
+		return false
+	}
 	max := s.cfg.Local.MaxFailedLogins
 	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, s.cfg.Local.Lockout.D())
 	if err != nil {
@@ -60,8 +63,9 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 	}
 	if a.AccountLocked && email != "" {
 		s.audit(r, store.AuditEvent{Event: "account_locked", UserID: userID})
-		s.sendMail(r, mailSecurity, email, letter{Subject: "Too many sign-in attempts", Intro: "There were many wrong passwords for your account from networks you haven't signed in from, so signing in with a password from new networks is paused for " +
-			human(s.cfg.Local.Lockout.D()) + ". Networks you have signed in from before still work, and so do passkeys and linked sign-ins. If this wasn't you, consider changing your password."})
+		u, _ := s.store.User(r.Context(), userID) // for the language; nil is the default's
+		m := s.mailText(r, u)
+		s.sendMail(r, mailSecurity, email, letter{text: m, Subject: m.T("mail.throttled.subject"), Intro: m.T("mail.throttled.intro", "duration", m.duration(s.cfg.Local.Lockout.D()))})
 	}
 	return a.Allowed
 }
@@ -70,6 +74,9 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 // so the budget is max_failed_logins for the whole account, wherever the guesses come from.
 // When it runs out the owner is told: someone has their password.
 func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
+	if s.lockedOut(r, u.ID) {
+		return false
+	}
 	max := s.cfg.Local.MaxFailedLogins
 	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg.Local.Lockout.D())
 	if err != nil {
@@ -90,8 +97,8 @@ func (s *Server) passwordKnown(r *http.Request, u *store.User) {
 	if u.Email == "" || !s.allowNotice(r.Context(), "password_known:"+u.ID, s.cfg.Local.Lockout.D()) {
 		return
 	}
-	s.sendMail(r, mailSecurity, u.Email, letter{Subject: "Someone has your password", Intro: "Someone signed in to your account with your password, then entered wrong codes for the second step, so the second step may be paused for a while. " +
-		"If this wasn't you, reset your password now: whoever it was knows it. Passkeys still work."})
+	m := s.mailText(r, u)
+	s.sendMail(r, mailSecurity, u.Email, letter{text: m, Subject: m.T("mail.password_known.subject"), Intro: m.T("mail.password_known.intro")})
 }
 
 // failed records a wrong password or code in the account's day window, and emails the
@@ -102,6 +109,7 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) {
 	if kind == store.ThrottleCode {
 		alertAt = 2 * s.cfg.Local.MaxFailedLogins
 	}
+	s.countTowardLockout(r, u)
 	alert, err := s.store.RecordFailure(context.WithoutCancel(r.Context()), u.ID, kind, alertAt)
 	if err != nil {
 		s.dbWarn("failed sign-in not recorded", err)
@@ -115,7 +123,56 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) {
 		s.passwordKnown(r, u) // only someone with the password gets to guess codes
 		return
 	}
-	s.sendMail(r, mailSecurity, u.Email, letter{Subject: "Many failed sign-in attempts", Intro: "There were many wrong passwords or codes for your account today. If this wasn't you, someone may be guessing: consider changing your password, and adding a passkey or an authenticator app."})
+	m := s.mailText(r, u)
+	s.sendMail(r, mailSecurity, u.Email, letter{text: m, Subject: m.T("mail.many_failures.subject"), Intro: m.T("mail.many_failures.intro")})
+}
+
+// lockedOut reports whether the account is locked (lockout.max_failures). A locked account
+// is refused before its password or code is checked, and answers like a wrong password, so
+// the lock doesn't reveal that the account exists. A database error counts as locked: the
+// guess counting fails closed the same way.
+func (s *Server) lockedOut(r *http.Request, userID string) bool {
+	if !s.cfg.Lockout.Enabled() {
+		return false
+	}
+	until, err := s.store.LockedOut(r.Context(), userID)
+	if err != nil {
+		s.dbWarn("account lockout not read", err)
+		return true
+	}
+	return until > 0
+}
+
+// countTowardLockout counts a wrong password or code toward the account's lockout, and
+// when it locks the account, records it and (with notify_user) emails the owner: the lock
+// is temporary, and nobody but an admin or the owner's own reset link lifts it sooner.
+func (s *Server) countTowardLockout(r *http.Request, u *store.User) {
+	l := &s.cfg.Lockout
+	if !l.Enabled() {
+		return
+	}
+	until, err := s.store.RecordLockoutFailure(context.WithoutCancel(r.Context()), u.ID, l.MaxFailures, l.Window.D(), l.Duration.D())
+	if err != nil {
+		s.dbWarn("failure not counted toward the lockout", err)
+		return
+	}
+	if until == 0 {
+		return
+	}
+	s.audit(r, store.AuditEvent{Event: "account_locked_out", UserID: u.ID, Detail: map[string]any{"until": until, "failures": l.MaxFailures}})
+	if !l.Notify() || u.Email == "" || !s.allowNotice(r.Context(), "lockout:"+u.ID, l.Duration.D()) {
+		return
+	}
+	link := ""
+	if s.cfg.LocalEnabled() && s.mailer != nil {
+		link = s.cfg.URL("/ui/forgot")
+	}
+	m := s.mailText(r, u)
+	l2 := letter{text: m, Subject: m.T("mail.locked_out.subject"), Intro: m.T("mail.locked_out.intro", "duration", m.duration(l.Duration.D()))}
+	if link != "" {
+		l2.Action, l2.Link, l2.Note = m.T("mail.locked_out.action"), link, m.T("mail.locked_out.note")
+	}
+	s.sendMail(r, mailSecurity, u.Email, l2)
 }
 
 // onceEvery lets an event through at most once per period per key (in memory).

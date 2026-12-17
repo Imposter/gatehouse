@@ -37,6 +37,8 @@ type User struct {
 	Disabled      bool   `gorm:"column:disabled;not null;default:false" json:"disabled"`
 	// ProfileLocked: the user edited their profile, so upstream sign-ins don't overwrite it.
 	ProfileLocked bool `gorm:"column:profile_locked;not null;default:false" json:"-"`
+	// Locale is the user's chosen language for pages and email (a BCP 47 tag), or "".
+	Locale string `gorm:"column:locale;not null;default:''" json:"locale,omitempty"`
 }
 
 func (User) TableName() string { return "users" }
@@ -102,6 +104,8 @@ type AuthCode struct {
 	// DPoPJKT binds the code to a DPoP key (RFC 9449 §10, the dpop_jkt parameter): only a
 	// token request with a proof from that key redeems it.
 	DPoPJKT string `gorm:"column:dpop_jkt;not null;default:''"`
+	// OrgID is the organization the sign-in is for, or "".
+	OrgID string `gorm:"column:org_id;not null;default:''"`
 }
 
 func (AuthCode) TableName() string { return "auth_codes" }
@@ -122,6 +126,9 @@ type Grant struct {
 	RevokedReason     string   `gorm:"column:revoked_reason;not null;default:''" json:"revoked_reason,omitempty"`
 	// DPoPJKT binds a public client's refresh tokens to its DPoP key (RFC 9449 §5).
 	DPoPJKT string `gorm:"column:dpop_jkt;not null;default:''" json:"-"`
+	// OrgID is the organization the grant is for, or "": its tokens name it while the user
+	// is a member.
+	OrgID string `gorm:"column:org_id;not null;default:''" json:"org_id,omitempty"`
 	OwnedByUser
 }
 
@@ -198,6 +205,9 @@ type Identity struct {
 	Email       string `gorm:"column:email;not null;default:''" json:"email,omitempty"`
 	CreatedAt   int64  `gorm:"column:created_at;not null;autoCreateTime:false" json:"created_at"`
 	LastLoginAt int64  `gorm:"column:last_login_at;not null" json:"last_login_at"`
+	// Claims are the provider's claims claim mappers use, from the latest sign-in (a JSON
+	// object, or "").
+	Claims string `gorm:"column:claims;not null;default:''" json:"-"`
 	OwnedByUser
 }
 
@@ -426,7 +436,8 @@ func (CIBARequest) TableName() string { return "ciba_requests" }
 
 // userTables are the tables whose rows belong to a user (user_id references users (id)).
 var userTables = []string{"sessions", "grants", "consents", "identities", "passwords", "totp",
-	"recovery_codes", "passkeys", "email_tokens", "login_throttle", "login_sources"}
+	"recovery_codes", "passkeys", "email_tokens", "login_throttle", "login_sources",
+	"group_members", "user_roles", "user_attributes", "org_members"}
 
 // models is every table, in an order that creates referenced tables first.
 var models = []any{
@@ -434,4 +445,6 @@ var models = []any{
 	&DCRClient{}, &cimdCache{}, &auditRow{}, &Identity{}, &password{}, &totp{}, &recoveryCode{},
 	&passkeyRow{}, &emailToken{}, &challenge{}, &loginThrottle{}, &loginSource{},
 	&usedJTI{}, &mailOutbox{}, &DeviceCode{}, &rpSession{}, &outboxRow{}, &CIBARequest{},
+	&Group{}, &groupMember{}, &RoleAssignment{}, &UserAttribute{},
+	&Organization{}, &OrgMember{}, &OrgInvite{},
 }

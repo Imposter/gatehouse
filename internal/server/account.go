@@ -103,6 +103,7 @@ type apiSecurity struct {
 	AMR               []string         `json:"amr"`
 	Features          accountFeatures  `json:"features"`
 	PasswordMinLength int              `json:"password_min_length"`
+	PasswordPolicy    passwordPolicy   `json:"password_policy"`
 }
 
 // accountFeatures are the account page's optional parts that this deployment offers.
@@ -168,6 +169,7 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 			Email:    s.mailer != nil,
 		},
 		PasswordMinLength: s.cfg.Local.PasswordMinLength,
+		PasswordPolicy:    policyOf(s.cfg),
 	}
 }
 
@@ -176,20 +178,34 @@ func (s *Server) apiUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Each member is changed only when present.
 	var body struct {
-		Name string `json:"name"`
+		Name   *string `json:"name"`
+		Locale *string `json:"locale"` // "" goes back to the browser's language
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	name := strings.TrimSpace(body.Name)
-	if len(name) > 128 || strings.ContainsAny(name, "\r\n\t") {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_name"})
+	if body.Locale != nil && *body.Locale != "" && !slices.Contains(s.offeredLocales(), *body.Locale) {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_request"})
 		return
 	}
-	if err := s.store.UpdateName(r.Context(), user.ID, name); err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return
+	if body.Name != nil {
+		name := strings.TrimSpace(*body.Name)
+		if len(name) > 128 || strings.ContainsAny(name, "\r\n\t") {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_name"})
+			return
+		}
+		if err := s.store.UpdateName(r.Context(), user.ID, name); err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+			return
+		}
+	}
+	if body.Locale != nil {
+		if err := s.store.SetLocale(r.Context(), user.ID, *body.Locale); err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+			return
+		}
 	}
 	s.audit(r, store.AuditEvent{Event: "profile_updated", UserID: user.ID})
 	w.WriteHeader(http.StatusNoContent)
@@ -224,12 +240,14 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 			return
 		}
+		m := s.mailText(r, user)
 		s.deliverMail(email, letter{
-			Subject:  "Confirm your new email address",
-			Intro:    "Confirm this address to make it your account's email.",
-			Action:   "Confirm email address",
+			text:     m,
+			Subject:  m.T("mail.email_change.subject"),
+			Intro:    m.T("mail.email_change.intro"),
+			Action:   m.T("mail.email_change.action"),
 			Link:     s.link("verify", tok),
-			Note:     "The link works once and expires in " + human(s.cfg.Local.LinkTTL.D()) + ". If you didn't ask for this, ignore this email.",
+			Note:     m.T("mail.email_change.note", "duration", m.duration(s.cfg.Local.LinkTTL.D())),
 			ValidFor: s.cfg.Local.LinkTTL.D(),
 		})
 		s.audit(r, store.AuditEvent{Event: "email_change_requested", UserID: user.ID})
@@ -298,8 +316,8 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	if err := s.checkPasswordPolicy(body.New, user.Email); err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "weak_password"})
+	if code := s.checkNewPassword(ctx, body.New, passwordOwner{Email: user.Email, Name: user.Name}); code != "" {
+		refusePassword(w, code)
 		return
 	}
 	newHash, err := hashPassword(ctx, body.New)
@@ -317,12 +335,14 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	s.deliveries.poke()
 	s.audit(r, store.AuditEvent{Event: "password_changed", UserID: user.ID})
 	if user.Email != "" {
+		m := s.mailText(r, user)
 		s.sendMail(r, mailChange, user.Email, letter{
-			Subject: "Your password was changed",
-			Intro:   "The password for your account was just changed. Other devices and connected apps were signed out.",
-			Action:  "Reset your password",
+			text:    m,
+			Subject: m.T("mail.password_changed.subject"),
+			Intro:   m.T("mail.password_changed.intro"),
+			Action:  m.T("mail.password_changed.action"),
 			Link:    s.cfg.URL("/ui/forgot"),
-			Note:    "If this wasn't you, reset your password now.",
+			Note:    m.T("mail.password_changed.note"),
 		})
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -398,7 +418,7 @@ func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "mfa_added", UserID: user.ID, Detail: map[string]any{"method": "totp"}})
-	s.notifySignInAdded(r, user, "an authenticator app for two-step verification")
+	s.notifySignInAdded(r, user, func(m mailText) string { return m.T("mail.sign_in_added.totp") })
 	var out apiRecoveryCodes
 	if n, _ := s.store.RecoveryCodesLeft(ctx, user.ID); n == 0 {
 		codes := s.newRecoveryCodes(r, user.ID)
@@ -536,7 +556,7 @@ func (s *Server) apiPasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "passkey_added", UserID: user.ID})
-	s.notifySignInAdded(r, user, "a passkey ("+name+")")
+	s.notifySignInAdded(r, user, func(m mailText) string { return m.T("mail.sign_in_added.passkey", "name", name) })
 	var out apiRecoveryCodes
 	if n, _ := s.store.RecoveryCodesLeft(ctx, user.ID); n == 0 {
 		codes := s.newRecoveryCodes(r, user.ID)
@@ -605,7 +625,12 @@ func (s *Server) finishLink(w http.ResponseWriter, r *http.Request, ix *store.In
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "identity_linked", UserID: user.ID, Detail: map[string]any{"upstream": p.Upstream}})
-	s.notifySignInAdded(r, user, "a "+s.upstreamName(p.Upstream)+" account"+maybeEmail(p.Email))
+	s.notifySignInAdded(r, user, func(m mailText) string {
+		if p.Email != "" {
+			return m.T("mail.sign_in_added.provider_email", "provider", s.upstreamName(p.Upstream), "email", p.Email)
+		}
+		return m.T("mail.sign_in_added.provider", "provider", s.upstreamName(p.Upstream))
+	})
 	http.Redirect(w, r, s.uiURL("account", url.Values{"notice": {"linked"}}), http.StatusSeeOther)
 }
 
@@ -669,7 +694,8 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, store.AuditEvent{Event: "account_deleted", UserID: user.ID, Detail: map[string]any{"by": "user"}})
 	s.clearCookie(w, cookieSession)
 	if email != "" {
-		s.sendMail(r, mailChange, email, letter{Subject: "Your account was deleted", Intro: "Your account and everything connected to it were deleted. Apps can no longer use it."})
+		m := s.mailText(r, user)
+		s.sendMail(r, mailChange, email, letter{text: m, Subject: m.T("mail.account_deleted.subject"), Intro: m.T("mail.account_deleted.intro")})
 	}
 	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.uiURL("logged-out", nil)})
 }
@@ -709,23 +735,19 @@ func (s *Server) upstreamName(id string) string {
 	return id
 }
 
-func maybeEmail(e string) string {
-	if e == "" {
-		return ""
-	}
-	return " (" + e + ")"
-}
-
-// notifySignInAdded tells the owner that a new way into their account was added.
-func (s *Server) notifySignInAdded(r *http.Request, u *store.User, what string) {
+// notifySignInAdded tells the owner that a new way into their account was added (what
+// names it, in the email's language).
+func (s *Server) notifySignInAdded(r *http.Request, u *store.User, what func(mailText) string) {
 	if u.Email == "" {
 		return
 	}
+	m := s.mailText(r, u)
 	s.sendMail(r, mailChange, u.Email, letter{
-		Subject: "A new sign-in method was added",
-		Intro:   "Someone signed in to your account added " + what + " as a way to sign in.",
-		Action:  "Open your account",
+		text:    m,
+		Subject: m.T("mail.sign_in_added.subject"),
+		Intro:   m.T("mail.sign_in_added.intro", "what", what(m)),
+		Action:  m.T("mail.sign_in_added.action"),
 		Link:    s.cfg.URL("/account"),
-		Note:    "If this wasn't you, remove it on your account page and change your password.",
+		Note:    m.T("mail.sign_in_added.note"),
 	})
 }

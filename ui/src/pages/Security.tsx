@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useUI } from "../App";
+import { languageName } from "../i18n";
 import { api, ApiError, go, type Account, type TotpSetup } from "../api";
 import { passkeyCreate, passkeysSupported, type PasskeyCreation } from "../passkey";
-import { Alert, errorCode, Field, Form } from "../ui";
+import { Alert, errorCode, Field, Form, passwordHint } from "../ui";
 
 /** Profile, password, two-step verification, passkeys, linked sign-ins and account deletion. */
 
@@ -66,6 +67,27 @@ export function Profile({ data, reload }: { data: Account; reload: Reload }) {
       >
         <Field label={t("account.name")} value={name} onChange={setName} autoComplete="name" required={false} />
       </Form>
+      {data.profile.locales.length > 1 && (
+        <div className="gh-field">
+          <label htmlFor="f-account-language">{t("account.language")}</label>
+          <select
+            id="f-account-language"
+            className="gh-select"
+            value={data.profile.locale}
+            onChange={async (e) => {
+              await api.patch("/api/v1/account/profile", data.csrf, { locale: e.target.value });
+              window.location.reload(); // the page, in the language just chosen
+            }}
+          >
+            <option value="">{t("account.language_auto")}</option>
+            {data.profile.locales.map((l) => (
+              <option key={l} value={l} lang={l}>
+                {languageName(l)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {data.security.features.email && (
         <Form
           submit={t("account.change_email")}
@@ -138,8 +160,9 @@ export function Password({ data, reload }: { data: Account; reload: Reload }) {
           value={next}
           onChange={setNext}
           autoComplete="new-password"
-          minLength={sec.password_min_length}
-          hint={t("password.hint", { n: String(sec.password_min_length) })}
+          minLength={sec.password_policy.min_length}
+          maxLength={sec.password_policy.max_length}
+          hint={passwordHint(t, sec.password_policy)}
         />
       </Form>
       <Alert code={remove.err} />
@@ -252,12 +275,10 @@ export function TwoStep({ data, reload }: { data: Account; reload: Reload }) {
   );
 }
 
-function when(unix: number) {
-  return unix ? new Date(unix * 1000).toLocaleDateString(undefined, { dateStyle: "medium" }) : "—";
-}
 
 export function Passkeys({ data, reload }: { data: Account; reload: Reload }) {
-  const { t } = useUI();
+  const { t, fmt } = useUI();
+  const when = fmt.date;
   const sec = data.security;
   const [name, setName] = useState("");
   const [codes, setCodes] = useState<string[]>();

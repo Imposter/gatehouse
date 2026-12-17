@@ -42,7 +42,8 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 <td width="50%" valign="top">
 
 ### 🔑 Sign-in your way
-**Upstream OpenID Connect providers** (Google or any issuer), **local password accounts**
+**Upstream OpenID Connect providers** (Google or any issuer) and **OAuth 2.0 providers**
+(GitHub, Discord, Facebook, X presets, or any with a user info API), **local password accounts**
 and **passkeys**. TOTP and passkeys work as second factors, with recovery codes.
 
 </td>
@@ -64,14 +65,18 @@ signed request objects (**RFC 9101**), **JARM** and **DPoP** (**RFC 9449**).
 
 ### 🛡 Strict by default
 **PKCE S256 for every client**, exact redirect URIs, **rotating refresh tokens** with reuse
-detection, asymmetric signing only and a **strict CSP** with no inline code.
+detection, asymmetric signing only and a **strict CSP** with no inline code. A NIST-style
+**password policy** with an optional breached-password check, **captchas** (Cloudflare
+Turnstile, Google reCAPTCHA) and an optional account **lockout**.
 
 </td>
 <td width="50%" valign="top">
 
-### 🎨 Easy theming
+### 🎨 Easy theming, in your language
 A theme is a folder with a `theme.json`: **colours, logo, dark mode tokens, UI text** and
-extra CSS. Pick a theme per client or per resource, or replace the UI.
+extra CSS. Pick a theme per client or per resource, or replace the UI. Pages and emails are
+**localized** (English, German, Spanish, French, Brazilian Portuguese, Japanese, Simplified
+Chinese and right-to-left Arabic), chosen by `ui_locales`, the user or the browser.
 
 </td>
 </tr>
@@ -81,6 +86,9 @@ extra CSS. Pick a theme per client or per resource, or replace the UI.
 ### 👤 Self-service accounts
 An **account page** for profile, email, password, MFA, passkeys, linked sign-ins, sessions
 and connected apps. Invites, sign-up and password reset by email.
+Nested **groups**, composite and per-app **roles**, typed **user attributes** and **claim
+mappers** decide what tokens say. **Organizations** for B2B apps: members with roles, invitations, an organization picker and
+sign-in through each organization's own provider.
 
 </td>
 <td width="50%" valign="top">
@@ -187,6 +195,7 @@ gatehouse users list [QUERY]
 gatehouse users invite EMAIL [NAME]
 gatehouse users reset-link ID      one-time set-password link
 gatehouse users reset-mfa ID       remove TOTP, recovery codes and passkeys
+gatehouse users unlock ID          end a lockout
 gatehouse users disable ID | enable ID | delete ID
 gatehouse grants list [--user ID] [--client ID] [--all]
 gatehouse grants revoke ID
@@ -226,14 +235,16 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 
 | Guide | What it covers |
 |---|---|
-| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMTP, roles, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
+| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMTP, roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
+| [Organizations](docs/organizations.md) | B2B organizations: members and roles, invitations, the organization picker, org claims, home realm discovery |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |
-| [Security](docs/security.md) | Protocol and browser protections, lockout, rate limits, email limits, reporting a vulnerability |
+| [Security](docs/security.md) | Protocol and browser protections, password policy, captchas, lockout, rate limits, email limits, reporting a vulnerability |
 | [Signing keys](docs/signing.md) | The ten algorithms, choosing one per client or resource, key rotation |
 | [Theming](docs/theming.md) | `theme.json`, tokens, strings, logos, CSP rules, replacing the UI |
+| [Localization](docs/localization.md) | Languages, how a page's is chosen, emails, per-language theme text, adding a language |
 | [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, introspection, protected resource metadata |
 | [Web apps](docs/web-apps.md) | Connecting an app with any OpenID Connect library, client authentication, services, logout, revocation |
-| [Administration](docs/admin.md) | The CLI and the admin API |
+| [Administration](docs/admin.md) | The CLI and the admin API: users, groups, roles, attributes, organizations |
 | [Development](docs/development.md) | Tests, the UI dev server, migrations, CI and images |
 
 ## 🛠 Build from source

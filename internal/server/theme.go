@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/Imposter/gatehouse/internal/i18n"
 )
 
 //go:embed themes
@@ -29,9 +31,12 @@ var builtinThemes embed.FS
 //	  "logo": "logo.svg", "logo_dark": "logo-dark.svg", "favicon": "favicon.png",
 //	  "tokens":      {"color-primary": "#0b7a5a", "radius": "6px"},
 //	  "dark_tokens": {"color-primary": "#4fd1a5"},
-//	  "strings":     {"login.title": "Sign in to Cairn"},
+//	  "strings":     {"login.title": "Sign in to Cairn", "de": {"login.title": "Bei Cairn anmelden"}},
 //	  "css": "extra.css"
 //	}
+//
+// A string in "strings" overrides that message in every language; a map under a locale's tag
+// overrides messages in that language only, over the plain ones.
 //
 // Tokens become CSS custom properties (--gh-color-primary, ...) in /theme/<name>/theme.css,
 // so themes need no inline styles and the pages keep a strict Content-Security-Policy.
@@ -43,8 +48,74 @@ type themeFile struct {
 	Favicon    string            `json:"favicon"`
 	Tokens     map[string]string `json:"tokens"`
 	DarkTokens map[string]string `json:"dark_tokens"`
-	Strings    map[string]string `json:"strings"`
+	Strings    themeStrings      `json:"strings"`
 	CSS        string            `json:"css"`
+}
+
+// themeStrings are a theme's overrides of the UI's (and emails') messages.
+type themeStrings struct {
+	All      map[string]string            // open-ended: message id -> text, in every language
+	ByLocale map[string]map[string]string // open-ended: locale -> message id -> text
+}
+
+func (t *themeStrings) UnmarshalJSON(b []byte) error {
+	// Open-ended: a key is a message id (with a text) or a locale (with a map of texts).
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return fmt.Errorf("strings: %w", err)
+	}
+	t.All, t.ByLocale = map[string]string{}, map[string]map[string]string{}
+	for k, v := range raw {
+		var text string
+		if err := json.Unmarshal(v, &text); err == nil {
+			t.All[k] = text
+			continue
+		}
+		var texts map[string]string
+		if err := json.Unmarshal(v, &texts); err != nil {
+			return fmt.Errorf("strings.%s: give a text, or (under a locale) a map of texts by message id", k)
+		}
+		tag, err := i18n.Canonical(k)
+		if err != nil || i18n.Get(tag) == nil {
+			return fmt.Errorf("strings.%s: not a shipped locale (%s)", k, strings.Join(i18n.Shipped(), ", "))
+		}
+		if t.ByLocale[tag] == nil {
+			t.ByLocale[tag] = map[string]string{}
+		}
+		maps.Copy(t.ByLocale[tag], texts)
+	}
+	return nil
+}
+
+func (t themeStrings) clone() themeStrings {
+	out := themeStrings{All: maps.Clone(t.All), ByLocale: map[string]map[string]string{}}
+	if out.All == nil {
+		out.All = map[string]string{}
+	}
+	for k, v := range t.ByLocale {
+		out.ByLocale[k] = maps.Clone(v)
+	}
+	return out
+}
+
+// merge layers u over t.
+func (t *themeStrings) merge(u themeStrings) {
+	maps.Copy(t.All, u.All)
+	for k, v := range u.ByLocale {
+		if t.ByLocale[k] == nil {
+			t.ByLocale[k] = map[string]string{}
+		}
+		maps.Copy(t.ByLocale[k], v)
+	}
+}
+
+// themeOverrides are a theme's overrides for one language, the locale's own last (they
+// win).
+func (s *Server) themeOverrides(t *theme, locale string) i18n.Overrides {
+	if t == nil {
+		return nil
+	}
+	return i18n.Overrides{t.file.Strings.All, t.file.Strings.ByLocale[locale]}
 }
 
 type theme struct {
@@ -134,7 +205,7 @@ func loadThemes(dir string) (*themeSet, error) {
 		if parentName == "" && name != "default" {
 			parentName = "default"
 		}
-		merged := themeFile{Tokens: map[string]string{}, DarkTokens: map[string]string{}, Strings: map[string]string{}}
+		merged := themeFile{Tokens: map[string]string{}, DarkTokens: map[string]string{}, Strings: themeStrings{}.clone()}
 		t.assets = map[string]fs.FS{}
 		var parentCSS []byte
 		if parentName != "" {
@@ -143,14 +214,14 @@ func loadThemes(dir string) (*themeSet, error) {
 				return nil, fmt.Errorf("theme %s: %w", name, err)
 			}
 			merged = parent.file
-			merged.Tokens, merged.DarkTokens, merged.Strings = maps.Clone(parent.file.Tokens), maps.Clone(parent.file.DarkTokens), maps.Clone(parent.file.Strings)
+			merged.Tokens, merged.DarkTokens, merged.Strings = maps.Clone(parent.file.Tokens), maps.Clone(parent.file.DarkTokens), parent.file.Strings.clone()
 			maps.Copy(t.assets, parent.assets)
 			parentCSS = parent.extraCSS()
 		}
 		f := t.file
 		maps.Copy(merged.Tokens, f.Tokens)
 		maps.Copy(merged.DarkTokens, f.DarkTokens)
-		maps.Copy(merged.Strings, f.Strings)
+		merged.Strings.merge(f.Strings)
 		for _, a := range []*string{&f.Logo, &f.LogoDark, &f.Favicon} {
 			if *a == "" {
 				continue
@@ -262,7 +333,8 @@ func (s *Server) handleThemeJSON(w http.ResponseWriter, r *http.Request) {
 		LogoDark:   asset(t.file.LogoDark),
 		Favicon:    asset(t.file.Favicon),
 		Stylesheet: s.cfg.URL("/theme/" + t.id + "/theme.css"),
-		Strings:    t.file.Strings,
+		Strings:    t.file.Strings.All,
+		Locales:    t.file.Strings.ByLocale,
 	})
 }
 
@@ -274,7 +346,9 @@ type themeInfo struct {
 	LogoDark   string            `json:"logo_dark"`
 	Favicon    string            `json:"favicon"`
 	Stylesheet string            `json:"stylesheet"`
-	Strings    map[string]string `json:"strings"` // UI string overrides, by string key
+	Strings    map[string]string `json:"strings"` // open-ended: message id -> text, every language
+	// Locales are overrides for one language each, over Strings.
+	Locales map[string]map[string]string `json:"locale_strings,omitempty"` // open-ended: locale -> message id -> text
 }
 
 func (s *Server) handleThemeAsset(w http.ResponseWriter, r *http.Request) {
