@@ -170,6 +170,26 @@ var migrations = []*gormigrate.Migration{
 			return tx.Table("jtis").AutoMigrate(&jti010{})
 		},
 	},
+	{
+		// Account emails wait in the database until they are sent (outbox.go), instead of
+		// in each instance's memory. Each realm's worker sends its own realm's mail.
+		ID: "011_mail_outbox",
+		Migrate: func(tx *gorm.DB) error {
+			type mailOutbox struct {
+				ID           int64  `gorm:"column:id;primaryKey;autoIncrement;index:mail_outbox_recipient,priority:3"`
+				Realm        string `gorm:"column:realm;not null;index:mail_outbox_recipient,priority:1"`
+				Recipient    string `gorm:"column:recipient;not null;index:mail_outbox_recipient,priority:2"`
+				Body         []byte `gorm:"column:body;not null"`
+				Attempts     int    `gorm:"column:attempts;not null;default:0"`
+				NextAt       int64  `gorm:"column:next_at;not null;index:mail_outbox_next"`
+				ClaimedUntil int64  `gorm:"column:claimed_until;not null;default:0"`
+				Claim        string `gorm:"column:claim;not null;default:''"`
+				CreatedAt    int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+				ExpiresAt    int64  `gorm:"column:expires_at;not null"`
+			}
+			return tx.Table("mail_outbox").Migrator().CreateTable(&mailOutbox{})
+		},
+	},
 }
 
 // addUserReferences is migration 007. The tables are listed here, not taken from the

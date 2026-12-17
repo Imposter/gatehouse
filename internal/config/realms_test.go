@@ -135,3 +135,20 @@ func TestRealmsReject(t *testing.T) {
 		t.Errorf("valid realms refused: %v", err)
 	}
 }
+
+// redis is the server's: every realm has it, and a realm can't set its own.
+func TestRealmsRedis(t *testing.T) {
+	c, err := Parse([]byte("redis: {url: \"redis://redis.internal:6379/0\"}\n"+realmsBase), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range c.Realms() {
+		if !r.Redis.Enabled() || r.Redis.KeyPrefix != "gatehouse:" {
+			t.Errorf("realm %s: redis %+v", r.RealmID(), r.Redis)
+		}
+	}
+	inRealm := strings.Replace(realmsBase, "    local: {signup: open}\n", "    local: {signup: open}\n    redis: {url: \"redis://other:6379\"}\n", 1)
+	if _, err := Parse([]byte(inRealm), t.TempDir()); err == nil {
+		t.Error("redis in a realm accepted")
+	}
+}

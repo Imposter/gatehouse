@@ -1,6 +1,7 @@
 # Gatehouse CI on GitHub-hosted runners.
 #
 #   go     vet, gofmt and the test suite with the race detector, once on SQLite and once on PostgreSQL
+#          (Redis's scripts run on a real Redis in the SQLite pass)
 #   ui     test, type-check and build the UI, and check the committed ui/dist matches the source
 #   image  build linux/amd64 and linux/arm64 (arm64 under QEMU) images and
 #          publish them to GHCR: main → :edge and :sha-<short>, tag vX.Y.Z → :X.Y.Z, :X.Y,
@@ -36,6 +37,11 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
+      redis:
+        image: mirror.gcr.io/library/redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v6
@@ -48,6 +54,8 @@ jobs:
       - name: go vet
         run: go vet ./...
       - name: Tests on SQLite (race detector)
+        env:
+          GATEHOUSE_TEST_REDIS: redis://localhost:6379/0
         run: CGO_ENABLED=1 go test -race -count=1 ./...
       - name: Tests on PostgreSQL (race detector)
         env:

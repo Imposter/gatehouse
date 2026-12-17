@@ -309,6 +309,23 @@ type usedJTI struct {
 
 func (usedJTI) TableName() string { return "jtis" }
 
+// mailOutbox is an account email waiting to be sent (see outbox.go). Body is sealed with
+// secret_key_file and bound to the recipient. claimed_until and claim are a worker's lease.
+type mailOutbox struct {
+	ID           int64  `gorm:"column:id;primaryKey;autoIncrement;index:mail_outbox_recipient,priority:3"`
+	Realm        string `gorm:"column:realm;not null;index:mail_outbox_recipient,priority:1"`
+	Recipient    string `gorm:"column:recipient;not null;index:mail_outbox_recipient,priority:2"`
+	Body         []byte `gorm:"column:body;not null"`
+	Attempts     int    `gorm:"column:attempts;not null;default:0"`
+	NextAt       int64  `gorm:"column:next_at;not null;index:mail_outbox_next"`
+	ClaimedUntil int64  `gorm:"column:claimed_until;not null;default:0"`
+	Claim        string `gorm:"column:claim;not null;default:''"`
+	CreatedAt    int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+	ExpiresAt    int64  `gorm:"column:expires_at;not null"`
+}
+
+func (mailOutbox) TableName() string { return "mail_outbox" }
+
 // userTables are the tables whose rows belong to a user (user_id references users (id)).
 var userTables = []string{"sessions", "grants", "consents", "identities", "passwords", "totp",
 	"recovery_codes", "passkeys", "email_tokens", "login_throttle", "login_sources"}
@@ -318,5 +335,5 @@ var models = []any{
 	&User{}, &Session{}, &Interaction{}, &AuthCode{}, &Grant{}, &refreshToken{}, &consent{},
 	&DCRClient{}, &cimdCache{}, &auditRow{}, &Identity{}, &password{}, &totp{}, &recoveryCode{},
 	&passkeyRow{}, &emailToken{}, &challenge{}, &loginThrottle{}, &loginSource{},
-	&usedJTI{},
+	&usedJTI{}, &mailOutbox{},
 }

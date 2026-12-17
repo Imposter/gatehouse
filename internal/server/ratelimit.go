@@ -69,14 +69,13 @@ var wider = []struct {
 var widerGroups = []string{"login", "register"}
 
 func (s *Server) limit(name string, h http.Handler) http.Handler {
-	l := s.limits[name]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := ipFrom(r.Context())
-		ok := r.Method == http.MethodOptions || l.allow(sourceKey(ip)) // IPv6 by /64
+		ok := r.Method == http.MethodOptions || s.allowRate(r.Context(), name, sourceKey(ip)) // IPv6 by /64
 		if a, err := netip.ParseAddr(ip); err == nil && a.Unmap().Is6() && !nat64.Contains(a) {
 			for _, wd := range wider {
 				if ok && r.Method != http.MethodOptions && s.limits[name+wd.name] != nil {
-					ok = s.limits[name+wd.name].allow(prefixKey(ip, 32, wd.v6))
+					ok = s.allowRate(r.Context(), name+wd.name, prefixKey(ip, 32, wd.v6))
 				}
 			}
 		}
