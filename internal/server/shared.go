@@ -16,7 +16,8 @@ import (
 )
 
 // Counters that several instances should share: the request rate limits (limiter), the
-// hourly email allowances (mailQuota) and the once-per-period notices (onceEvery). Each is
+// hourly email allowances (mailQuota), the once-per-period notices (onceEvery, which also
+// remember used captcha tokens) and the failures that make a captcha due (failureCounts). Each is
 // kept in the instance's memory, and in Redis as well when redis is configured: Redis then
 // decides, and the instance's own count is the fallback for when Redis can't be reached, so
 // a Redis outage never stops sign-in (the limits are then per instance again until it is
@@ -203,6 +204,21 @@ func (r *shared) allowOnce(ctx context.Context, k string, period time.Duration) 
 		return false, nil // already set: the event happened within the period
 	}
 	return err == nil, err
+}
+
+// countFailure adds a failure of the named flow for k (captcha after_failures mode).
+func (r *shared) countFailure(ctx context.Context, name, k string, w time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, sharedOpTimeout)
+	defer cancel()
+	_, _, err := r.window(ctx, []string{r.key("fail", name, k)}, w)
+	return err
+}
+
+// failureCount is k's estimated count of the flow's failures over the last window.
+func (r *shared) failureCount(ctx context.Context, name, k string, w time.Duration) (float64, error) {
+	ctx, cancel := context.WithTimeout(ctx, sharedOpTimeout)
+	defer cancel()
+	return r.peek(ctx, r.key("fail", name, k), w)
 }
 
 // up says whether to ask Redis: not for a while after a call failed.

@@ -1,3 +1,5 @@
+import type { CaptchaSettings } from "./captcha";
+
 // The JSON API Gatehouse serves for its UI. Every request is same-origin; state-changing
 // ones carry the CSRF token from the matching GET in the X-CSRF-Token header.
 
@@ -82,17 +84,26 @@ export interface User {
   picture?: string;
   upstream: string;
 }
+/** What a new password must meet (NIST SP 800-63B: length, and no common or breached ones). */
+export interface PasswordPolicy {
+  min_length: number;
+  max_length: number;
+  require_classes?: number;
+  breach_check?: boolean;
+}
 export interface LocalOptions {
   enabled: boolean;
   signup: boolean;
   signup_domains?: string[];
   forgot: boolean;
   password_min_length: number;
+  password_policy: PasswordPolicy;
 }
 export interface Interaction {
   stage: "login" | "consent" | "logout" | "mfa" | "device";
   local?: LocalOptions;
   passkeys?: boolean;
+  captcha?: CaptchaSettings;
   reauth?: boolean;
   methods?: string[];
   theme: string;
@@ -148,6 +159,7 @@ export interface Security {
   amr: string[];
   features: { password: boolean; passkeys: boolean; link: boolean; delete: boolean; email: boolean };
   password_min_length: number;
+  password_policy: PasswordPolicy;
 }
 export interface Account {
   profile: { name: string; email: string; email_verified: boolean };
@@ -174,6 +186,13 @@ export interface CIBARequest {
 export interface CIBARequests {
   requests: CIBARequest[];
   reauth_url: string;
+}
+/** GET /api/v1/config: what pages outside an interaction need. */
+export interface UIConfig {
+  issuer: string;
+  theme: string;
+  account_url: string;
+  captcha?: CaptchaSettings;
 }
 export interface Redirect {
   redirect: string;

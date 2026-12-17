@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -179,11 +180,16 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Captcha  string `json:"captcha"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
 	ctx := r.Context()
+	keys := captchaKeys(r, body.Email)
+	if !s.checkCaptcha(w, r, config.CaptchaPasswordLogin, body.Captcha, captchaBinding(ix), keys) {
+		return
+	}
 	// The hash slot comes first, so a request turned away for lack of one has counted
 	// nothing, and is given back right after the hash. A paused account answers exactly
 	// like a wrong password (and costs the same), so the answer doesn't reveal which
@@ -215,6 +221,7 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.audit(r, ev)
+		s.captchaFailure(ctx, config.CaptchaPasswordLogin, keys)
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return
 	}
@@ -385,10 +392,18 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Name     string `json:"name"`
 		Password string `json:"password"`
+		Captcha  string `json:"captcha"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
+	// Every sign-up counts toward a captcha in after_failures mode: each makes an account
+	// and sends an email.
+	keys := captchaKeys(r, "")
+	if !s.checkCaptcha(w, r, config.CaptchaSignup, body.Captcha, captchaBinding(ix), keys) {
+		return
+	}
+	s.captchaFailure(r.Context(), config.CaptchaSignup, keys)
 	email := strings.ToLower(strings.TrimSpace(body.Email))
 	name := strings.TrimSpace(body.Name)
 	if !validEmail(email) || len(name) > 128 {
@@ -403,8 +418,8 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: code})
 		return
 	}
-	if err := s.checkPasswordPolicy(body.Password, email); err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "weak_password"})
+	if code := s.checkNewPassword(r.Context(), body.Password, passwordOwner{Email: email, Name: name}); code != "" {
+		refusePassword(w, code)
 		return
 	}
 	ctx := r.Context()

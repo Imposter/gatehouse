@@ -72,12 +72,49 @@ local:
   signup: invite               # invite (admins create accounts) | domains (needs smtp) | open
   # signup_domains: [example.com]        # for signup: domains
   # require_verified_email: true         # default: true when smtp is set; needs smtp
-  # password_min_length: 10              # at least 8
-  # max_failed_logins: 5                 # then the account is locked for `lockout`
+  # password_min_length: 10              # at least 8 (or passwords.min_length below)
+  # max_failed_logins: 5                 # then password sign-in pauses from that network for `lockout`
   # lockout: 15m
   # link_ttl: 24h                        # verify, email-change and admin reset links
   # reset_ttl: 1h                        # forgot-password links
   # invite_ttl: 168h                     # invite links (7 days)
+
+# The policy for new passwords (NIST SP 800-63B rev. 4): length, not common, not built from
+# the account's email or name, optionally not known from breaches. No composition rules.
+# passwords:
+#   min_length: 10             # default 10, at least 8
+#   max_length: 512            # default 512 characters
+#   # require_classes: 0       # 1-4 kinds of characters to mix; NIST advises against it
+#   # common_list: true        # the bundled 10,000 common passwords
+#   # context_words: true      # the account's email and name, the realm, the issuer's host
+#   # deny_words: [acme]
+#   breach_check:              # Have I Been Pwned range API (k-anonymity: 5 hex digits of the SHA-1)
+#     enabled: true
+#     # min_count: 1
+#     # fail_open: true        # accept the password if the API can't be reached in time
+#     # timeout: 3s
+
+# Lock an account after too many wrong passwords and codes from anywhere. Off by default:
+# anyone who knows an address can then lock its owner out for a while. Prefer the per-network
+# throttle above and a captcha with mode: after_failures.
+# lockout:
+#   max_failures: 10           # 0 (default) is off; at least 3
+#   window: 15m
+#   duration: 15m              # at most 24h
+#   notify_user: true          # email the owner when it locks
+
+# A captcha in front of sign-up, password sign-in, reset requests and device codes.
+# captcha:
+#   provider: turnstile        # turnstile (Cloudflare) | recaptcha_v2 | recaptcha_v3 (Google)
+#   site_key: 0x4AAAAAAA...
+#   secret_file: secrets/captcha   # or secret_key: (an environment variable reference)
+#   # on: [signup, password_login, password_forgot, device_code]   # default: all
+#   # mode: after_failures     # default always; after_failures asks only after `failures`
+#   # failures: 3              #   failures from a network (or for an address) in failure_window
+#   # failure_window: 1h
+#   # min_score: 0.5           # recaptcha_v3
+#   # invisible: true          # recaptcha_v2: the invisible widget
+#   # recaptcha_net: true      # load reCAPTCHA from www.recaptcha.net
 
 # Passkeys (WebAuthn): a sign-in method on their own, and a second factor after a password.
 # rp_id must be a domain (the issuer's host or a parent of it). With an IP-address issuer,
