@@ -1,10 +1,15 @@
 package server
 
 import (
+	"context"
+	"log/slog"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
 )
 
 func composer(tokens map[string]string) *Server {
@@ -92,5 +97,38 @@ func TestLetterLinkTextMatchesHref(t *testing.T) {
 	m := composer(nil).compose(letter{Subject: "s", Intro: "i", Action: "a", Link: link})
 	if !strings.Contains(m.HTML, `href="`+link+`"`) || !strings.Contains(m.HTML, `>`+link+`</a>`) {
 		t.Fatalf("href and text differ from %q:\n%s", link, m.HTML)
+	}
+}
+
+type slowMailer struct {
+	mu   sync.Mutex
+	sent []string
+}
+
+func (m *slowMailer) Send(_ context.Context, to string, msg mail.Message) error {
+	if strings.HasPrefix(msg.Subject, "first") {
+		time.Sleep(50 * time.Millisecond) // the first message is slow to send
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sent = append(m.sent, to+":"+strings.Fields(msg.Subject)[0])
+	return nil
+}
+
+// Mail to one address arrives in the order it was made, even when an earlier message is
+// slower to send; another address doesn't wait for it.
+func TestMailInOrderPerRecipient(t *testing.T) {
+	s := composer(nil)
+	m := &slowMailer{}
+	s.mailer = m
+	s.log = slog.New(slog.DiscardHandler)
+	s.deliverMail("a@example.com", letter{Subject: "first", Intro: "1"})
+	s.deliverMail("a@example.com", letter{Subject: "second", Intro: "2"})
+	s.deliverMail("b@example.com", letter{Subject: "other", Intro: "3"})
+	s.deliverMail("a@example.com", letter{Subject: "third", Intro: "4"})
+	s.mailOut.wait()
+	got := strings.Join(m.sent, " ")
+	if got != "b@example.com:other a@example.com:first a@example.com:second a@example.com:third" {
+		t.Fatalf("sent %s", got)
 	}
 }

@@ -121,20 +121,10 @@ func (s *Server) reserveMail(r *http.Request, class mailClass, to, userID string
 	return false
 }
 
-// deliverMail sends a message already counted by reserveMail, in the background.
-//
-// The message is composed before the goroutine starts (about 20 µs), so the goroutines start
-// sending at once and in the order the messages were made. Composing inside them widened the
-// window for a replaced link to arrive after the link that replaced it.
+// deliverMail sends a message already counted by reserveMail, in the background, after any
+// earlier message to the same address (see mailOut).
 func (s *Server) deliverMail(to string, l letter) {
-	msg := s.compose(l)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := s.mailer.Send(ctx, to, msg); err != nil {
-			s.log.Error("sending email failed", "err", err)
-		}
-	}()
+	s.mailOut.send(s, to, s.compose(l))
 }
 
 func (s *Server) sendVerification(r *http.Request, u *store.User, email string) {
