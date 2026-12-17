@@ -4,7 +4,7 @@ import { ApiError } from "../api";
 import { errorCode } from "../ui";
 import { adminApi, covers, type ConsoleSession, type Dashboard as Stats, type Level } from "./adminApi";
 import { ConsoleContext, PageMetaContext, restoreView, RouteContext, signIn, type Crumb, type PageMeta } from "./context";
-import { EmptyState, PageHeader, ReauthProvider, ToastProvider } from "./components";
+import { EmptyState, ReauthProvider, ToastProvider } from "./components";
 import { parseRoute, link } from "./route";
 import { sectionLabel, Shell } from "./Shell";
 import { Dashboard } from "./Dashboard";
@@ -13,7 +13,9 @@ import { GroupDetail, Groups, OrgDetail, Orgs } from "./Directory";
 import { Entities } from "./Entities";
 import { Webhooks } from "./Webhooks";
 import { Saml } from "./Saml";
-import { Audit, Settings } from "./Audit";
+import { Audit } from "./Audit";
+import { Settings } from "./Settings";
+import { Directories } from "./Directories";
 import { Grants } from "./Grants";
 import "./admin.css";
 
@@ -153,15 +155,4 @@ function View({ section, id }: { section: string; id?: string }): ReactNode {
 function NotFound() {
   const { t } = useUI();
   return <EmptyState title={t("error.not_found")} action={<a href={link("dashboard")}>{t("admin.nav.dashboard")}</a>} />;
-}
-
-/** Directories (LDAP, SCIM): its page comes next; until then, where to look. */
-function Directories() {
-  const { t } = useUI();
-  return (
-    <>
-      <PageHeader title={t("admin.nav.directories")} subtitle={t("admin.directories.subtitle")} />
-      <EmptyState title={t("admin.none")} />
-    </>
-  );
 }
