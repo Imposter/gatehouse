@@ -192,6 +192,24 @@ smtp:
 # metrics:
 #   listen: 127.0.0.1:9090
 
+# OpenTelemetry over OTLP: the same metrics pushed to a collector, and traces (off unless
+# traces.enabled). Server-wide. Spans never hold paths, queries, headers, addresses or
+# user identifiers.
+# telemetry:
+#   service_name: gatehouse
+#   resource_attributes: {deployment.environment.name: production}
+#   otlp:
+#     endpoint: https://otel.example.com:4318   # http/protobuf; grpc takes host:port
+#     # protocol: http/protobuf
+#     headers_file: secrets/otlp-headers        # "Authorization: Bearer ..." lines
+#     # insecure: false        # plain http/gRPC, to a collector on localhost only
+#     # timeout: 10s
+#   metrics: {export_interval: 60s}             # enabled: false to send traces only
+#   traces:
+#     enabled: true
+#     sample_ratio: 0.1        # traceparent from outside is continued, sampled by this ratio
+#     # db_statements: false   # SQL text (no values) on database spans
+
 # What people may do on their account page.
 account:
   allow_delete: true           # default true

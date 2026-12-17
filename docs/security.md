@@ -119,6 +119,11 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
 - Tokens, codes and secrets never appear in logs, and personal data never appears in URLs.
   Email links (verify, reset, invite, email change) carry their token in the URL `#fragment`,
   which browsers never send to servers or put in `Referer`.
+- Metrics and traces (OpenTelemetry) hold route patterns, methods, statuses and configured
+  names only: never paths, queries, headers, client addresses, user identifiers, statement values
+  or error messages ([what is never recorded](observability.md#what-is-never-recorded)).
+  A `traceparent` from outside can't make a request recorded: it is sampled by the
+  configured ratio.
 - Passwords are hashed with Argon2id. A sign-in with an unknown email takes as long as one
   with a wrong password.
 - TOTP secrets are encrypted at rest with `secret_key_file`.
