@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Imposter/gatehouse/internal/cimd"
 	"github.com/Imposter/gatehouse/internal/config"
@@ -23,7 +24,10 @@ import (
 	"github.com/Imposter/gatehouse/internal/jwks"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/mail"
+	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/telemetry"
+	"github.com/Imposter/gatehouse/internal/webhooks"
 )
 
 const (
@@ -58,6 +62,13 @@ type Options struct {
 	CaptchaVerifyURL string
 	// SMSBaseURL replaces https://api.twilio.com and https://verify.twilio.com (for tests).
 	SMSBaseURL string
+	// WebhookTransport delivers webhook messages. nil: http.DefaultTransport.
+	WebhookTransport http.RoundTripper
+	// Metrics records the server's metrics. nil: none.
+	Metrics *metrics.Metrics
+	// TracerProvider records spans: outbound HTTP and Redis here, requests in Instrument.
+	// nil: no tracing (nothing is instrumented).
+	TracerProvider trace.TracerProvider
 }
 
 type Server struct {
@@ -95,6 +106,10 @@ type Server struct {
 	// The realm's offered languages, for matching (i18n.go).
 	matcher     *i18n.Matcher
 	matcherOnce sync.Once
+	// Webhooks: their HTTP client and the worker's wake-up.
+	webhookHTTP   *http.Client
+	webhookWorker deliveryWorker
+	metrics       *metrics.Metrics
 }
 
 func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Server, error) {
@@ -105,23 +120,49 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		log:       opts.Logger,
 		upHTTP:    opts.UpstreamHTTPClient,
 		upstreams: map[string]*upstreamClient{},
+		metrics:   opts.Metrics,
 	}
+	// Every audited action can go on to the realm's webhooks: the store queues it with
+	// the audit row.
+	if r := webhooks.NewRouter(cfg); r != nil {
+		s.store = st.WithEvents(r)
+	}
+	// Outbound requests get client spans when tracing is on (telemetry.Transport); without
+	// it, the clients are as they are.
+	tp := opts.TracerProvider
+	s.webhookHTTP = telemetry.Client(newWebhookClient(opts.WebhookTransport), tp, "webhook")
 	if s.log == nil {
 		s.log = slog.Default()
 	}
 	if s.upHTTP == nil {
 		s.upHTTP = &http.Client{Timeout: 10 * time.Second}
 	}
-	s.pwnedURL, s.pwnedHTTP = opts.BreachCheckURL, &http.Client{}
+	s.upHTTP = telemetry.Client(s.upHTTP, tp, "upstream")
+	s.pwnedURL, s.pwnedHTTP = opts.BreachCheckURL, telemetry.Client(&http.Client{}, tp, "breach_check")
 	if s.pwnedURL == "" {
 		s.pwnedURL = defaultPwnedURL
 	}
 	if cfg.Captcha.Enabled() {
 		s.captcha = newCaptchaVerifier(&cfg.Captcha, opts.CaptchaVerifyURL)
+		s.captcha.http = telemetry.Client(s.captcha.http, tp, "captcha")
 	}
-	s.cimd = cimd.New(&cfg.CIMD, st, opts.CIMDTransport)
-	s.jwks = jwks.New(opts.JWKSTransport)
-	s.bcConfigured, s.bcOther = newDeliveryClients(opts.BackchannelTransport)
+	cimdRT, jwksRT, bcRT := opts.CIMDTransport, opts.JWKSTransport, opts.BackchannelTransport
+	if tp != nil {
+		if cimdRT == nil {
+			cimdRT = cimd.GuardedTransport(cfg.CIMD.Timeout.D())
+		}
+		if jwksRT == nil {
+			jwksRT = jwks.GuardedTransport()
+		}
+		if bcRT == nil {
+			bcRT = cimd.GuardedTransport(deliveryTimeout)
+		}
+		cimdRT, jwksRT, bcRT = telemetry.Transport(cimdRT, tp, "client_metadata"), telemetry.Transport(jwksRT, tp, "jwks"), telemetry.Transport(bcRT, tp, "backchannel")
+	}
+	s.cimd = cimd.New(&cfg.CIMD, st, cimdRT)
+	s.jwks = jwks.New(jwksRT)
+	s.bcConfigured, s.bcOther = newDeliveryClients(bcRT)
+	s.bcConfigured = telemetry.Client(s.bcConfigured, tp, "backchannel")
 	s.ui = opts.UI
 	if cfg.UI.Dir != "" {
 		s.ui = osDirFS(cfg.UI.Dir)
@@ -148,7 +189,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	}
 	s.mailQuota = &mailQuota{}
 	s.smsQuota = newSMSQuota()
-	s.sms = newSMSProvider(&cfg.SMS, opts.SMSBaseURL)
+	s.sms = newSMSProvider(&cfg.SMS, opts.SMSBaseURL, tp)
 	s.mailer = opts.Mailer
 	if s.mailer == nil && cfg.SMTP.Enabled() {
 		s.mailer = mail.NewSMTP(&cfg.SMTP)
@@ -177,7 +218,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		}
 	}
 	if cfg.Redis.Enabled() {
-		if s.shared, err = newShared(&cfg.Redis, s.box.subkey("redis-keys")); err != nil {
+		if s.shared, err = newShared(&cfg.Redis, s.box.subkey("redis-keys"), tp); err != nil {
 			return nil, err
 		}
 		// Not fatal: until Redis answers, each instance counts on its own.
@@ -225,6 +266,7 @@ func (s *Server) setHSTS(w http.ResponseWriter) {
 // wrap is every route's handler: the realm's own response headers.
 func (s *Server) wrap(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		noteRoute(r)
 		s.setHSTS(w)
 		h.ServeHTTP(w, r)
 	})
@@ -376,10 +418,15 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/members/{user}", s.adminRemoveOrgMember)
 		admin("POST "+p+"/admin/api/v1/organizations/{org}/invitations", s.adminInviteToOrg)
 		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/invitations/{id}", s.adminRevokeOrgInvite)
+		admin("GET "+p+"/admin/api/v1/webhooks", s.adminWebhooks)
+		admin("GET "+p+"/admin/api/v1/webhooks/{id}/deliveries", s.adminWebhookDeliveries)
+		admin("POST "+p+"/admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver", s.adminRedeliverWebhook)
+		admin("POST "+p+"/admin/api/v1/webhooks/{id}/test", s.adminTestWebhook)
 	}
 	handleFunc("GET "+p+"/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, healthOK)
 	})
+	handleFunc("GET "+p+"/readyz", s.handleReady)
 }
 
 // withHost puts host into a mux pattern ("GET /x" becomes "GET host/x").
@@ -560,6 +607,7 @@ func (s *Server) audit(r *http.Request, e store.AuditEvent) {
 	if err := s.store.Audit(r.Context(), &e); err != nil {
 		s.log.Error("audit write failed", "err", err)
 	}
+	s.audited(&e)
 	s.log.Info("audit", "event", e.Event, "client", e.ClientID, "user", e.UserID, "resource", e.Resource, "grant", e.GrantID, "ip", e.IP)
 }
 

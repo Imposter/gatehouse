@@ -52,6 +52,9 @@ type entry struct {
 	err       error
 }
 
+// GuardedTransport is the address-guarded transport New uses by default.
+func GuardedTransport() http.RoundTripper { return cimd.GuardedTransport(timeout) }
+
 // New builds a fetcher. transport may be nil for the address-guarded transport.
 func New(transport http.RoundTripper) *Fetcher {
 	if transport == nil {

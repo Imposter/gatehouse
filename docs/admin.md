@@ -38,6 +38,11 @@ gatehouse orgs invite ORG EMAIL [--role R] [--roles R,...] | revoke-invite ORG I
 gatehouse grants list [--user ID] [--client ID] [--all]
 gatehouse grants revoke ID
 gatehouse audit [--event NAME] [--limit N] [--json]
+gatehouse webhooks list            the realm's webhooks, with pending and failed deliveries
+gatehouse webhooks deliveries ID [--status pending|delivered|failed] [--limit N] [--json]
+gatehouse webhooks redeliver ID DELIVERY   send a delivery again (same webhook-id)
+gatehouse webhooks test ID         queue a webhook.test message
+gatehouse webhooks secret          generate a webhook signing secret (whsec_...)
 gatehouse version
 ```
 
@@ -53,7 +58,7 @@ gatehouse users invite ops@example.com -- "-ops team-"
 
 New IDs never start with `-`.
 
-With [realms](configuration.md#realms), `users`, `groups`, `orgs`, `grants` and `audit` act on one realm. Pass
+With [realms](configuration.md#realms), `users`, `groups`, `orgs`, `grants`, `audit` and `webhooks` act on one realm. Pass
 `--realm ID`; it may be left out only when the config has one realm. `check-config` lists
 every realm.
 
@@ -84,6 +89,10 @@ log. It takes the realm's `admin` token or the top-level one.
 | `POST /admin/api/v1/grants/{id}/revoke` | Revoke a grant. |
 | `GET /admin/api/v1/audit?event=&limit=` | Audit events: newest first, up to 1000, default 100. |
 | `GET /admin/api/v1/clients` | Configured clients. |
+| `GET /admin/api/v1/webhooks` | The realm's [webhooks](observability.md#webhooks) (`id`, `url`, `events`, `include_pii`; never the secret), with how many deliveries are `pending` and how many of the last week's `failed`. |
+| `GET /admin/api/v1/webhooks/{id}/deliveries?status=&limit=&payload=true` | The delivery log, newest first (up to 1000, default 100): `id`, `msg_id`, `event_type`, `status` (`pending`, `delivered`, `failed`), `attempts`, `last_status`, `last_error`, `next_at`, `delivered_at`, and with `payload=true` the body sent. |
+| `POST /admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver` | Send a delivery again now, with the same `webhook-id`, retried for the webhook's `retry_for`. `204`. |
+| `POST /admin/api/v1/webhooks/{id}/test` | Queue a `webhook.test` message. `202 {"msg_id"}`. |
 
 Errors are JSON `{"error", "error_description"}`: `400` for a bad value (`invalid_name`,
 `unknown_role`, `invalid_attribute`, ...), `404 not_found`, and `409` for `conflict` (the

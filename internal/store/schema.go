@@ -118,6 +118,39 @@ func (s *Store) Close() error {
 	return sqlDB.Close()
 }
 
+// Ping checks that the database answers.
+func (s *Store) Ping(ctx context.Context) error {
+	sqlDB, err := s.db.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.PingContext(ctx)
+}
+
+// SQLStats are the connection pool's statistics.
+func (s *Store) SQLStats() (sql.DBStats, bool) {
+	sqlDB, err := s.db.DB()
+	if err != nil {
+		return sql.DBStats{}, false
+	}
+	return sqlDB.Stats(), true
+}
+
+// MigrationsCurrent reports whether every migration this build knows is recorded as
+// applied: false while another instance is still migrating, or when an older build runs
+// against a newer schema's database (then the count is more, which is fine).
+func (s *Store) MigrationsCurrent(ctx context.Context) (bool, error) {
+	ids := make([]string, len(migrations))
+	for i, m := range migrations {
+		ids[i] = m.ID
+	}
+	var n int64
+	if err := s.q(ctx).Table(versionTable).Where("id IN ?", ids).Count(&n).Error; err != nil {
+		return false, err
+	}
+	return n == int64(len(ids)), nil
+}
+
 // DB is the underlying GORM handle, for tests and tools that need to reach past the store.
 func (s *Store) DB() *gorm.DB { return s.db }
 
@@ -427,6 +460,32 @@ var migrations = []*gormigrate.Migration{
 				return nil
 			}
 			return tx.Exec(`ALTER TABLE grants ADD COLUMN amr TEXT NOT NULL DEFAULT ''`).Error
+		},
+	},
+	{
+		// Webhook deliveries: the events queued for, and delivered to, webhooks.
+		ID: "026_webhook_deliveries",
+		Migrate: func(tx *gorm.DB) error {
+			type webhook026 struct {
+				ID            int64  `gorm:"column:id;primaryKey;autoIncrement"`
+				Realm         string `gorm:"column:realm;not null;index:webhook_deliveries_due,priority:1;index:webhook_deliveries_log,priority:1"`
+				WebhookID     string `gorm:"column:webhook_id;not null;index:webhook_deliveries_log,priority:2"`
+				MsgID         string `gorm:"column:msg_id;not null;uniqueIndex:webhook_deliveries_msg"`
+				EventType     string `gorm:"column:event_type;not null"`
+				Payload       []byte `gorm:"column:payload;not null"`
+				Status        string `gorm:"column:status;not null;index:webhook_deliveries_due,priority:2"`
+				Attempts      int    `gorm:"column:attempts;not null;default:0"`
+				NextAt        int64  `gorm:"column:next_at;not null;index:webhook_deliveries_due,priority:3"`
+				ClaimedUntil  int64  `gorm:"column:claimed_until;not null;default:0"`
+				Claim         string `gorm:"column:claim;not null;default:''"`
+				LastAttemptAt int64  `gorm:"column:last_attempt_at;not null;default:0"`
+				LastStatus    int    `gorm:"column:last_status;not null;default:0"`
+				LastError     string `gorm:"column:last_error;not null;default:''"`
+				DeliveredAt   int64  `gorm:"column:delivered_at;not null;default:0"`
+				CreatedAt     int64  `gorm:"column:created_at;not null;autoCreateTime:false;index:webhook_deliveries_created"`
+				ExpiresAt     int64  `gorm:"column:expires_at;not null"`
+			}
+			return tx.Table("webhook_deliveries").Migrator().CreateTable(&webhook026{})
 		},
 	},
 }

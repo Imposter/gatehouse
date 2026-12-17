@@ -114,11 +114,16 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
 ## Operations
 
 - Rate limits apply per client IP, per minute, for each group of endpoints.
-- An audit log records sign-ins, grants, refreshes, reuse detections and account changes.
+- An audit log records sign-ins, grants, refreshes, reuse detections and account changes. [Webhooks](observability.md#webhooks) can send it on: signed (HMAC-SHA256, Standard Webhooks), only to configured URLs, without following redirects, and without personal data unless `include_pii` is set.
   It is kept in the database and also written to stderr as JSON.
 - Tokens, codes and secrets never appear in logs, and personal data never appears in URLs.
   Email links (verify, reset, invite, email change) carry their token in the URL `#fragment`,
   which browsers never send to servers or put in `Referer`.
+- Metrics and traces (OpenTelemetry) hold route patterns, methods, statuses and configured
+  names only: never paths, queries, headers, client addresses, user identifiers, statement values
+  or error messages ([what is never recorded](observability.md#what-is-never-recorded)).
+  A `traceparent` from outside can't make a request recorded: it is sampled by the
+  configured ratio.
 - Passwords are hashed with Argon2id. A sign-in with an unknown email takes as long as one
   with a wrong password.
 - TOTP secrets are encrypted at rest with `secret_key_file`.

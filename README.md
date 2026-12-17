@@ -101,7 +101,7 @@ sign-in through each organization's own provider.
 
 ### 📦 Small to run
 **One static binary** or a distroless image for amd64 and arm64. **SQLite** by default,
-**PostgreSQL** for several instances. **Realms** serve several tenants from one server. A CLI and an admin API manage users, grants and the **audit log**.
+**PostgreSQL** for several instances. **Realms** serve several tenants from one server. A CLI and an admin API manage users, grants and the **audit log**. **Webhooks** push every audited event (signed, retried, Standard Webhooks), with **OpenTelemetry** metrics (Prometheus `/metrics` or OTLP), **traces** and `/readyz` for operations.
 
 </td>
 </tr>
@@ -242,7 +242,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 
 | Guide | What it covers |
 |---|---|
-| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMS, SMTP, roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
+| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMS, SMTP, roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits, webhooks, metrics, telemetry |
 | [Organizations](docs/organizations.md) | B2B organizations: members and roles, invitations, the organization picker, org claims, home realm discovery |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |
 | [Security](docs/security.md) | Protocol and browser protections, password policy, captchas, lockout, rate limits, email limits, reporting a vulnerability |
@@ -251,7 +251,8 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 | [Localization](docs/localization.md) | Languages, how a page's is chosen, emails, per-language theme text, adding a language |
 | [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, introspection, protected resource metadata |
 | [Web apps](docs/web-apps.md) | Connecting an app with any OpenID Connect library, client authentication, services, logout, revocation |
-| [Administration](docs/admin.md) | The CLI and the admin API: users, groups, roles, attributes, organizations |
+| [Administration](docs/admin.md) | The CLI and the admin API: users, groups, roles, attributes, organizations, webhooks |
+| [Observability](docs/observability.md) | Webhooks (events, signatures, retries, verifying them), metrics (Prometheus, OTLP), tracing and what it never records, health and readiness |
 | [Development](docs/development.md) | Tests, the UI dev server, migrations, CI and images |
 
 ## 🛠 Build from source

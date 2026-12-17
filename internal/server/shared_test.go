@@ -21,7 +21,7 @@ func newTestClock() *testClock           { return &testClock{t: time.Unix(1_700_
 
 func testShared(t *testing.T, mr *miniredis.Miniredis, clock *testClock) *shared {
 	t.Helper()
-	r, err := newShared(&config.Redis{URL: "redis://" + mr.Addr() + "/0", KeyPrefix: "gh:"}, []byte("test mac key"))
+	r, err := newShared(&config.Redis{URL: "redis://" + mr.Addr() + "/0", KeyPrefix: "gh:"}, []byte("test mac key"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

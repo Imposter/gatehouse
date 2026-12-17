@@ -3,14 +3,19 @@ package main
 import (
 	"context"
 	"flag"
+	"log/slog"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/telemetry"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -376,5 +381,103 @@ func TestAuthzCommands(t *testing.T) {
 		if err := run(args); err != nil {
 			t.Errorf("%q: %v", args, err)
 		}
+	}
+}
+
+// What the CLI does goes on to the realm's webhooks, and the webhooks commands show and
+// redeliver what was queued.
+func TestWebhookCommands(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "gh.yaml")
+	os.WriteFile(cfgPath, []byte("issuer: http://localhost:8080\nlisten: 127.0.0.1:8080\ndata_dir: "+filepath.Join(dir, "data")+
+		"\nlocal: {signup: invite}\nwebhooks:\n  - {id: crm, url: \"http://127.0.0.1:9/hooks\", secret: whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw, events: [user.created, user.disabled]}\n"), 0o600)
+	quiet(t)
+	if err := run([]string{"users", "invite", "demo@example.com", "--config", cfgPath}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	users, _ := st.Users(ctx, "")
+	if err := run([]string{"users", "disable", "--config", cfgPath, "--", users[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := st.WebhookDeliveries(ctx, store.WebhookFilter{WebhookID: "crm", Limit: 10})
+	if len(list) != 2 || list[0].EventType != "user.disabled" || list[1].EventType != "user.created" {
+		t.Fatalf("queued %+v", list)
+	}
+	st.DB().Exec("UPDATE webhook_deliveries SET status = 'failed'")
+	for _, args := range [][]string{
+		{"webhooks", "list", "--config", cfgPath},
+		{"webhooks", "deliveries", "crm", "--status", "failed", "--config", cfgPath},
+		{"webhooks", "deliveries", "crm", "--json", "--config", cfgPath},
+		{"webhooks", "redeliver", "crm", strconv.FormatInt(list[0].ID, 10), "--config", cfgPath},
+		{"webhooks", "test", "crm", "--config", cfgPath},
+		{"webhooks", "secret"},
+	} {
+		if err := run(args); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+	if err := run([]string{"webhooks", "test", "nope", "--config", cfgPath}); err == nil {
+		t.Error("tested an unknown webhook")
+	}
+	pending, _ := st.WebhookDeliveries(ctx, store.WebhookFilter{WebhookID: "crm", Status: store.WebhookPending, Limit: 10})
+	if len(pending) != 2 || pending[0].EventType != "webhook.test" || pending[1].ID != list[0].ID {
+		t.Fatalf("pending %+v", pending)
+	}
+}
+
+func TestMetricsListener(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := config.Parse([]byte("issuer: http://localhost:8080\ndata_dir: "+filepath.Join(dir, "data")+"\nmetrics: {listen: \"127.0.0.1:0\"}\n"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := openStore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	tel, err := telemetry.Setup(context.Background(), cfg, "v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tel.Shutdown(context.Background())
+	m, err := metrics.New(tel.Meters, "v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHandler(cfg, st, slog.New(slog.DiscardHandler), m, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	mux := metricsMux(h, tel.Prometheus)
+	for _, c := range []struct{ path, want string }{
+		{"/metrics", `gatehouse_build_info{version="v1.2.3"} 1`},
+		{"/metrics", `target_info{service_name="gatehouse",service_version="v1.2.3"`},
+		{"/metrics", "go_goroutine_count"}, // the runtime instrumentation
+		{"/healthz", `"ok"`},
+		{"/readyz", `"migrations":"ok"`},
+	} {
+		path, want := c.path, c.want
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body.String()[:min(200, rec.Body.Len())])
+		}
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/authorize", nil))
+	if rec.Code != 404 {
+		t.Errorf("the metrics listener serves the provider: %d", rec.Code)
 	}
 }

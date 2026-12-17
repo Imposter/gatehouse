@@ -65,6 +65,7 @@ func (s *Server) auditCtx(ctx context.Context, e store.AuditEvent) {
 	if err := s.store.Audit(ctx, &e); err != nil {
 		s.log.Error("audit write failed", "err", err)
 	}
+	s.audited(&e)
 	s.log.Info("audit", "event", e.Event, "client", e.ClientID, "user", e.UserID, "ip", e.IP)
 }
 
