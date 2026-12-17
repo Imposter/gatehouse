@@ -23,10 +23,21 @@ gatehouse audit [--event NAME] [--limit N] [--json]
 gatehouse version
 ```
 
+With [realms](configuration.md#realms), `users`, `grants` and `audit` act on one realm. Pass
+`--realm ID`; it may be left out only when the config has one realm. `check-config` lists
+every realm.
+
+```
+gatehouse users list --realm acme
+gatehouse users invite ops@acme.example --realm acme
+```
+
 ## Admin API
 
 Every call needs `Authorization: Bearer <admin token>`, where the token is the one whose
-hash is `admin.token_hash`. The paths are under the issuer:
+hash is `admin.token_hash`. The paths are under the issuer. With realms, each realm has its
+own admin API under its own issuer, which sees only that realm's users, grants and audit
+log. It takes the realm's `admin` token or the top-level one.
 
 | Method and path | |
 |---|---|

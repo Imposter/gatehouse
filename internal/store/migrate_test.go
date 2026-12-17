@@ -187,7 +187,12 @@ func TestRepairGORMDatabase(t *testing.T) {
 	for _, n := range indexNames(t, st.db) {
 		after[n] = true
 	}
+	// Migration 009 makes the provider sign-in unique per realm, under a new name.
+	renamed := map[string]string{"users_upstream_upstream_sub": "users_realm_upstream_sub", "identities_upstream_upstream_sub": "identities_realm_upstream_sub"}
 	for _, n := range append(indexesBefore, "email_tokens_user") {
+		if r, ok := renamed[n]; ok {
+			n = r
+		}
 		if !after[n] {
 			t.Errorf("index %s is missing after the migrations", n)
 		}
@@ -288,11 +293,6 @@ func TestLegacyIndexesMatchModels(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, idx := range stmt.Schema.ParseIndexes() {
-			// The legacy schema declares these two as UNIQUE (upstream, upstream_sub) in
-			// the table: the same constraint under the database's own name.
-			if idx.Name == "users_upstream_upstream_sub" || idx.Name == "identities_upstream_upstream_sub" {
-				continue
-			}
 			if !st.db.Migrator().HasIndex(m, idx.Name) {
 				t.Errorf("%s: index %s is missing", stmt.Schema.Table, idx.Name)
 			}

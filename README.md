@@ -82,7 +82,7 @@ and connected apps. Invites, sign-up and password reset by email.
 
 ### 📦 Small to run
 **One static binary** or a distroless image for amd64 and arm64. **SQLite** by default,
-**PostgreSQL** for several instances. A CLI and an admin API manage users, grants and the **audit log**.
+**PostgreSQL** for several instances. **Realms** serve several tenants from one server. A CLI and an admin API manage users, grants and the **audit log**.
 
 </td>
 </tr>
@@ -221,7 +221,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 
 | Guide | What it covers |
 |---|---|
-| [Configuration](docs/configuration.md) | Every key: upstreams, local accounts, passkeys, SMTP, roles, resources, clients, CIMD, DCR, tokens, rate limits |
+| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMTP, roles, resources, clients, CIMD, DCR, tokens, rate limits |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |
 | [Security](docs/security.md) | Protocol and browser protections, lockout, rate limits, email limits, reporting a vulnerability |
 | [Signing keys](docs/signing.md) | The ten algorithms, choosing one per client or resource, key rotation |

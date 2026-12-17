@@ -132,3 +132,51 @@ func quiet(t *testing.T) {
 	os.Stdout = f
 	t.Cleanup(func() { os.Stdout = old; f.Close() })
 }
+
+// With several realms the admin commands act on the realm --realm names, and refuse to
+// guess which one is meant.
+func TestRealmFlag(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "gh.yaml")
+	os.WriteFile(cfgPath, []byte("listen: 127.0.0.1:8080\ndata_dir: "+filepath.Join(dir, "data")+"\nlocal: {signup: invite}\nrealms:\n"+
+		"  - {id: default, issuer: \"http://localhost:8080\"}\n  - {id: acme, issuer: \"http://localhost:8080/realms/acme\"}\n"), 0o600)
+	quiet(t)
+	if err := run([]string{"users", "invite", "demo@example.com", "--config", cfgPath}); err == nil || !strings.Contains(err.Error(), "--realm") {
+		t.Errorf("invite without --realm: %v", err)
+	}
+	if err := run([]string{"users", "invite", "demo@example.com", "--realm", "nope", "--config", cfgPath}); err == nil {
+		t.Error("an unknown realm was accepted")
+	}
+	if err := run([]string{"users", "invite", "demo@example.com", "--realm", "acme", "--config", cfgPath}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if list, _ := st.Realm("acme").Users(ctx, ""); len(list) != 1 {
+		t.Errorf("acme has %d users", len(list))
+	}
+	if list, _ := st.Users(ctx, ""); len(list) != 0 {
+		t.Errorf("the invite landed in the default realm too: %v", list)
+	}
+	if events, _ := st.Realm("acme").AuditEvents(ctx, "", 10); len(events) == 0 {
+		t.Error("the invite was not audited in acme")
+	}
+	for _, args := range [][]string{
+		{"users", "list", "--realm", "default", "--config", cfgPath},
+		{"grants", "list", "--realm", "acme", "--config", cfgPath},
+		{"audit", "--realm", "acme", "--config", cfgPath},
+		{"check-config", "--config", cfgPath},
+	} {
+		if err := run(args); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}

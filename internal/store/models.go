@@ -6,6 +6,11 @@ import "encoding/json"
 // every later change is a migration in schema.go. Table and column names match the schema
 // earlier versions built, so an existing database is used as it is.
 //
+// Every row belongs to one realm (a tenant: its own issuer, users and clients). Tables whose
+// rows are looked up by anything but a user ID carry a realm column, and the store filters
+// on it (Store.Realm); rows that belong to a user (passwords, factors, consents, counters)
+// share their user's realm. Rows from before realms existed are in realm "default".
+//
 // Times are Unix seconds. Every bearer secret (session ID, interaction ID, authorization
 // code, refresh token, email link) is stored only as its SHA-256 hash. Rows that belong to a
 // user reference users (id) and are deleted with the user.
@@ -20,8 +25,9 @@ type OwnedByUser struct {
 
 type User struct {
 	ID            string `gorm:"column:id;primaryKey" json:"id"`
-	Upstream      string `gorm:"column:upstream;not null;uniqueIndex:users_upstream_upstream_sub,priority:1" json:"upstream"`
-	UpstreamSub   string `gorm:"column:upstream_sub;not null;uniqueIndex:users_upstream_upstream_sub,priority:2" json:"upstream_sub"`
+	Realm         string `gorm:"column:realm;not null;uniqueIndex:users_realm_upstream_sub,priority:1" json:"realm"`
+	Upstream      string `gorm:"column:upstream;not null;uniqueIndex:users_realm_upstream_sub,priority:2" json:"upstream"`
+	UpstreamSub   string `gorm:"column:upstream_sub;not null;uniqueIndex:users_realm_upstream_sub,priority:3" json:"upstream_sub"`
 	Email         string `gorm:"column:email;not null;default:'';index:users_email" json:"email"`
 	EmailVerified bool   `gorm:"column:email_verified;not null;default:false" json:"email_verified"`
 	Name          string `gorm:"column:name;not null;default:''" json:"name"`
@@ -37,6 +43,7 @@ func (User) TableName() string { return "users" }
 
 type Session struct {
 	IDHash     string `gorm:"column:id_hash;primaryKey" json:"id"`
+	Realm      string `gorm:"column:realm;not null" json:"-"`
 	UserID     string `gorm:"column:user_id;not null;index:sessions_user" json:"-"`
 	CSRF       string `gorm:"column:csrf;not null" json:"-"`
 	Upstream   string `gorm:"column:upstream;not null" json:"upstream"`
@@ -55,6 +62,7 @@ func (Session) TableName() string { return "sessions" }
 
 type Interaction struct {
 	IDHash            string     `gorm:"column:id_hash;primaryKey"`
+	Realm             string     `gorm:"column:realm;not null" json:"-"`
 	Kind              string     `gorm:"column:kind;not null"` // "authorize" or "account"
 	Params            AuthParams `gorm:"column:params;not null;serializer:json;type:text"`
 	BrowserHash       string     `gorm:"column:browser_hash;not null"`
@@ -76,6 +84,7 @@ func (Interaction) TableName() string { return "interactions" }
 
 type AuthCode struct {
 	CodeHash      string   `gorm:"column:code_hash;primaryKey"`
+	Realm         string   `gorm:"column:realm;not null" json:"-"`
 	ClientID      string   `gorm:"column:client_id;not null"`
 	UserID        string   `gorm:"column:user_id;not null"`
 	SessionHash   string   `gorm:"column:session_hash;not null"`
@@ -97,6 +106,7 @@ func (AuthCode) TableName() string { return "auth_codes" }
 // Grant is one user's authorization of one client (for one resource): a refresh-token family.
 type Grant struct {
 	ID                string   `gorm:"column:id;primaryKey" json:"id"`
+	Realm             string   `gorm:"column:realm;not null" json:"-"`
 	ClientID          string   `gorm:"column:client_id;not null;index:grants_client" json:"client_id"`
 	UserID            string   `gorm:"column:user_id;not null;index:grants_user" json:"user_id"`
 	Resource          string   `gorm:"column:resource;not null" json:"resource"`
@@ -136,6 +146,7 @@ func (consent) TableName() string { return "consents" }
 
 type DCRClient struct {
 	ClientID   string          `gorm:"column:client_id;primaryKey"`
+	Realm      string          `gorm:"column:realm;not null" json:"-"`
 	SecretHash string          `gorm:"column:secret_hash;not null;default:''"`
 	Metadata   json.RawMessage `gorm:"column:metadata;not null;serializer:json;type:text"`
 	CreatedAt  int64           `gorm:"column:created_at;not null;autoCreateTime:false"`
@@ -158,6 +169,7 @@ func (cimdCache) TableName() string { return "cimd_cache" }
 
 type auditRow struct {
 	ID       int64  `gorm:"column:id;primaryKey;autoIncrement"`
+	Realm    string `gorm:"column:realm;not null" json:"-"`
 	TS       int64  `gorm:"column:ts;not null;index:audit_ts"`
 	Event    string `gorm:"column:event;not null"`
 	ClientID string `gorm:"column:client_id;not null;default:''"`
@@ -174,9 +186,10 @@ func (auditRow) TableName() string { return "audit" }
 // stay as the identity the account was created with ("local" for password sign-ups).
 type Identity struct {
 	ID          string `gorm:"column:id;primaryKey" json:"id"`
+	Realm       string `gorm:"column:realm;not null;uniqueIndex:identities_realm_upstream_sub,priority:1" json:"-"`
 	UserID      string `gorm:"column:user_id;not null;index:identities_user" json:"-"`
-	Upstream    string `gorm:"column:upstream;not null;uniqueIndex:identities_upstream_upstream_sub,priority:1" json:"upstream"`
-	UpstreamSub string `gorm:"column:upstream_sub;not null;uniqueIndex:identities_upstream_upstream_sub,priority:2" json:"-"`
+	Upstream    string `gorm:"column:upstream;not null;uniqueIndex:identities_realm_upstream_sub,priority:2" json:"upstream"`
+	UpstreamSub string `gorm:"column:upstream_sub;not null;uniqueIndex:identities_realm_upstream_sub,priority:3" json:"-"`
 	Email       string `gorm:"column:email;not null;default:''" json:"email,omitempty"`
 	CreatedAt   int64  `gorm:"column:created_at;not null;autoCreateTime:false" json:"created_at"`
 	LastLoginAt int64  `gorm:"column:last_login_at;not null" json:"last_login_at"`
@@ -234,6 +247,7 @@ func (passkeyRow) TableName() string { return "passkeys" }
 // emailToken is a one-time link sent by email or handed out by an admin.
 type emailToken struct {
 	TokenHash string `gorm:"column:token_hash;primaryKey"`
+	Realm     string `gorm:"column:realm;not null" json:"-"`
 	UserID    string `gorm:"column:user_id;not null;index:email_tokens_user,priority:1"`
 	Kind      string `gorm:"column:kind;not null;index:email_tokens_user,priority:2"`
 	Email     string `gorm:"column:email;not null;default:''"`
@@ -249,6 +263,7 @@ func (emailToken) TableName() string { return "email_tokens" }
 // email-link confirmations.
 type challenge struct {
 	Key       string `gorm:"column:key;primaryKey"`
+	Realm     string `gorm:"column:realm;not null" json:"-"`
 	UserID    string `gorm:"column:user_id;not null;default:''"`
 	Kind      string `gorm:"column:kind;not null"`
 	Data      []byte `gorm:"column:data;not null"`
