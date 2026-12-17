@@ -432,6 +432,8 @@ type Config struct {
 	ACR            ACR           `yaml:"acr"`
 	Terms          Terms         `yaml:"terms"`
 	I18n           I18n          `yaml:"i18n"`
+	Webhooks       []*Webhook    `yaml:"webhooks"`
+	Metrics        Metrics       `yaml:"metrics"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
 
@@ -693,6 +695,12 @@ func (c *Config) finish(baseDir string) error {
 		return err
 	}
 	if err := c.finishRedis(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishWebhooks(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishMetrics(); err != nil {
 		return err
 	}
 

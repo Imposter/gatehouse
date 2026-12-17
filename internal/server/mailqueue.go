@@ -141,6 +141,7 @@ func (s *Server) sendMailRound(ctx context.Context) (int, error) {
 func (s *Server) sendQueued(ctx context.Context, m *store.OutboxMail) {
 	giveUp := func(reason string, err error) {
 		s.log.Warn("email given up", "reason", reason, "attempts", m.Attempts, "err", err)
+		s.metrics.Delivery(s.Realm(), "mail", "failed")
 		s.store.Audit(ctx, &store.AuditEvent{Event: "mail_failed", Detail: map[string]any{"reason": reason, "attempts": m.Attempts}})
 		if err := s.store.FinishMail(ctx, m); err != nil {
 			s.dbWarn("mail not removed from the queue", err)
@@ -165,12 +166,14 @@ func (s *Server) sendQueued(ctx context.Context, m *store.OutboxMail) {
 	cancel()
 	switch {
 	case err == nil:
+		s.metrics.Delivery(s.Realm(), "mail", "delivered")
 		if err := s.store.FinishMail(ctx, m); err != nil {
 			s.dbWarn("sent email not removed from the queue (it may be sent again)", err)
 		}
 	case mail.Permanent(err):
 		giveUp("rejected", err)
 	default:
+		s.metrics.Delivery(s.Realm(), "mail", "retry")
 		delay := mailRetryDelay(m.Attempts)
 		s.log.Error("sending email failed; will retry", "err", err, "attempts", m.Attempts, "retry_in", delay.String())
 		if err := s.store.RetryMail(ctx, m, delay); err != nil {

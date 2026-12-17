@@ -17,6 +17,8 @@
 //	                 | invite ORG EMAIL [--role R] [--roles R,...] | revoke-invite ORG INVITATION_ID
 //	gatehouse grants list [--user ID] [--client ID] [--all] | revoke ID
 //	gatehouse audit  [--event NAME] [--limit N] [--json]
+//	gatehouse webhooks list | deliveries ID [--status S] [--limit N] [--json] | redeliver ID DELIVERY
+//	                 | test ID | secret
 //	gatehouse health                 exit 0 if the local server answers /healthz
 //
 // Every command reads --config (default $GATEHOUSE_CONFIG, else gatehouse.yaml). With several
@@ -25,6 +27,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -34,6 +38,7 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -41,8 +46,10 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
+	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/server"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/webhooks"
 	"github.com/Imposter/gatehouse/ui"
 )
 
@@ -56,12 +63,12 @@ func main() {
 }
 
 // newServer builds the server of one realm, over the realm's part of the store.
-func newServer(cfg *config.Config, st *store.Store, log *slog.Logger) (*server.Server, *keys.Set, error) {
+func newServer(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics) (*server.Server, *keys.Set, error) {
 	ks, err := keys.Load(cfg.Signing.KeysDir, cfg.Signing.Algs(), cfg.Signing.DefaultAlg(), cfg.Signing.Previous())
 	if err != nil {
 		return nil, nil, fmt.Errorf("realm %s: %w", cfg.RealmID(), err)
 	}
-	srv, err := server.New(cfg, st.Realm(cfg.RealmID()), ks, server.Options{UI: ui.FS(), Logger: log})
+	srv, err := server.New(cfg, st.Realm(cfg.RealmID()), ks, server.Options{UI: ui.FS(), Logger: log, Metrics: m})
 	if err != nil {
 		return nil, nil, fmt.Errorf("realm %s: %w", cfg.RealmID(), err)
 	}
@@ -74,27 +81,30 @@ type handler interface {
 	Prune(context.Context) error
 	RunMail(context.Context)
 	RunDeliveries(context.Context)
+	ReadyHandler() http.Handler
 	Close() error
 }
 
-func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger) (handler, error) {
+func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics) (handler, error) {
 	realms := cfg.Realms()
 	if len(realms) == 1 {
-		srv, ks, err := newServer(realms[0], st, log)
+		srv, ks, err := newServer(realms[0], st, log, m)
 		if err == nil {
 			log.Info("realm", "realm", realms[0].RealmID(), "issuer", realms[0].Issuer, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
+			server.RegisterMetrics(m, srv)
 		}
 		return srv, err
 	}
 	var servers []*server.Server
 	for _, rc := range realms {
-		srv, ks, err := newServer(rc, st, log.With("realm", rc.RealmID()))
+		srv, ks, err := newServer(rc, st, log.With("realm", rc.RealmID()), m)
 		if err != nil {
 			return nil, err
 		}
 		log.Info("realm", "realm", rc.RealmID(), "issuer", rc.Issuer, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
 		servers = append(servers, srv)
 	}
+	server.RegisterMetrics(m, servers...)
 	return server.NewRouter(servers...)
 }
 
@@ -117,7 +127,7 @@ func pickRealm(cfg *config.Config, id string) (*config.Config, error) {
 }
 
 func usage() error {
-	return errors.New("usage: gatehouse [serve|check-config|health|keygen|secret|users|groups|orgs|grants|audit|version] [--config FILE] ...")
+	return errors.New("usage: gatehouse [serve|check-config|health|keygen|secret|users|groups|orgs|grants|audit|webhooks|version] [--config FILE] ...")
 }
 
 func run(args []string) error {
@@ -181,6 +191,8 @@ func run(args []string) error {
 		return grants(rest)
 	case "audit":
 		return audit(rest)
+	case "webhooks":
+		return webhooksCmd(rest)
 	case "health":
 		// For container health checks (the image has no shell or curl).
 		cfg, err := loadConfig(rest)
@@ -298,14 +310,18 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
-	srv, err := newHandler(cfg, st, log)
+	var m *metrics.Metrics
+	if cfg.Metrics.Enabled() {
+		m = metrics.New(version)
+	}
+	srv, err := newHandler(cfg, st, log, m)
 	if err != nil {
 		return err
 	}
 	defer srv.Close()
 	hs := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           srv,
+		Handler:           server.Instrument(srv, m),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -336,9 +352,18 @@ func serve(args []string) error {
 	// instance's worker; at shutdown it finishes the ones it is delivering.
 	deliveriesDone := make(chan struct{})
 	go func() { srv.RunDeliveries(ctx); close(deliveriesDone) }()
-	errc := make(chan error, 1)
+	errc := make(chan error, 2)
 	go func() { errc <- hs.ListenAndServe() }()
 	log.Info("gatehouse listening", "addr", cfg.Listen, "realms", len(cfg.Realms()), "version", version)
+	// Metrics, and the health and readiness checks, on a listener of their own (off the
+	// public port; keep it private).
+	var ms *http.Server
+	if m != nil {
+		ms = &http.Server{Addr: cfg.Metrics.Listen, Handler: metricsMux(srv, m), ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10}
+		go func() { errc <- ms.ListenAndServe() }()
+		log.Info("metrics listening", "addr", cfg.Metrics.Listen)
+	}
 	select {
 	case err := <-errc:
 		return err
@@ -347,6 +372,9 @@ func serve(args []string) error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	err = hs.Shutdown(shutdown)
+	if ms != nil {
+		ms.Shutdown(shutdown)
+	}
 	select {
 	case <-mailDone:
 	case <-shutdown.Done():
@@ -389,9 +417,14 @@ func withServer(args []string, fn func(*store.Store, *server.Server, *flag.FlagS
 	}
 	defer root.Close()
 	st := root.Realm(cfg.RealmID())
+	// What the CLI does is audited as the server's actions are, and goes on to the
+	// realm's webhooks the same way (the server's workers deliver it).
+	if r := webhooks.NewRouter(cfg); r != nil {
+		st = st.WithEvents(r)
+	}
 	var srv *server.Server
 	if needServer {
-		if srv, _, err = newServer(cfg, root, slog.New(slog.DiscardHandler)); err != nil {
+		if srv, _, err = newServer(cfg, root, slog.New(slog.DiscardHandler), nil); err != nil {
 			return err
 		}
 		defer srv.Close()
@@ -938,4 +971,102 @@ func audit(args []string) error {
 		limit = fs.Int("limit", 100, "how many events")
 		asJSON = fs.Bool("json", false, "one JSON object per line")
 	})
+}
+
+// metricsMux serves /metrics, /healthz and /readyz on the metrics listener.
+func metricsMux(h handler, m *metrics.Metrics) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", m.Handler())
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintln(w, `{"status":"ok"}`)
+	})
+	mux.Handle("GET /readyz", h.ReadyHandler())
+	return mux
+}
+
+const webhooksUsage = "usage: gatehouse webhooks list | deliveries ID [--status pending|delivered|failed] [--limit N] [--json] | redeliver ID DELIVERY | test ID | secret"
+
+func webhooksCmd(args []string) error {
+	args = configFirst(args)
+	if len(args) == 0 {
+		return errors.New(webhooksUsage)
+	}
+	sub, rest := args[0], args[1:]
+	if sub == "secret" {
+		fmt.Println("whsec_" + base64.StdEncoding.EncodeToString(randomBytes(32)))
+		fmt.Fprintln(os.Stderr, "Put it in the webhook's secret (or secret_file), and give it to the receiver to verify signatures with.")
+		return nil
+	}
+	var status *string
+	var limit *int
+	var asJSON *bool
+	return withServer(rest, func(st *store.Store, srv *server.Server, fs *flag.FlagSet) error {
+		ctx := context.Background()
+		switch {
+		case sub == "list" && fs.NArg() == 0:
+			list, err := srv.Webhooks(ctx)
+			if err != nil {
+				return err
+			}
+			w := table()
+			fmt.Fprintln(w, "ID\tURL\tEVENTS\tPII\tPENDING\tFAILED")
+			for _, h := range list {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%v\t%d\t%d\n", h.ID, h.URL, strings.Join(h.Events, ","), h.IncludePII, h.Pending, h.Failed)
+			}
+			return w.Flush()
+		case sub == "deliveries" && fs.NArg() == 1:
+			list, err := st.WebhookDeliveries(ctx, store.WebhookFilter{WebhookID: fs.Arg(0), Status: *status, Limit: *limit, Payload: *asJSON})
+			if err != nil {
+				return err
+			}
+			if *asJSON {
+				enc := json.NewEncoder(os.Stdout)
+				for _, d := range list {
+					enc.Encode(d)
+				}
+				return nil
+			}
+			w := table()
+			fmt.Fprintln(w, "DELIVERY\tCREATED\tEVENT\tSTATUS\tATTEMPTS\tLAST\tERROR\tMSG_ID")
+			for _, d := range list {
+				last := "-"
+				if d.LastStatus != 0 {
+					last = fmt.Sprint(d.LastStatus)
+				}
+				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", d.ID, ts(d.CreatedAt), d.EventType, d.Status, d.Attempts, last, d.LastError, d.MsgID)
+			}
+			return w.Flush()
+		case sub == "redeliver" && fs.NArg() == 2:
+			id, err := strconv.ParseInt(fs.Arg(1), 10, 64)
+			if err != nil {
+				return fmt.Errorf("delivery %q: not a delivery number", fs.Arg(1))
+			}
+			if err := srv.RedeliverWebhook(ctx, fs.Arg(0), id); err != nil {
+				return err
+			}
+			fmt.Println("queued")
+			return nil
+		case sub == "test" && fs.NArg() == 1:
+			msgID, err := srv.TestWebhook(ctx, fs.Arg(0))
+			if err != nil {
+				return err
+			}
+			fmt.Println("queued", msgID)
+			return nil
+		}
+		return errors.New(webhooksUsage)
+	}, func(fs *flag.FlagSet) {
+		status = fs.String("status", "", "only deliveries with this status (pending, delivered or failed)")
+		limit = fs.Int("limit", 50, "how many deliveries")
+		asJSON = fs.Bool("json", false, "one JSON object per line, with the payload")
+	}, true)
+}
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return b
 }

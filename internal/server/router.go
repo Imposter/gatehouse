@@ -69,8 +69,15 @@ func NewRouter(realms ...*Server) (r *Router, err error) {
 	// A health check for the whole server (gatehouse health), whatever host it is asked on,
 	// unless a realm at the root of the only host already answers it.
 	if byHost || !atRoot {
-		r.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		r.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, req *http.Request) {
+			noteRoute(req)
 			writeJSON(w, http.StatusOK, healthOK)
+		})
+		// The realms share the database and Redis: the first one's readiness is all of
+		// theirs.
+		r.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, req *http.Request) {
+			noteRoute(req)
+			realms[0].handleReady(w, req)
 		})
 	}
 	return r, nil
@@ -121,8 +128,8 @@ func (rt *Router) RunMail(ctx context.Context) {
 	wg.Wait()
 }
 
-// RunDeliveries runs every realm's notification worker (Server.RunDeliveries) until ctx is
-// done and they have finished.
+// RunDeliveries runs every realm's notification and webhook workers (Server.RunDeliveries)
+// until ctx is done and they have finished.
 func (rt *Router) RunDeliveries(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, s := range rt.realms {

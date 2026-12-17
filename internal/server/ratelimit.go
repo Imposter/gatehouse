@@ -94,6 +94,7 @@ func (s *Server) limit(name string, h http.Handler) http.Handler {
 			}
 		}
 		if !ok {
+			s.metrics.RateLimited(s.Realm(), name)
 			w.Header().Set("Retry-After", "60")
 			writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "rate limit exceeded")
 			return
