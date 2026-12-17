@@ -8,7 +8,7 @@ import { ApiError } from "./api";
  * that needs a captcha, and only once one is needed. Gatehouse verifies every token.
  */
 
-export type CaptchaFlow = "signup" | "password_login" | "password_forgot" | "device_code";
+export type CaptchaFlow = "signup" | "password_login" | "password_forgot" | "device_code" | "email_code";
 
 /** What the server says about captchas (no secret: only the public site key). */
 export interface CaptchaSettings {

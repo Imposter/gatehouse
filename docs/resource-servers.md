@@ -53,6 +53,7 @@ Every request needs these checks:
 | `grant_id` | The grant, which is what users and admins revoke. Every token issued for a user has one; a client's own token has none. |
 | `email`, `email_verified` | Present only when the `email` scope was granted and the email is verified. Add `email` to a resource's `scopes` if its server needs the address. |
 | `auth_time` | When the user signed in. |
+| `acr` | The [acr level](configuration.md#acr-levels-and-step-up) the sign-in reached, when levels are configured. |
 | `iat`, `nbf`, `exp`, `jti` | `exp` is 10 minutes after `iat` by default. |
 | `cnf` | `{"x5t#S256": ...}` when the token is bound to the client's TLS certificate (RFC 8705). Accept it only on a connection with that certificate: the base64url SHA-256 of its DER. `{"jkt": ...}` when it is bound to a DPoP key (RFC 9449): see [DPoP](#dpop). A token can carry both. |
 | `act` | Set on a token from a [token exchange](configuration.md#token-exchange) in which a service acts for the user: `{"sub": "<the acting client>"}`, with the earlier actor nested in its own `act` when the user's token was itself exchanged. `sub` is still the user, `client_id` the acting client. Absent on the user's own tokens (and on impersonation). |
@@ -159,6 +160,26 @@ does the same without the middleware; `v.Verify(ctx, raw)` checks the token alon
 `claims.BoundTo(cert)` and `v.CheckDPoP(r, raw, claims)` yourself).
 There is a runnable example in
 [`examples/resource-server-go`](../examples/resource-server-go/main.go).
+
+## Step-up
+
+When a token's sign-in is too weak or too old for an action, answer as RFC 9470 says:
+`401` with `WWW-Authenticate: Bearer error="insufficient_user_authentication",
+acr_values="...", max_age=...`. The client then sends the user to `/authorize` with those
+`acr_values` and `max_age`, and Gatehouse steps the sign-in up. With the Go package:
+
+```go
+need := verifier.StepUp{ACRValues: []string{"urn:example:acr:mfa"}, MaxAge: 15 * time.Minute}
+mux.Handle("POST /notes/{id}/share", v.Middleware(v.RequireStepUp(shareHandler, need)))
+
+// or by hand:
+if c := verifier.FromContext(r.Context()); !c.HasACR("urn:example:acr:mfa") || !c.AuthenticatedWithin(15*time.Minute) {
+	v.InsufficientUserAuthentication(w, need)
+	return
+}
+```
+
+List every level that is good enough in `ACRValues` (they are compared by name).
 
 ## Python
 

@@ -38,20 +38,23 @@ import (
 
 // Claims are the claims of a Gatehouse access token.
 type Claims struct {
-	Issuer        string           `json:"iss"`
-	Subject       string           `json:"sub"` // Gatehouse's stable user ID; the client_id for a client's own token
-	Audience      jwt.Audience     `json:"aud"`
-	ClientID      string           `json:"client_id"`
-	Scope         string           `json:"scope"`
-	IssuedAt      *jwt.NumericDate `json:"iat"`
-	NotBefore     *jwt.NumericDate `json:"nbf"`
-	Expiry        *jwt.NumericDate `json:"exp"`
-	ID            string           `json:"jti"`
-	AuthTime      int64            `json:"auth_time"`
-	GrantID       string           `json:"grant_id"` // every token issued for a user has one
-	Email         string           `json:"email,omitempty"`
-	EmailVerified bool             `json:"email_verified,omitempty"`
-	Roles         []string         `json:"roles,omitempty"`
+	Issuer    string           `json:"iss"`
+	Subject   string           `json:"sub"` // Gatehouse's stable user ID; the client_id for a client's own token
+	Audience  jwt.Audience     `json:"aud"`
+	ClientID  string           `json:"client_id"`
+	Scope     string           `json:"scope"`
+	IssuedAt  *jwt.NumericDate `json:"iat"`
+	NotBefore *jwt.NumericDate `json:"nbf"`
+	Expiry    *jwt.NumericDate `json:"exp"`
+	ID        string           `json:"jti"`
+	AuthTime  int64            `json:"auth_time"`
+	// ACR is the authentication context class the user's sign-in reached (the server's
+	// acr.levels), or "".
+	ACR           string   `json:"acr,omitempty"`
+	GrantID       string   `json:"grant_id"` // every token issued for a user has one
+	Email         string   `json:"email,omitempty"`
+	EmailVerified bool     `json:"email_verified,omitempty"`
+	Roles         []string `json:"roles,omitempty"`
 	// Confirmation binds the token to a TLS client certificate (RFC 8705).
 	Confirmation *Confirmation `json:"cnf,omitempty"`
 	// Actor is set on a token from a token exchange (RFC 8693) in which a client acts for
@@ -522,7 +525,7 @@ func (v *Verifier) clientCert(r *http.Request) *x509.Certificate {
 	return nil
 }
 
-func (v *Verifier) challenge(w http.ResponseWriter, status int, code, scope string) {
+func (v *Verifier) challenge(w http.ResponseWriter, status int, code, scope string, extra ...string) {
 	parts := []string{fmt.Sprintf("resource_metadata=%q", v.MetadataURL())}
 	if code != "" {
 		parts = append(parts, fmt.Sprintf("error=%q", code))
@@ -530,6 +533,7 @@ func (v *Verifier) challenge(w http.ResponseWriter, status int, code, scope stri
 	if scope != "" {
 		parts = append(parts, fmt.Sprintf("scope=%q", scope))
 	}
+	parts = append(parts, extra...)
 	if !v.cfg.RequireDPoP && code != "invalid_dpop_proof" {
 		w.Header().Add("WWW-Authenticate", "Bearer "+strings.Join(parts, ", "))
 	}
@@ -540,4 +544,65 @@ func (v *Verifier) challenge(w http.ResponseWriter, status int, code, scope stri
 		code = "unauthorized"
 	}
 	fmt.Fprintf(w, `{"error":%q}`+"\n", code)
+}
+
+// ---- step-up (RFC 9470) -------------------------------------------------------------------
+
+// StepUp is what a resource needs of the user's sign-in (RFC 9470): one of ACRValues (any;
+// none: no level needed) and, with MaxAge > 0, a sign-in at most that long ago. Levels are
+// compared by name: list every level that is good enough, strongest first.
+type StepUp struct {
+	ACRValues []string
+	MaxAge    time.Duration
+}
+
+// HasACR reports whether the token's sign-in reached one of the levels.
+func (c *Claims) HasACR(values ...string) bool { return slices.Contains(values, c.ACR) }
+
+// AuthenticatedWithin reports whether the user signed in at most d ago (by auth_time). A
+// client's own token, with no sign-in, never is.
+func (c *Claims) AuthenticatedWithin(d time.Duration) bool {
+	if c.AuthTime == 0 {
+		return false
+	}
+	return time.Since(time.Unix(c.AuthTime, 0)) <= d
+}
+
+// Satisfies reports whether the token meets the requirement.
+func (c *Claims) Satisfies(s StepUp) bool {
+	if len(s.ACRValues) > 0 && !c.HasACR(s.ACRValues...) {
+		return false
+	}
+	return s.MaxAge <= 0 || c.AuthenticatedWithin(s.MaxAge)
+}
+
+// InsufficientUserAuthentication answers 401 with error="insufficient_user_authentication"
+// and the acr_values and max_age the client should ask for when it sends the user to sign
+// in again (RFC 9470 §3).
+func (v *Verifier) InsufficientUserAuthentication(w http.ResponseWriter, s StepUp) {
+	var extra []string
+	if len(s.ACRValues) > 0 {
+		extra = append(extra, fmt.Sprintf("acr_values=%q", strings.Join(s.ACRValues, " ")))
+	}
+	if s.MaxAge > 0 {
+		extra = append(extra, fmt.Sprintf("max_age=%d", int64(s.MaxAge.Seconds())))
+	}
+	v.challenge(w, http.StatusUnauthorized, "insufficient_user_authentication", "", extra...)
+}
+
+// RequireStepUp wraps a handler behind Middleware (or anything that verified the token) and
+// refuses tokens whose sign-in doesn't meet s with InsufficientUserAuthentication.
+func (v *Verifier) RequireStepUp(next http.Handler, s StepUp) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := FromContext(r.Context())
+		if c == nil {
+			v.challenge(w, http.StatusUnauthorized, "", "")
+			return
+		}
+		if !c.Satisfies(s) {
+			v.InsufficientUserAuthentication(w, s)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

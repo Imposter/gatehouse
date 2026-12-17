@@ -101,6 +101,9 @@ export interface LocalOptions {
   forgot: boolean;
   password_min_length: number;
   password_policy: PasswordPolicy;
+  /** Sign-in with a code sent by email; magic_link: the email has a sign-in link too. */
+  email_code?: boolean;
+  magic_link?: boolean;
 }
 export interface Org {
   id: string;
@@ -127,6 +130,8 @@ export interface Interaction {
   captcha?: CaptchaSettings;
   reauth?: boolean;
   methods?: string[];
+  /** The user is signed in; the app asks for a stronger sign-in (a second step). */
+  step_up?: boolean;
   theme: string;
   client?: Client;
   providers?: Provider[];
@@ -177,6 +182,8 @@ export interface Identity {
 export interface Security {
   has_password: boolean;
   totp: boolean;
+  phone?: string;
+  phone_verified: boolean;
   recovery_codes_left: number;
   passkeys: Passkey[];
   identities: Identity[];
@@ -184,7 +191,7 @@ export interface Security {
   recent_auth: boolean;
   reauth_url: string;
   amr: string[];
-  features: { password: boolean; passkeys: boolean; link: boolean; delete: boolean; email: boolean };
+  features: { password: boolean; passkeys: boolean; link: boolean; delete: boolean; email: boolean; phone: boolean; sms: boolean };
   password_min_length: number;
   password_policy: PasswordPolicy;
 }
@@ -276,7 +283,9 @@ export interface TotpSetup {
 
 export interface LoginStep {
   redirect?: string;
-  stage?: "mfa" | "check_email";
+  stage?: "mfa" | "check_email" | "email_code" | "other_browser";
   methods?: string[];
   reason?: string;
+  /** email_code: the email has a sign-in link too. */
+  link?: boolean;
 }

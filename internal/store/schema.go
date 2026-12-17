@@ -358,6 +358,77 @@ var migrations = []*gormigrate.Migration{
 			return nil
 		},
 	},
+	{
+		// One-time codes (and sign-in links) sent by email or text message.
+		ID: "022_login_codes",
+		Migrate: func(tx *gorm.DB) error {
+			type loginCode022 struct {
+				Key           string `gorm:"column:key;primaryKey"`
+				Realm         string `gorm:"column:realm;not null"`
+				UserID        string `gorm:"column:user_id;not null;default:''"`
+				Target        string `gorm:"column:target;not null;default:''"`
+				CodeHash      string `gorm:"column:code_hash;not null"`
+				LinkHash      string `gorm:"column:link_hash;not null;default:'';index:login_codes_link"`
+				Attempts      int    `gorm:"column:attempts;not null;default:0"`
+				CreatedAt     int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+				ExpiresAt     int64  `gorm:"column:expires_at;not null;index:login_codes_expires"`
+				LinkExpiresAt int64  `gorm:"column:link_expires_at;not null;default:0"`
+				UsedAt        *int64 `gorm:"column:used_at"`
+			}
+			return tx.Table("login_codes").AutoMigrate(&loginCode022{})
+		},
+	},
+	{
+		// A user's phone number, for codes by text message.
+		ID: "023_user_phone",
+		Migrate: func(tx *gorm.DB) error {
+			type user023 struct {
+				Phone         string `gorm:"column:phone;not null;default:''"`
+				PhoneVerified bool   `gorm:"column:phone_verified;not null;default:false"`
+			}
+			m := tx.Table("users").Migrator()
+			for _, f := range []string{"Phone", "PhoneVerified"} {
+				if m.HasColumn(&user023{}, f) {
+					continue
+				}
+				if err := m.AddColumn(&user023{}, f); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	},
+	{
+		// Required actions, and the terms a user accepted.
+		ID: "024_required_actions",
+		Migrate: func(tx *gorm.DB) error {
+			type user024 struct {
+				RequiredActions string `gorm:"column:required_actions;not null;default:''"`
+				TermsVersion    string `gorm:"column:terms_version;not null;default:''"`
+				TermsAcceptedAt int64  `gorm:"column:terms_accepted_at;not null;default:0"`
+			}
+			m := tx.Table("users").Migrator()
+			for _, f := range []string{"RequiredActions", "TermsVersion", "TermsAcceptedAt"} {
+				if m.HasColumn(&user024{}, f) {
+					continue
+				}
+				if err := m.AddColumn(&user024{}, f); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	},
+	{
+		// How the user signed in for a grant, for its tokens' acr.
+		ID: "025_grant_amr",
+		Migrate: func(tx *gorm.DB) error {
+			if tx.Migrator().HasColumn("grants", "amr") {
+				return nil
+			}
+			return tx.Exec(`ALTER TABLE grants ADD COLUMN amr TEXT NOT NULL DEFAULT ''`).Error
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references

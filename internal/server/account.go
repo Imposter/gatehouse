@@ -12,6 +12,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -94,6 +95,8 @@ type apiIdentity struct {
 type apiSecurity struct {
 	HasPassword       bool             `json:"has_password"`
 	TOTP              bool             `json:"totp"`
+	Phone             string           `json:"phone,omitempty"`
+	PhoneVerified     bool             `json:"phone_verified"`
 	RecoveryCodesLeft int              `json:"recovery_codes_left"`
 	Passkeys          []*store.Passkey `json:"passkeys"`
 	Identities        []apiIdentity    `json:"identities"`
@@ -113,6 +116,9 @@ type accountFeatures struct {
 	Link     bool `json:"link"`
 	Delete   bool `json:"delete"`
 	Email    bool `json:"email"`
+	// Phone: numbers can be added (sms is configured); SMS: a verified one is a second factor.
+	Phone bool `json:"phone"`
+	SMS   bool `json:"sms"`
 }
 
 // apiRecoveryCodes carries newly made recovery codes: always from the recovery codes
@@ -154,6 +160,8 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 	return apiSecurity{
 		HasPassword:       pwErr == nil,
 		TOTP:              totpErr == nil,
+		Phone:             user.Phone,
+		PhoneVerified:     user.PhoneVerified,
 		RecoveryCodesLeft: recovery,
 		Passkeys:          passkeys,
 		Identities:        identities,
@@ -167,6 +175,8 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 			Link:     *s.cfg.Account.AllowLink && len(s.cfg.Upstreams) > 0,
 			Delete:   *s.cfg.Account.AllowDelete,
 			Email:    s.mailer != nil,
+			Phone:    s.cfg.SMSEnabled(),
+			SMS:      s.cfg.SMSSecondFactor(),
 		},
 		PasswordMinLength: s.cfg.Local.PasswordMinLength,
 		PasswordPolicy:    policyOf(s.cfg),
@@ -208,6 +218,7 @@ func (s *Server) apiUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.audit(r, store.AuditEvent{Event: "profile_updated", UserID: user.ID})
+	s.store.DropRequiredActions(r.Context(), user.ID, config.ActionUpdateProfile)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -334,6 +345,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	s.store.RevokeUserGrants(ctx, user.ID, "password_changed")
 	s.deliveries.poke()
 	s.audit(r, store.AuditEvent{Event: "password_changed", UserID: user.ID})
+	s.store.DropRequiredActions(ctx, user.ID, config.ActionUpdatePassword)
 	if user.Email != "" {
 		m := s.mailText(r, user)
 		s.sendMail(r, mailChange, user.Email, letter{
@@ -447,7 +459,7 @@ func (s *Server) apiTOTPRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	s.store.DeleteTOTP(ctx, user.ID)
-	if keys, _ := s.store.Passkeys(ctx, user.ID); len(keys) == 0 {
+	if !s.hasEnrolledFactor(ctx, user.ID) {
 		s.store.DeleteRecoveryCodes(ctx, user.ID)
 	}
 	s.audit(r, store.AuditEvent{Event: "mfa_removed", UserID: user.ID, Detail: map[string]any{"method": "totp"}})
@@ -459,7 +471,7 @@ func (s *Server) apiRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if len(s.mfaMethods(r.Context(), user.ID)) == 0 {
+	if !s.hasEnrolledFactor(r.Context(), user.ID) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "no_mfa"})
 		return
 	}
@@ -575,7 +587,7 @@ func (s *Server) apiPasskeyDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
-	if len(s.mfaMethods(ctx, user.ID)) == 0 {
+	if !s.hasEnrolledFactor(ctx, user.ID) {
 		s.store.DeleteRecoveryCodes(ctx, user.ID)
 	}
 	s.audit(r, store.AuditEvent{Event: "passkey_removed", UserID: user.ID})

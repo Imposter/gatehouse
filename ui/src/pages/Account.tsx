@@ -3,7 +3,7 @@ import { Card, Loading, useUI } from "../App";
 import { api, ApiError, go, type Account as AccountData, type Redirect } from "../api";
 import { ErrorPage } from "./ErrorPage";
 import { Alert } from "../ui";
-import { DeleteAccount, Linked, Passkeys, Password, Profile, Section, TwoStep } from "./Security";
+import { DeleteAccount, Linked, Passkeys, Password, Phone, Profile, Section, TwoStep } from "./Security";
 import { SignInRequests } from "./SignInRequests";
 import { AccountAttributes, Organizations } from "./AccountOrgs";
 import type { Strings } from "../strings";
@@ -94,6 +94,7 @@ export function Account() {
       <h2 className="gh-section-title">{t("account.security")}</h2>
       <Password data={data} reload={load} />
       <TwoStep data={data} reload={load} />
+      <Phone data={data} reload={load} />
       <Passkeys data={data} reload={load} />
       <Linked data={data} reload={load} />
 

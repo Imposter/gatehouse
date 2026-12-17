@@ -172,10 +172,66 @@ name, realm or the service's name, and (opt-in) not known from breaches through 
 Been Pwned range API, which sees only the first five hex digits of the password's SHA-1.
 See [Passwords](configuration.md#passwords).
 
+## Sign-in by email
+
+Emailed codes and links (`local.email_code`, `local.magic_link`) are off by default.
+
+- **No account discovery.** Asking for a code gets the same answer, after the same work,
+  for any address. An address with no account, or one not yet confirmed, gets no mail, as
+  with forgot-password.
+- **Bound to the sign-in.** A code is stored for one sign-in interaction, which is tied to
+  the browser that started it. It can't finish any other sign-in. It is kept only as an
+  HMAC, works once, expires (`ttl`), and allows 5 guesses. Each guess also counts as a
+  failed sign-in for the account lockout and the per-network throttle, and a captcha can
+  be required (`captcha.on: [email_code]`). Asking again replaces the code.
+- **Links only work in the same browser.** A link opened in another browser, by a mail
+  scanner, or by someone the mail was forwarded to signs nobody in and isn't used up; that
+  page asks for the code in the original browser. So a phishing page that starts a sign-in
+  and has the victim click the link gets nothing: the session would land in the victim's
+  browser, not the attacker's. Codes can still be phished by a page that asks the victim
+  to type one in, as with any code.
+- **Other factors still apply.** An account with TOTP, a passkey or SMS must still use one
+  after an emailed code or link.
+- **As a second factor** (`email_code.second_factor`) an emailed code is weaker than TOTP
+  or a passkey: whoever controls the mailbox, which is also where password resets go, has
+  both factors. It is only offered as an alternative when another factor is enrolled, or
+  when a policy needs a second step.
+
+## Step-up
+
+[ACR levels](configuration.md#acr-levels-and-step-up) let apps and APIs require a second
+factor for some sign-ins. A step-up asks only for the missing factor, bound to the same
+browser and sign-in as any second step, with the same throttles and lockout. It makes a new
+session (no fixation) whose `amr` and `acr` say what was used. Gatehouse has no "remember
+this device": a cookie that skips the second factor would make `acr` claim a factor that
+wasn't used, and anyone who copied it would pass.
+
+## Text messages
+
+SMS codes (`sms`) are off by default. NIST SP 800-63B lists them as a restricted
+authenticator: a number can be taken over by a SIM swap or a port-out, and messages can be
+intercepted. Offer them where people have nothing better, and steer them to an
+authenticator app or a passkey.
+
+- **Toll fraud.** Attackers trigger messages to premium numbers they are paid for. So
+  `allowed_prefixes` is required (there is no "send anywhere"), `blocked_prefixes` can carve
+  out ranges, and messages are capped per number (hour and day), per account (day), per
+  network (hour) and per realm (`daily_cap`), shared through Redis when it is set up.
+  Refused messages are audited (`sms_dropped`) and count against nothing. Only a signed-in
+  account with a recent sign-in, or a sign-in that already passed its password, can cause a
+  message.
+- **Codes** are bound to what they're for (one sign-in, or one account's number change),
+  kept as an HMAC, expire after `code_ttl`, work once and allow 5 guesses. Guesses also count
+  toward the account's second-factor throttle and lockout.
+- **Numbers** must be E.164 and are saved only after their code comes back. Logs and audit
+  events show them masked.
+- Provider credentials come from files or the environment (`auth_token_file`,
+  `secret_file`, `${VAR}`), and the webhook body is signed.
+
 ## Captchas
 
 Optional Cloudflare Turnstile or Google reCAPTCHA (v2 or v3) in front of sign-up, password
-sign-in, reset requests and device codes, always or only after failures. The secret key
+sign-in, reset requests, device codes and email codes, always or only after failures. The secret key
 stays on the server; every token is verified with the provider (success, hostname, action,
 the sign-in it was solved for, age, v3 score), accepted once, and verification fails closed.
 The CSP of the pages with a widget allows exactly the provider's origins. See

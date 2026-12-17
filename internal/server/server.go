@@ -56,6 +56,8 @@ type Options struct {
 	BreachCheckURL string
 	// CaptchaVerifyURL replaces the captcha provider's siteverify endpoint.
 	CaptchaVerifyURL string
+	// SMSBaseURL replaces https://api.twilio.com and https://verify.twilio.com (for tests).
+	SMSBaseURL string
 }
 
 type Server struct {
@@ -74,6 +76,8 @@ type Server struct {
 	mux        *http.ServeMux
 	mailer     mail.Sender
 	mailQuota  *mailQuota
+	smsQuota   *smsQuota
+	sms        smsProvider
 	mailWorker mailWorker
 	notices    onceEvery
 	shared     *shared // Redis, when configured (one client for every realm)
@@ -143,6 +147,8 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		}
 	}
 	s.mailQuota = &mailQuota{}
+	s.smsQuota = newSMSQuota()
+	s.sms = newSMSProvider(&cfg.SMS, opts.SMSBaseURL)
 	s.mailer = opts.Mailer
 	if s.mailer == nil && cfg.SMTP.Enabled() {
 		s.mailer = mail.NewSMTP(&cfg.SMTP)
@@ -291,6 +297,13 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	auth("POST "+p+"/api/v1/interactions/{id}/passkey/begin", s.apiPasskeyBegin)
 	auth("POST "+p+"/api/v1/interactions/{id}/passkey/finish", s.apiPasskeyFinish)
 	auth("POST "+p+"/api/v1/interactions/{id}/signup", s.apiSignup)
+	auth("POST "+p+"/api/v1/interactions/{id}/email-code", s.apiEmailCode)
+	auth("POST "+p+"/api/v1/interactions/{id}/email-code/verify", s.apiEmailCodeVerify)
+	auth("POST "+p+"/api/v1/interactions/{id}/mfa/send", s.apiMFASend)
+	api("GET "+p+"/api/v1/interactions/{id}/actions", s.apiGetActions)
+	api("POST "+p+"/api/v1/interactions/{id}/actions/terms", s.apiAcceptTerms)
+	api("POST "+p+"/api/v1/interactions/{id}/actions/continue", s.apiActionsContinue)
+	auth("POST "+p+"/api/v1/email/login", s.apiEmailLogin)
 	auth("POST "+p+"/api/v1/device", s.apiDeviceCode)
 	// Email links.
 	auth("POST "+p+"/api/v1/password/forgot", s.apiForgotPassword)
@@ -307,6 +320,9 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	api("POST "+p+"/api/v1/account/totp", s.apiTOTPSetup)
 	auth("POST "+p+"/api/v1/account/totp/confirm", s.apiTOTPConfirm)
 	api("DELETE "+p+"/api/v1/account/totp", s.apiTOTPRemove)
+	auth("POST "+p+"/api/v1/account/phone", s.apiPhoneStart)
+	auth("POST "+p+"/api/v1/account/phone/verify", s.apiPhoneVerify)
+	api("DELETE "+p+"/api/v1/account/phone", s.apiPhoneRemove)
 	api("POST "+p+"/api/v1/account/recovery-codes", s.apiRecoveryCodes)
 	api("POST "+p+"/api/v1/account/passkeys/begin", s.apiPasskeyRegisterBegin)
 	api("POST "+p+"/api/v1/account/passkeys/finish", s.apiPasskeyRegisterFinish)
@@ -334,6 +350,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("POST "+p+"/admin/api/v1/users/{id}/disable", s.adminSetDisabled(true))
 		admin("POST "+p+"/admin/api/v1/users/{id}/enable", s.adminSetDisabled(false))
 		admin("POST "+p+"/admin/api/v1/users/{id}/unlock", s.adminUnlock)
+		admin("PUT "+p+"/admin/api/v1/users/{id}/required-actions", s.adminSetRequiredActions)
 		admin("GET "+p+"/admin/api/v1/grants", s.adminGrants)
 		admin("POST "+p+"/admin/api/v1/grants/{id}/revoke", s.adminRevokeGrant)
 		admin("GET "+p+"/admin/api/v1/audit", s.adminAudit)

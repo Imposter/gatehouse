@@ -181,14 +181,14 @@ func (s *Store) poll(ctx context.Context, table, keyCol, key string) (slowDown b
 // RedeemDevice atomically marks an approved device authorization used and creates the
 // grant and first refresh token. It returns ErrNotFound if it was already used.
 func (s *Store) RedeemDevice(ctx context.Context, d *DeviceCode, dpopJKT string, absolute, sliding time.Duration) (*Grant, string, error) {
-	g := s.newGrant(d.ClientID, d.UserID, d.Resource, d.Scopes, d.AuthTime, dpopJKT, absolute)
+	g := s.newGrant(d.ClientID, d.UserID, d.Resource, d.Scopes, d.AuthTime, d.AMR, dpopJKT, absolute)
 	refresh, err := s.redeemApproved(ctx, "device_codes", "device_hash", d.DeviceHash, g, sliding)
 	return g, refresh, err
 }
 
-func (s *Store) newGrant(clientID, userID, resource string, scopes []string, authTime int64, dpopJKT string, absolute time.Duration) *Grant {
+func (s *Store) newGrant(clientID, userID, resource string, scopes []string, authTime int64, amr, dpopJKT string, absolute time.Duration) *Grant {
 	t := now()
-	return &Grant{ID: NewID(), Realm: s.realm, ClientID: clientID, UserID: userID, Resource: resource, Scopes: scopes, AuthTime: authTime,
+	return &Grant{ID: NewID(), Realm: s.realm, ClientID: clientID, UserID: userID, Resource: resource, Scopes: scopes, AuthTime: authTime, AMR: amr,
 		CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT}
 }
 

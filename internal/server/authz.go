@@ -351,6 +351,9 @@ func (s *Server) claimsSupported() []string {
 	if s.cfg.Organizations.Enabled {
 		add("org_id", "org_slug", "org_name", "org_roles")
 	}
+	if s.cfg.ACREnabled() {
+		add("acr", "amr")
+	}
 	for _, cl := range s.cfg.Clients {
 		for _, m := range cl.Claims {
 			add(m.Claim)

@@ -141,7 +141,13 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 		out.Stage = "logout"
 	case ix.UserID == "" && ix.PendingUserID != "":
 		out.Stage = "mfa"
-		out.mfaStage = &mfaStage{Methods: s.mfaMethods(r.Context(), ix.PendingUserID)}
+		out.mfaStage = &mfaStage{}
+		if u, err := s.store.User(r.Context(), ix.PendingUserID); err == nil {
+			out.mfaStage.Methods = s.offeredFactors(r.Context(), ix, u)
+			if ix.Params.StepUp != nil {
+				out.mfaStage.StepUp = true
+			}
+		}
 	case ix.UserID == "":
 		out.Stage = "login"
 		out.loginStage = &loginStage{
@@ -154,6 +160,8 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 				Forgot:            s.cfg.LocalEnabled() && s.mailer != nil,
 				PasswordMinLength: s.cfg.Local.PasswordMinLength,
 				PasswordPolicy:    policyOf(s.cfg),
+				EmailCode:         s.cfg.EmailSignIn() && s.mailer != nil,
+				MagicLink:         s.cfg.EmailSignIn() && s.mailer != nil && s.cfg.Local.MagicLink.Enabled,
 			},
 			Passkeys:         s.cfg.PasskeysEnabled(),
 			Captcha:          s.captchaFor(r, ix),
@@ -244,10 +252,16 @@ type apiLocal struct {
 	PasswordMinLength int      `json:"password_min_length"`
 	// PasswordPolicy is what a new password must meet, for the hints at sign-up.
 	PasswordPolicy passwordPolicy `json:"password_policy"`
+	// EmailCode offers sign-in with a code sent by email; MagicLink says the email has a
+	// sign-in link too.
+	EmailCode bool `json:"email_code"`
+	MagicLink bool `json:"magic_link"`
 }
 
 type mfaStage struct {
 	Methods []string `json:"methods"`
+	// StepUp: the user is signed in, and the app asks for a stronger sign-in.
+	StepUp bool `json:"step_up,omitempty"`
 }
 
 type approvalStage struct {

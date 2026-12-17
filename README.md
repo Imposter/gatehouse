@@ -43,8 +43,10 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 
 ### 🔑 Sign-in your way
 **Upstream OpenID Connect providers** (Google or any issuer) and **OAuth 2.0 providers**
-(GitHub, Discord, Facebook, X presets, or any with a user info API), **local password accounts**
-and **passkeys**. TOTP and passkeys work as second factors, with recovery codes.
+(GitHub, Discord, Facebook, X presets, or any with a user info API), **local password accounts**,
+**passkeys**, and optional **emailed codes and sign-in links** that only work in the browser
+that asked. TOTP and passkeys work as second factors, with recovery codes; **SMS codes**
+(Twilio Verify, Twilio or your own webhook, with toll-fraud limits) are an opt-in one.
 
 </td>
 <td width="50%" valign="top">
@@ -56,7 +58,9 @@ services: **client credentials**, **`private_key_jwt`**, **mTLS** client auth an
 (**RFC 8705**), **introspection** (**RFC 7662**) and **token exchange** (**RFC 8693**). For
 TVs and CLIs: **device authorization** (**RFC 8628**); for call centers and tills: **CIBA**
 (poll and ping), approved on the account page. **Back-channel logout**. Hardening: **PAR** (**RFC 9126**),
-signed request objects (**RFC 9101**), **JARM** and **DPoP** (**RFC 9449**).
+signed request objects (**RFC 9101**), **JARM** and **DPoP** (**RFC 9449**). **ACR levels**
+with `acr_values`, essential `acr` claims and **step-up** (**RFC 9470** helpers in the Go
+verifier).
 
 </td>
 </tr>
@@ -85,7 +89,9 @@ Chinese and right-to-left Arabic), chosen by `ui_locales`, the user or the brows
 
 ### 👤 Self-service accounts
 An **account page** for profile, email, password, MFA, passkeys, linked sign-ins, sessions
-and connected apps. Invites, sign-up and password reset by email.
+and connected apps. Invites, sign-up and password reset by email. **Required actions** after
+sign-in (verify email, new password, set up MFA, versioned **terms of service**, complete the
+profile), set by admins or by policy such as `mfa.required_for`.
 Nested **groups**, composite and per-app **roles**, typed **user attributes** and **claim
 mappers** decide what tokens say. **Organizations** for B2B apps: members with roles, invitations, an organization picker and
 sign-in through each organization's own provider.
@@ -196,6 +202,7 @@ gatehouse users invite EMAIL [NAME]
 gatehouse users reset-link ID      one-time set-password link
 gatehouse users reset-mfa ID       remove TOTP, recovery codes and passkeys
 gatehouse users unlock ID          end a lockout
+gatehouse users require ID [ACTION...]  actions for the next sign-in (none: clear them)
 gatehouse users disable ID | enable ID | delete ID
 gatehouse grants list [--user ID] [--client ID] [--all]
 gatehouse grants revoke ID
@@ -235,7 +242,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 
 | Guide | What it covers |
 |---|---|
-| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMTP, roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
+| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMS, SMTP, roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
 | [Organizations](docs/organizations.md) | B2B organizations: members and roles, invitations, the organization picker, org claims, home realm discovery |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |
 | [Security](docs/security.md) | Protocol and browser protections, password policy, captchas, lockout, rate limits, email limits, reporting a vulnerability |

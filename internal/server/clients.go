@@ -47,6 +47,7 @@ type client struct {
 	BoundTokens            bool                  // access tokens bound to its certificate (RFC 8705)
 	Exchange               *config.TokenExchange // its token exchange policy (RFC 8693), or nil
 	RequirePAR             bool                  // authorization requests only through PAR (RFC 9126)
+	RequireACR             string                // the acr level its sign-ins must reach
 	RequireSigned          bool                  // authorization requests only as signed request objects (RFC 9101)
 	DPoPBound              bool                  // every token request must carry a DPoP proof (RFC 9449)
 	// Back-channel logout (OpenID Connect Back-Channel Logout 1.0): where its logout tokens
@@ -82,7 +83,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			FirstParty: c.FirstParty, Theme: c.Theme, SigningAlg: c.SigningAlg,
 			GrantTypes: c.GrantTypes, AuthMethods: c.AuthMethods(), JWKS: c.KeySet(), JWKSURI: c.JWKSURI,
 			BoundTokens: c.CertificateBoundTokens, Exchange: c.TokenExchange,
-			RequirePAR: c.RequirePAR, RequireSigned: c.RequireSignedRequestObject, DPoPBound: c.DPoPBoundAccessTokens,
+			RequirePAR: c.RequirePAR, RequireACR: c.RequireACR, RequireSigned: c.RequireSignedRequestObject, DPoPBound: c.DPoPBoundAccessTokens,
 			BackchannelLogoutURI: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
 			CIBAMode: c.BackchannelTokenDeliveryMode, CIBANotifyURI: c.BackchannelClientNotificationEndpoint,
 			CIBARecentLogin: c.CIBARequireRecentLogin, CIBAMFA: c.CIBARequireMFA,

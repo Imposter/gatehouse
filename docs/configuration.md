@@ -254,6 +254,14 @@ local:
   link_ttl: 24h                # verify, email-change and admin reset links; default 24h
   reset_ttl: 1h                # forgot-password links; default 1h
   invite_ttl: 168h             # invite links; default 7 days
+  email_code:                  # passwordless sign-in with an emailed code; needs smtp
+    enabled: false             # default false
+    ttl: 10m                   # default 10m, 1m to 1h
+    length: 6                  # digits, 6 to 8; default 6
+    second_factor: false       # also offer an emailed code as a second step; default false
+  magic_link:                  # adds a sign-in link to the same email; needs smtp
+    enabled: false             # default false
+    ttl: 15m                   # default 15m, 1m to 1h
 ```
 
 - `invite`: only admins create accounts, with the CLI or the admin API.
@@ -268,6 +276,20 @@ local:
 - `max_failed_logins` and `lockout` are the per-network throttle (see
   [Security](security.md#lockout)). The account-wide lockout is the separate
   [`lockout`](#account-lockout) section.
+- `email_code` adds "Email me a code" to the sign-in page. Someone enters an address and
+  gets a code that signs them in to that one sign-in, in that browser. The answer is the
+  same whether or not the address has an account, and nothing is sent to an address
+  without a confirmed account. A code works once and allows 5 guesses; guesses count
+  toward the [lockout](#account-lockout) and the per-network throttle like passwords. The
+  method is in `amr` as `otp email`. An account with TOTP or a passkey still has to use it
+  after the code.
+- `magic_link` puts a link in the same email. The link only signs in from the browser that
+  asked for it; opened anywhere else (another device, a mail scanner, someone the email
+  was forwarded to) it signs nobody in and says to type the code instead. `amr` is `email`.
+  See [Security](security.md#sign-in-by-email).
+- `email_code.second_factor` offers an emailed code as the second step next to TOTP,
+  passkeys and SMS. It is weaker (see [Security](security.md#sign-in-by-email)), and it is
+  never asked for on its own: an account with no other factor has no second step.
 
 ## Passwords
 
@@ -348,7 +370,7 @@ captcha:
   provider: turnstile          # turnstile (Cloudflare) | recaptcha_v2 | recaptcha_v3 (Google)
   site_key: 0x4AAAAAAA...      # public: the browser renders the widget with it
   secret_key: ${CAPTCHA_SECRET} # or secret_file; never sent to the browser
-  on: [signup, password_login, password_forgot, device_code] # default: all four
+  on: [signup, password_login, password_forgot, device_code, email_code] # default: all five
   mode: always                 # always (default) | after_failures
   failures: 3                  # after_failures: failures before a captcha is asked for
   failure_window: 1h           # ... counted over this window; default 1h
@@ -400,6 +422,112 @@ passkeys:
 `rp_id` must be a domain name. With an IP-address issuer such as `https://10.0.0.5`, set
 `passkeys.enabled: false`. Use `localhost` for local testing. Passkeys are created as
 discoverable credentials with user verification required.
+
+## MFA policy and terms
+
+```yaml
+mfa:
+  required_for: {domains: [example.com]} # an access rule; default nobody
+terms:
+  version: "2026-01"           # letters, digits, . _ -; a new version asks everyone again
+  url: https://example.com/terms
+  required: true
+```
+
+- `mfa.required_for` uses the [access rule](#roles-and-access-rules) syntax. Users it
+  names without a second factor are asked to set one up after signing in (the
+  `configure_mfa` [required action](accounts.md#required-actions)).
+- With `terms.required`, users accept the current `version` once, at their next sign-in.
+  The page links to `url`. Each realm can have its own.
+
+## ACR levels and step-up
+
+Authentication context classes (OpenID Connect `acr`) are off unless levels are listed.
+
+```yaml
+acr:
+  levels:                      # weakest first
+    - {value: "urn:example:acr:basic"}            # any sign-in
+    - {value: "urn:example:acr:mfa", amr: [mfa]}  # a second factor (or a passkey)
+    - {value: "urn:example:acr:hwk", amr: [hwk]}  # a passkey
+clients:
+  - client_id: payments
+    require_acr: "urn:example:acr:mfa"   # every sign-in to this client
+resources:
+  - url: https://api.example.com/payments
+    require_acr: "urn:example:acr:mfa"   # every sign-in for tokens for it
+```
+
+- A level is reached when the sign-in's `amr` has every method in its `amr` list, or a
+  stronger level is reached. Tokens (ID and access, refreshed ones too) carry the strongest
+  level reached as `acr`. Discovery lists `acr_values_supported`, says
+  `claims_parameter_supported: true`, and adds `acr` to `claims_supported`.
+- Apps ask with `acr_values` (voluntary, in order of preference) or the `claims` parameter
+  (`{"id_token": {"acr": {"essential": true, "values": [...]}}}`; only `acr` is read), also
+  inside [request objects](#authorization-request-hardening). The first level asked for
+  that the session reached, or can reach with a second step, is used. A voluntary request
+  out of reach goes on with what the sign-in reached; an essential one, or `require_acr`,
+  fails with `unmet_authentication_requirements`.
+- **Step-up.** When the session is short of the level and the user has a factor that
+  reaches it, the sign-in page asks for that second step only, not the password again. The
+  new session has the combined `amr` and a new `auth_time`. With `prompt=none` the app gets
+  `interaction_required`. When only a factor the user hasn't set up yet would reach a level
+  that must be reached, they set one up first (the `configure_mfa`
+  [required action](accounts.md#required-actions)).
+- `max_age` works as before: an older session signs in again.
+- There is no "remember this device" to skip the second step. It would be a long-lived
+  bearer cookie that stands in for a factor, so a copied cookie would pass for MFA, and
+  `amr` and `acr` would claim a second factor the sign-in didn't use. Use longer sessions
+  (`tokens.session_max_ttl`) instead.
+- Resource servers check `acr` and `auth_time` and answer RFC 9470's
+  `insufficient_user_authentication`; the Go [`verifier`](resource-servers.md#step-up) does both.
+
+## SMS
+
+Codes by text message: a second factor, and the check that a number people add on the
+account page is theirs. Off unless `provider` is set. NIST SP 800-63B calls SMS a
+*restricted* authenticator (SIM swaps, number porting, interception), so prefer TOTP or
+passkeys; see [Security](security.md#text-messages).
+
+```yaml
+sms:
+  provider: twilio             # twilio_verify | twilio | webhook
+  allowed_prefixes: ["+1", "+44"] # required: E.164 prefixes (country codes or longer)
+  blocked_prefixes: ["+1900"]  # refused even under an allowed prefix
+  second_factor: true          # default true; false only verifies numbers
+  code_ttl: 5m                 # default 5m, 1m to 15m
+  code_length: 6               # default 6, 6 to 8 (twilio_verify makes its own)
+  timeout: 10s                 # one call to the provider; default 10s
+  limits:
+    per_number_per_hour: 3     # default 3
+    per_number_per_day: 10     # default 10
+    per_account_per_day: 10    # default 10
+    per_network_per_hour: 10   # default 10
+    daily_cap: 500             # the realm's messages per day, all numbers; default 500
+  twilio:
+    account_sid: AC0123...     # twilio and twilio_verify
+    auth_token_file: /run/secrets/twilio # or auth_token: ${TWILIO_AUTH_TOKEN}
+    from: "+14155550199"       # twilio: from or messaging_service_sid
+    # messaging_service_sid: MG0123...
+    # verify_service_sid: VA0123...   # twilio_verify
+  # webhook:
+  #   url: https://sms-gateway.internal/send
+  #   secret_file: /run/secrets/sms-webhook # at least 32 characters
+```
+
+- `twilio_verify`: Twilio Verify makes, sends and checks the code (and picks the message
+  and its language). Gatehouse still binds the code to the sign-in and counts guesses.
+- `twilio`: Gatehouse makes the code and sends its own localized message through
+  Programmable Messaging.
+- `webhook`: Gatehouse POSTs `{"to", "message", "code", "locale"}` as JSON to `url`, with a
+  `Gatehouse-Signature: t=<unix time>,v1=<hex>` header, where `v1` is HMAC-SHA256 of
+  `<t>.<body>` under the secret. Check the signature and reject old `t` values. Any 2xx
+  answer is success. The URL must be https (http only to localhost).
+- Every limit applies before a message is sent, and a message refused by one counts against
+  none. With [Redis](#redis) they are shared by every instance, otherwise per instance.
+- People add a number on the account page (a recent sign-in is needed). It is saved once
+  the texted code is typed back; until then the old number stays. Removing it, or an admin
+  MFA reset, removes the second factor. `amr` gets `sms mfa`.
 
 ## SMTP
 
@@ -954,9 +1082,10 @@ asymmetric algorithm; `typ` `oauth-authz-req+jwt`, `JWT` or none). `iss` is the 
 `aud` is the issuer, `exp` is at most 10 minutes away (and `nbf`, if set, at most 10 minutes
 ago), and a `jti`, if set, is accepted once. The claims are the authorization request's
 parameters (`response_type`, `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`,
-`code_challenge_method`, `prompt`, `max_age`, `resource`, `response_mode`, `dpop_jkt`), and
-only they count: parameters outside the request object are ignored, except `client_id`, which
-must match. Encrypted request objects and the `claims` parameter are not supported.
+`code_challenge_method`, `prompt`, `max_age`, `resource`, `response_mode`, `dpop_jkt`,
+`acr_values`, and `claims` with [acr levels](#acr-levels-and-step-up)), and only they count:
+parameters outside the request object are ignored, except `client_id`, which must match.
+Encrypted request objects are not supported, nor `claims` without acr levels.
 `request_uri` takes only URNs from the PAR endpoint; Gatehouse never fetches a request object
 from a URL (discovery says `request_uri_parameter_supported: false`).
 

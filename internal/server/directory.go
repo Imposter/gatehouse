@@ -645,6 +645,7 @@ func (s *Server) apiUpdateAttributes(w http.ResponseWriter, r *http.Request) {
 		writeDirectoryError(w, err)
 		return
 	}
+	s.store.DropRequiredActions(r.Context(), user.ID, config.ActionUpdateProfile)
 	w.WriteHeader(http.StatusNoContent)
 }
 

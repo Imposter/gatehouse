@@ -17,6 +17,7 @@ gatehouse users invite EMAIL [NAME]
 gatehouse users reset-link ID      one-time set-password link
 gatehouse users reset-mfa ID       remove TOTP, recovery codes and passkeys
 gatehouse users unlock ID          end a lockout and clear the account's guess counters
+gatehouse users require ID [ACTION...]  required actions at the next sign-in; none clears them
 gatehouse users disable ID | enable ID | delete ID
 gatehouse users access ID          groups, roles (with where they come from) and organizations
 gatehouse users grant-role ID ROLE [--client ID | --resource URL]
@@ -78,6 +79,7 @@ log. It takes the realm's `admin` token or the top-level one.
 | `POST /admin/api/v1/users/{id}/disable` | Disable a user. Their refreshes then fail. |
 | `POST /admin/api/v1/users/{id}/enable` | Enable a user. |
 | `POST /admin/api/v1/users/{id}/unlock` | End the account's [lockout](configuration.md#account-lockout) and clear its guess counters (the per-network pauses too). `204`, or `404` for an unknown user. |
+| `PUT /admin/api/v1/users/{id}/required-actions` | `{"actions": [...]}`: what the user must do at their next sign-in, replacing the list (`[]` clears it): `verify_email`, `update_password`, `configure_totp`, `configure_mfa`, `update_profile`, `accept_terms` (asks for the current terms again). `204`; `400 invalid_action`. See [Required actions](accounts.md#required-actions). |
 | `GET /admin/api/v1/grants?user_id=&client_id=&all=true` | List grants. |
 | `POST /admin/api/v1/grants/{id}/revoke` | Revoke a grant. |
 | `GET /admin/api/v1/audit?event=&limit=` | Audit events: newest first, up to 1000, default 100. |
