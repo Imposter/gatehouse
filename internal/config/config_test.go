@@ -97,7 +97,7 @@ func TestAccess(t *testing.T) {
 		{"x", "", false, false},
 	}
 	for _, c := range cases {
-		if got := a.Allows([]string{c.id}, c.email, c.verified); got != c.want {
+		if got := a.Allows(&Subject{IDs: []string{c.id}, Email: c.email, EmailVerified: c.verified}); got != c.want {
 			t.Errorf("%+v: got %v", c, got)
 		}
 	}

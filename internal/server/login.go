@@ -186,6 +186,12 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// An address at an organization's domain signs in through the organization's provider
+	// (home realm discovery): the browser is sent there, and no password is checked.
+	if to := s.homeRealm(ctx, body.Email, r.PathValue("id")); to != "" {
+		writeJSON(w, http.StatusOK, apiRedirect{Redirect: to})
+		return
+	}
 	keys := captchaKeys(r, body.Email)
 	if !s.checkCaptcha(w, r, config.CaptchaPasswordLogin, body.Captcha, captchaBinding(ix), keys) {
 		return
@@ -393,8 +399,19 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		Name     string `json:"name"`
 		Password string `json:"password"`
 		Captcha  string `json:"captcha"`
+		// Attributes are values of the attributes the form asks for.
+		Attributes Attributes `json:"attributes"`
 	}
 	if !decodeBody(w, r, &body) {
+		return
+	}
+	if to := s.homeRealm(r.Context(), body.Email, r.PathValue("id")); to != "" {
+		writeJSON(w, http.StatusOK, apiRedirect{Redirect: to})
+		return
+	}
+	attrs, aerr := s.signupAttributes(body.Attributes)
+	if aerr != nil {
+		writeDirectoryError(w, aerr)
 		return
 	}
 	// Every sign-up counts toward a captcha in after_failures mode: each makes an account
@@ -457,6 +474,13 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		s.store.DeleteUser(ctx, u.ID)
 		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
 		return
+	}
+	if len(attrs) > 0 {
+		if err := s.store.SetUserAttributes(ctx, u.ID, attrs, nil); err != nil {
+			s.store.DeleteUser(ctx, u.ID)
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+			return
+		}
 	}
 	s.audit(r, store.AuditEvent{Event: "signup", ClientID: ix.Params.ClientID, UserID: u.ID})
 	if s.mailer != nil {

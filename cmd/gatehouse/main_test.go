@@ -182,3 +182,100 @@ func TestRealmFlag(t *testing.T) {
 		}
 	}
 }
+
+// The groups, roles, attributes and organizations commands, against a throwaway database.
+func TestAuthzCommands(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "gh.yaml")
+	os.WriteFile(cfgPath, []byte("issuer: http://localhost:8080\nlisten: 127.0.0.1:8080\ndata_dir: "+filepath.Join(dir, "data")+
+		"\nlocal: {signup: invite}\nroles: {support: {}}\nattributes: [{name: dept}, {name: tags, type: string_list}, {name: level, type: int}]\n"+
+		"organizations: {enabled: true}\n"), 0o600)
+	quiet(t)
+	if err := run([]string{"users", "invite", "demo@example.com", "--config", cfgPath}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	list, _ := st.Users(ctx, "")
+	id := list[0].ID
+	// Flags first, then "--": a user ID may start with "-".
+	c := func(args ...string) []string {
+		out := []string{args[0], args[1], "--config", cfgPath}
+		var pos []string
+		for i := 2; i < len(args); i++ {
+			if strings.HasPrefix(args[i], "--") && args[i] != id {
+				out = append(out, args[i], args[i+1])
+				i++
+			} else {
+				pos = append(pos, args[i])
+			}
+		}
+		return append(append(out, "--"), pos...)
+	}
+	for _, args := range [][]string{
+		c("groups", "create", "eng", "--description", "Engineering"),
+		c("groups", "create", "ops", "--parent", "eng"),
+		c("groups", "add", "ops", id),
+		c("groups", "list"),
+		c("groups", "members", "ops"),
+		c("users", "grant-role", id, "support"),
+		c("users", "set-attribute", id, "dept", "eng"),
+		c("users", "set-attribute", id, "tags", "a,b"),
+		c("users", "set-attribute", id, "level", "3"),
+		c("users", "access", id),
+		c("users", "attributes", id),
+		c("orgs", "create", "acme", "Acme", "Inc", "--domains", "acme.test"),
+		c("orgs", "add-member", "acme", id, "--role", "owner"),
+		c("orgs", "invite", "acme", "new@example.com"),
+		c("orgs", "update", "acme", "--name", "Acme Corp"),
+		c("orgs", "show", "acme"),
+		c("orgs", "list"),
+	} {
+		if err := run(args); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+	}
+	for _, args := range [][]string{
+		c("groups", "set-parent", "eng", "ops"), // a cycle
+		c("groups", "delete", "eng"),            // has a child
+		c("users", "grant-role", id, "nope"),
+		c("users", "set-attribute", id, "level", "high"),
+		c("users", "set-attribute", id, "nope", "x"),
+		c("orgs", "create", "acme", "Again"),
+		c("orgs", "add-member", "acme", id, "--role", "finance"),
+		c("orgs", "frobnicate"),
+	} {
+		if err := run(args); err == nil {
+			t.Errorf("%q: no error", args)
+		}
+	}
+	attrs, _ := st.UserAttributes(ctx, id)
+	if len(attrs) != 3 {
+		t.Errorf("attributes %v", attrs)
+	}
+	o, err := st.Org(ctx, "acme")
+	if err != nil || o.Name != "Acme Corp" || len(o.Domains) != 1 {
+		t.Errorf("org %+v %v", o, err)
+	}
+	for _, args := range [][]string{
+		c("users", "revoke-role", id, "support"),
+		c("users", "unset-attribute", id, "dept"),
+		c("groups", "remove", "ops", id),
+		c("groups", "set-parent", "ops"),
+		c("groups", "delete", "eng"),
+		c("orgs", "remove-member", "acme", id),
+		c("orgs", "delete", "acme"),
+	} {
+		if err := run(args); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}

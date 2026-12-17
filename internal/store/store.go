@@ -247,6 +247,12 @@ type AuthParams struct {
 	// UILocales is the app's preferred languages for the pages (OpenID Connect ui_locales):
 	// well-formed BCP 47 tags, space-separated, most preferred first.
 	UILocales string `json:"ui_locales,omitempty"`
+	// Organization is the organization the request names (its ID or slug), OrgID the one
+	// the sign-in is for once chosen.
+	Organization string `json:"organization,omitempty"`
+	OrgID        string `json:"org_id,omitempty"`
+	// PickOrg: the user is choosing the organization (the interaction's organization page).
+	PickOrg bool `json:"pick_org,omitempty"`
 }
 
 // CreateInteraction stores a pending login/consent and returns its (unhashed) ID.
@@ -299,6 +305,12 @@ func (s *Store) SetInteractionUser(ctx context.Context, idHash, userID, sessionH
 }
 
 // SetInteractionPending records that the password was right and a second factor is due.
+// SetInteractionParams replaces a pending interaction's parameters (the organization a
+// sign-in is for, once chosen).
+func (s *Store) SetInteractionParams(ctx context.Context, idHash string, p AuthParams) error {
+	return s.q(ctx).Exec(`UPDATE interactions SET params = ? WHERE id_hash = ? AND realm = ? AND completed_at IS NULL`, jsonText(p), idHash, s.realm).Error
+}
+
 func (s *Store) SetInteractionPending(ctx context.Context, idHash, userID, amr string) error {
 	return s.updateInteraction(ctx, idHash, map[string]any{"pending_user_id": userID, "pending_amr": amr})
 }
@@ -336,7 +348,7 @@ func (s *Store) Code(ctx context.Context, code string) (*AuthCode, error) {
 // dpopJKT, if set, binds the grant's refresh tokens to that DPoP key.
 func (s *Store) RedeemCode(ctx context.Context, c *AuthCode, dpopJKT string, absolute, sliding time.Duration) (*Grant, string, error) {
 	t := now()
-	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: c.ClientID, UserID: c.UserID, Resource: c.Resource, Scopes: c.Scopes, AuthTime: c.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT}
+	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: c.ClientID, UserID: c.UserID, Resource: c.Resource, Scopes: c.Scopes, AuthTime: c.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT, OrgID: c.OrgID}
 	refresh := NewSecret()
 	err := s.tx(ctx, func(tx *gorm.DB) error {
 		res := tx.Model(&AuthCode{}).Where("code_hash = ? AND realm = ? AND used_at IS NULL", c.CodeHash, s.realm).Updates(map[string]any{"used_at": t, "grant_id": g.ID})
@@ -678,6 +690,7 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		{&mailOutbox{}, "expires_at < ? AND claimed_until <= ?", []any{t, t}},
 		{&DeviceCode{}, "expires_at < ?", []any{t - 86400}}, // kept a day, like codes, to spot a replay
 		{&CIBARequest{}, "expires_at < ?", []any{t - 86400}},
+		{&OrgInvite{}, "expires_at < ?", []any{t}},
 		// Logouts and pings that could never be delivered (the worker gives them up itself
 		// when it gets to them).
 		{&outboxRow{}, "expires_at < ? AND claimed_until < ?", []any{t - 86400, t}},
