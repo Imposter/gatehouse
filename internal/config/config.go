@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	jose "github.com/go-jose/go-jose/v4"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gopkg.in/yaml.v3"
 )
@@ -129,20 +130,30 @@ type Client struct {
 	// SigningAlg signs this client's ID tokens (and its access tokens when no resource is
 	// requested). Default: signing.default.
 	SigningAlg string `yaml:"signing_alg"`
+	// GrantTypes the client may use: authorization_code, refresh_token and
+	// client_credentials. Default: authorization_code and refresh_token.
+	GrantTypes []string `yaml:"grant_types"`
+	// TokenEndpointAuthMethod is how the client authenticates: none, client_secret_basic,
+	// client_secret_post, private_key_jwt, tls_client_auth or self_signed_tls_client_auth.
+	// Default: from what is set (a secret allows client_secret_basic and _post).
+	TokenEndpointAuthMethod string `yaml:"token_endpoint_auth_method"`
+	// JWKS (inline) or JWKSURI hold the client's public keys, for private_key_jwt and
+	// self_signed_tls_client_auth.
+	JWKS    any    `yaml:"jwks"`
+	JWKSURI string `yaml:"jwks_uri"`
+	// The certificate identity of a tls_client_auth client (RFC 8705 §2.1.2): exactly one.
+	TLSClientAuthSubjectDN string `yaml:"tls_client_auth_subject_dn"`
+	TLSClientAuthSANDNS    string `yaml:"tls_client_auth_san_dns"`
+	TLSClientAuthSANURI    string `yaml:"tls_client_auth_san_uri"`
+	TLSClientAuthSANIP     string `yaml:"tls_client_auth_san_ip"`
+	TLSClientAuthSANEmail  string `yaml:"tls_client_auth_san_email"`
+	// CertificateBoundTokens binds the client's access tokens to its TLS certificate
+	// (RFC 8705 §3, cnf x5t#S256).
+	CertificateBoundTokens bool `yaml:"tls_client_certificate_bound_access_tokens"`
 
 	secretDigest []byte
-}
-
-// Public reports whether the client has no secret (PKCE only).
-func (c *Client) Public() bool { return c.secretDigest == nil }
-
-// CheckSecret compares a presented secret with the configured one in constant time.
-func (c *Client) CheckSecret(secret string) bool {
-	if c.secretDigest == nil || secret == "" {
-		return false
-	}
-	sum := sha256.Sum256([]byte(secret))
-	return subtle.ConstantTimeCompare(sum[:], c.secretDigest) == 1
+	authMethod   string
+	jwks         *jose.JSONWebKeySet
 }
 
 // Resource is a protected API. Its URL becomes the access token's aud.
@@ -154,6 +165,8 @@ type Resource struct {
 	Theme  string   `yaml:"theme"`
 	// SigningAlg signs access tokens for this resource. Default: signing.default.
 	SigningAlg string `yaml:"signing_alg"`
+	// Introspection lets the resource server call the introspection endpoint (RFC 7662).
+	Introspection *Credentials `yaml:"introspection"`
 }
 
 func (r *Resource) DisplayName() string {
@@ -222,13 +235,9 @@ type Admin struct {
 
 func (a *Admin) Enabled() bool { return a.digest != nil }
 
-func (a *Admin) Check(token string) bool {
-	if a.digest == nil || token == "" {
-		return false
-	}
-	sum := sha256.Sum256([]byte(token))
-	return subtle.ConstantTimeCompare(sum[:], a.digest) == 1
-}
+func (a *Admin) Check(token string) bool { return checkDigest(a.digest, token) }
+
+func subtleEqual(a, b []byte) bool { return subtle.ConstantTimeCompare(a, b) == 1 }
 
 // Local is password sign-in, accounts created in Gatehouse itself.
 type Local struct {
@@ -300,6 +309,7 @@ type Config struct {
 	Passkeys       Passkeys           `yaml:"passkeys"`
 	Account        Account            `yaml:"account"`
 	SMTP           SMTP               `yaml:"smtp"`
+	MTLS           MTLS               `yaml:"mtls"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
 
@@ -310,6 +320,7 @@ type Config struct {
 	clients        map[string]*Client
 	resources      map[string]*Resource
 	upstreams      map[string]*Upstream
+	introspectors  map[string]string // introspection client_id -> resource URL
 	trustedProxies []*net.IPNet
 }
 
@@ -537,6 +548,10 @@ func (c *Config) finish(baseDir string) error {
 		c.trustedProxies = append(c.trustedProxies, n)
 	}
 
+	if err := c.MTLS.finish(baseDir, len(c.trustedProxies)); err != nil {
+		return err
+	}
+
 	if len(c.Upstreams) == 0 && !c.LocalEnabled() && !c.PasskeysEnabled() {
 		return errors.New("configure an upstream identity provider, or enable local (password) accounts")
 	}
@@ -598,31 +613,11 @@ func (c *Config) finish(baseDir string) error {
 		if _, dup := c.clients[cl.ID]; dup {
 			return fmt.Errorf("duplicate client %q", cl.ID)
 		}
-		if len(cl.RedirectURIs) == 0 {
-			return fmt.Errorf("client %s: redirect_uris is required", cl.ID)
+		d, err := readDigest(baseDir, cl.SecretHash, cl.SecretFile)
+		if err != nil {
+			return fmt.Errorf("client %s: %w", cl.ID, err)
 		}
-		for _, ru := range append(slices.Clone(cl.RedirectURIs), cl.PostLogoutRedirectURIs...) {
-			if err := ValidateRedirectURI(ru); err != nil {
-				return fmt.Errorf("client %s: %w", cl.ID, err)
-			}
-		}
-		switch {
-		case cl.SecretHash != "" && cl.SecretFile != "":
-			return fmt.Errorf("client %s: set secret_hash or secret_file, not both", cl.ID)
-		case cl.SecretHash != "":
-			d, err := parseDigest(cl.SecretHash)
-			if err != nil {
-				return fmt.Errorf("client %s: %w", cl.ID, err)
-			}
-			cl.secretDigest = d
-		case cl.SecretFile != "":
-			s, err := readSecretFile(baseDir, cl.SecretFile)
-			if err != nil {
-				return fmt.Errorf("client %s: %w", cl.ID, err)
-			}
-			sum := sha256.Sum256([]byte(s))
-			cl.secretDigest = sum[:]
-		}
+		cl.secretDigest = d
 		for i, res := range cl.Resources {
 			u, err := CanonicalURL(res)
 			if err != nil || c.resources[u] == nil {
@@ -630,8 +625,24 @@ func (c *Config) finish(baseDir string) error {
 			}
 			cl.Resources[i] = u
 		}
-		if cl.Access == nil {
-			return fmt.Errorf("client %s: set access (emails, subjects, domains or any_user: true)", cl.ID)
+		if err := c.finishClientAuth(cl); err != nil {
+			return fmt.Errorf("client %s: %w", cl.ID, err)
+		}
+		// Redirect URIs and an access rule are for clients that sign people in.
+		if cl.AllowsGrant(GrantAuthCode) {
+			if len(cl.RedirectURIs) == 0 {
+				return fmt.Errorf("client %s: redirect_uris is required", cl.ID)
+			}
+			if cl.Access == nil {
+				return fmt.Errorf("client %s: set access (emails, subjects, domains or any_user: true)", cl.ID)
+			}
+		} else if len(cl.RedirectURIs) > 0 || len(cl.PostLogoutRedirectURIs) > 0 || cl.FirstParty {
+			return fmt.Errorf("client %s: redirect URIs and first_party are for clients with the authorization_code grant", cl.ID)
+		}
+		for _, ru := range append(slices.Clone(cl.RedirectURIs), cl.PostLogoutRedirectURIs...) {
+			if err := ValidateRedirectURI(ru); err != nil {
+				return fmt.Errorf("client %s: %w", cl.ID, err)
+			}
 		}
 		if cl.Access != nil {
 			if cl.Access.empty() {
@@ -643,6 +654,9 @@ func (c *Config) finish(baseDir string) error {
 		}
 		def(&cl.Name, cl.ID)
 		c.clients[cl.ID] = cl
+	}
+	if err := c.finishIntrospection(baseDir); err != nil {
+		return err
 	}
 
 	for name, a := range c.Roles {

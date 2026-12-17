@@ -50,7 +50,9 @@ and **passkeys**. TOTP and passkeys work as second factors, with recovery codes.
 
 ### 🧩 Standards first
 **OAuth 2.1, OpenID Connect**, resource indicators (**RFC 8707**), client metadata documents,
-dynamic registration and protected resource metadata (**RFC 9728**) for your APIs.
+dynamic registration and protected resource metadata (**RFC 9728**) for your APIs. For
+services: **client credentials**, **`private_key_jwt`**, **mTLS** client auth and bound tokens
+(**RFC 8705**) and **introspection** (**RFC 7662**).
 
 </td>
 </tr>
@@ -221,13 +223,13 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 
 | Guide | What it covers |
 |---|---|
-| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMTP, roles, resources, clients, CIMD, DCR, tokens, rate limits |
+| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMTP, roles, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |
 | [Security](docs/security.md) | Protocol and browser protections, lockout, rate limits, email limits, reporting a vulnerability |
 | [Signing keys](docs/signing.md) | The ten algorithms, choosing one per client or resource, key rotation |
 | [Theming](docs/theming.md) | `theme.json`, tokens, strings, logos, CSP rules, replacing the UI |
-| [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, protected resource metadata |
-| [Web apps](docs/web-apps.md) | Connecting an app with any OpenID Connect library, logout, revocation |
+| [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, introspection, protected resource metadata |
+| [Web apps](docs/web-apps.md) | Connecting an app with any OpenID Connect library, client authentication, services, logout, revocation |
 | [Administration](docs/admin.md) | The CLI and the admin API |
 | [Development](docs/development.md) | Tests, the UI dev server, migrations, CI and images |
 
@@ -252,6 +254,7 @@ docker build -t gatehouse .         # the image
 | `internal/server` | HTTP handlers: OAuth, OIDC, sign-in, accounts, admin API, themes |
 | `internal/store` | The GORM models, migrations and queries, for SQLite and PostgreSQL |
 | `internal/cimd` | Client ID Metadata Document fetching |
+| `internal/jwks` | Fetching the keys clients publish at a `jwks_uri` |
 | `verifier` | The Go package for resource servers |
 | `ui` | The React UI, with its build in `ui/dist` |
 | `examples` | Resource servers in Go and Python |

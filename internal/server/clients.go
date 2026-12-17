@@ -9,8 +9,11 @@ import (
 	"slices"
 	"strings"
 
+	jose "github.com/go-jose/go-jose/v4"
+
 	"github.com/Imposter/gatehouse/internal/cimd"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -36,9 +39,21 @@ type client struct {
 	FirstParty             bool
 	Theme                  string
 	SigningAlg             string // for ID tokens, and access tokens without a resource; "" = default
+	GrantTypes             []string
+	AuthMethods            []string            // token endpoint authentication methods it may use
+	JWKS                   *jose.JSONWebKeySet // its public keys, inline
+	JWKSURI                string              // or where it publishes them
+	TLSKind, TLSValue      string              // the certificate identity of a tls_client_auth client
+	BoundTokens            bool                // access tokens bound to its certificate (RFC 8705)
 	public                 bool
 	checkSecret            func(string) bool
 }
+
+func (c *client) allowsGrant(gt string) bool { return slices.Contains(c.GrantTypes, gt) }
+
+func (c *client) allowsAuth(method string) bool { return slices.Contains(c.AuthMethods, method) }
+
+var defaultGrants = []string{config.GrantAuthCode, config.GrantRefresh}
 
 var errUnknownClient = errors.New("unknown client")
 
@@ -47,13 +62,17 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 		return nil, errUnknownClient
 	}
 	if c := s.cfg.Client(id); c != nil {
-		return &client{
+		cl := &client{
 			ID: c.ID, Name: c.Name, Kind: kindConfig,
 			RedirectURIs: c.RedirectURIs, PostLogoutRedirectURIs: c.PostLogoutRedirectURIs,
 			ExtraScopes: c.Scopes, Resources: c.Resources, Access: c.Access,
 			FirstParty: c.FirstParty, Theme: c.Theme, SigningAlg: c.SigningAlg,
-			public: c.Public(), checkSecret: c.CheckSecret,
-		}, nil
+			GrantTypes: c.GrantTypes, AuthMethods: c.AuthMethods(), JWKS: c.KeySet(), JWKSURI: c.JWKSURI,
+			BoundTokens: c.CertificateBoundTokens,
+			public:      c.Public(), checkSecret: c.CheckSecret,
+		}
+		cl.TLSKind, cl.TLSValue = c.TLSIdentity()
+		return cl, nil
 	}
 	if cimd.LooksLikeCIMD(id) {
 		doc, err := s.cimd.Get(ctx, id)
@@ -65,7 +84,8 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			s.log.Warn("refused client metadata document", "client_id", id, "reason", "id_token_signed_response_alg is not enabled: "+doc.IDTokenAlg)
 			return nil, errUnknownClient
 		}
-		return &client{ID: id, Name: doc.ClientName, Kind: kindCIMD, Host: doc.Host, RedirectURIs: doc.RedirectURIs, Theme: s.cfg.CIMD.Theme, SigningAlg: doc.IDTokenAlg, public: true}, nil
+		return &client{ID: id, Name: doc.ClientName, Kind: kindCIMD, Host: doc.Host, RedirectURIs: doc.RedirectURIs, Theme: s.cfg.CIMD.Theme, SigningAlg: doc.IDTokenAlg,
+			GrantTypes: defaultGrants, AuthMethods: []string{doc.AuthMethod}, JWKS: doc.JWKS, JWKSURI: doc.JWKSURI, public: doc.AuthMethod == config.AuthNone}, nil
 	}
 	if s.cfg.DCR.Enabled {
 		d, err := s.store.DCRClient(ctx, id)
@@ -76,10 +96,24 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 		if err := json.Unmarshal(d.Metadata, &meta); err != nil {
 			return nil, errUnknownClient
 		}
+		if meta.TokenEndpointAuthMethod == "" {
+			meta.TokenEndpointAuthMethod = config.AuthNone
+		}
 		secretHash := d.SecretHash
+		methods := []string{meta.TokenEndpointAuthMethod}
+		if secretHash != "" {
+			methods = []string{config.AuthSecretBasic, config.AuthSecretPost}
+		}
+		var set *jose.JSONWebKeySet
+		if meta.TokenEndpointAuthMethod == config.AuthPrivateKeyJWT {
+			if set, err = keys.ParseClientJWKS(meta.JWKS); err != nil {
+				return nil, errUnknownClient
+			}
+		}
 		return &client{
 			ID: id, Name: meta.ClientName, Kind: kindDCR, RedirectURIs: meta.RedirectURIs,
-			SigningAlg: meta.IDTokenAlg, public: secretHash == "",
+			SigningAlg: meta.IDTokenAlg, GrantTypes: defaultGrants, AuthMethods: methods, JWKS: set,
+			public: meta.TokenEndpointAuthMethod == config.AuthNone && secretHash == "",
 			checkSecret: func(sec string) bool {
 				return secretHash != "" && subtle.ConstantTimeCompare([]byte(store.Hash(sec)), []byte(secretHash)) == 1
 			},

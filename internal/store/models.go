@@ -297,6 +297,18 @@ type loginSource struct {
 
 func (loginSource) TableName() string { return "login_sources" }
 
+// usedJTI remembers a JWT ID until the JWT expires: client assertions (so each is used
+// once) and revoked access tokens that have no grant (client credentials). key_hash is the
+// hash of the realm, kind, client and jti.
+type usedJTI struct {
+	KeyHash   string `gorm:"column:key_hash;primaryKey"`
+	Realm     string `gorm:"column:realm;not null"`
+	Kind      string `gorm:"column:kind;not null"`
+	ExpiresAt int64  `gorm:"column:expires_at;not null;index:jtis_expires"`
+}
+
+func (usedJTI) TableName() string { return "jtis" }
+
 // userTables are the tables whose rows belong to a user (user_id references users (id)).
 var userTables = []string{"sessions", "grants", "consents", "identities", "passwords", "totp",
 	"recovery_codes", "passkeys", "email_tokens", "login_throttle", "login_sources"}
@@ -306,4 +318,5 @@ var models = []any{
 	&User{}, &Session{}, &Interaction{}, &AuthCode{}, &Grant{}, &refreshToken{}, &consent{},
 	&DCRClient{}, &cimdCache{}, &auditRow{}, &Identity{}, &password{}, &totp{}, &recoveryCode{},
 	&passkeyRow{}, &emailToken{}, &challenge{}, &loginThrottle{}, &loginSource{},
+	&usedJTI{},
 }

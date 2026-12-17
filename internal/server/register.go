@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -24,6 +25,10 @@ type dcrMetadata struct {
 	ResponseTypes           []string `json:"response_types"`
 	Scope                   string   `json:"scope,omitempty"`
 	IDTokenAlg              string   `json:"id_token_signed_response_alg,omitempty"`
+	// JWKS holds the public keys of a private_key_jwt client. jwks_uri is refused: open
+	// registration must not make Gatehouse fetch URLs anyone names.
+	JWKS    json.RawMessage `json:"jwks,omitempty"`
+	JWKSURI string          `json:"jwks_uri,omitempty"`
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -63,9 +68,22 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	switch meta.TokenEndpointAuthMethod {
 	case "":
 		meta.TokenEndpointAuthMethod = "none"
-	case "none", "client_secret_basic", "client_secret_post":
+	case "none", "client_secret_basic", "client_secret_post", "private_key_jwt":
 	default:
 		bad("invalid_client_metadata", "unsupported token_endpoint_auth_method")
+		return
+	}
+	if meta.JWKSURI != "" {
+		bad("invalid_client_metadata", "jwks_uri is not supported: register the keys inline as jwks")
+		return
+	}
+	if meta.TokenEndpointAuthMethod == "private_key_jwt" {
+		if _, err := keys.ParseClientJWKS(meta.JWKS); err != nil {
+			bad("invalid_client_metadata", "jwks: "+err.Error())
+			return
+		}
+	} else if len(meta.JWKS) > 0 {
+		bad("invalid_client_metadata", "jwks is only for private_key_jwt")
 		return
 	}
 	if len(meta.GrantTypes) == 0 {
@@ -93,7 +111,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	id := "dcr_" + store.NewID()
 	secret, secretHash := "", ""
-	if meta.TokenEndpointAuthMethod != "none" {
+	if meta.TokenEndpointAuthMethod == "client_secret_basic" || meta.TokenEndpointAuthMethod == "client_secret_post" {
 		secret = store.NewSecret()
 		secretHash = store.Hash(secret)
 	}
@@ -119,6 +137,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	if meta.IDTokenAlg != "" {
 		resp["id_token_signed_response_alg"] = meta.IDTokenAlg
+	}
+	if len(meta.JWKS) > 0 {
+		resp["jwks"] = meta.JWKS
 	}
 	if secret != "" {
 		resp["client_secret"] = secret

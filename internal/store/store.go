@@ -464,6 +464,36 @@ func (s *Store) CacheCIMD(ctx context.Context, clientID string, doc []byte, ttl 
 		Create(&cimdCache{ClientID: clientID, Document: string(doc), FetchedAt: t, ExpiresAt: t + int64(ttl.Seconds())}).Error
 }
 
+// ---- JWT IDs -------------------------------------------------------------------------------
+
+// JTI kinds.
+const (
+	JTIAssertion = "assertion" // a client assertion, used once
+	JTIRevoked   = "revoked"   // a revoked access token that has no grant
+)
+
+func (s *Store) jtiKey(kind, clientID, jti string) string {
+	return Hash(s.realm + "\x00" + kind + "\x00" + clientID + "\x00" + jti)
+}
+
+// UseJTI records a client's JWT ID until expiresAt. It reports false if the ID was
+// already recorded, which for a client assertion is a replay.
+func (s *Store) UseJTI(ctx context.Context, kind, clientID, jti string, expiresAt int64) (bool, error) {
+	res := s.q(ctx).Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&usedJTI{KeyHash: s.jtiKey(kind, clientID, jti), Realm: s.realm, Kind: kind, ExpiresAt: expiresAt})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// JTIRecorded reports whether a JWT ID is recorded and hasn't expired.
+func (s *Store) JTIRecorded(ctx context.Context, kind, clientID, jti string) (bool, error) {
+	var n int64
+	err := s.q(ctx).Model(&usedJTI{}).Where("key_hash = ? AND expires_at >= ?", s.jtiKey(kind, clientID, jti), now()).Count(&n).Error
+	return n > 0, err
+}
+
 // ---- audit log -----------------------------------------------------------------------------
 
 type AuditEvent struct {
@@ -572,6 +602,7 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		{&refreshToken{}, "expires_at < ?", []any{t}},
 		{&cimdCache{}, "expires_at < ?", []any{t}},
 		{&challenge{}, "expires_at < ?", []any{t}},
+		{&usedJTI{}, "expires_at < ?", []any{t - 60}},
 		{&emailToken{}, "expires_at < ?", []any{t - 86400}},
 		{&loginThrottle{}, "locked_until < ? AND updated_at < ?", []any{t, t - 86400}},
 		{&loginSource{}, "last_ok_at < ?", []any{t - 7776000}},

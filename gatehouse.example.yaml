@@ -19,6 +19,13 @@ data_dir: data                 # SQLite database, signing keys, secret.key. Leav
 # and the audit log). CIDRs or single addresses.
 trusted_proxies: [172.16.0.0/12]
 
+# TLS client certificates (mTLS client authentication, certificate-bound tokens), passed on by
+# the TLS proxy in a header. Read only from trusted_proxies; the proxy must overwrite the
+# header on every request. See docs/configuration.md#mtls-client-certificates.
+# mtls:
+  # client_cert_header: X-Client-Cert   # PEM, URL-encoded PEM, base64 DER, RFC 9440 or Envoy XFCC
+  # ca_file: client-ca.pem              # CAs that tls_client_auth certificates must chain to
+
 # JWT signing. Only asymmetric algorithms exist: ES256/384/512, EdDSA (Ed25519),
 # RS256/384/512, PS256/384/512. Each enabled algorithm has its own key file in keys_dir
 # (es256.pem, eddsa.pem, rs256.pem, ...), generated on first start. HS* and "none" are never used.
@@ -93,6 +100,8 @@ resources:
     access: {domains: [example.com]}
     # signing_alg: RS256       # for a resource server that can only verify RSA
     # theme: mine
+    # Credentials for the resource server to call <issuer>/introspect (RFC 7662):
+    # introspection: {client_id: notes-api, secret_hash: "sha256:..."}
 
 # OAuth/OIDC clients you register yourself (web apps, SPAs, native apps, CLIs). Clients can
 # also identify themselves with a client metadata document (cimd below) or register
@@ -111,6 +120,19 @@ clients:
     # resources: [https://api.example.com/notes]   # resources it may request; default any
     # signing_alg: EdDSA       # its ID tokens (and access tokens without a resource)
     # theme: notes
+    # grant_types: [authorization_code, refresh_token]   # the default; add client_credentials for a service
+    # Instead of a secret, sign client assertions (private_key_jwt) with keys published here:
+    # jwks_uri: https://notes.example.com/.well-known/jwks.json   # or jwks: {keys: [...]}
+    # token_endpoint_auth_method: private_key_jwt   # or tls_client_auth, self_signed_tls_client_auth;
+    #                                               # default: from what is set
+  # A service that calls an API as itself (client credentials): no user, no redirect URIs.
+  # - client_id: billing-worker
+  #   grant_types: [client_credentials]
+  #   jwks_uri: https://worker.example.com/.well-known/jwks.json   # or secret_hash, or:
+  #   # tls_client_auth_subject_dn: "CN=billing-worker,O=Example"  # (needs mtls above)
+  #   # tls_client_certificate_bound_access_tokens: true           # cnf-bound tokens (needs mtls)
+  #   scopes: [notes:read]                         # what it may get, of the resources' scopes
+  #   resources: [https://api.example.com/notes]   # required for client_credentials
 
 # Client ID metadata documents: a client_id that is an https URL is fetched and used as the
 # client's registration. Off until allowed_hosts names the hosts you trust to publish them.

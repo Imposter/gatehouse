@@ -22,7 +22,7 @@ Gatehouse reads one YAML file. [`gatehouse.example.yaml`](../gatehouse.example.y
 | `data_dir` | `data` | Holds the SQLite database, the keys and `secret.key`. |
 | `database` | `<data_dir>/gatehouse.db` | A SQLite file, or a PostgreSQL URL such as `postgres://gatehouse:${DB_PASSWORD}@db.internal/gatehouse?sslmode=verify-full`. See [Databases](#databases). |
 | `secret_key_file` | `<data_dir>/secret.key` | Encrypts TOTP secrets. Generated if missing. Back it up with the database. |
-| `trusted_proxies` | none | CIDRs or addresses whose `X-Forwarded-For` is trusted. |
+| `trusted_proxies` | none | CIDRs or addresses whose `X-Forwarded-For` is trusted (and, with [mTLS](#mtls-client-certificates), whose client certificate header is). |
 
 ## Databases
 
@@ -99,7 +99,7 @@ other token settings), and anything else, a list or a value, is replaced (a real
 
 | | |
 |---|---|
-| Top level only | `listen`, `data_dir`, `database`, `secret_key_file`, `trusted_proxies`, `rate_limits`, `ui.dir`, `ui.themes_dir`. |
+| Top level only | `listen`, `data_dir`, `database`, `secret_key_file`, `trusted_proxies`, `mtls`, `rate_limits`, `ui.dir`, `ui.themes_dir`. |
 | Realms only | `issuer`, `clients`, `resources`, `roles`, `signing.keys_dir`, `signing.previous_keys`. With `realms`, these are refused at the top level. |
 | `admin` | At the top level, a token for the admin API of every realm. In a realm, a token for that realm only. |
 | Everything else | Inherited, and can be set per realm: `upstreams`, `signing.algorithms`, `signing.default`, `local`, `passkeys`, `account`, `smtp`, `cimd`, `dcr`, `tokens`, `ui.theme`. |
@@ -270,6 +270,21 @@ lowercases the scheme and host and drops a trailing slash. Resource servers must
 against exactly this form. An authorization request names at most one resource. When it asks
 for no scopes, it gets the resource's `scopes`.
 
+A resource server that wants to ask Gatehouse about tokens ([introspection](resource-servers.md#introspection))
+gets credentials of its own:
+
+```yaml
+resources:
+  - url: https://api.example.com/notes
+    # ...
+    introspection:
+      client_id: notes-api          # what it sends as the Basic user name (or client_id)
+      secret_hash: sha256:...       # from `gatehouse secret`; or secret_file
+```
+
+The `client_id` must not be a client's ID. With these, the resource server sees the access
+tokens issued for its URL, and nothing else.
+
 ## Clients
 
 ```yaml
@@ -290,10 +305,85 @@ clients:
 - Redirect URIs must be https, http on a loopback address, or a reverse-domain custom
   scheme (`com.example.app:/cb`). They can't contain wildcards or fragments.
 - `client_id` can't be a URL, because URL client IDs are metadata documents.
-- Client authentication can be `client_secret_basic`, `client_secret_post`, or `none` for a
-  public client.
 - A configured client may leave out `resource`. Its access token's `aud` is then its own
   `client_id`.
+
+### Client authentication
+
+| Key | |
+|---|---|
+| `token_endpoint_auth_method` | `none`, `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`. Default: from what is set. A secret allows `client_secret_basic` and `client_secret_post` (unless one is named here), `jwks`/`jwks_uri` means `private_key_jwt`, a `tls_client_auth_*` key means `tls_client_auth`, and nothing means `none` (a public client). `client_secret_jwt` is not supported. |
+| `jwks` | The client's public keys, inline (a JWK Set, JSON or YAML). For `private_key_jwt` and `self_signed_tls_client_auth`. Private and symmetric keys, and RSA keys under 2048 bits, are refused. |
+| `jwks_uri` | Or an https URL where the client publishes them. Fetched with the same protections as metadata documents (no redirects, 64 KiB, 5 s, public addresses only) and cached for its `max-age`, between 5 minutes and an hour. An assertion with an unknown `kid` fetches it again, at most every 30 seconds. |
+| `tls_client_auth_subject_dn`, `tls_client_auth_san_dns`, `_san_uri`, `_san_ip`, `_san_email` | For `tls_client_auth`: exactly one, the identity its certificate must carry. A subject DN matches in either order (`CN=worker,O=Example` or `O=Example,CN=worker`), attribute names in any case. |
+| `tls_client_certificate_bound_access_tokens` | `true` binds the client's access tokens to the certificate it presents at the token endpoint (RFC 8705 §3, `cnf.x5t#S256`). Every token request must then carry a certificate. Needs a confidential client and [mTLS](#mtls-client-certificates). |
+
+With `private_key_jwt`, the client sends `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`
+and `client_assertion`, a JWT it signs with one of its keys (any asymmetric algorithm):
+
+- `iss` and `sub` are its `client_id`.
+- `aud` is the issuer (preferred, as RFC 7523bis and FAPI 2.0 ask), or the URL of the
+  token endpoint or of the endpoint called. Every value of an `aud` list must be one of these.
+- `exp` is at most 5 minutes away, and `jti` is unique: each assertion is accepted once.
+- `typ`, if set, is `JWT` or `client-authentication+jwt`.
+
+Every endpoint that authenticates clients (`/token`, `/revoke`, `/introspect`) takes every
+method.
+
+### Service clients (client credentials)
+
+A service that calls an API as itself, with no user, uses the client credentials grant:
+
+```yaml
+clients:
+  - client_id: billing-worker
+    grant_types: [client_credentials]
+    jwks_uri: https://worker.example.com/.well-known/jwks.json   # or secret_hash, or a certificate
+    scopes: [billing:read]                       # what it may get
+    resources: [https://api.example.com/billing] # where it may get it
+```
+
+- `grant_types` lists `authorization_code`, `refresh_token` and `client_credentials`. The
+  default is `[authorization_code, refresh_token]`. Without `refresh_token`, no refresh token
+  is issued. A client without `authorization_code` needs no `redirect_uris` or `access`, and
+  can't sign anyone in.
+- Only confidential clients may use `client_credentials`, and they must list `resources`.
+- The request names a `resource` from that list (or none, when the list has one). The token
+  gets the client's `scopes` that the resource also has, or the subset it asks for. OIDC
+  scopes (`openid` and the rest) are refused.
+- The access token's `sub` and `client_id` are the client's ID, and it has no `grant_id`,
+  `auth_time`, refresh token or ID token. Revoking it (`/revoke`) is remembered until it
+  expires, so introspection reports it inactive. Each token is audited (`client_token_issued`).
+
+## mTLS (client certificates)
+
+Gatehouse speaks plain HTTP, so the TLS proxy in front asks for the client's certificate and
+passes it on in a header. Gatehouse reads the header only on requests from `trusted_proxies`.
+
+```yaml
+trusted_proxies: [127.0.0.1]
+mtls:
+  client_cert_header: X-Client-Cert   # setting it turns client certificates on
+  ca_file: client-ca.pem              # the CAs tls_client_auth certificates chain to
+```
+
+| Key | |
+|---|---|
+| `mtls.client_cert_header` | The header with the certificate: PEM, URL-encoded PEM (nginx `$ssl_client_escaped_cert`), base64 DER (Caddy `{http.request.tls.client.certificate_der_base64}`), RFC 9440 (`:base64:`) or Envoy's `X-Forwarded-Client-Cert` (`Cert="..."`, one hop). |
+| `mtls.ca_file` | PEM CA certificates. `tls_client_auth` needs it: Gatehouse checks the chain itself (with the client-auth key usage), so the proxy can accept any certificate (`ssl_verify_client optional_no_ca`). |
+
+**The proxy must replace the header**, and drop any copy the client sent, on every request,
+including those without a certificate. Otherwise a client could claim any certificate. With
+nginx:
+
+```nginx
+ssl_verify_client optional_no_ca;
+proxy_set_header X-Client-Cert $ssl_client_escaped_cert;
+```
+
+`self_signed_tls_client_auth` clients register their certificate's public key in `jwks` or
+`jwks_uri`. Discovery lists the certificate methods and `tls_client_certificate_bound_access_tokens`
+only when `client_cert_header` is set. Gatehouse doesn't serve separate mTLS endpoint aliases.
 
 ## CIMD (client metadata documents)
 
@@ -314,7 +404,8 @@ default, so the feature is off until `allowed_hosts` names one.
 A metadata document is accepted only if all of these hold:
 
 - Its `client_id` equals its URL, and it has a `client_name` and `redirect_uris`.
-- It contains no secret, and its `token_endpoint_auth_method` is `none`.
+- It contains no secret, and its `token_endpoint_auth_method` is `none`, or `private_key_jwt`
+  with its keys in `jwks` or at a `jwks_uri` on the `client_id`'s own host.
 - Its grant types are `authorization_code` and optionally `refresh_token`.
 - `response_types`, if present, is `["code"]`.
 - `id_token_signed_response_alg`, if present, is an enabled asymmetric algorithm.
@@ -331,9 +422,11 @@ audience.
 | `dcr.allow_loopback_redirects` | `true` | |
 | `dcr.max_clients` | `50` | Clients that haven't completed an authorization yet are limited: 5 per network (IPv4 address or IPv6 /64), 10 per IPv6 /48, and half the table in all, so they can't crowd out clients in use. At a limit, a registration replaces the oldest such client that is more than 30 minutes old (the registrant network's own first). One younger than that, which may be mid-sign-in, is never replaced. These limits protect the database, not availability: someone with about 25 addresses can keep the unused half full. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. Open registration can't be made safe against a patient attacker with many networks. Deployments that care should prefer client ID metadata documents. |
 
-Registered clients may set `token_endpoint_auth_method` (`none`, `client_secret_basic` or
-`client_secret_post`) and `id_token_signed_response_alg`. Gatehouse stores their secrets
-hashed.
+Registered clients may set `token_endpoint_auth_method` (`none`, `client_secret_basic`,
+`client_secret_post` or `private_key_jwt` with an inline `jwks`; `jwks_uri` is refused, so
+open registration can't make Gatehouse fetch URLs) and `id_token_signed_response_alg`.
+Gatehouse stores their secrets hashed. Registered and metadata-document clients can't use
+`client_credentials`.
 
 ## Tokens
 
@@ -348,7 +441,8 @@ hashed.
 | `tokens.session_idle_ttl` | `24h` |
 | `tokens.session_max_ttl` | 14 days (`336h`) |
 
-A refresh token is issued with every authorization code exchange.
+A refresh token is issued with every authorization code exchange, to clients with the
+`refresh_token` grant (the default).
 
 ## UI
 
@@ -365,7 +459,7 @@ These limits are per client IP, per minute.
 | Key | Default | Covers |
 |---|---|---|
 | `rate_limits.authorize` | 60 | `/authorize`, upstream login and callback, `/resume`, `/account` |
-| `rate_limits.token` | 120 | `/token`, `/revoke` |
+| `rate_limits.token` | 120 | `/token`, `/revoke`, `/introspect` |
 | `rate_limits.api` | 120 | the UI's JSON API, `/userinfo`, `/logout`, the admin API |
 | `rate_limits.register` | 10 | `/register` |
 | `rate_limits.login` | 20 | password, second factor, passkey sign-in, sign-up, email links, password change |
