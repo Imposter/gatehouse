@@ -2,10 +2,7 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
-	"errors"
 	"log/slog"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,50 +12,67 @@ import (
 	"github.com/Imposter/gatehouse/internal/config"
 )
 
-func testShared(t *testing.T, mr *miniredis.Miniredis) *shared {
+// testClock is a clock tests move by hand.
+type testClock struct{ t time.Time }
+
+func (c *testClock) now() time.Time      { return c.t }
+func (c *testClock) add(d time.Duration) { c.t = c.t.Add(d) }
+func newTestClock() *testClock           { return &testClock{t: time.Unix(1_700_000_000-1_700_000_000%3600, 0)} } // on the hour
+
+func testShared(t *testing.T, mr *miniredis.Miniredis, clock *testClock) *shared {
 	t.Helper()
-	r, err := newShared(&config.Redis{URL: "redis://" + mr.Addr() + "/0", KeyPrefix: "gh:"})
+	r, err := newShared(&config.Redis{URL: "redis://" + mr.Addr() + "/0", KeyPrefix: "gh:"}, []byte("test mac key"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if clock != nil {
+		r.now = clock.now
 	}
 	t.Cleanup(func() { r.close() })
 	return r
 }
 
-// Two instances share one rate limit, refilled by Redis's clock.
+// Two instances share one rate limit, over a sliding minute.
 func TestSharedRateLimit(t *testing.T) {
 	mr := miniredis.RunT(t)
-	mr.SetTime(time.Unix(1_700_000_000, 0))
-	a, b := testShared(t, mr), testShared(t, mr)
+	clock := newTestClock()
+	a, b := testShared(t, mr, clock), testShared(t, mr, clock)
 	ctx := context.Background()
-	var got []bool
-	for _, r := range []*shared{a, b, a, b} {
-		ok, err := r.allowRate(ctx, "login", "198.51.100.7", 3)
+	allow := func(r *shared, ip string) bool {
+		ok, err := r.allowRate(ctx, "login", ip, 3)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, ok)
+		return ok
 	}
-	if got[0] != true || got[1] != true || got[2] != true || got[3] != false {
+	got := []bool{allow(a, "198.51.100.7"), allow(b, "198.51.100.7"), allow(a, "198.51.100.7"), allow(b, "198.51.100.7")}
+	if !got[0] || !got[1] || !got[2] || got[3] {
 		t.Fatalf("allowed %v, want three of four", got)
 	}
-	if ok, _ := a.allowRate(ctx, "login", "198.51.100.8", 3); !ok {
+	if !allow(a, "198.51.100.8") {
 		t.Fatal("another address was limited")
 	}
-	mr.SetTime(time.Unix(1_700_000_020, 0)) // a third of a minute: one token back
-	if ok, _ := b.allowRate(ctx, "login", "198.51.100.7", 3); !ok {
-		t.Fatal("not refilled")
+	clock.add(30 * time.Second)
+	if allow(a, "198.51.100.7") {
+		t.Fatal("allowed again within the minute")
 	}
-	if ok, _ := b.allowRate(ctx, "login", "198.51.100.7", 3); ok {
-		t.Fatal("refilled too much")
+	// A third of the way into the next minute, two thirds of the last minute's 3 still
+	// count: one more is allowed, not two. The refused requests didn't count.
+	clock.add(50 * time.Second)
+	if !allow(b, "198.51.100.7") || allow(b, "198.51.100.7") {
+		t.Fatal("the sliding window let the wrong number through")
+	}
+	clock.add(2 * time.Minute)
+	if !allow(a, "198.51.100.7") {
+		t.Fatal("not allowed after the window")
 	}
 }
 
 // The hourly allowance is shared, and a message refused by one key counts against none.
 func TestSharedMailQuota(t *testing.T) {
 	mr := miniredis.RunT(t)
-	mr.SetTime(time.Unix(1_700_000_000, 0))
-	a, b := testShared(t, mr), testShared(t, mr)
+	clock := newTestClock()
+	a, b := testShared(t, mr, clock), testShared(t, mr, clock)
 	ctx := context.Background()
 	allow := func(r *shared, keys []string, limits []int) bool {
 		ok, err := r.allowQuota(ctx, keys, limits, time.Hour)
@@ -80,7 +94,7 @@ func TestSharedMailQuota(t *testing.T) {
 	if allow(a, []string{"to:x"}, []int{2}) {
 		t.Fatal("third to x allowed")
 	}
-	mr.SetTime(time.Unix(1_700_003_601, 0))
+	clock.add(2*time.Hour + time.Second)
 	if !allow(a, []string{"to:x"}, []int{2}) {
 		t.Fatal("not allowed again after the hour")
 	}
@@ -88,7 +102,7 @@ func TestSharedMailQuota(t *testing.T) {
 
 func TestSharedOnce(t *testing.T) {
 	mr := miniredis.RunT(t)
-	a, b := testShared(t, mr), testShared(t, mr)
+	a, b := testShared(t, mr, nil), testShared(t, mr, nil)
 	ctx := context.Background()
 	if ok, err := a.allowOnce(ctx, "password_known:u1", time.Minute); !ok || err != nil {
 		t.Fatalf("first: %v %v", ok, err)
@@ -105,7 +119,7 @@ func TestSharedOnce(t *testing.T) {
 // Keys hold neither addresses nor emails, only hashes, under the prefix.
 func TestSharedKeysHashed(t *testing.T) {
 	mr := miniredis.RunT(t)
-	r := testShared(t, mr)
+	r := testShared(t, mr, nil)
 	ctx := context.Background()
 	r.allowRate(ctx, "login", "198.51.100.7", 3)
 	r.allowQuota(ctx, []string{"0:alice@example.com"}, []int{2}, time.Hour)
@@ -124,8 +138,8 @@ func TestSharedKeysHashed(t *testing.T) {
 // With Redis gone, each instance counts on its own instead of refusing or allowing everything.
 func TestSharedFallsBack(t *testing.T) {
 	mr := miniredis.RunT(t)
-	s := &Server{log: slog.New(slog.DiscardHandler), limits: map[string]*limiter{"login": newLimiter(2)}}
-	s.shared = testShared(t, mr)
+	s := &Server{log: slog.New(slog.DiscardHandler), limits: map[string]*limiter{"login": newLimiter(2)}, mailQuota: &mailQuota{}}
+	s.shared = testShared(t, mr, nil)
 	ctx := context.Background()
 	if !s.allowRate(ctx, "login", "a") {
 		t.Fatal("refused with Redis up")
@@ -163,42 +177,5 @@ func TestServerUsesRedis(t *testing.T) {
 	}
 	if len(mr.Keys()) == 0 {
 		t.Fatal("nothing in Redis")
-	}
-}
-
-// The scripts on a real Redis (or Valkey), when GATEHOUSE_TEST_REDIS names one: miniredis
-// runs Lua on another engine.
-func TestSharedOnRealRedis(t *testing.T) {
-	u := os.Getenv("GATEHOUSE_TEST_REDIS")
-	if u == "" {
-		t.Skip("GATEHOUSE_TEST_REDIS not set")
-	}
-	r, err := newShared(&config.Redis{URL: u, KeyPrefix: "ghtest:" + rand.Text() + ":"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.close()
-	ctx := context.Background()
-	var got []bool
-	for range 4 {
-		ok, err := r.allowRate(ctx, "login", "198.51.100.7", 3)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got = append(got, ok)
-	}
-	if !got[0] || !got[1] || !got[2] || got[3] {
-		t.Fatalf("rate: %v", got)
-	}
-	q1, err1 := r.allowQuota(ctx, []string{"to:x", "src:n"}, []int{2, 1}, time.Hour)
-	q2, err2 := r.allowQuota(ctx, []string{"to:x", "src:n"}, []int{2, 1}, time.Hour)
-	q3, err3 := r.allowQuota(ctx, []string{"to:x", "src:m"}, []int{2, 1}, time.Hour)
-	if !q1 || q2 || !q3 || errors.Join(err1, err2, err3) != nil {
-		t.Fatalf("quota: %v %v %v %v", q1, q2, q3, errors.Join(err1, err2, err3))
-	}
-	o1, err1 := r.allowOnce(ctx, "k", time.Minute)
-	o2, err2 := r.allowOnce(ctx, "k", time.Minute)
-	if !o1 || o2 || errors.Join(err1, err2) != nil {
-		t.Fatalf("once: %v %v", o1, o2)
 	}
 }

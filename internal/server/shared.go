@@ -2,10 +2,11 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -29,11 +30,20 @@ const (
 	sharedPause = 5 * time.Second
 )
 
-// shared is the Redis side. Keys are the prefix, the counter's kind and name, and a hash of
-// the key (which may hold an email or IP address), so Redis never sees either.
+// shared is the Redis side. A key is the prefix, the counter's kind and name, and an HMAC
+// of what is counted (an IP address, an email address, an account) under a key derived from
+// secret_key_file, so Redis never holds the address, and nobody who can read Redis can test
+// guesses against its keys (an IPv4 address alone would be quick to find from a plain hash).
+//
+// Only single commands, each atomic in Redis: INCR, EXPIRE, GET, DECR and SET NX. Windows
+// are counted as two fixed buckets, the current one and the one before, the earlier
+// weighted by how much of it the sliding window still covers: an estimate of the last
+// window's count within a few percent, which the limits need no better than.
 type shared struct {
 	rdb    *redis.Client
 	prefix string
+	mac    []byte
+	now    func() time.Time // the clock buckets are counted by; instances keep theirs in step (NTP)
 
 	mu        sync.Mutex
 	lastWarn  time.Time
@@ -47,7 +57,7 @@ func (quietLogger) Printf(context.Context, string, ...any) {}
 
 var quietOnce sync.Once
 
-func newShared(cfg *config.Redis) (*shared, error) {
+func newShared(cfg *config.Redis, mac []byte) (*shared, error) {
 	opts, err := redis.ParseURL(cfg.URL)
 	if err != nil {
 		return nil, errors.New("redis.url doesn't parse") // without the URL: it may hold the password
@@ -61,12 +71,13 @@ func newShared(cfg *config.Redis) (*shared, error) {
 	opts.MaxRetries = -1 // no retries: the fallback answers instead
 	opts.DialerRetries = 1
 	quietOnce.Do(func() { redis.SetLogger(quietLogger{}) })
-	return &shared{rdb: redis.NewClient(opts), prefix: cfg.KeyPrefix}, nil
+	return &shared{rdb: redis.NewClient(opts), prefix: cfg.KeyPrefix, mac: mac, now: time.Now}, nil
 }
 
 func (r *shared) key(kind, name, k string) string {
-	sum := sha256.Sum256([]byte(k))
-	return r.prefix + kind + ":" + name + ":" + hex.EncodeToString(sum[:16])
+	m := hmac.New(sha256.New, r.mac)
+	m.Write([]byte(kind + "\x00" + name + "\x00" + k))
+	return r.prefix + kind + ":" + name + ":" + hex.EncodeToString(m.Sum(nil)[:16])
 }
 
 // Ping checks that Redis answers, for start-up.
@@ -76,58 +87,81 @@ func (r *shared) ping(ctx context.Context) error {
 	return r.rdb.Ping(ctx).Err()
 }
 
-// tokenBucket refills perMinute tokens a minute, up to perMinute, and takes one. The time is
-// Redis's own, so instances with skewed clocks agree.
-var tokenBucket = redis.NewScript(`
-local rate = tonumber(ARGV[1])
-local t = redis.call('TIME')
-local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-local b = redis.call('HMGET', KEYS[1], 'tokens', 'at')
-local tokens, at = tonumber(b[1]), tonumber(b[2])
-if tokens == nil or at == nil then tokens, at = rate, now end
-tokens = math.min(rate, tokens + math.max(0, now - at) / 60000 * rate)
-local ok = 0
-if tokens >= 1 then tokens = tokens - 1; ok = 1 end
-redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'at', tostring(now))
-redis.call('PEXPIRE', KEYS[1], 120000)
-return ok
-`)
+// window adds one event to each key's current bucket and returns, per key, the estimated
+// count over the last window (this event included), and the current buckets' keys.
+func (r *shared) window(ctx context.Context, keys []string, w time.Duration) ([]float64, []string, error) {
+	now := r.now()
+	n := now.UnixNano() / int64(w)
+	passed := float64(now.UnixNano()%int64(w)) / float64(w) // how far into the current bucket
+	cur := make([]string, len(keys))
+	incr := make([]*redis.IntCmd, len(keys))
+	prev := make([]*redis.StringCmd, len(keys))
+	_, err := r.rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for i, k := range keys {
+			cur[i] = fmt.Sprintf("%s:%d", k, n)
+			incr[i] = p.Incr(ctx, cur[i])
+			p.PExpire(ctx, cur[i], 2*w+time.Minute) // long enough to be the one before
+			prev[i] = p.Get(ctx, fmt.Sprintf("%s:%d", k, n-1))
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, redis.Nil) { // an empty earlier bucket is a Nil reply
+		return nil, nil, err
+	}
+	out := make([]float64, len(keys))
+	for i := range keys {
+		before, _ := prev[i].Float64() // 0 when the bucket is empty
+		out[i] = float64(incr[i].Val()) + before*(1-passed)
+	}
+	return out, cur, nil
+}
+
+// undo takes back the event window added, for one that was refused: refused requests and
+// mail count against nothing, as in memory.
+func (r *shared) undo(ctx context.Context, cur []string) error {
+	_, err := r.rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for _, k := range cur {
+			p.Decr(ctx, k)
+		}
+		return nil
+	})
+	return err
+}
 
 func (r *shared) allowRate(ctx context.Context, name, k string, perMinute float64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sharedOpTimeout)
 	defer cancel()
-	n, err := tokenBucket.Run(ctx, r.rdb, []string{r.key("rate", name, k)}, perMinute).Int()
-	return n == 1, err
+	counts, cur, err := r.window(ctx, []string{r.key("rate", name, k)}, time.Minute)
+	if err != nil {
+		return false, err
+	}
+	if counts[0] <= perMinute {
+		return true, nil
+	}
+	return false, r.undo(ctx, cur)
 }
 
-// slidingQuota records one event against every key if each has had fewer than its limit in
-// the window, as mailQuota does: an event refused by one limit counts against none.
-var slidingQuota = redis.NewScript(`
-local window = tonumber(ARGV[1])
-local t = redis.call('TIME')
-local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-for i, k in ipairs(KEYS) do
-  redis.call('ZREMRANGEBYSCORE', k, '-inf', now - window)
-  if redis.call('ZCARD', k) >= tonumber(ARGV[i + 2]) then return 0 end
-end
-for _, k in ipairs(KEYS) do
-  redis.call('ZADD', k, now, ARGV[2])
-  redis.call('PEXPIRE', k, window)
-end
-return 1
-`)
-
+// allowQuota records one event against every key if each is within its limit for the
+// window, as mailQuota does: an event refused by one limit counts against none. Between
+// the count and its undo another instance may see it, and refuse a message it could have
+// sent: never one more than the limits allow.
 func (r *shared) allowQuota(ctx context.Context, keys []string, limits []int, window time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sharedOpTimeout)
 	defer cancel()
 	rkeys := make([]string, len(keys))
-	args := []any{window.Milliseconds(), rand.Text()}
 	for i, k := range keys {
 		rkeys[i] = r.key("quota", "mail", k)
-		args = append(args, limits[i])
 	}
-	n, err := slidingQuota.Run(ctx, r.rdb, rkeys, args...).Int()
-	return n == 1, err
+	counts, cur, err := r.window(ctx, rkeys, window)
+	if err != nil {
+		return false, err
+	}
+	for i, c := range counts {
+		if c > float64(limits[i]) {
+			return false, r.undo(ctx, cur)
+		}
+	}
+	return true, nil
 }
 
 func (r *shared) allowOnce(ctx context.Context, k string, period time.Duration) (bool, error) {

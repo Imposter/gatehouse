@@ -498,14 +498,20 @@ redis:
   # key_prefix: "gatehouse:"            # every key starts with it
 ```
 
-- **Redis 6.2 or later, or Valkey**, a single server or a managed one with one endpoint.
+- **Redis 6 or later, or Valkey**, a single server or a managed one with one endpoint.
   Redis Cluster isn't supported. Nothing in it needs to be kept: a restarted, empty Redis
   only starts the counts afresh.
+- **Counts are close, not exact.** Gatehouse uses plain Redis commands (`INCR`, `GET`,
+  `SET NX`, no scripts) and counts each window as two fixed buckets, so a limit can let a
+  few percent more or fewer through than in one instance's memory. Requests and mail that
+  are refused don't count. The buckets go by each instance's clock: keep them in step
+  (NTP), as tokens already need.
 - **If Redis is down**, Gatehouse doesn't stop: each instance counts on its own again (and
   logs a warning at most once a minute) until Redis answers. A call that fails or takes
   longer than 250ms leaves Redis alone for five seconds, so requests don't wait on it.
-- **Keys hold no addresses.** A key is the prefix, the kind of count and a hash of what is
-  counted (an IP address, an email address, an account).
+- **Keys hold no addresses.** A key is the prefix, the kind of count and an HMAC of what is
+  counted (an IP address, an email address, an account) under a key derived from
+  `secret.key`, so someone who can read Redis can't test guesses against them either.
 - Guess counting, lockouts, sessions and queued mail stay in the database whether or not
   Redis is set up.
 

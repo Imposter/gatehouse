@@ -63,13 +63,8 @@ docker run -d --rm --name gh-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=gatehou
 GATEHOUSE_TEST_POSTGRES='postgres://postgres:test@127.0.0.1:55432/gatehouse_test?sslmode=disable' go test ./internal/store/... ./internal/server/...
 ```
 
-The Redis counters (`internal/server/shared.go`) are tested against miniredis. Their Lua
-scripts also run on a real Redis or Valkey when `GATEHOUSE_TEST_REDIS` names one:
-
-```sh
-docker run -d --rm --name gh-redis -p 127.0.0.1:56379:6379 mirror.gcr.io/library/redis:7-alpine
-GATEHOUSE_TEST_REDIS=redis://127.0.0.1:56379/0 go test ./internal/server/ -run Shared
-```
+The Redis counters (`internal/server/shared.go`) use only single Redis commands (no
+scripts), and are tested against miniredis.
 
 - **Mail** goes through the `mail_outbox` table (`internal/store/outbox.go`,
   `internal/server/mailqueue.go`). Only the oldest row per recipient can be claimed, by a
