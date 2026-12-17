@@ -137,6 +137,8 @@ func (s *Server) RunDeliveries(ctx context.Context) {
 	wg.Go(func() { s.RunWebhooks(ctx) })
 	// (And keeps the runtime configuration current: a background loop like these.)
 	wg.Go(func() { s.RunConfigSync(ctx) })
+	// (And the directory syncs, which one instance at a time runs.)
+	wg.Go(func() { s.RunDirectorySync(ctx) })
 	defer wg.Wait()
 	s.runBackchannel(ctx)
 }

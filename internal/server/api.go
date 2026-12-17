@@ -154,7 +154,8 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 			Providers: s.providers(id),
 			Reauth:    hasPrompt(&ix.Params, "login") && ix.Kind == "account",
 			Local: apiLocal{
-				Enabled:           s.cfg().LocalEnabled(),
+				Enabled:           s.cfg().LocalEnabled() || s.cfg().DirectoryPasswords(),
+				Directory:         s.cfg().DirectoryPasswords(),
 				Signup:            s.cfg().LocalEnabled() && s.cfg().Local.Signup != "invite",
 				SignupDomains:     s.signupDomains(),
 				Forgot:            s.cfg().LocalEnabled() && s.mailer != nil,
@@ -245,7 +246,9 @@ type loginStage struct {
 
 // apiLocal describes local (password) accounts at the login page.
 type apiLocal struct {
-	Enabled           bool     `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// Directory: the password form also signs in to a directory (ldap), with a username.
+	Directory         bool     `json:"directory,omitempty"`
 	Signup            bool     `json:"signup"`
 	SignupDomains     []string `json:"signup_domains"`
 	Forgot            bool     `json:"forgot"`

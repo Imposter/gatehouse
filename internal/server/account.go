@@ -149,6 +149,8 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 		name := id.Upstream
 		if up := s.cfg().Upstream(id.Upstream); up != nil && up.Name != "" {
 			name = up.Name
+		} else if l := s.cfg().LDAPProvider(id.Upstream); l != nil {
+			name = l.Name
 		}
 		linked[id.Upstream] = true
 		identities = append(identities, apiIdentity{ID: id.ID, Upstream: id.Upstream, Provider: name, Email: id.Email, CreatedAt: id.CreatedAt, LastLoginAt: id.LastLoginAt})
@@ -174,7 +176,7 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 		ReauthURL:         s.cfg().URL("/account?reauth=1"),
 		AMR:               strings.Fields(sess.AMR),
 		Features: accountFeatures{
-			Password: s.cfg().LocalEnabled(),
+			Password: s.cfg().LocalEnabled() && !s.directoryBacked(ctx, user.ID),
 			Passkeys: s.cfg().PasskeysEnabled(),
 			Link:     *s.cfg().Account.AllowLink && len(s.cfg().Upstreams) > 0,
 			Delete:   *s.cfg().Account.AllowDelete,
@@ -287,6 +289,10 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, user, ok := s.accountChange(w, r, false)
 	if !ok || s.impersonating(w, sess) {
+		return
+	}
+	if s.directoryBacked(r.Context(), user.ID) {
+		writeJSON(w, http.StatusConflict, apiError{Error: "directory_account"}) // the directory owns the password
 		return
 	}
 	var body struct {
@@ -660,7 +666,15 @@ func (s *Server) apiUnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 	dead := false
 	if ids, err := s.store.Identities(r.Context(), user.ID); err == nil {
 		for _, id := range ids {
-			if id.ID == r.PathValue("id") && s.cfg().Upstream(id.Upstream) == nil {
+			if id.ID != r.PathValue("id") {
+				continue
+			}
+			if s.cfg().LDAPProvider(id.Upstream) != nil {
+				// The directory's entry is what the account is: it isn't unlinked from it.
+				writeJSON(w, http.StatusConflict, apiError{Error: "directory_account"})
+				return
+			}
+			if s.cfg().Upstream(id.Upstream) == nil {
 				dead = true
 			}
 		}
@@ -727,7 +741,7 @@ func (s *Server) usableSignIns(r *http.Request, userID string) (int, error) {
 		return 0, err
 	}
 	for _, id := range ids {
-		if s.cfg().Upstream(id.Upstream) != nil {
+		if s.cfg().Upstream(id.Upstream) != nil || s.cfg().LDAPProvider(id.Upstream) != nil {
 			n++
 		}
 	}

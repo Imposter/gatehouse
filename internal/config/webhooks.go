@@ -35,6 +35,7 @@ var WebhookEventTypes = []string{
 	"role.created", "role.updated", "role.deleted",
 	"impersonation.started", "impersonation.ended", "impersonation.token_issued",
 	"device.approved", "device.denied", "ciba.approved", "ciba.denied",
+	"directory.synced", "directory.sync_failed",
 	"security.many_failed_logins", "security.captcha_failed",
 	"webhook.test",
 }

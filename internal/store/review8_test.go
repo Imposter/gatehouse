@@ -65,7 +65,8 @@ func r8Dump(t *testing.T, db *gorm.DB) map[string][]string {
 
 // tablesAddedAfter009 are the tables migrations after 009 create.
 var tablesAddedAfter009 = []string{"jtis", "mail_outbox", "device_codes", "rp_sessions", "backchannel_outbox", "ciba_requests",
-	"user_groups", "group_members", "user_roles", "user_attributes", "organizations", "org_members", "org_invites", "login_codes", "webhook_deliveries", "config_entities", "config_versions"}
+	"user_groups", "group_members", "user_roles", "user_attributes", "organizations", "org_members", "org_invites", "login_codes", "webhook_deliveries", "config_entities", "config_versions",
+	"directory_jobs", "directory_disabled", "scim_users", "scim_groups"}
 
 // r8OldStore opens a database with the 04582cb schema (no references to users) without
 

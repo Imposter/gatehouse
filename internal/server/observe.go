@@ -95,7 +95,7 @@ func (s *Server) methodLabel(m string) string {
 	case "local", "passkey", "totp", "recovery", "sms", "email", "email_code", "magic_link":
 		return m
 	}
-	if m != "" && s.cfg().Upstream(m) != nil {
+	if m != "" && (s.cfg().Upstream(m) != nil || s.cfg().LDAPProvider(m) != nil) {
 		return m
 	}
 	return "other"

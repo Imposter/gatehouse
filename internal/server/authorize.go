@@ -420,7 +420,7 @@ func (s *Server) startLogin(w http.ResponseWriter, r *http.Request, interactionI
 // loginURL is where a sign-in for the interaction starts: straight at the provider when
 // it's the only way to sign in, else the sign-in page.
 func (s *Server) loginURL(interactionID string) string {
-	if len(s.cfg().Upstreams) == 1 && !s.cfg().LocalEnabled() && !s.cfg().PasskeysEnabled() {
+	if len(s.cfg().Upstreams) == 1 && !s.cfg().LocalEnabled() && !s.cfg().PasskeysEnabled() && !s.cfg().DirectoryPasswords() {
 		return s.cfg().URL("/login/" + s.cfg().Upstreams[0].ID + "?" + url.Values{"interaction": {interactionID}}.Encode())
 	}
 	return s.uiURL("login", url.Values{"i": {interactionID}})
