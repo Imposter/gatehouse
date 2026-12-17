@@ -116,7 +116,8 @@ Without it an event names a user only by their Gatehouse ID (their `sub`).
 | `impersonation.started`, `impersonation.ended`, `impersonation.token_issued` | the `impersonation_*` events ([impersonation](admin.md#impersonation)) |
 | `device.approved`, `device.denied` | `device_approved`, `device_denied` |
 | `ciba.approved`, `ciba.denied` | `ciba_approved`, `ciba_denied` |
-| `security.many_failed_logins`, `security.captcha_failed` | `many_failed_logins`, `captcha_failed` |
+| `directory.synced`, `directory.sync_failed` | `directory_synced`, `directory_sync_failed` (an [LDAP sync](directory.md#sync)) |
+| `security.many_failed_logins`, `security.captcha_failed`, `security.scim_auth_failed` | `many_failed_logins`, `captcha_failed`, `scim_auth_failed` (a wrong [SCIM](directory.md#scim-20-provisioning) token) |
 | `webhook.test` | sent by `gatehouse webhooks test` and the admin API only |
 
 Not sent: token issuance and refusals (`code_issued`, `token_refreshed`, `refresh_denied`,
@@ -230,8 +231,11 @@ suffixes, with the same attributes (dots for underscores).
 | `gatehouse_mfa_enrollments_total` | `realm`, `method` | TOTP, SMS and passkeys added. |
 | `gatehouse_step_ups_total` | `realm` | Sessions sent to sign in again for a stronger ACR level. |
 | `gatehouse_terms_accepted_total` | `realm` | Terms of service accepted. |
-| `gatehouse_rate_limited_total` | `realm`, `limit` | Requests a rate limit refused (`authorize`, `token`, `api`, `login`, `register`). |
+| `gatehouse_rate_limited_total` | `realm`, `limit` | Requests a rate limit refused (`authorize`, `token`, `api`, `login`, `register`, `scim`). |
 | `gatehouse_captcha_verifications_total` | `realm`, `flow`, `result` | `passed`, `failed`, `missing`, `unavailable`. |
+| `gatehouse_directory_operations_total` | `realm`, `directory`, `operation`, `result` | LDAP `search` (`found`, `not_found`, `error`), `bind` (`success`, `failure`, `error`) and `sync` (`success`, `error`). |
+| `gatehouse_directory_changes_total` | `realm`, `directory`, `change` | What directories changed: `group_added`, `group_removed`, `disabled`, `enabled`. |
+| `gatehouse_scim_requests_total` | `realm`, `client`, `resource`, `method`, `status` | SCIM requests; `resource` is `Users`, `Groups` or `other`, `client` `none` without a valid token. |
 | `gatehouse_outbox_deliveries_total` | `realm`, `queue`, `result` | Mail, back-channel notifications and webhooks: `delivered`, `retry`, `failed`. |
 | `gatehouse_outbox_pending` | `realm`, `queue` | Messages waiting, read at each collection. |
 | `gatehouse_outbox_oldest_age_seconds` | `realm`, `queue` | The oldest waiting message's age: alert on it. |

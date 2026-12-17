@@ -61,6 +61,7 @@ func r7ForeignKeys(t *testing.T, s *Store) []string {
 
 var r7LegacyFKs = []string{
 	"consents.user_id -> users (CASCADE)",
+	"directory_disabled.user_id -> users (CASCADE)", // (migration 029)
 	"email_tokens.user_id -> users (CASCADE)",
 	"grants.user_id -> users (CASCADE)",
 	"group_members.group_id -> user_groups (CASCADE)", // (migration 016)
@@ -75,6 +76,8 @@ var r7LegacyFKs = []string{
 	"passwords.user_id -> users (CASCADE)",
 	"recovery_codes.user_id -> users (CASCADE)",
 	"refresh_tokens.grant_id -> grants (CASCADE)",
+	"scim_groups.group_id -> user_groups (CASCADE)", // (migration 029)
+	"scim_users.user_id -> users (CASCADE)",
 	"sessions.user_id -> users (CASCADE)",
 	"totp.user_id -> users (CASCADE)",
 	"user_attributes.user_id -> users (CASCADE)", // (migration 018)

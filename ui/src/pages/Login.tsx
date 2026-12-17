@@ -49,7 +49,7 @@ export function Login({ ix, id }: { ix: Interaction; id: string }) {
         (byEmail ? (
           <EmailCodeForm email={email} setEmail={setEmail} path={path} csrf={csrf} onDone={after} captcha={ix.captcha} />
         ) : (
-          <PasswordForm path={path} csrf={csrf} onDone={after} forgot={local.forgot} captcha={ix.captcha} />
+          <PasswordForm path={path} csrf={csrf} onDone={after} forgot={local.forgot} directory={!!local.directory} captcha={ix.captcha} />
         ))}
       {local?.email_code && (
         <p className="gh-center gh-small">
@@ -76,7 +76,14 @@ export function Login({ ix, id }: { ix: Interaction; id: string }) {
   );
 }
 
-function PasswordForm(props: { path: string; csrf: string; onDone: (s: LoginStep) => void; forgot: boolean; captcha?: CaptchaSettings }) {
+function PasswordForm(props: {
+  path: string;
+  csrf: string;
+  onDone: (s: LoginStep) => void;
+  forgot: boolean;
+  directory: boolean;
+  captcha?: CaptchaSettings;
+}) {
   const { path, csrf, onDone, forgot } = props;
   const { t } = useUI();
   const [email, setEmail] = useState("");
@@ -96,7 +103,11 @@ function PasswordForm(props: { path: string; csrf: string; onDone: (s: LoginStep
         )
       }
     >
-      <Field label={t("login.email")} type="email" value={email} onChange={setEmail} autoComplete="username webauthn" autoFocus inputMode="email" />
+      {props.directory ? (
+        <Field label={t("login.username")} value={email} onChange={setEmail} autoComplete="username webauthn" autoFocus />
+      ) : (
+        <Field label={t("login.email")} type="email" value={email} onChange={setEmail} autoComplete="username webauthn" autoFocus inputMode="email" />
+      )}
       <Field label={t("login.password")} type="password" value={password} onChange={setPassword} autoComplete="current-password" />
       {captcha.element}
     </Form>

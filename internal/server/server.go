@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	ldap "github.com/go-ldap/ldap/v3"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"go.opentelemetry.io/otel/trace"
 
@@ -118,6 +119,11 @@ type Server struct {
 	webhookHTTP   *http.Client
 	webhookWorker deliveryWorker
 	metrics       *metrics.Metrics
+	// LDAP directories' connections (ldap.go), made on first use; ldapDial replaces how
+	// they connect (tests).
+	ldapMu   sync.Mutex
+	ldapDirs map[string]*directory
+	ldapDial func(*directory) (*ldap.Conn, error)
 }
 
 // cfg is the realm's configuration in use. A request that reads it more than once may see
@@ -228,6 +234,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		"api":       newLimiter(cfg.RateLimits.API),
 		"register":  newLimiter(cfg.RateLimits.Register),
 		"login":     newLimiter(cfg.RateLimits.Login),
+		"scim":      newLimiter(cfg.RateLimits.SCIM),
 		// Wrong device user codes (counted only when wrong; see apiDeviceCode).
 		"device_guess": newLimiter(deviceGuessesPerMinute),
 	}
@@ -401,6 +408,8 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	api("DELETE "+p+"/api/v1/account", s.apiDeleteAccount)
 	api("POST "+p+"/api/v1/account/link/{upstream}", s.apiLinkStart)
 
+	s.scimRoutes(handle, p)
+
 	handleFunc("GET "+p+"/theme/{name}/theme.css", s.handleThemeCSS)
 	handleFunc("GET "+p+"/theme/{name}/theme.json", s.handleThemeJSON)
 	handleFunc("GET "+p+"/theme/{name}/assets/{file}", s.handleThemeAsset)
@@ -474,6 +483,9 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("GET "+p+"/admin/api/v1/webhooks/{id}/deliveries", needView, s.adminWebhookDeliveries)
 		admin("POST "+p+"/admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver", needOperate, s.adminRedeliverWebhook)
 		admin("POST "+p+"/admin/api/v1/webhooks/{id}/test", needOperate, s.adminTestWebhook)
+		admin("GET "+p+"/admin/api/v1/directories", needView, s.adminDirectories)
+		admin("POST "+p+"/admin/api/v1/directories/{id}/sync", needOperate, s.adminSyncDirectory)
+		admin("GET "+p+"/admin/api/v1/scim", needView, s.adminSCIM)
 	}
 	if s.cfg().Console() != nil {
 		api("GET "+p+"/admin/api/v1/console/session", s.adminConsoleSession)

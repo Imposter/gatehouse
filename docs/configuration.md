@@ -240,6 +240,30 @@ upstreams:
   `response_mode=form_post`, a cross-site POST that can't carry Gatehouse's browser cookie,
   and its client secret is a JWT you would have to re-sign every six months.
 
+## LDAP and SCIM
+
+Per realm, off unless set. `ldap:` lists LDAP and Active Directory directories that users
+sign in to with their directory password, with groups, attributes and an optional sync.
+`scim:` lets an identity provider (Entra ID, Okta) provision users and groups at
+`<issuer>/scim/v2`. Every key is in [Directories](directory.md).
+
+```yaml
+ldap:
+  - id: corp
+    preset: active_directory
+    url: ldaps://dc1.corp.example.com
+    bind_dn: CN=gatehouse,OU=Service Accounts,DC=corp,DC=example,DC=com
+    bind_password_file: secrets/ldap-bind
+    users: {base_dn: "OU=People,DC=corp,DC=example,DC=com"}
+    groups: {map: {"CN=Engineering,OU=Groups,DC=corp,DC=example,DC=com": engineering}}
+    sync: {interval: 1h}
+scim:
+  clients:
+    - {id: entra, token_hash: "sha256:..."}
+```
+
+A realm may have directories and no upstreams or local accounts.
+
 ## Local accounts
 
 ```yaml
@@ -1281,6 +1305,7 @@ These limits are per client IP, per minute.
 | `rate_limits.api` | 120 | the UI's JSON API, `/userinfo`, `/logout`, the admin API |
 | `rate_limits.register` | 10 | `/register` |
 | `rate_limits.login` | 20 | password, second factor, passkey sign-in, sign-up, email links, password change, device code entry |
+| `rate_limits.scim` | 600 | the [SCIM](directory.md#scim-20-provisioning) endpoints |
 
 ## Redis
 
