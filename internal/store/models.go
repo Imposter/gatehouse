@@ -24,15 +24,15 @@ type OwnedByUser struct {
 }
 
 type User struct {
-	ID            string `gorm:"column:id;primaryKey" json:"id"`
-	Realm         string `gorm:"column:realm;not null;uniqueIndex:users_realm_upstream_sub,priority:1" json:"realm"`
+	ID            string `gorm:"column:id;primaryKey;index:users_realm_created,priority:3" json:"id"`
+	Realm         string `gorm:"column:realm;not null;uniqueIndex:users_realm_upstream_sub,priority:1;index:users_realm_created,priority:1" json:"realm"`
 	Upstream      string `gorm:"column:upstream;not null;uniqueIndex:users_realm_upstream_sub,priority:2" json:"upstream"`
 	UpstreamSub   string `gorm:"column:upstream_sub;not null;uniqueIndex:users_realm_upstream_sub,priority:3" json:"upstream_sub"`
 	Email         string `gorm:"column:email;not null;default:'';index:users_email" json:"email"`
 	EmailVerified bool   `gorm:"column:email_verified;not null;default:false" json:"email_verified"`
 	Name          string `gorm:"column:name;not null;default:''" json:"name"`
 	Picture       string `gorm:"column:picture;not null;default:''" json:"picture,omitempty"`
-	CreatedAt     int64  `gorm:"column:created_at;not null;autoCreateTime:false" json:"created_at"`
+	CreatedAt     int64  `gorm:"column:created_at;not null;autoCreateTime:false;index:users_realm_created,priority:2" json:"created_at"`
 	LastLoginAt   int64  `gorm:"column:last_login_at;not null" json:"last_login_at"`
 	Disabled      bool   `gorm:"column:disabled;not null;default:false" json:"disabled"`
 	// ProfileLocked: the user edited their profile, so upstream sign-ins don't overwrite it.
@@ -196,11 +196,11 @@ func (cimdCache) TableName() string { return "cimd_cache" }
 
 type auditRow struct {
 	ID       int64  `gorm:"column:id;primaryKey;autoIncrement"`
-	Realm    string `gorm:"column:realm;not null" json:"-"`
-	TS       int64  `gorm:"column:ts;not null;index:audit_ts"`
-	Event    string `gorm:"column:event;not null"`
-	ClientID string `gorm:"column:client_id;not null;default:''"`
-	UserID   string `gorm:"column:user_id;not null;default:''"`
+	Realm    string `gorm:"column:realm;not null;index:audit_realm_event,priority:1;index:audit_realm_user,priority:1;index:audit_realm_client,priority:1" json:"-"`
+	TS       int64  `gorm:"column:ts;not null;index:audit_ts;index:audit_realm_event,priority:3"`
+	Event    string `gorm:"column:event;not null;index:audit_realm_event,priority:2"`
+	ClientID string `gorm:"column:client_id;not null;default:'';index:audit_realm_client,priority:2"`
+	UserID   string `gorm:"column:user_id;not null;default:'';index:audit_realm_user,priority:2"`
 	Resource string `gorm:"column:resource;not null;default:''"`
 	GrantID  string `gorm:"column:grant_id;not null;default:''"`
 	IP       string `gorm:"column:ip;not null;default:''"`

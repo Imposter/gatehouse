@@ -146,14 +146,8 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 	identities := []apiIdentity{}
 	linked := map[string]bool{}
 	for _, id := range ids {
-		name := id.Upstream
-		if up := s.cfg().Upstream(id.Upstream); up != nil && up.Name != "" {
-			name = up.Name
-		} else if l := s.cfg().LDAPProvider(id.Upstream); l != nil {
-			name = l.Name
-		}
 		linked[id.Upstream] = true
-		identities = append(identities, apiIdentity{ID: id.ID, Upstream: id.Upstream, Provider: name, Email: id.Email, CreatedAt: id.CreatedAt, LastLoginAt: id.LastLoginAt})
+		identities = append(identities, apiIdentity{ID: id.ID, Upstream: id.Upstream, Provider: s.signInName(id.Upstream), Email: id.Email, CreatedAt: id.CreatedAt, LastLoginAt: id.LastLoginAt})
 	}
 	linkable := []apiProvider{}
 	if *s.cfg().Account.AllowLink {
@@ -589,19 +583,35 @@ func (s *Server) apiPasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 
 func (s *Server) apiPasskeyDelete(w http.ResponseWriter, r *http.Request) {
 	_, user, ok := s.accountChange(w, r, true)
-	if !ok || !s.keepsASignIn(w, r, user.ID) {
+	if !ok || !s.removePasskey(w, r, user.ID, r.PathValue("id")) {
 		return
-	}
-	ctx := r.Context()
-	if ok, _ := s.store.DeletePasskey(ctx, user.ID, r.PathValue("id")); !ok {
-		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
-		return
-	}
-	if !s.hasEnrolledFactor(ctx, user.ID) {
-		s.store.DeleteRecoveryCodes(ctx, user.ID)
 	}
 	s.audit(r, store.AuditEvent{Event: "passkey_removed", UserID: user.ID})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// removePasskey deletes one of the user's passkeys, unless it is their last way to sign in
+// (and their recovery codes with it, when no second factor is left). It answers the request
+// itself when it refuses, and reports whether the passkey was deleted. The account page and
+// the admin API both use it, so the same rules hold for each.
+func (s *Server) removePasskey(w http.ResponseWriter, r *http.Request, userID, id string) bool {
+	ctx := r.Context()
+	keys, err := s.store.Passkeys(ctx, userID)
+	if err != nil || !slices.ContainsFunc(keys, func(k *store.Passkey) bool { return k.ID == id }) {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return false
+	}
+	if !s.keepsASignIn(w, r, userID) {
+		return false
+	}
+	if ok, _ := s.store.DeletePasskey(ctx, userID, id); !ok {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return false
+	}
+	if !s.hasEnrolledFactor(ctx, userID) {
+		s.store.DeleteRecoveryCodes(ctx, userID)
+	}
+	return true
 }
 
 // ---- linked sign-ins ----------------------------------------------------------------------
@@ -661,33 +671,45 @@ func (s *Server) apiUnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// A sign-in with a provider that is no longer configured counts for nothing, so removing
-	// it never needs another method to remain.
-	dead := false
-	if ids, err := s.store.Identities(r.Context(), user.ID); err == nil {
-		for _, id := range ids {
-			if id.ID != r.PathValue("id") {
-				continue
-			}
-			if s.cfg().LDAPProvider(id.Upstream) != nil {
-				// The directory's entry is what the account is: it isn't unlinked from it.
-				writeJSON(w, http.StatusConflict, apiError{Error: "directory_account"})
-				return
-			}
-			if s.cfg().Upstream(id.Upstream) == nil {
-				dead = true
-			}
-		}
-	}
-	if !dead && !s.keepsASignIn(w, r, user.ID) {
-		return
-	}
-	if ok, _ := s.store.UnlinkIdentity(r.Context(), user.ID, r.PathValue("id")); !ok {
-		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+	if _, ok := s.unlinkIdentity(w, r, user.ID, r.PathValue("id")); !ok {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "identity_unlinked", UserID: user.ID})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// unlinkIdentity removes one of the user's provider sign-ins, unless it is a directory's
+// or their last way to sign in. It answers the request itself when it refuses, and returns
+// the provider the sign-in was with. The account page and the admin API both use it.
+func (s *Server) unlinkIdentity(w http.ResponseWriter, r *http.Request, userID, identityID string) (string, bool) {
+	// A sign-in with a provider that is no longer configured counts for nothing, so removing
+	// it never needs another method to remain.
+	dead, upstream := false, ""
+	ids, err := s.store.Identities(r.Context(), userID)
+	if err != nil || !slices.ContainsFunc(ids, func(id *store.Identity) bool { return id.ID == identityID }) {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return "", false
+	}
+	for _, id := range ids {
+		if id.ID != identityID {
+			continue
+		}
+		upstream = id.Upstream
+		if s.cfg().LDAPProvider(id.Upstream) != nil {
+			// The directory's entry is what the account is: it isn't unlinked from it.
+			writeJSON(w, http.StatusConflict, apiError{Error: "directory_account"})
+			return "", false
+		}
+		dead = s.cfg().Upstream(id.Upstream) == nil
+	}
+	if !dead && !s.keepsASignIn(w, r, userID) {
+		return "", false
+	}
+	if ok, _ := s.store.UnlinkIdentity(r.Context(), userID, identityID); !ok {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return "", false
+	}
+	return upstream, true
 }
 
 // ---- deleting the account -----------------------------------------------------------------
@@ -756,6 +778,17 @@ func (s *Server) usableSignIns(r *http.Request, userID string) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// signInName is the display name of a provider or directory a sign-in is with (its ID when
+// it has none, or is no longer configured).
+func (s *Server) signInName(id string) string {
+	if up := s.cfg().Upstream(id); up != nil && up.Name != "" {
+		return up.Name
+	} else if l := s.cfg().LDAPProvider(id); l != nil {
+		return l.Name
+	}
+	return id
 }
 
 func (s *Server) upstreamName(id string) string {

@@ -90,9 +90,13 @@ of two ways, and the same handlers serve both:
 
 | Method and path | Level | |
 |---|---|---|
-| `GET /admin/api/v1/users?q=` | V | List or search users. |
+| `GET /admin/api/v1/users?q=&status=&upstream=&limit=&cursor=` | V | A page of users, newest first: `{"users", "next_cursor", "total"}` ([shape](#users)). `q` matches a user ID or provider subject exactly, or part of an email address or name; `status` is `active`, `disabled`, `locked` or `unverified`; `upstream` a provider ID (`local` for password sign-ups); `limit` 1 to 200 (default 50); `cursor` the previous page's `next_cursor`. `total` counts every user the filters match. `400 invalid_cursor` or `invalid_status`. |
 | `POST /admin/api/v1/users` | O | `{"email", "name"}`: invite. Returns `user`, `link`, `emailed` (the invitation is queued to be emailed). |
-| `GET /admin/api/v1/users/{id}` | V | The user, their `sessions` and active `grants`, and their own `console` level. |
+| `GET /admin/api/v1/users/{id}` | V | The user, their `sessions` and active `grants`, their own `console` level, `security` (lockout, factors), `passkeys`, linked `identities`, `organizations` and, for an account a directory or SCIM manages, `directory` ([shape](#one-user)). |
+| `PATCH /admin/api/v1/users/{id}` | A | `{"name", "email", "email_verified"}` (any of them): edit the profile. A new address is unconfirmed unless `email_verified` is `true`. Returns the user. `400 invalid_name` or `invalid_email`, `409 email_taken` (another account of the realm has the address confirmed, or a password with it). Audited as `user_updated` (with the `fields` changed), and `email_changed` / `email_verified` when those change. |
+| `DELETE /admin/api/v1/users/{id}/passkeys/{passkey}` | O, fresh | Remove a passkey. `204`; `404`; `409 last_sign_in_method` when it is the user's last way to sign in (the account page's rule). Audited as `passkey_removed`. |
+| `DELETE /admin/api/v1/users/{id}/identities/{identity}` | O, fresh | Unlink a provider sign-in. `204`; `404`; `409 directory_account` (an LDAP directory's account isn't unlinked) or `last_sign_in_method` (a provider no longer configured can always go). Audited as `identity_unlinked`. |
+| `POST /admin/api/v1/users/{id}/sessions/revoke` | O | `{"grants": false}`: end every session of the user (each client is sent a back-channel logout), and with `"grants": true` revoke every app's access too (refresh tokens stop working, remembered consents are forgotten). `200 {"sessions": int, "grants": int}`, the counts ended. Audited as `sessions_revoked` and `grants_revoked`. |
 | `DELETE /admin/api/v1/users/{id}` | A, fresh | Delete a user. |
 | `POST /admin/api/v1/users/{id}/reset-link` | O, fresh | Returns `{"link"}`. |
 | `POST /admin/api/v1/users/{id}/reset-mfa` | O, fresh | Remove second factors and passkeys. |
@@ -102,10 +106,12 @@ of two ways, and the same handlers serve both:
 | `PUT /admin/api/v1/users/{id}/required-actions` | O | `{"actions": [...]}`: what the user must do at their next sign-in, replacing the list (`[]` clears it): `verify_email`, `update_password`, `configure_totp`, `configure_mfa`, `update_profile`, `accept_terms` (asks for the current terms again). `204`; `400 invalid_action`. See [Required actions](accounts.md#required-actions). |
 | `DELETE /admin/api/v1/users/{id}/sessions/{session}` | O | End one of the user's sessions. `204`. |
 | `POST /admin/api/v1/users/{id}/impersonate` | O, fresh | `{"reason"}`: [sign in as the user](#impersonation). Console only. |
-| `GET /admin/api/v1/grants?user_id=&client_id=&all=true` | V | List grants. |
+| `GET /admin/api/v1/grants?user_id=&client_id=&all=true` | V | Grants, most recently used first (`all=true`: revoked and expired too), each with `user_email`, `user_name`, `client_name` and `active` ([shape](#grants)). |
 | `POST /admin/api/v1/grants/{id}/revoke` | O | Revoke a grant. |
-| `GET /admin/api/v1/audit?event=&user_id=&before=&limit=` | V | Audit events, newest first: up to `limit` (at most 1000, default 100), for one `event` or `user_id`, and older than the event ID `before` (the last `id` of a page, for the next). |
-| `GET /admin/api/v1/stats` | V | The dashboard: `counts` (users, disabled users, live sessions and grants, groups, organizations), how many clients, resources and roles, the outboxes' backlog, each webhook's pending and failed deliveries, the latest audit events, and runtime definitions left out (`problems`). |
+| `GET /admin/api/v1/audit?event=&user_id=&client_id=&ip=&since=&until=&before=&limit=` | V | Audit events, newest first: up to `limit` (at most 1000, default 100), filtered by `event`, `user_id`, `client_id` and `ip` (exact), at or after `since` and before `until` (unix seconds), and older than the event ID `before`. `{"events", "next_before"}`: `next_before` is the `before` of the next page (`0` after the last). `400` for a time or ID that isn't a number. |
+| `GET /admin/api/v1/audit/events` | V | Every audit event name Gatehouse writes, sorted, for a picker: `{"events": [{"name", "webhook_type"}]}` (`webhook_type` is the [webhook](observability.md#webhooks) event it is sent as, or `""`). |
+| `GET /admin/api/v1/attributes` | V | The realm's [attribute definitions](configuration.md#custom-user-attributes): `{"attributes": [{"name", "type", "label", "description", "user_editable", "required_at_signup", "pattern", "max_length", "max_items"}]}` (`type` is `string`, `bool`, `int` or `string_list`). |
+| `GET /admin/api/v1/stats` | V | The dashboard: `counts` (users, disabled users, live sessions and grants, groups, organizations), how many clients, resources and roles, the outboxes' backlog, each webhook's pending and failed deliveries, the latest audit events, runtime definitions left out (`problems`), and from the audit log over the last 24 hours `logins_24h` (completed sign-ins; each starts a session), `active_users_24h` (the users who signed in) and `failed_logins_24h` ([shape](#dashboard)). |
 | `GET /admin/api/v1/settings` | V | `{"realm", "yaml"}`: the configuration as loaded, with every secret, hash, key and password replaced by `[redacted]`. |
 | `GET /admin/api/v1/webhooks` | V | The realm's [webhooks](observability.md#webhooks) (`id`, `url`, `events`, `include_pii`; never the secret), with how many deliveries are `pending` and how many of the last week's `failed`. |
 | `GET /admin/api/v1/webhooks/{id}/deliveries?status=&limit=&payload=true` | V | The delivery log, newest first (up to 1000, default 100): `id`, `msg_id`, `event_type`, `status` (`pending`, `delivered`, `failed`), `attempts`, `last_status`, `last_error`, `next_at`, `delivered_at`, and with `payload=true` the body sent. |
@@ -147,9 +153,9 @@ See [Directories](directory.md).
 
 | Method and path | Level | |
 |---|---|---|
-| `GET /admin/api/v1/directories` | V | Each LDAP directory and its last sync. |
-| `POST /admin/api/v1/directories/{id}/sync` | O | Run a directory's sync now: `200` with its counts, `409 running`, `502 sync_failed`. |
-| `GET /admin/api/v1/scim` | V | The SCIM endpoint, the delete mode, and each client with the users and groups it created. |
+| `GET /admin/api/v1/directories` | V | Each LDAP directory and its last sync: when, the outcome and error, the counts, whether one is running and when the next is due ([shape](#directories)). |
+| `POST /admin/api/v1/directories/{id}/sync` | O | Run a directory's sync now: `200 {"entries", "users", "disabled", "enabled"}` (entries found, linked accounts checked, accounts disabled and enabled again), `404`, `409 running`, `502 sync_failed` (with `error_description`). |
+| `GET /admin/api/v1/scim` | V | The SCIM endpoint and settings, and each client with the users and groups it created ([shape](#scim)). `404` when SCIM is off. |
 
 Directory accounts have no Gatehouse password: `POST /admin/api/v1/users/{id}/reset-link`
 answers `409 directory_account`, and for SCIM-provisioned accounts `409 provisioned_account`
@@ -190,7 +196,7 @@ are refused too, as are `secret_hash` and `secret_file`: secrets are made by Gat
 |---|---|---|
 | `GET /admin/api/v1/clients` | V | Every client: `client_id`, `name`, `public`, `redirect_uris`, `first_party`, and `source`, `spec` (its definition), `has_secret`, `created_at`/`updated_at` and `created_by`/`updated_by` (runtime ones), and `problem` for one left out. |
 | `POST /admin/api/v1/clients` | A, fresh | A definition: add a client. `201 {"entity", "secret"}`. |
-| `GET /admin/api/v1/clients/{id}` | V | One client (`entity` fields). |
+| `GET /admin/api/v1/clients/{id}` | V | One client: the list's fields and `active_grants` ([shape](#one-client)). |
 | `PUT /admin/api/v1/clients/{id}` | A, fresh | Replace a runtime client's definition. Its secret is kept. |
 | `DELETE /admin/api/v1/clients/{id}` | A, fresh | Delete a runtime client. Its grants stop refreshing. |
 | `POST /admin/api/v1/clients/{id}/secret` | A, fresh | A new secret, returned once; the old one stops working at once. |
@@ -229,6 +235,168 @@ secret is a hash; and a realm needs its routes, signing keys and cookies set up 
 server starts, and routes can't be taken away from a running server. Both stay in the
 config file.
 
+### Response shapes
+
+The pages the console builds from, with each field's JSON type. Times are unix seconds
+(`0`, or the field left out, for none). A field marked `?` is left out when empty.
+
+#### Users
+
+`GET /admin/api/v1/users`:
+
+```
+{
+  "users": [{
+    "id": string, "realm": string, "upstream": string, "upstream_sub": string,
+    "email": string, "email_verified": bool, "name": string, "picture"?: string,
+    "created_at": int, "last_login_at": int, "disabled": bool, "locale"?: string,
+    "phone"?: string, "phone_verified"?: bool, "required_actions"?: [string],
+    "terms_version"?: string, "terms_accepted_at"?: int,
+    "mfa": {"totp": bool, "passkeys": int, "phone": bool},   // phone: a verified number
+    "locked_until": int                                       // 0: not locked
+  }],
+  "next_cursor": string,   // "" after the last page
+  "total": int             // users matching the filters
+}
+```
+
+Pages are keyed by creation time and ID, so paging never lists a user twice or skips one;
+a user created while paging may show up on a later page only if made in the same second
+as the page's last user.
+
+#### One user
+
+`GET /admin/api/v1/users/{id}`:
+
+```
+{
+  "user": User,                      // as in the list, without mfa and locked_until
+  "console": string,                 // their own console level: "", "viewer", "operator", "admin"
+  "sessions": [{"id": string, "upstream": string, "auth_time": int, "created_at": int,
+                "last_seen_at": int, "expires_at": int, "user_agent": string, "ip": string,
+                "amr": string, "impersonator_id"?: string}],   // id: for DELETE .../sessions/{id}
+  "grants": [Grant],                 // active ones (see Grants, without the added fields)
+  "security": {
+    "locked_until": int, "failed_attempts": int,   // wrong passwords and codes in the lockout window
+    "has_password": bool,
+    "password_owner"?: string,       // "directory_account" or "provisioned_account"
+    "totp": bool, "phone": string, "phone_verified": bool,
+    "recovery_codes_left": int, "passkeys": int,
+    "sign_in_methods": int           // removing the last is refused
+  },
+  "passkeys": [{"id": string, "name": string, "created_at": int, "last_used_at": int}],
+  "identities": [{"id": string, "upstream": string, "provider": string, "subject": string,
+                  "email": string, "linked_at": int, "last_login_at": int,
+                  "directory": bool,     // an LDAP directory's account: can't be unlinked
+                  "configured": bool}],  // false: the provider is gone, it counts for nothing
+  "organizations": [{"id": string, "slug": string, "name": string,
+                     "role": string,     // owner, admin or member
+                     "roles": [string],  // custom organization roles
+                     "joined_at": int}],
+  "directory"?: {"kind": "ldap" | "scim", "id": string}   // who manages the account
+}
+```
+
+#### Grants
+
+`GET /admin/api/v1/grants`:
+
+```
+{"grants": [{
+  "id": string, "client_id": string, "user_id": string, "resource": string,
+  "scopes": [string], "auth_time": int, "created_at": int, "last_used_at": int,
+  "expires_at": int, "revoked_at"?: int, "revoked_reason"?: string,
+  "org_id"?: string, "amr"?: string,
+  "user_email": string, "user_name": string, "client_name": string,
+  "active": bool                    // neither revoked nor expired
+}]}
+```
+
+#### One client
+
+`GET /admin/api/v1/clients/{id}` (the list's items have the same fields but
+`active_grants`):
+
+```
+{
+  "client_id": string, "name": string, "public": bool, "redirect_uris": [string],
+  "first_party": bool,
+  "kind": "client", "source": "config" | "database",
+  "spec": object,                   // the definition, in the config file's shape
+  "has_secret": bool, "created_at"?: int, "updated_at"?: int,
+  "created_by"?: string, "updated_by"?: string, "problem"?: string,
+  "active_grants": int
+}
+```
+
+#### Audit log
+
+`GET /admin/api/v1/audit`:
+
+```
+{
+  "events": [{"id": int, "realm"?: string, "ts": int, "event": string,
+              "client_id"?: string, "user_id"?: string, "resource"?: string,
+              "grant_id"?: string, "ip"?: string,
+              "detail"?: object}],  // each event's own particulars; "by" names who made a change
+  "next_before": int                // the before of the next page, 0 after the last
+}
+```
+
+#### Dashboard
+
+`GET /admin/api/v1/stats`:
+
+```
+{
+  "counts": {"users": int, "disabled_users": int, "active_sessions": int,
+             "active_grants": int, "groups": int, "organizations": int},
+  "clients": int, "resources": int, "roles": int,
+  "outboxes": [{"queue": "mail" | "backchannel" | "webhook", "pending": int, "oldest_age_seconds": int}],
+  "webhooks": [{"id": string, "pending": int, "failed": int}],
+  "recent_audit": [AuditEvent],     // the latest 10
+  "problems": [{"kind": string, "name": string, "problem": string}],
+  "logins_24h": int, "active_users_24h": int, "failed_logins_24h": int
+}
+```
+
+#### Directories
+
+`GET /admin/api/v1/directories` (a JSON array):
+
+```
+[{
+  "id": string, "name": string, "url": string,
+  "sync_interval"?: string,          // "1h0m0s"
+  "sync_interval_seconds": int,      // 0: no periodic sync, only on demand
+  "mapped_groups": [string],
+  "users": int,                      // accounts linked to the directory
+  "sync": {
+    "name": string, "last_run_at"?: int, "last_result"?: "ok" | "failed",
+    "last_error"?: string, "running": bool,
+    "last"?: {"entries": int, "users": int, "disabled": int, "enabled": int},
+    "next_run_at"?: int
+  }
+}]
+```
+
+`last` is what the last run did; a run that failed part-way reports what it did up to
+there, and one that failed before changing anything has none.
+
+#### SCIM
+
+`GET /admin/api/v1/scim`:
+
+```
+{
+  "endpoint": string, "delete": "disable" | "delete",
+  "trust_email": bool, "link_upstream"?: string, "local_passwords": bool,
+  "attributes": {string: string},    // Gatehouse attribute -> SCIM attribute
+  "clients": [{"id": string, "users": int, "groups": int, "disabled_users": int,
+               "last_activity_at": int}]   // never a token or its hash
+}
+```
+
 ## Admin console
 
 The console is a web UI for the admin API at `<issuer>/admin/`. It is part of the same UI
@@ -249,8 +417,8 @@ admin:
 | Level | May |
 |---|---|
 | Viewer | See the dashboard, users (with their sessions, grants, groups, roles and attributes), groups, organizations, clients, resources, roles, webhooks and their deliveries, the audit log, and the settings (redacted). |
-| Operator | Also invite, disable and enable users, unlock them, reset their second factors, make reset links, end their sessions, revoke grants, add and remove group members, send webhook deliveries again and send test events, and (with permission) [sign in as a user](#impersonation). |
-| Admin | Also create, change and delete groups, organizations and their members, attributes, role assignments, users, and runtime clients, resources and roles. |
+| Operator | Also invite, disable and enable users, unlock them, reset their second factors, remove their passkeys and linked sign-ins, make reset links, end their sessions, revoke grants, add and remove group members, send webhook deliveries again and send test events, and (with permission) [sign in as a user](#impersonation). |
+| Admin | Also edit users' names and addresses, create, change and delete groups, organizations and their members, attributes, role assignments, users, and runtime clients, resources and roles. |
 
 The console is on when any of the three rules is set (a rule can't be `any_user`). A
 realm's own `admin.console` applies to that realm; otherwise the top-level one does, read
@@ -261,7 +429,7 @@ in each realm against that realm's users.
 let in; a sign-in through an upstream provider doesn't count, because Gatehouse can't see
 the provider's factors. Use a passkey or a password with a second factor, or set
 `require_mfa: false` if the provider enforces MFA itself. The changes marked **fresh** in
-the tables above (deleting users, reset links and second factors, role assignments,
+the tables above (deleting users, reset links and second factors, removing passkeys and linked sign-ins, role assignments,
 clients, resources and roles, impersonation) also need a sign-in within `reauth_window`; the
 console asks to confirm it's you when one is older.
 
