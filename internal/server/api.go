@@ -20,6 +20,11 @@ type apiError struct {
 	LoginURL string `json:"login_url,omitempty"`
 }
 
+// apiRedirect tells the UI where to go next.
+type apiRedirect struct {
+	Redirect string `json:"redirect"`
+}
+
 func (s *Server) checkCSRF(r *http.Request, expected string) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
 		return false
