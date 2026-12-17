@@ -314,6 +314,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	// Other devices and every app signed in with the old password have to sign in again.
 	s.store.RevokeOtherSessions(ctx, user.ID, sess.IDHash)
 	s.store.RevokeUserGrants(ctx, user.ID, "password_changed")
+	s.deliveries.poke()
 	s.audit(r, store.AuditEvent{Event: "password_changed", UserID: user.ID})
 	if user.Email != "" {
 		s.sendMail(r, mailChange, user.Email, letter{
@@ -660,6 +661,7 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := user.Email
+	defer s.deliveries.poke()
 	if err := s.store.DeleteUser(r.Context(), user.ID); err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return

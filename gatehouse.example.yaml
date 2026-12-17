@@ -135,6 +135,9 @@ clients:
     # require_pushed_authorization_requests: true   # authorization requests only through <issuer>/par
     # require_signed_request_object: true           # only as request objects signed with its jwks/jwks_uri
     # dpop_bound_access_tokens: true                # every token request carries a DPoP proof (RFC 9449)
+    # Back-channel logout: told server to server when a user's session ends.
+    # backchannel_logout_uri: https://notes.example.com/backchannel-logout
+    # backchannel_logout_session_required: true     # every logout token carries sid
   # A service that calls an API as itself (client credentials): no user, no redirect URIs.
   # - client_id: billing-worker
   #   grant_types: [client_credentials]
@@ -161,6 +164,16 @@ clients:
   #   grant_types: [urn:ietf:params:oauth:grant-type:device_code, refresh_token]
   #   access: {any_user: true}
   #   # first_party: true        # skip the approval page after the code and sign-in (own apps only)
+  # A backend that asks to sign a user in, who approves on their account page (CIBA).
+  # Confidential configured clients only.
+  # - client_id: helpdesk
+  #   secret_hash: sha256:...
+  #   grant_types: [urn:openid:params:grant-type:ciba]
+  #   access: {domains: [example.com]}
+  #   backchannel_token_delivery_mode: poll        # or ping, with:
+  #   # backchannel_client_notification_endpoint: https://helpdesk.example.com/ciba-ping
+  #   # ciba_require_mfa: true                     # approve only after a second factor
+  #   # ciba_require_recent_login: true            # approve only soon after signing in
 
 # Pushed authorization requests (RFC 9126) at <issuer>/par. Always available; required with
 # required: true (or per client, require_pushed_authorization_requests).
@@ -206,6 +219,7 @@ tokens:
   session_max_ttl: 336h
   # code_ttl: 2m
   # device_code_ttl: 10m       # how long a device code waits for the user
+  # ciba_request_ttl: 5m       # how long a CIBA sign-in request waits for the user
   # interaction_ttl: 15m       # how long a sign-in page stays valid
 
 ui:

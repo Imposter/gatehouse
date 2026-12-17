@@ -298,35 +298,12 @@ func (s *Server) tokenFromDeviceCode(w http.ResponseWriter, r *http.Request, for
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid device code")
 		return
 	}
-	if d.UsedAt != nil {
-		// Like a replayed authorization code: what was issued from it is revoked.
-		if d.GrantID != "" {
-			s.store.RevokeGrant(ctx, d.GrantID, "", "device_code_reuse")
-		}
-		s.audit(r, store.AuditEvent{Event: "device_code_reuse_detected", ClientID: cl.ID, UserID: d.UserID, GrantID: d.GrantID})
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid device code")
-		return
-	}
-	if d.ExpiresAt < time.Now().Unix() {
-		writeOAuthError(w, http.StatusBadRequest, "expired_token", "the device code has expired")
-		return
-	}
-	slow, err := s.store.PollDevice(ctx, d.DeviceHash)
-	if err != nil {
-		s.log.Error("device poll", "err", err)
-		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
-		return
-	}
-	if slow {
-		writeOAuthError(w, http.StatusBadRequest, "slow_down", "poll less often")
-		return
-	}
-	switch d.Status {
-	case store.DevicePending:
-		writeOAuthError(w, http.StatusBadRequest, "authorization_pending", "")
-		return
-	case store.DeviceDenied:
-		writeOAuthError(w, http.StatusBadRequest, "access_denied", "the user did not approve the device")
+	if !s.pollApproval(w, r, cl, approval{
+		status: d.Status, expiresAt: d.ExpiresAt, used: d.UsedAt != nil, grantID: d.GrantID, userID: d.UserID,
+		invalid: "invalid device code", expired: "the device code has expired", denied: "the user did not approve the device",
+		reuseEvent: "device_code_reuse_detected", reuseReason: "device_code_reuse",
+		poll: func() (bool, error) { return s.store.PollDevice(ctx, d.DeviceHash) },
+	}) {
 		return
 	}
 	if !s.requestedResource(form, d.Resource) {
@@ -358,4 +335,59 @@ func (s *Server) tokenFromDeviceCode(w http.ResponseWriter, r *http.Request, for
 		refresh = ""
 	}
 	s.respondTokens(w, cl, user, grant, grant.Scopes, refresh, "", "", d.AMR, bind)
+}
+
+// approval is what the token endpoint knows of a request the user approves elsewhere (a
+// device authorization, a CIBA request), and how to answer about it.
+type approval struct {
+	status           string
+	expiresAt        int64
+	used             bool
+	grantID, userID  string
+	invalid, expired string // error descriptions
+	denied           string
+	reuseEvent       string // audit event of a replay
+	reuseReason      string // the grant's revocation reason
+	poll             func() (slowDown bool, err error)
+}
+
+// pollApproval answers a poll of the token endpoint for a request the user approves
+// elsewhere, while it can't get tokens: used already (a replay, which revokes what it
+// gave), expired, polled too fast, still pending or denied (RFC 8628 §3.5, CIBA Core §11).
+// It reports true when the request is approved and the tokens may be issued.
+func (s *Server) pollApproval(w http.ResponseWriter, r *http.Request, cl *client, a approval) bool {
+	ctx := r.Context()
+	if a.used {
+		// Like a replayed authorization code: what was issued from it is revoked.
+		if a.grantID != "" {
+			s.store.RevokeGrant(ctx, a.grantID, "", a.reuseReason)
+			s.deliveries.poke()
+		}
+		s.audit(r, store.AuditEvent{Event: a.reuseEvent, ClientID: cl.ID, UserID: a.userID, GrantID: a.grantID})
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", a.invalid)
+		return false
+	}
+	if a.expiresAt < time.Now().Unix() {
+		writeOAuthError(w, http.StatusBadRequest, "expired_token", a.expired)
+		return false
+	}
+	slow, err := a.poll()
+	if err != nil {
+		s.log.Error("poll", "err", err)
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
+		return false
+	}
+	if slow {
+		writeOAuthError(w, http.StatusBadRequest, "slow_down", "poll less often")
+		return false
+	}
+	switch a.status {
+	case store.DevicePending:
+		writeOAuthError(w, http.StatusBadRequest, "authorization_pending", "")
+		return false
+	case store.DeviceDenied:
+		writeOAuthError(w, http.StatusBadRequest, "access_denied", a.denied)
+		return false
+	}
+	return true
 }

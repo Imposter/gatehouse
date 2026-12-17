@@ -29,6 +29,10 @@ type dcrMetadata struct {
 	// registration must not make Gatehouse fetch URLs anyone names.
 	JWKS    json.RawMessage `json:"jwks,omitempty"`
 	JWKSURI string          `json:"jwks_uri,omitempty"`
+	// Back-channel logout (OpenID Connect Back-Channel Logout 1.0 §2.2): https, on one of
+	// the hosts redirect URIs may use, and delivered only to public addresses.
+	BackchannelLogoutURI             string `json:"backchannel_logout_uri,omitempty"`
+	BackchannelLogoutSessionRequired bool   `json:"backchannel_logout_session_required,omitempty"`
 }
 
 // dcrResponse is the client information response (RFC 7591 §3.2.1).
@@ -45,6 +49,9 @@ type dcrResponse struct {
 	ResponseTypes           []string        `json:"response_types"`
 	IDTokenAlg              string          `json:"id_token_signed_response_alg,omitempty"`
 	JWKS                    json.RawMessage `json:"jwks,omitempty"`
+	BackchannelLogoutURI    string          `json:"backchannel_logout_uri,omitempty"`
+	// Sent with backchannel_logout_uri.
+	BackchannelLogoutSessionRequired *bool `json:"backchannel_logout_session_required,omitempty"`
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -122,6 +129,17 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		bad("invalid_client_metadata", "id_token_signed_response_alg is not supported")
 		return
 	}
+	if meta.BackchannelLogoutURI != "" {
+		u, err := url.Parse(meta.BackchannelLogoutURI)
+		if err != nil || u.Scheme != "https" || config.ValidateNotificationURI(meta.BackchannelLogoutURI) != nil ||
+			!slices.Contains(s.cfg.DCR.RedirectHosts, strings.ToLower(u.Hostname())) {
+			bad("invalid_client_metadata", "backchannel_logout_uri must be an https URL on a host redirect URIs may use")
+			return
+		}
+	} else if meta.BackchannelLogoutSessionRequired {
+		bad("invalid_client_metadata", "backchannel_logout_session_required needs backchannel_logout_uri")
+		return
+	}
 	if len(meta.ClientName) > 128 {
 		meta.ClientName = meta.ClientName[:128]
 	}
@@ -152,6 +170,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		ResponseTypes:           meta.ResponseTypes,
 		IDTokenAlg:              meta.IDTokenAlg,
 		JWKS:                    meta.JWKS,
+	}
+	if meta.BackchannelLogoutURI != "" {
+		required := meta.BackchannelLogoutSessionRequired
+		resp.BackchannelLogoutURI, resp.BackchannelLogoutSessionRequired = meta.BackchannelLogoutURI, &required
 	}
 	if secret != "" {
 		never := int64(0)

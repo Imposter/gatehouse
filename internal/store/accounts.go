@@ -302,6 +302,10 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 			}
 			return err
 		}
+		// The clients hear that the user's sessions and grants ended.
+		if err := s.logoutUser(tx, userID, ""); err != nil {
+			return err
+		}
 		if err := deleteUserRows(tx, userID); err != nil {
 			return err
 		}
@@ -321,7 +325,7 @@ func deleteUserRows(tx *gorm.DB, userID string) error {
 	if err := tx.Where("grant_id IN (?)", tx.Model(&Grant{}).Select("id").Where("user_id = ?", userID)).Delete(&refreshToken{}).Error; err != nil {
 		return err
 	}
-	for _, t := range append([]string{"auth_codes", "challenges", "device_codes"}, userTables...) {
+	for _, t := range append([]string{"auth_codes", "challenges", "device_codes", "ciba_requests", "rp_sessions"}, userTables...) {
 		if err := tx.Exec(`DELETE FROM `+t+` WHERE user_id = ?`, userID).Error; err != nil {
 			return err
 		}

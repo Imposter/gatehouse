@@ -144,6 +144,15 @@ export const defaults: Record<string, string> = {
   "account.session_current": "This browser",
   "account.session_revoke": "Sign out",
   "account.sign_out": "Sign out everywhere here",
+  "account.ciba": "Sign-in requests",
+  "account.ciba_body": "These apps asked to sign you in from somewhere else. Approve only a request you started yourself, and only if the code matches the one the app shows you.",
+  "account.ciba_from": "{client} wants to sign you in",
+  "account.ciba_code": "Code:",
+  "account.ciba_expires": "expires at {when}",
+  "account.ciba_allow": "Approve",
+  "account.ciba_deny": "Deny",
+  "account.ciba_needs_mfa": "To approve this, sign in again with a second step (an authenticator app or a passkey).",
+  "account.ciba_needs_reauth": "To approve this, confirm it's you first.",
   "error.title": "Something went wrong",
   "error.expired": "This link has expired or was already used.",
   "error.wrong_browser": "This sign-in was started in another browser. Go back to the app and try again.",
@@ -178,6 +187,7 @@ export const defaults: Record<string, string> = {
   "error.passkey_cancelled": "The passkey prompt was closed.",
   "error.password_required": "Enter the account's password to confirm.",
   "error.login_required": "Sign in first.",
+  "error.mfa_required": "Sign in with a second step to approve this.",
 };
 
 export type Strings = (key: string, vars?: Record<string, string>) => string;

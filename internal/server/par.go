@@ -177,6 +177,10 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 type stringList []string
 
 func (l *stringList) UnmarshalJSON(b []byte) error {
+	if string(bytes.TrimSpace(b)) == "null" {
+		*l = nil // as if absent
+		return nil
+	}
 	var one string
 	if err := json.Unmarshal(b, &one); err == nil {
 		*l = []string{one}
