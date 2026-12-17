@@ -51,6 +51,7 @@ Every request needs these checks:
 | `auth_time` | When the user signed in. |
 | `iat`, `nbf`, `exp`, `jti` | `exp` is 10 minutes after `iat` by default. |
 | `cnf` | `{"x5t#S256": ...}` when the token is bound to the client's TLS certificate (RFC 8705). Accept it only on a connection with that certificate: the base64url SHA-256 of its DER. |
+| `act` | Set on a token from a [token exchange](configuration.md#token-exchange) in which a service acts for the user: `{"sub": "<the acting client>"}`, with the earlier actor nested in its own `act` when the user's token was itself exchanged. `sub` is still the user, `client_id` the acting client. Absent on the user's own tokens (and on impersonation). |
 
 Revoking a grant stops refreshes at once. An access token that was already issued stays
 valid until its `exp`, unless the resource server checks with Gatehouse.
