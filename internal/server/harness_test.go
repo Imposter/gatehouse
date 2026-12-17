@@ -25,6 +25,9 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
@@ -32,6 +35,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
+	"github.com/Imposter/gatehouse/internal/telemetry"
 )
 
 // ---- fake upstream OpenID provider --------------------------------------------------------
@@ -225,8 +229,12 @@ type env struct {
 	captcha *fakeCaptcha
 	// sms is the fake text message provider (Twilio's APIs, and a webhook at {sms}/hook).
 	sms *fakeSMS
-	// metrics are the server's (every test env records them, as a server with metrics on).
+	// metrics are the server's (every test env records them, as a server with metrics on),
+	// read by prom (the Prometheus exposition).
 	metrics *metrics.Metrics
+	prom    http.Handler
+	// spans records every span the server makes (every test env traces every request).
+	spans *tracetest.SpanRecorder
 }
 
 const (
@@ -346,8 +354,23 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	}
 	e.mail = &fakeMailer{}
 	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", SMSBaseURL: e.sms.srv.URL, UI: ui, Logger: slog.New(slog.DiscardHandler)}
-	e.metrics = metrics.New("test")
+	reader, prom, err := telemetry.PrometheusReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { mp.Shutdown(context.Background()) })
+	if e.metrics, err = metrics.New(mp, "test"); err != nil {
+		t.Fatal(err)
+	}
+	e.prom = prom
 	opts.Metrics = e.metrics
+	e.spans = tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(e.spans), sdktrace.WithSampler(sdktrace.AlwaysSample()))
+	opts.TracerProvider = tp
+	if err := st.DB().Use(telemetry.GormTracing{Tracer: tp}); err != nil {
+		t.Fatal(err)
+	}
 	if e.cfg.SMTP.Enabled() {
 		opts.Mailer = e.mail
 	}
@@ -360,8 +383,10 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	if gh.mailer != nil {
 		e.startMail(t)
 	}
-	RegisterMetrics(e.metrics, gh)
-	e.srv = &httptest.Server{Listener: ln, Config: &http.Server{Handler: Instrument(gh, e.metrics)}}
+	if err := RegisterMetrics(e.metrics, gh); err != nil {
+		t.Fatal(err)
+	}
+	e.srv = &httptest.Server{Listener: ln, Config: &http.Server{Handler: Instrument(gh, e.metrics, tp)}}
 	e.srv.Start()
 	t.Cleanup(e.srv.Close)
 	return e

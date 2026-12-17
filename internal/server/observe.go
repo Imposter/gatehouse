@@ -2,17 +2,22 @@ package server
 
 import (
 	"context"
-	"database/sql"
+	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/collectors"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/telemetry"
 )
 
 // ---- metrics, readiness --------------------------------------------------------------------
@@ -143,7 +148,8 @@ type routeSlot struct{ pattern string }
 
 type routeKey struct{}
 
-// noteRoute records the pattern a request matched, if it is being instrumented.
+// noteRoute records the pattern a request matched, if it is being instrumented, and names
+// the request's span after it.
 func noteRoute(r *http.Request) {
 	if slot, ok := r.Context().Value(routeKey{}).(*routeSlot); ok {
 		_, path, found := strings.Cut(r.Pattern, " ")
@@ -151,21 +157,53 @@ func noteRoute(r *http.Request) {
 			path = r.Pattern
 		}
 		slot.pattern = path
+		if span := trace.SpanFromContext(r.Context()); span.IsRecording() {
+			span.SetName(metrics.KnownMethod(r.Method) + " " + path)
+			span.SetAttributes(attribute.String("http.route", path))
+		}
 	}
 }
 
-// Instrument counts h's requests and their latency in m, by the route pattern each
-// matched (never the raw path, so the labels stay few).
-func Instrument(h http.Handler, m *metrics.Metrics) http.Handler {
-	if m == nil {
+// Instrument records h's requests: their duration in m (http.server.request.duration), by
+// the route pattern each matched, and a server span for each in tp, continuing the caller's
+// trace (traceparent). Neither holds the raw path, the query, a header, the client's
+// address or anything else from the request but its method: the span is named
+// "<method> <route>", and holds the method, route, scheme and status.
+func Instrument(h http.Handler, m *metrics.Metrics, tp trace.TracerProvider) http.Handler {
+	if m == nil && tp == nil {
 		return h
+	}
+	var tracer trace.Tracer
+	if tp != nil {
+		tracer = tp.Tracer(metrics.Scope)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		slot := &routeSlot{}
+		ctx := context.WithValue(r.Context(), routeKey{}, slot)
+		var span trace.Span
+		method := metrics.KnownMethod(r.Method)
+		if tracer != nil {
+			scheme := "http"
+			if r.TLS != nil {
+				scheme = "https"
+			}
+			ctx = telemetry.Propagator.Extract(ctx, propagation.HeaderCarrier(r.Header))
+			ctx, span = tracer.Start(ctx, method, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(
+				attribute.String("http.request.method", method), attribute.String("url.scheme", scheme)))
+			defer span.End()
+		}
 		rec := &statusRecorder{ResponseWriter: w}
-		h.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), routeKey{}, slot)))
-		m.HTTP(slot.pattern, r.Method, rec.code(), time.Since(start))
+		h.ServeHTTP(rec, r.WithContext(ctx))
+		code := rec.code()
+		if span != nil {
+			span.SetAttributes(attribute.Int("http.response.status_code", code))
+			if code >= 500 {
+				span.SetAttributes(attribute.String("error.type", strconv.Itoa(code)))
+				span.SetStatus(codes.Error, "")
+			}
+		}
+		m.HTTP(ctx, slot.pattern, r.Method, code, time.Since(start))
 	})
 }
 
@@ -218,82 +256,87 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, out)
 }
 
-// ---- collected at scrape time --------------------------------------------------------------
+// ---- observed at collection -----------------------------------------------------------------
 
-// collector reports, at each scrape, what is read rather than counted: each realm's outbox
-// queues (how many wait, and the oldest's age), the database connection pool and whether
-// Redis answers.
-type collector struct {
-	realms               []*Server
-	queueDepth, queueAge *prometheus.Desc
-	redisUp, databaseUp  *prometheus.Desc
-}
-
-// RegisterMetrics adds the realms' scrape-time metrics to m: the queues, the database pool
-// (the realms share one) and Redis.
-func RegisterMetrics(m *metrics.Metrics, realms ...*Server) {
-	if m == nil || len(realms) == 0 {
-		return
+// RegisterMetrics adds the instruments observed at each collection (a scrape, or an OTLP
+// export) to m: each realm's outbox queues (how many wait, and the oldest's age), the
+// database connection pool (the realms share one), and whether the database and Redis
+// answer.
+func RegisterMetrics(m *metrics.Metrics, realms ...*Server) error {
+	meter := m.Meter()
+	if meter == nil || len(realms) == 0 {
+		return nil
 	}
-	m.Register(collectors.NewDBStatsCollector(realms[0].sqlDB(), "gatehouse"))
-	m.Register(&collector{
-		realms: realms,
-		queueDepth: prometheus.NewDesc("gatehouse_outbox_pending", "Messages waiting in an outbox, by realm and queue (mail, backchannel, webhook).",
-			[]string{"realm", "queue"}, nil),
-		queueAge: prometheus.NewDesc("gatehouse_outbox_oldest_age_seconds", "Age of the oldest message waiting in an outbox (0 when empty), by realm and queue.",
-			[]string{"realm", "queue"}, nil),
-		redisUp:    prometheus.NewDesc("gatehouse_redis_up", "1 if Redis answered a ping at this scrape, else 0 (absent without Redis).", nil, nil),
-		databaseUp: prometheus.NewDesc("gatehouse_database_up", "1 if the database answered at this scrape and its schema is current, else 0.", nil, nil),
-	})
-}
-
-func (s *Server) sqlDB() *sql.DB {
-	db, _ := s.store.DB().DB()
-	return db
-}
-
-func (c *collector) Describe(ch chan<- *prometheus.Desc) {
-	ch <- c.queueDepth
-	ch <- c.queueAge
-	ch <- c.redisUp
-	ch <- c.databaseUp
-}
-
-func (c *collector) Collect(ch chan<- prometheus.Metric) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	now := time.Now().Unix()
-	for _, s := range c.realms {
-		for _, q := range []struct {
-			name string
-			get  func(context.Context) (store.QueueStats, error)
-		}{{"mail", s.store.MailQueue}, {"backchannel", s.store.BackchannelQueue}, {"webhook", s.store.WebhookQueue}} {
-			st, err := q.get(ctx)
-			if err != nil {
-				continue
+	var errs []error
+	gauge := func(name, desc, unit string) metric.Float64ObservableGauge {
+		g, err := meter.Float64ObservableGauge(name, metric.WithDescription(desc), metric.WithUnit(unit))
+		errs = append(errs, err)
+		return g
+	}
+	counter := func(name, desc, unit string) metric.Float64ObservableCounter {
+		c, err := meter.Float64ObservableCounter(name, metric.WithDescription(desc), metric.WithUnit(unit))
+		errs = append(errs, err)
+		return c
+	}
+	pending := gauge("gatehouse.outbox.pending", "Messages waiting in an outbox, by realm and queue (mail, backchannel, webhook).", "{message}")
+	age := gauge("gatehouse.outbox.oldest_age", "Age of the oldest message waiting in an outbox (0 when empty), by realm and queue.", "s")
+	dbUp := gauge("gatehouse.database.up", "1 if the database answered at this collection and its schema is current, else 0.", "")
+	redisUp := gauge("gatehouse.redis.up", "1 if Redis answered a ping at this collection, else 0 (absent without Redis).", "")
+	// The database/sql pool, as the semantic conventions' db.client.connection metrics.
+	conns := gauge("db.client.connection.count", "Connections in the pool, by state (idle, used).", "{connection}")
+	maxConns := gauge("db.client.connection.max", "The most connections the pool opens.", "{connection}")
+	waits := counter("db.client.connection.wait_count", "Times a statement waited for a free connection.", "{wait}")
+	waited := counter("db.client.connection.wait_time", "Total time statements waited for a free connection.", "s")
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	pool := metric.WithAttributes(attribute.String("db.client.connection.pool.name", "gatehouse"))
+	_, err := meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		now := time.Now().Unix()
+		for _, s := range realms {
+			for _, q := range []struct {
+				name string
+				get  func(context.Context) (store.QueueStats, error)
+			}{{"mail", s.store.MailQueue}, {"backchannel", s.store.BackchannelQueue}, {"webhook", s.store.WebhookQueue}} {
+				st, err := q.get(ctx)
+				if err != nil {
+					continue
+				}
+				oldest := 0.0
+				if st.OldestCreated > 0 {
+					oldest = float64(max(0, now-st.OldestCreated))
+				}
+				attrs := metric.WithAttributes(attribute.String("realm", s.Realm()), attribute.String("queue", q.name))
+				o.ObserveFloat64(pending, float64(st.Pending), attrs)
+				o.ObserveFloat64(age, oldest, attrs)
 			}
-			age := 0.0
-			if st.OldestCreated > 0 {
-				age = float64(max(0, now-st.OldestCreated))
+		}
+		first := realms[0]
+		if stats, ok := first.store.SQLStats(); ok {
+			o.ObserveFloat64(conns, float64(stats.Idle), metric.WithAttributes(attribute.String("db.client.connection.pool.name", "gatehouse"), attribute.String("db.client.connection.state", "idle")))
+			o.ObserveFloat64(conns, float64(stats.InUse), metric.WithAttributes(attribute.String("db.client.connection.pool.name", "gatehouse"), attribute.String("db.client.connection.state", "used")))
+			o.ObserveFloat64(maxConns, float64(stats.MaxOpenConnections), pool)
+			o.ObserveFloat64(waits, float64(stats.WaitCount), pool)
+			o.ObserveFloat64(waited, stats.WaitDuration.Seconds(), pool)
+		}
+		ready, _ := first.Ready(ctx)
+		up := 0.0
+		if ready.Checks.Database == "ok" && ready.Checks.Migrations == "ok" {
+			up = 1
+		}
+		o.ObserveFloat64(dbUp, up)
+		if ready.Checks.Redis != "" {
+			v := 0.0
+			if ready.Checks.Redis == "ok" {
+				v = 1
 			}
-			ch <- prometheus.MustNewConstMetric(c.queueDepth, prometheus.GaugeValue, float64(st.Pending), s.Realm(), q.name)
-			ch <- prometheus.MustNewConstMetric(c.queueAge, prometheus.GaugeValue, age, s.Realm(), q.name)
+			o.ObserveFloat64(redisUp, v)
 		}
-	}
-	first := c.realms[0]
-	ready, _ := first.Ready(ctx)
-	up := 0.0
-	if ready.Checks.Database == "ok" && ready.Checks.Migrations == "ok" {
-		up = 1
-	}
-	ch <- prometheus.MustNewConstMetric(c.databaseUp, prometheus.GaugeValue, up)
-	if ready.Checks.Redis != "" {
-		v := 0.0
-		if ready.Checks.Redis == "ok" {
-			v = 1
-		}
-		ch <- prometheus.MustNewConstMetric(c.redisUp, prometheus.GaugeValue, v)
-	}
+		return nil
+	}, pending, age, dbUp, redisUp, conns, maxConns, waits, waited)
+	return err
 }
 
 // ReadyHandler answers /readyz for the metrics listener.

@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/telemetry"
 )
 
 // Counters that several instances should share: the request rate limits (limiter), the
@@ -58,7 +60,7 @@ func (quietLogger) Printf(context.Context, string, ...any) {}
 
 var quietOnce sync.Once
 
-func newShared(cfg *config.Redis, mac []byte) (*shared, error) {
+func newShared(cfg *config.Redis, mac []byte, tp trace.TracerProvider) (*shared, error) {
 	opts, err := redis.ParseURL(cfg.URL)
 	if err != nil {
 		return nil, errors.New("redis.url doesn't parse") // without the URL: it may hold the password
@@ -72,7 +74,12 @@ func newShared(cfg *config.Redis, mac []byte) (*shared, error) {
 	opts.MaxRetries = -1 // no retries: the fallback answers instead
 	opts.DialerRetries = 1
 	quietOnce.Do(func() { redis.SetLogger(quietLogger{}) })
-	return &shared{rdb: redis.NewClient(opts), prefix: cfg.KeyPrefix, mac: mac, now: time.Now}, nil
+	rdb := redis.NewClient(opts)
+	if tp != nil {
+		// Commands' names only: their keys are HMACs, but their values needn't be traced.
+		rdb.AddHook(telemetry.RedisHook(tp))
+	}
+	return &shared{rdb: rdb, prefix: cfg.KeyPrefix, mac: mac, now: time.Now}, nil
 }
 
 func (r *shared) key(kind, name, k string) string {

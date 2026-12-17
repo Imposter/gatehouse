@@ -34,7 +34,7 @@ import (
 const DefaultRealm = "default"
 
 // serverKeys are settings of the server as a whole: top level only, never in a realm.
-var serverKeys = []string{"listen", "data_dir", "database", "trusted_proxies", "rate_limits", "secret_key_file", "mtls", "redis", "metrics", "realms"}
+var serverKeys = []string{"listen", "data_dir", "database", "trusted_proxies", "rate_limits", "secret_key_file", "mtls", "redis", "metrics", "telemetry", "realms"}
 
 // serverUIKeys are the ui settings that belong to the server; ui.theme is per realm.
 var serverUIKeys = []string{"dir", "themes_dir"}
