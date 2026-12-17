@@ -28,12 +28,20 @@ func NewSecret() string { return randomString(32) }
 // NewID returns a shorter random identifier (not a bearer secret).
 func NewID() string { return randomString(16) }
 
+// randomString is n random bytes, base64url encoded. It never starts with "-", so an ID or
+// secret on a command line is never read as a flag: a first byte whose top six bits encode
+// "-" (index 62) is drawn again, which keeps the remaining values uniform and costs under
+// 0.03 bits.
 func randomString(n int) string {
 	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
+	for {
+		if _, err := rand.Read(b); err != nil {
+			panic(err)
+		}
+		if b[0]>>2 != 62 {
+			return base64.RawURLEncoding.EncodeToString(b)
+		}
 	}
-	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // Hash is how secrets are stored and looked up.
