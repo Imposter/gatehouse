@@ -147,25 +147,6 @@ func (s *Server) loginDone(w http.ResponseWriter, r *http.Request, ix *store.Int
 	writeJSON(w, http.StatusOK, apiRedirect{Redirect: target})
 }
 
-// mfaMethods lists the second factors a user has.
-func (s *Server) mfaMethods(ctx context.Context, userID string) []string {
-	var out []string
-	if _, err := s.store.TOTPSecret(ctx, userID); err == nil {
-		out = append(out, "totp")
-	}
-	if s.cfg.PasskeysEnabled() {
-		if keys, _ := s.store.Passkeys(ctx, userID); len(keys) > 0 {
-			out = append(out, "passkey")
-		}
-	}
-	if len(out) > 0 {
-		if n, _ := s.store.RecoveryCodesLeft(ctx, userID); n > 0 {
-			out = append(out, "recovery")
-		}
-	}
-	return out
-}
-
 // ---- password sign-in ---------------------------------------------------------------------
 
 func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
@@ -241,7 +222,7 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email", Reason: "unverified"})
 		return
 	}
-	if methods := s.mfaMethods(ctx, u.ID); len(methods) > 0 {
+	if methods, enrolled := s.secondFactors(ctx, u); enrolled {
 		// The guess counters stay until the second factor is right too, so knowing the
 		// password doesn't buy unlimited code guesses.
 		if err := s.store.SetInteractionPending(ctx, ix.IDHash, u.ID, "pwd"); err != nil {
@@ -282,26 +263,44 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
 		return
 	}
-	amr := ""
-	switch body.Method {
-	case "totp":
-		if s.checkTOTP(ctx, u.ID, body.Code) {
-			amr = "pwd otp mfa"
-		}
-	case "recovery":
-		if ok, _ := s.store.UseRecoveryCode(ctx, u.ID, store.Hash(normRecoveryCode(body.Code))); ok {
-			amr = "pwd mfa"
-			s.audit(r, store.AuditEvent{Event: "recovery_code_used", UserID: u.ID})
+	methods, _ := s.secondFactors(ctx, u)
+	ok = false
+	if slices.Contains(methods, body.Method) {
+		switch body.Method {
+		case factorTOTP:
+			ok = s.checkTOTP(ctx, u.ID, body.Code)
+		case factorRecovery:
+			if ok, _ = s.store.UseRecoveryCode(ctx, u.ID, store.Hash(normRecoveryCode(body.Code))); ok {
+				s.audit(r, store.AuditEvent{Event: "recovery_code_used", UserID: u.ID})
+			}
+		case factorEmail, factorSMS:
+			ok = s.checkSentCode(r, ix, u, body.Code)
 		}
 	}
-	if amr == "" {
+	if !ok {
 		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": body.Method, "reason": "second_factor"}})
 		s.failed(r, u, store.ThrottleCode)
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_code"})
 		return
 	}
 	s.store.LoginSucceeded(ctx, u.ID)
-	s.loginDone(w, r, ix, u, "local", amr)
+	s.loginDone(w, r, ix, u, s.pendingMethod(ix), joinAMR(ix.PendingAMR, factorAMR(body.Method)))
+}
+
+// pendingMethod is the session's sign-in method for an interaction waiting for its second
+// step: how its first step was taken.
+func (s *Server) pendingMethod(ix *store.Interaction) string {
+	switch f := strings.Fields(ix.PendingAMR); {
+	case slices.Contains(f, "pwd"):
+		return "local"
+	case slices.Contains(f, "email"):
+		return "email"
+	case slices.Contains(f, "hwk"):
+		return "passkey"
+	case ix.UpstreamID != "":
+		return ix.UpstreamID
+	}
+	return "local"
 }
 
 func (s *Server) checkTOTP(ctx context.Context, userID, code string) bool {
@@ -380,7 +379,7 @@ func (s *Server) apiPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	if pending != nil {
 		s.store.LoginSucceeded(ctx, u.ID)
-		s.loginDone(w, r, ix, u, "local", "pwd hwk mfa")
+		s.loginDone(w, r, ix, u, s.pendingMethod(ix), joinAMR(ix.PendingAMR, factorAMR(factorPasskey)))
 		return
 	}
 	s.store.LoginSucceeded(ctx, u.ID)

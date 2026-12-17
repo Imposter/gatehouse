@@ -154,6 +154,8 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 				Forgot:            s.cfg.LocalEnabled() && s.mailer != nil,
 				PasswordMinLength: s.cfg.Local.PasswordMinLength,
 				PasswordPolicy:    policyOf(s.cfg),
+				EmailCode:         s.cfg.EmailSignIn() && s.mailer != nil,
+				MagicLink:         s.cfg.EmailSignIn() && s.mailer != nil && s.cfg.Local.MagicLink.Enabled,
 			},
 			Passkeys:         s.cfg.PasskeysEnabled(),
 			Captcha:          s.captchaFor(r, ix),
@@ -244,6 +246,10 @@ type apiLocal struct {
 	PasswordMinLength int      `json:"password_min_length"`
 	// PasswordPolicy is what a new password must meet, for the hints at sign-up.
 	PasswordPolicy passwordPolicy `json:"password_policy"`
+	// EmailCode offers sign-in with a code sent by email; MagicLink says the email has a
+	// sign-in link too.
+	EmailCode bool `json:"email_code"`
+	MagicLink bool `json:"magic_link"`
 }
 
 type mfaStage struct {

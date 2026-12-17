@@ -71,6 +71,8 @@ Put `--config` before positional arguments
   as the second factor after a password.
 - MFA applies to **password** sign-ins. If a user has TOTP or a passkey, the password is
   followed by a second step.
+- **Email codes and links** (`local.email_code`, `local.magic_link`) sign in without a
+  password. An account with TOTP or a passkey still takes the second step after them.
 - **Upstream** sign-ins rely on the provider's own MFA.
 
 ## Upstream identities
@@ -122,3 +124,7 @@ ID tokens carry RFC 8176 method references:
 | password + recovery code | `pwd mfa` |
 | password + passkey | `pwd hwk mfa` |
 | passkey alone | `hwk user mfa` |
+| emailed code | `otp email` |
+| emailed link | `email` |
+| emailed code + TOTP | `otp email mfa` |
+| password + emailed code (second factor) | `pwd otp email mfa` |

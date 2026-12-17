@@ -358,6 +358,26 @@ var migrations = []*gormigrate.Migration{
 			return nil
 		},
 	},
+	{
+		// One-time codes (and sign-in links) sent by email or text message.
+		ID: "022_login_codes",
+		Migrate: func(tx *gorm.DB) error {
+			type loginCode022 struct {
+				Key           string `gorm:"column:key;primaryKey"`
+				Realm         string `gorm:"column:realm;not null"`
+				UserID        string `gorm:"column:user_id;not null;default:''"`
+				Target        string `gorm:"column:target;not null;default:''"`
+				CodeHash      string `gorm:"column:code_hash;not null"`
+				LinkHash      string `gorm:"column:link_hash;not null;default:'';index:login_codes_link"`
+				Attempts      int    `gorm:"column:attempts;not null;default:0"`
+				CreatedAt     int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+				ExpiresAt     int64  `gorm:"column:expires_at;not null;index:login_codes_expires"`
+				LinkExpiresAt int64  `gorm:"column:link_expires_at;not null;default:0"`
+				UsedAt        *int64 `gorm:"column:used_at"`
+			}
+			return tx.Table("login_codes").AutoMigrate(&loginCode022{})
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references

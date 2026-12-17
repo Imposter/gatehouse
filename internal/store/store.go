@@ -685,6 +685,7 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		{&refreshToken{}, "expires_at < ?", []any{t}},
 		{&cimdCache{}, "expires_at < ?", []any{t}},
 		{&challenge{}, "expires_at < ?", []any{t}},
+		{&LoginCode{}, "expires_at < ? AND link_expires_at < ?", []any{t, t}},
 		{&usedJTI{}, "expires_at < ?", []any{t - 60}},
 		// Mail no worker sent in time (the mail server was down, or smtp was removed).
 		{&mailOutbox{}, "expires_at < ? AND claimed_until <= ?", []any{t, t}},

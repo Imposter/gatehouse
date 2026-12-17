@@ -291,6 +291,10 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	auth("POST "+p+"/api/v1/interactions/{id}/passkey/begin", s.apiPasskeyBegin)
 	auth("POST "+p+"/api/v1/interactions/{id}/passkey/finish", s.apiPasskeyFinish)
 	auth("POST "+p+"/api/v1/interactions/{id}/signup", s.apiSignup)
+	auth("POST "+p+"/api/v1/interactions/{id}/email-code", s.apiEmailCode)
+	auth("POST "+p+"/api/v1/interactions/{id}/email-code/verify", s.apiEmailCodeVerify)
+	auth("POST "+p+"/api/v1/interactions/{id}/mfa/send", s.apiMFASend)
+	auth("POST "+p+"/api/v1/email/login", s.apiEmailLogin)
 	auth("POST "+p+"/api/v1/device", s.apiDeviceCode)
 	// Email links.
 	auth("POST "+p+"/api/v1/password/forgot", s.apiForgotPassword)

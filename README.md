@@ -44,7 +44,8 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 ### 🔑 Sign-in your way
 **Upstream OpenID Connect providers** (Google or any issuer) and **OAuth 2.0 providers**
 (GitHub, Discord, Facebook, X presets, or any with a user info API), **local password accounts**
-and **passkeys**. TOTP and passkeys work as second factors, with recovery codes.
+**passkeys**, and optional **emailed codes and sign-in links** that only work in the browser
+that asked. TOTP and passkeys work as second factors, with recovery codes.
 
 </td>
 <td width="50%" valign="top">

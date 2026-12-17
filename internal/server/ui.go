@@ -9,7 +9,7 @@ import (
 
 // The UI's pages. All are one level below /ui/ so the app can use relative asset URLs
 // whatever the issuer's path is.
-var uiPages = []string{"login", "signup", "forgot", "reset", "verify", "consent", "account", "logout", "logged-out", "error", "device", "organization"}
+var uiPages = []string{"login", "signup", "forgot", "reset", "verify", "consent", "account", "logout", "logged-out", "error", "device", "organization", "email-login"}
 
 // captchaPages are the UI pages that may render a captcha widget.
 var captchaPages = []string{"login", "signup", "forgot", "device"}

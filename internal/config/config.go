@@ -343,6 +343,9 @@ type Local struct {
 	// ResetTTL is how long a forgot-password link works. Default 1h.
 	ResetTTL  Duration `yaml:"reset_ttl"`
 	InviteTTL Duration `yaml:"invite_ttl"`
+	// EmailCode and MagicLink are passwordless sign-in by email (signin.go).
+	EmailCode EmailCode `yaml:"email_code"`
+	MagicLink MagicLink `yaml:"magic_link"`
 }
 
 // Passkeys are WebAuthn credentials: a sign-in method on their own and a second factor.
@@ -661,6 +664,9 @@ func (c *Config) finish(baseDir string) error {
 		return err
 	}
 	if err := c.finishPasswords(); err != nil {
+		return err
+	}
+	if err := c.finishEmailSignIn(); err != nil {
 		return err
 	}
 	if err := c.finishCaptcha(baseDir); err != nil {
