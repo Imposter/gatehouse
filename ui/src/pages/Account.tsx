@@ -5,10 +5,8 @@ import { ErrorPage } from "./ErrorPage";
 import { Alert } from "../ui";
 import { DeleteAccount, Linked, Passkeys, Password, Profile, Section, TwoStep } from "./Security";
 import { SignInRequests } from "./SignInRequests";
-
-function when(unix: number) {
-  return new Date(unix * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
+import { AccountAttributes, Organizations } from "./AccountOrgs";
+import type { Strings } from "../strings";
 
 /** Up to two initials, for the avatar. */
 function initials(name: string) {
@@ -16,15 +14,16 @@ function initials(name: string) {
   return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
 }
 
-function browserName(ua: string) {
+function browserName(t: Strings, ua: string) {
   const m = /(Edg|Firefox|Chrome|Safari)\/[\d.]+/.exec(ua);
   const os = /(Windows|Mac OS X|Android|iPhone|iPad|Linux)/.exec(ua);
-  const b = m ? (m[1] === "Edg" ? "Edge" : m[1]) : "Browser";
-  return os ? `${b} on ${os[1].replace("Mac OS X", "macOS")}` : b;
+  const b = m ? (m[1] === "Edg" ? "Edge" : m[1]) : t("account.browser");
+  return os ? t("account.browser_on", { browser: b, os: os[1].replace("Mac OS X", "macOS") }) : b;
 }
 
 export function Account() {
-  const { t, setTheme } = useUI();
+  const { t, setTheme, fmt } = useUI();
+  const when = fmt.dateTime;
   const [data, setData] = useState<AccountData>();
   const [err, setErr] = useState<string>();
   const notice = new URLSearchParams(window.location.search).get("notice");
@@ -90,6 +89,8 @@ export function Account() {
 
       <SignInRequests csrf={data.csrf} />
       <Profile data={data} reload={load} />
+      <AccountAttributes data={data} reload={load} />
+      <Organizations data={data} />
       <h2 className="gh-section-title">{t("account.security")}</h2>
       <Password data={data} reload={load} />
       <TwoStep data={data} reload={load} />
@@ -128,7 +129,7 @@ export function Account() {
           <li key={s.id}>
             <div>
               <div className="gh-strong">
-                {browserName(s.user_agent)}
+                {browserName(t, s.user_agent)}
                 {s.current && <span className="gh-badge">{t("account.session_current")}</span>}
               </div>
               <div className="gh-muted gh-small">

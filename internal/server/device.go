@@ -144,11 +144,16 @@ func (s *Server) apiDeviceCode(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		UserCode string `json:"user_code"`
+		Captcha  string `json:"captcha"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
 	ctx := r.Context()
+	keys := captchaKeys(r, "")
+	if !s.checkCaptcha(w, r, config.CaptchaDeviceCode, body.Captcha, "", keys) {
+		return
+	}
 	limits := s.deviceGuessLimits(ipFrom(ctx))
 	for _, l := range limits {
 		if s.rateExhausted(ctx, l.name, l.key) {
@@ -171,6 +176,7 @@ func (s *Server) apiDeviceCode(w http.ResponseWriter, r *http.Request) {
 		for _, l := range limits {
 			s.allowRate(ctx, l.name, l.key)
 		}
+		s.captchaFailure(ctx, config.CaptchaDeviceCode, keys)
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_code"})
 		return
 	}

@@ -33,6 +33,7 @@ body {
 .gh-page {
   min-height: 100vh;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 3rem 1rem;
@@ -56,6 +57,7 @@ body {
 /* On a phone the card is the page. */
 @media (max-width: 30rem) {
   .gh-page { padding: 0; align-items: stretch; }
+  .gh-language { margin: 0; padding: 1rem; }
   .gh-card { border: 0; border-radius: 0; box-shadow: none; padding: 2rem 1.35rem; min-height: 100vh; }
 }
 
@@ -146,12 +148,12 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
   border: 1px solid var(--gh-color-border, #ddd);
   border-radius: var(--gh-radius-control, 8px);
 }
-.gh-scopes li { position: relative; padding: 0.55rem 0 0.55rem 1.6rem; }
+.gh-scopes li { position: relative; padding-block: 0.55rem; padding-inline: 1.6rem 0; }
 .gh-scopes li + li { border-top: 1px solid var(--gh-color-border, #ddd); }
 .gh-scopes li::before {
   content: "";
   position: absolute;
-  left: 0.2rem;
+  inset-inline-start: 0.2rem;
   top: 0.95rem;
   width: 0.35rem;
   height: 0.65rem;
@@ -163,7 +165,7 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 .gh-warning {
   background: var(--gh-color-warning-bg, #fff3d6);
   color: var(--gh-color-warning-text, #7a4f00);
-  border-left: 3px solid currentColor;
+  border-inline-start: 3px solid currentColor;
   border-radius: var(--gh-radius-control, 8px);
   padding: 0.7rem 0.9rem;
   margin-top: 1.25rem;
@@ -188,7 +190,7 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
   border-top: 1px solid var(--gh-color-border, #ddd);
 }
 .gh-badge {
-  margin-left: 0.5rem;
+  margin-inline-start: 0.5rem;
   font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -215,6 +217,21 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
   padding: 0.6rem 0.8rem;
 }
 .gh-input:hover { border-color: var(--gh-color-muted); }
+/* Selects look like inputs. */
+.gh-select {
+  font: inherit;
+  min-height: 2.75rem;
+  color: var(--gh-color-text);
+  background: var(--gh-color-input, var(--gh-color-surface));
+  border: 1px solid var(--gh-color-border-strong, var(--gh-color-border));
+  border-radius: var(--gh-radius-control);
+  padding-block: 0.5rem;
+  padding-inline: 0.7rem;
+}
+.gh-select:focus-visible { outline: none; border-color: var(--gh-color-primary); box-shadow: 0 0 0 3px var(--gh-color-focus, transparent); }
+/* The language picker, under the card on the sign-in pages. */
+.gh-language { display: flex; align-items: center; justify-content: center; gap: 0.5rem; margin-top: 1.25rem; font-size: 0.85rem; color: var(--gh-color-muted); }
+.gh-language .gh-select { min-height: 2.25rem; padding-block: 0.3rem; font-size: 0.85rem; background: transparent; }
 .gh-input:focus-visible { outline: none; border-color: var(--gh-color-primary); box-shadow: 0 0 0 3px var(--gh-color-focus, transparent); }
 .gh-alert { border-radius: var(--gh-radius-control); padding: 0.7rem 0.9rem; margin: 0.5rem 0; font-size: 0.92rem; }
 .gh-alert-error { background: color-mix(in srgb, var(--gh-color-danger) 10%, transparent); color: var(--gh-color-danger); border: 1px solid color-mix(in srgb, var(--gh-color-danger) 25%, transparent); }
@@ -224,10 +241,10 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 .gh-divider + .gh-stack { margin-top: 1rem; }
 .gh-center { text-align: center; }
 .gh-stack + .gh-center { margin-top: 1.5rem; }
-.gh-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 500; color: var(--gh-color-primary); cursor: pointer; text-decoration: none; text-align: left; }
+.gh-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 500; color: var(--gh-color-primary); cursor: pointer; text-decoration: none; text-align: start; }
 .gh-link:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 .gh-link:focus-visible, a:focus-visible { outline: none; border-radius: 4px; box-shadow: 0 0 0 3px var(--gh-color-focus, Highlight); }
-.gh-push { margin-right: auto; }
+.gh-push { margin-inline-end: auto; }
 .gh-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .gh-section { border-top: 1px solid var(--gh-color-border); padding: 1.4rem 0; }
 .gh-section > h2 { margin: 0.15rem 0 0.75rem; }
@@ -238,7 +255,7 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 .gh-section-body > .gh-form { margin: 0.5rem 0 0; }
 .gh-section-body > .gh-form .gh-actions { margin-top: 0.25rem; }
 .gh-section-body .gh-actions { justify-content: flex-start; }
-.gh-section-body .gh-actions .gh-push { margin-right: 0; order: 1; }
+.gh-section-body .gh-actions .gh-push { margin-inline-end: 0; order: 1; }
 .gh-section-body .gh-stack { align-items: flex-start; margin-top: 0.75rem; }
 .gh-section-body .gh-button-provider { width: auto; }
 /* A group of sections ("Sign-in and security") gets a heading of its own. */
@@ -286,3 +303,7 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 
 /* Two choices at the foot of a narrow card (consent, sign-out) share its width. */
 .gh-card:not(.gh-card-wide) > .gh-actions > .gh-button { flex: 1; }
+
+/* Captcha widgets (rendered by the provider's script into this box). */
+.gh-captcha { display: flex; justify-content: center; min-height: 65px; }
+.gh-captcha-invisible { min-height: 0; }

@@ -32,6 +32,7 @@ export function Consent({ ix, id }: { ix: Interaction; id: string }) {
       <h1>{t("consent.title", { client: client.name })}</h1>
       {client.host && <p className="gh-host">{client.host}</p>}
       <p className="gh-muted">{t("consent.signed_in_as", { name: user.email || user.name || user.id })}</p>
+      {ix.organization && <p className="gh-resource">{t("consent.organization", { org: ix.organization.name })}</p>}
       {ix.resource && <p className="gh-resource">{t("consent.resource", { resource: ix.resource.name })}</p>}
       {scopes.length > 0 && (
         <>

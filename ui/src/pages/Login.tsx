@@ -3,6 +3,7 @@ import { Card, useUI } from "../App";
 import { api, basePath, go, type Interaction, type LoginStep } from "../api";
 import { passkeyGet, passkeysSupported, type PasskeyRequest } from "../passkey";
 import { Alert, errorCode, Field, Form, KeyIcon } from "../ui";
+import { useCaptcha, withCaptcha, type CaptchaSettings } from "../captcha";
 
 /** The login page: providers, password, passkey; then a second factor or "check your email". */
 export function Login({ ix, id }: { ix: Interaction; id: string }) {
@@ -30,7 +31,7 @@ export function Login({ ix, id }: { ix: Interaction; id: string }) {
       <p className="gh-muted">
         {ix.client ? t("login.subtitle", { client: ix.client.name }) : t("login.subtitle_plain")}
       </p>
-      {local?.enabled && <PasswordForm path={path} csrf={csrf} onDone={after} forgot={local.forgot} />}
+      {local?.enabled && <PasswordForm path={path} csrf={csrf} onDone={after} forgot={local.forgot} captcha={ix.captcha} />}
       {(showPasskey || providers.length > 0) && local?.enabled && <div className="gh-divider">{t("login.or")}</div>}
       <div className="gh-stack">
         {showPasskey && <PasskeyButton path={path} csrf={csrf} onDone={after} />}
@@ -49,14 +50,18 @@ export function Login({ ix, id }: { ix: Interaction; id: string }) {
   );
 }
 
-function PasswordForm({ path, csrf, onDone, forgot }: { path: string; csrf: string; onDone: (s: LoginStep) => void; forgot: boolean }) {
+function PasswordForm(props: { path: string; csrf: string; onDone: (s: LoginStep) => void; forgot: boolean; captcha?: CaptchaSettings }) {
+  const { path, csrf, onDone, forgot } = props;
   const { t } = useUI();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const captcha = useCaptcha(props.captcha, "password_login");
   return (
     <Form
       submit={t("login.submit")}
-      onSubmit={async () => onDone(await api.post<LoginStep>(`${path}/password`, csrf, { email, password }))}
+      onSubmit={async () =>
+        onDone(await withCaptcha(captcha, (token) => api.post<LoginStep>(`${path}/password`, csrf, { email, password, captcha: token || undefined })))
+      }
       secondary={
         forgot && (
           <a className="gh-link gh-small gh-push" href={`${basePath}/ui/forgot`}>
@@ -67,6 +72,7 @@ function PasswordForm({ path, csrf, onDone, forgot }: { path: string; csrf: stri
     >
       <Field label={t("login.email")} type="email" value={email} onChange={setEmail} autoComplete="username webauthn" autoFocus inputMode="email" />
       <Field label={t("login.password")} type="password" value={password} onChange={setPassword} autoComplete="current-password" />
+      {captcha.element}
     </Form>
   );
 }

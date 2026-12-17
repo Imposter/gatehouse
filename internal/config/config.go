@@ -41,38 +41,55 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 func (d Duration) D() time.Duration { return time.Duration(d) }
 
 // Access says which users may use a client or resource. A user matches if their
-// Gatehouse user ID or upstream subject is in Subjects, or their verified email (or its
-// domain) is listed. AnyUser lets every user who can sign in upstream through.
+// Gatehouse user ID or upstream subject is in Subjects, their verified email (or its
+// domain) is listed, or they are a member of one of Groups (directly, or through a group
+// nested under it). AnyUser lets every user who can sign in upstream through.
 type Access struct {
 	Emails   []string `yaml:"emails"`
 	Subjects []string `yaml:"subjects"`
 	Domains  []string `yaml:"domains"`
+	Groups   []string `yaml:"groups"`
 	AnyUser  bool     `yaml:"any_user"`
 }
 
 func (a *Access) empty() bool {
-	return a == nil || (!a.AnyUser && len(a.Emails) == 0 && len(a.Subjects) == 0 && len(a.Domains) == 0)
+	return a == nil || (!a.AnyUser && len(a.Emails) == 0 && len(a.Subjects) == 0 && len(a.Domains) == 0 && len(a.Groups) == 0)
 }
 
-// Allows reports whether a user matches. ids are the user's Gatehouse ID and, for each
-// provider sign-in they have now, "<upstream>:<sub>" (a bare provider sub would match the
-// same value at any provider). emailVerified must be true for email rules.
-func (a *Access) Allows(ids []string, email string, emailVerified bool) bool {
-	if a == nil {
+// Subject is what access rules know about a user. IDs are the user's Gatehouse ID and,
+// for each provider sign-in they have now, "<upstream>:<sub>" (a bare provider sub would
+// match the same value at any provider). EmailVerified must be true for email rules.
+// Groups are the names of the groups the user is a member of, directly or through a
+// group nested under them.
+type Subject struct {
+	IDs           []string
+	Email         string
+	EmailVerified bool
+	Groups        []string
+}
+
+// Allows reports whether a user matches.
+func (a *Access) Allows(sub *Subject) bool {
+	if a == nil || sub == nil {
 		return false
 	}
 	if a.AnyUser {
 		return true
 	}
-	for _, id := range ids {
+	for _, id := range sub.IDs {
 		if id != "" && slices.Contains(a.Subjects, id) {
 			return true
 		}
 	}
-	if email == "" || !emailVerified {
+	for _, g := range a.Groups {
+		if slices.Contains(sub.Groups, g) {
+			return true
+		}
+	}
+	if sub.Email == "" || !sub.EmailVerified {
 		return false
 	}
-	email = strings.ToLower(email)
+	email := strings.ToLower(sub.Email)
 	if slices.Contains(a.Emails, email) {
 		return true
 	}
@@ -98,18 +115,12 @@ func (a *Access) normalize() error {
 	for i, d := range a.Domains {
 		a.Domains[i] = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(d), "@"))
 	}
+	for _, g := range a.Groups {
+		if !GroupNameRe.MatchString(g) {
+			return fmt.Errorf("groups: %q is not a group name", g)
+		}
+	}
 	return nil
-}
-
-// Upstream is an external OpenID Connect identity provider users sign in with.
-type Upstream struct {
-	ID               string   `yaml:"id"`
-	Name             string   `yaml:"name"`
-	Issuer           string   `yaml:"issuer"`
-	ClientID         string   `yaml:"client_id"`
-	ClientSecret     string   `yaml:"client_secret"`
-	ClientSecretFile string   `yaml:"client_secret_file"`
-	Scopes           []string `yaml:"scopes"`
 }
 
 // Client is a pre-registered OAuth/OIDC client (a web app, a CLI, a service).
@@ -184,6 +195,17 @@ type Client struct {
 	// CIBARequireMFA: the user approves the client's CIBA requests only from a sign-in with
 	// a second factor (or a passkey).
 	CIBARequireMFA bool `yaml:"ciba_require_mfa"`
+	// Roles are the client's own roles: they go in its tokens' resource_access claim, under
+	// its client_id (with the roles scope).
+	Roles RoleSet `yaml:"roles"`
+	// GroupsClaim lets the client ask for the groups scope, which puts the user's groups in
+	// its tokens: "names" (every group, inherited ones too) or "paths" (/parent/child).
+	GroupsClaim string `yaml:"groups_claim"`
+	// Claims add claims to the client's tokens (see ClaimMapper).
+	Claims []*ClaimMapper `yaml:"claims"`
+	// Organization is "required" (every sign-in is for one of the user's organizations) or
+	// "optional" (for one when the request names it, or with the organization scope).
+	Organization string `yaml:"organization"`
 
 	secretDigest []byte
 	authMethod   string
@@ -201,6 +223,11 @@ type Resource struct {
 	SigningAlg string `yaml:"signing_alg"`
 	// Introspection lets the resource server call the introspection endpoint (RFC 7662).
 	Introspection *Credentials `yaml:"introspection"`
+	// Roles are the resource's own roles: they go in its access tokens' resource_access
+	// claim, under its URL (with the roles scope).
+	Roles RoleSet `yaml:"roles"`
+	// Claims add claims to the resource's access tokens (see ClaimMapper).
+	Claims []*ClaimMapper `yaml:"claims"`
 }
 
 func (r *Resource) DisplayName() string {
@@ -363,42 +390,52 @@ type Redis struct {
 func (r *Redis) Enabled() bool { return r.URL != "" }
 
 type Config struct {
-	Issuer         string             `yaml:"issuer"`
-	Listen         string             `yaml:"listen"`
-	DataDir        string             `yaml:"data_dir"`
-	Database       string             `yaml:"database"`
-	Signing        Signing            `yaml:"signing"`
-	TrustedProxies []string           `yaml:"trusted_proxies"`
-	Upstreams      []*Upstream        `yaml:"upstreams"`
-	Clients        []*Client          `yaml:"clients"`
-	Resources      []*Resource        `yaml:"resources"`
-	Roles          map[string]*Access `yaml:"roles"`
-	CIMD           CIMD               `yaml:"cimd"`
-	DCR            DCR                `yaml:"dcr"`
-	Tokens         Tokens             `yaml:"tokens"`
-	UI             UI                 `yaml:"ui"`
-	RateLimits     RateLimits         `yaml:"rate_limits"`
-	Admin          Admin              `yaml:"admin"`
-	Local          Local              `yaml:"local"`
-	Passkeys       Passkeys           `yaml:"passkeys"`
-	Account        Account            `yaml:"account"`
-	SMTP           SMTP               `yaml:"smtp"`
-	MTLS           MTLS               `yaml:"mtls"`
-	Redis          Redis              `yaml:"redis"`
-	PAR            PAR                `yaml:"par"`
-	DPoP           DPoP               `yaml:"dpop"`
+	Issuer         string        `yaml:"issuer"`
+	Listen         string        `yaml:"listen"`
+	DataDir        string        `yaml:"data_dir"`
+	Database       string        `yaml:"database"`
+	Signing        Signing       `yaml:"signing"`
+	TrustedProxies []string      `yaml:"trusted_proxies"`
+	Upstreams      []*Upstream   `yaml:"upstreams"`
+	Clients        []*Client     `yaml:"clients"`
+	Resources      []*Resource   `yaml:"resources"`
+	Roles          RoleSet       `yaml:"roles"`
+	Groups         []*Group      `yaml:"groups"`
+	Attributes     []*Attribute  `yaml:"attributes"`
+	Organizations  Organizations `yaml:"organizations"`
+	CIMD           CIMD          `yaml:"cimd"`
+	DCR            DCR           `yaml:"dcr"`
+	Tokens         Tokens        `yaml:"tokens"`
+	UI             UI            `yaml:"ui"`
+	RateLimits     RateLimits    `yaml:"rate_limits"`
+	Admin          Admin         `yaml:"admin"`
+	Local          Local         `yaml:"local"`
+	Passkeys       Passkeys      `yaml:"passkeys"`
+	Account        Account       `yaml:"account"`
+	SMTP           SMTP          `yaml:"smtp"`
+	MTLS           MTLS          `yaml:"mtls"`
+	Redis          Redis         `yaml:"redis"`
+	PAR            PAR           `yaml:"par"`
+	DPoP           DPoP          `yaml:"dpop"`
+	Passwords      Passwords     `yaml:"passwords"`
+	Lockout        Lockout       `yaml:"lockout"`
+	Captcha        Captcha       `yaml:"captcha"`
+	I18n           I18n          `yaml:"i18n"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
 
-	realmID        string
-	realms         []*Config
-	serverAdmin    *Admin
-	issuerPath     string
-	clients        map[string]*Client
-	resources      map[string]*Resource
-	upstreams      map[string]*Upstream
-	introspectors  map[string]string // introspection client_id -> resource URL
-	trustedProxies []*net.IPNet
+	realmID       string
+	realms        []*Config
+	serverAdmin   *Admin
+	issuerPath    string
+	clients       map[string]*Client
+	resources     map[string]*Resource
+	upstreams     map[string]*Upstream
+	introspectors map[string]string // introspection client_id -> resource URL
+	groups        map[string]*Group
+	// keptUpstreamClaims are the upstream claims claim mappers use.
+	keptUpstreamClaims []string
+	trustedProxies     []*net.IPNet
 }
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
@@ -623,6 +660,15 @@ func (c *Config) finish(baseDir string) error {
 	if err := c.finishAccounts(baseDir); err != nil {
 		return err
 	}
+	if err := c.finishPasswords(); err != nil {
+		return err
+	}
+	if err := c.finishCaptcha(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishI18n(); err != nil {
+		return err
+	}
 	if err := c.finishRedis(baseDir); err != nil {
 		return err
 	}
@@ -651,25 +697,11 @@ func (c *Config) finish(baseDir string) error {
 	}
 	c.upstreams = map[string]*Upstream{}
 	for _, up := range c.Upstreams {
-		if up.ID == "" || up.Issuer == "" || up.ClientID == "" {
-			return errors.New("each upstream needs id, issuer and client_id")
-		}
-		if !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`).MatchString(up.ID) {
-			return fmt.Errorf("upstream id %q: use lowercase letters, digits, - and _", up.ID)
+		if err := finishUpstream(up, baseDir); err != nil {
+			return err
 		}
 		if _, dup := c.upstreams[up.ID]; dup {
 			return fmt.Errorf("duplicate upstream %q", up.ID)
-		}
-		if up.ClientSecretFile != "" {
-			s, err := readSecretFile(baseDir, up.ClientSecretFile)
-			if err != nil {
-				return fmt.Errorf("upstream %s: %w", up.ID, err)
-			}
-			up.ClientSecret = s
-		}
-		def(&up.Name, up.ID)
-		if len(up.Scopes) == 0 {
-			up.Scopes = []string{"openid", "email", "profile"}
 		}
 		c.upstreams[up.ID] = up
 	}
@@ -764,13 +796,8 @@ func (c *Config) finish(baseDir string) error {
 		return err
 	}
 
-	for name, a := range c.Roles {
-		if a.empty() {
-			return fmt.Errorf("role %s: no members", name)
-		}
-		if err := a.normalize(); err != nil {
-			return fmt.Errorf("role %s: %w", name, err)
-		}
+	if err := c.finishAuthz(); err != nil {
+		return err
 	}
 
 	if err := c.Admin.finish(baseDir); err != nil {
@@ -831,22 +858,23 @@ func (c *Config) TrustedProxy(ip net.IP) bool {
 	return false
 }
 
-// RolesFor returns the role names a user has.
-func (c *Config) RolesFor(ids []string, email string, emailVerified bool) []string {
-	roles := []string{}
-	for name, a := range c.Roles {
-		if a.Allows(ids, email, emailVerified) {
-			roles = append(roles, name)
-		}
-	}
-	slices.Sort(roles)
-	return roles
+// RolesFor returns the realm roles a user has: by rule, by assignment, and included.
+func (c *Config) RolesFor(sub *Subject, assigned []string) []string {
+	return c.Roles.Granted(sub, assigned)
 }
 
 // AllScopes lists the scopes for discovery metadata.
 func (c *Config) AllScopes() []string {
 	seen := map[string]bool{}
 	out := []string{"openid", "profile", "email", "roles", "offline_access"}
+	for _, cl := range c.Clients {
+		if cl.GroupsClaim != "" && !slices.Contains(out, "groups") {
+			out = append(out, "groups")
+		}
+	}
+	if c.Organizations.Enabled {
+		out = append(out, "organization")
+	}
 	for _, s := range out {
 		seen[s] = true
 	}
