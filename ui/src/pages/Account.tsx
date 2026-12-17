@@ -5,6 +5,7 @@ import { ErrorPage } from "./ErrorPage";
 import { Alert } from "../ui";
 import { DeleteAccount, Linked, Passkeys, Password, Profile, Section, TwoStep } from "./Security";
 import { SignInRequests } from "./SignInRequests";
+import { AccountAttributes, Organizations } from "./AccountOrgs";
 import type { Strings } from "../strings";
 
 /** Up to two initials, for the avatar. */
@@ -88,6 +89,8 @@ export function Account() {
 
       <SignInRequests csrf={data.csrf} />
       <Profile data={data} reload={load} />
+      <AccountAttributes data={data} reload={load} />
+      <Organizations data={data} />
       <h2 className="gh-section-title">{t("account.security")}</h2>
       <Password data={data} reload={load} />
       <TwoStep data={data} reload={load} />

@@ -59,6 +59,7 @@ export const api = {
   post: <T>(path: string, csrf: string, body?: unknown) => request<T>("POST", path, csrf, body ?? {}),
   del: <T>(path: string, csrf: string, body?: unknown) => request<T>("DELETE", path, csrf, body),
   patch: <T>(path: string, csrf: string, body: unknown) => request<T>("PATCH", path, csrf, body),
+  put: <T>(path: string, csrf: string, body: unknown) => request<T>("PUT", path, csrf, body),
   /** Unauthenticated endpoints (forgot, reset, verify). */
   public: <T>(path: string, body: unknown) => request<T>("POST", path, undefined, body),
 };
@@ -101,8 +102,26 @@ export interface LocalOptions {
   password_min_length: number;
   password_policy: PasswordPolicy;
 }
+export interface Org {
+  id: string;
+  slug: string;
+  name: string;
+}
+/** A custom user attribute the user edits: on the account page with its value. */
+export interface AttributeField {
+  name: string;
+  type: "string" | "bool" | "int" | "string_list";
+  label: string;
+  description?: string;
+  /** Required at sign-up. */
+  required?: boolean;
+  max_length: number;
+  max_items?: number;
+  value?: AttributeValue;
+}
+export type AttributeValue = string | number | boolean | string[] | null;
 export interface Interaction {
-  stage: "login" | "consent" | "logout" | "mfa" | "device";
+  stage: "login" | "consent" | "logout" | "mfa" | "device" | "organization";
   local?: LocalOptions;
   passkeys?: boolean;
   captcha?: CaptchaSettings;
@@ -117,6 +136,12 @@ export interface Interaction {
   redirect_host?: string;
   loopback?: boolean;
   csrf?: string;
+  /** The sign-up form's attributes. */
+  signup_attributes?: AttributeField[];
+  /** The organization picker's choices. */
+  organizations?: Org[];
+  /** The organization a sign-in is for, on the consent page. */
+  organization?: Org;
 }
 export interface Session {
   id: string;
@@ -172,6 +197,39 @@ export interface Account {
   apps: App[];
   csrf: string;
   theme: string;
+  attributes: AttributeField[];
+  /** The realm has organizations: the account page shows the organization panel. */
+  organizations: boolean;
+}
+export interface OrgMembership {
+  organization: Org;
+  role: string;
+  roles: string[];
+  /** The user is an owner or admin of it. */
+  manage: boolean;
+}
+export interface OrgInvite {
+  id: string;
+  organization: Org;
+  email: string;
+  role: string;
+  roles: string[];
+  expires_at: number;
+}
+export interface AccountOrgs {
+  memberships: OrgMembership[];
+  invitations: OrgInvite[];
+  custom_roles: string[];
+}
+export interface OrgMember {
+  user: User;
+  role: string;
+  roles: string[];
+}
+export interface OrgPanel {
+  organization: Org;
+  members: OrgMember[];
+  invitations: OrgInvite[];
 }
 /** A sign-in request (CIBA) waiting for the user, on the account page. */
 export interface CIBARequest {

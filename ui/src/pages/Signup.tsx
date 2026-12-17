@@ -4,6 +4,7 @@ import { api, ApiError, basePath, go, type Interaction, type LoginStep } from ".
 import { Field, Form, passwordHint } from "../ui";
 import { useCaptcha, withCaptcha } from "../captcha";
 import { ErrorPage } from "./ErrorPage";
+import { AttributeInputs, attributeValues, type AttributeDrafts } from "../attributes";
 
 export function Signup() {
   const { t, setTheme } = useUI();
@@ -14,6 +15,7 @@ export function Signup() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [attrs, setAttrs] = useState<AttributeDrafts>({});
   const captcha = useCaptcha(ix?.captcha, "signup");
   useEffect(() => {
     if (!id) {
@@ -50,7 +52,13 @@ export function Signup() {
         submit={t("signup.submit")}
         onSubmit={async () => {
           const r = await withCaptcha(captcha, (token) =>
-            api.post<LoginStep>(`/api/v1/interactions/${encodeURIComponent(id)}/signup`, ix.csrf!, { name, email, password, captcha: token || undefined }),
+            api.post<LoginStep>(`/api/v1/interactions/${encodeURIComponent(id)}/signup`, ix.csrf!, {
+              name,
+              email,
+              password,
+              attributes: attributeValues(ix.signup_attributes ?? [], attrs),
+              captcha: token || undefined,
+            }),
           );
           if (r.redirect) go(r.redirect);
           else setDone(true);
@@ -68,6 +76,7 @@ export function Signup() {
           maxLength={ix.local.password_policy.max_length}
           hint={passwordHint(t, ix.local.password_policy)}
         />
+        <AttributeInputs fields={ix.signup_attributes ?? []} drafts={attrs} onChange={setAttrs} signup />
         {captcha.element}
       </Form>
       <p className="gh-center gh-small">
