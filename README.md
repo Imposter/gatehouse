@@ -86,6 +86,9 @@ Chinese and right-to-left Arabic), chosen by `ui_locales`, the user or the brows
 ### 👤 Self-service accounts
 An **account page** for profile, email, password, MFA, passkeys, linked sign-ins, sessions
 and connected apps. Invites, sign-up and password reset by email.
+Nested **groups**, composite and per-app **roles**, typed **user attributes** and **claim
+mappers** decide what tokens say. **Organizations** for B2B apps: members with roles, invitations, an organization picker and
+sign-in through each organization's own provider.
 
 </td>
 <td width="50%" valign="top">
@@ -232,7 +235,8 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 
 | Guide | What it covers |
 |---|---|
-| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMTP, roles, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
+| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMTP, roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
+| [Organizations](docs/organizations.md) | B2B organizations: members and roles, invitations, the organization picker, org claims, home realm discovery |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |
 | [Security](docs/security.md) | Protocol and browser protections, password policy, captchas, lockout, rate limits, email limits, reporting a vulnerability |
 | [Signing keys](docs/signing.md) | The ten algorithms, choosing one per client or resource, key rotation |
@@ -240,7 +244,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 | [Localization](docs/localization.md) | Languages, how a page's is chosen, emails, per-language theme text, adding a language |
 | [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, introspection, protected resource metadata |
 | [Web apps](docs/web-apps.md) | Connecting an app with any OpenID Connect library, client authentication, services, logout, revocation |
-| [Administration](docs/admin.md) | The CLI and the admin API |
+| [Administration](docs/admin.md) | The CLI and the admin API: users, groups, roles, attributes, organizations |
 | [Development](docs/development.md) | Tests, the UI dev server, migrations, CI and images |
 
 ## 🛠 Build from source

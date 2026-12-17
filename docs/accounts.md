@@ -97,6 +97,10 @@ The account page (`<issuer>/account`) lets people manage:
   in can't be removed. Provider accounts are **never merged automatically by email**.
   Signing in with a new provider creates a new user, unless it was linked from the account
   page.
+- Their [custom attributes](configuration.md#custom-user-attributes) marked
+  `user_editable` (sign-up asks for those marked `required_at_signup`).
+- Their [organizations](organizations.md): invitations to accept or decline, leaving one,
+  and for owners and admins its members and invitations.
 - Their sessions, including signing out other devices.
 - Connected apps, which are grants and can be revoked.
 - Account deletion, by typing `delete` or their email, when `allow_delete` is on.
