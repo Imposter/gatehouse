@@ -263,7 +263,7 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
 		return
 	}
-	methods, _ := s.secondFactors(ctx, u)
+	methods := s.offeredFactors(ctx, ix, u)
 	ok = false
 	if slices.Contains(methods, body.Method) {
 		switch body.Method {
@@ -290,6 +290,9 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 // pendingMethod is the session's sign-in method for an interaction waiting for its second
 // step: how its first step was taken.
 func (s *Server) pendingMethod(ix *store.Interaction) string {
+	if su := ix.Params.StepUp; su != nil && su.Method != "" {
+		return su.Method
+	}
 	switch f := strings.Fields(ix.PendingAMR); {
 	case slices.Contains(f, "pwd"):
 		return "local"

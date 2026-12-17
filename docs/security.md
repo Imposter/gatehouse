@@ -197,6 +197,15 @@ Emailed codes and links (`local.email_code`, `local.magic_link`) are off by defa
   both factors. It is only offered as an alternative when another factor is enrolled, or
   when a policy needs a second step.
 
+## Step-up
+
+[ACR levels](configuration.md#acr-levels-and-step-up) let apps and APIs require a second
+factor for some sign-ins. A step-up asks only for the missing factor, bound to the same
+browser and sign-in as any second step, with the same throttles and lockout. It makes a new
+session (no fixation) whose `amr` and `acr` say what was used. Gatehouse has no "remember
+this device": a cookie that skips the second factor would make `acr` claim a factor that
+wasn't used, and anyone who copied it would pass.
+
 ## Text messages
 
 SMS codes (`sms`) are off by default. NIST SP 800-63B lists them as a restricted

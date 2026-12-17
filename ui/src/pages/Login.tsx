@@ -15,7 +15,7 @@ export function Login({ ix, id }: { ix: Interaction; id: string }) {
   const path = `/api/v1/interactions/${encodeURIComponent(id)}`;
   const after = (s: LoginStep) => (s.redirect ? go(s.redirect) : setStep(s));
 
-  if (step.stage === "mfa") return <MFA methods={step.methods ?? []} path={path} csrf={csrf} onDone={after} />;
+  if (step.stage === "mfa") return <MFA methods={step.methods ?? []} stepUp={ix.step_up} path={path} csrf={csrf} onDone={after} />;
   if (step.stage === "email_code")
     return (
       <EmailCodeEntry
@@ -197,7 +197,7 @@ const methodSwitch: Record<string, string> = {
   sms: "mfa.use_sms",
 };
 
-function MFA({ methods, path, csrf, onDone }: { methods: string[]; path: string; csrf: string; onDone: (s: LoginStep) => void }) {
+function MFA({ methods, stepUp, path, csrf, onDone }: { methods: string[]; stepUp?: boolean; path: string; csrf: string; onDone: (s: LoginStep) => void }) {
   const { t } = useUI();
   const [method, setMethod] = useState(["totp", "passkey", "sms", "email"].find((m) => methods.includes(m)) ?? "recovery");
   const [code, setCode] = useState("");
@@ -208,6 +208,7 @@ function MFA({ methods, path, csrf, onDone }: { methods: string[]; path: string;
   return (
     <Card>
       <h1>{t("mfa.title")}</h1>
+      {stepUp && <p className="gh-muted">{t("mfa.step_up")}</p>}
       {method === "passkey" ? (
         <div className="gh-stack">
           <PasskeyButton path={path} csrf={csrf} onDone={onDone} />

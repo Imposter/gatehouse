@@ -282,7 +282,7 @@ func (s *Server) apiMFASend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
-	methods, _ := s.secondFactors(ctx, u)
+	methods := s.offeredFactors(ctx, ix, u)
 	if !slices.Contains(methods, body.Method) || (body.Method != factorEmail && body.Method != factorSMS) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_request"})
 		return

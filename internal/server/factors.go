@@ -89,16 +89,6 @@ func (s *Server) secondFactors(ctx context.Context, u *store.User) (methods []st
 	return methods, enrolled
 }
 
-// mfaMethods lists the second factors a user can use now (see secondFactors).
-func (s *Server) mfaMethods(ctx context.Context, userID string) []string {
-	u, err := s.store.User(ctx, userID)
-	if err != nil {
-		return nil
-	}
-	m, _ := s.secondFactors(ctx, u)
-	return m
-}
-
 // hasEnrolledFactor reports whether the user still has a factor of their own (see
 // secondFactors): without one, recovery codes have nothing to recover.
 func (s *Server) hasEnrolledFactor(ctx context.Context, userID string) bool {

@@ -212,10 +212,12 @@ type requestObjectClaims struct {
 	Resource            stringList `json:"resource"`
 	DPoPJKT             string     `json:"dpop_jkt"`
 	UILocales           string     `json:"ui_locales"`
+	ACRValues           string     `json:"acr_values"`
+	// ClaimsReq is the claims parameter (only acr is read; refused without acr levels).
+	ClaimsReq json.RawMessage `json:"claims"`
 	// Refused when present.
 	Request    json.RawMessage `json:"request"`
 	RequestURI json.RawMessage `json:"request_uri"`
-	ClaimsReq  json.RawMessage `json:"claims"`
 }
 
 // params are the request object's authorization request parameters, as a form.
@@ -225,7 +227,7 @@ func (c *requestObjectClaims) params(clientID string) url.Values {
 		"response_type": c.ResponseType, "response_mode": c.ResponseMode, "redirect_uri": c.RedirectURI,
 		"scope": c.Scope, "state": c.State, "nonce": c.Nonce, "code_challenge": c.CodeChallenge,
 		"code_challenge_method": c.CodeChallengeMethod, "prompt": c.Prompt, "max_age": string(c.MaxAge), "dpop_jkt": c.DPoPJKT,
-		"ui_locales": c.UILocales,
+		"ui_locales": c.UILocales, "acr_values": c.ACRValues, "claims": string(c.ClaimsReq),
 	} {
 		if x != "" {
 			v.Set(k, x)
@@ -277,7 +279,7 @@ func (s *Server) requestObject(ctx context.Context, cl *client, raw string) (url
 	if c.Request != nil || c.RequestURI != nil {
 		return nil, errors.New("request and request_uri can't be inside a request object")
 	}
-	if c.ClaimsReq != nil {
+	if c.ClaimsReq != nil && !s.cfg.ACREnabled() {
 		return nil, errors.New("the claims parameter is not supported")
 	}
 	now := time.Now()

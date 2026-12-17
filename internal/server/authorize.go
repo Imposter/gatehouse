@@ -60,7 +60,8 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		PromptValuesSupported:                  []string{"none", "login", "consent"},
 		UILocalesSupported:                     s.offeredLocales(),
 		ClaimsSupported:                        s.claimsSupported(),
-		ClaimsParameterSupported:               false,
+		ClaimsParameterSupported:               s.cfg.ACREnabled(), // for acr only
+		ACRValuesSupported:                     s.cfg.ACRValues(),
 		RequestParameterSupported:              true,  // signed request objects only
 		RequestURIParameterSupported:           false, // only PAR's URNs: request objects are never fetched
 		ClientIDMetadataDocumentSupported:      *s.cfg.CIMD.Enabled,
@@ -118,6 +119,7 @@ type providerMetadata struct {
 	UILocalesSupported                     []string `json:"ui_locales_supported"`
 	ClaimsSupported                        []string `json:"claims_supported"`
 	ClaimsParameterSupported               bool     `json:"claims_parameter_supported"`
+	ACRValuesSupported                     []string `json:"acr_values_supported,omitempty"`
 	RequestParameterSupported              bool     `json:"request_parameter_supported"`
 	RequestURIParameterSupported           bool     `json:"request_uri_parameter_supported"`
 	ClientIDMetadataDocumentSupported      bool     `json:"client_id_metadata_document_supported"`
@@ -321,7 +323,7 @@ func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthPa
 	default:
 		return fail("invalid_request", "response_mode must be query, query.jwt or jwt")
 	}
-	for _, k := range []string{"state", "response_type", "code_challenge", "code_challenge_method", "scope", "nonce", "prompt", "max_age", "dpop_jkt", "ui_locales", "organization"} {
+	for _, k := range []string{"state", "response_type", "code_challenge", "code_challenge_method", "scope", "nonce", "prompt", "max_age", "dpop_jkt", "ui_locales", "organization", "acr_values", "claims"} {
 		if _, ok := get(k); !ok {
 			return fail("invalid_request", "duplicate parameter "+k)
 		}
@@ -382,6 +384,11 @@ func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthPa
 		return fail("invalid_request", "prompt=none cannot be combined")
 	}
 	p.Prompt = prompt
+	acrValues, _ := get("acr_values")
+	claims, _ := get("claims")
+	if msg := s.parseACR(p, acrValues, claims); msg != "" {
+		return fail("invalid_request", msg)
+	}
 	uiLocales, _ := get("ui_locales")
 	p.UILocales = cleanUILocales(uiLocales) // a hint: tags Gatehouse can't read are ignored
 	// The organization the sign-in is for (its ID or slug), for a client with organizations.
@@ -468,6 +475,9 @@ func (s *Server) proceed(w http.ResponseWriter, r *http.Request, interactionID s
 		s.store.CompleteInteraction(r.Context(), ix.IDHash)
 		s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
 		s.authError(w, r, p, "access_denied", "this account may not use this application")
+		return
+	}
+	if !s.proceedACR(w, r, ix, cl, u, sess) {
 		return
 	}
 	if !s.proceedActions(w, r, interactionID, ix, u, sess) {

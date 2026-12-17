@@ -71,7 +71,7 @@ func (s *Store) PollCIBA(ctx context.Context, idHash string) (slowDown bool, err
 // RedeemCIBA atomically marks an approved request used and creates the grant and first
 // refresh token. It returns ErrNotFound if it was already used.
 func (s *Store) RedeemCIBA(ctx context.Context, c *CIBARequest, dpopJKT string, absolute, sliding time.Duration) (*Grant, string, error) {
-	g := s.newGrant(c.ClientID, c.UserID, c.Resource, c.Scopes, c.AuthTime, dpopJKT, absolute)
+	g := s.newGrant(c.ClientID, c.UserID, c.Resource, c.Scopes, c.AuthTime, c.AMR, dpopJKT, absolute)
 	refresh, err := s.redeemApproved(ctx, "ciba_requests", "id_hash", c.IDHash, g, sliding)
 	return g, refresh, err
 }

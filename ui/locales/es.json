@@ -277,6 +277,8 @@
   "error.actions_pending": "Primero completa los pasos de arriba.",
   "error.terms_required": "Acepta las condiciones del servicio para continuar.",
   "error.terms_changed": "Las condiciones han cambiado. Recarga la página para leer la nueva versión.",
+  "mfa.step_up": "Esta aplicación pide un inicio de sesión más seguro. Confirma que eres tú con un segundo paso.",
+  "error.unmet_authentication_requirements": "Esta aplicación necesita un inicio de sesión más seguro del que tu cuenta puede ofrecer.",
   "mail.footer_link": "Si el botón no funciona, pega este enlace en tu navegador:",
   "mail.duration.days#one": "{n} día",
   "mail.duration.days#other": "{n} días",

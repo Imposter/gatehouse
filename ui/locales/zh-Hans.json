@@ -275,6 +275,8 @@
   "error.actions_pending": "请先完成上面的步骤。",
   "error.terms_required": "请接受服务条款以继续。",
   "error.terms_changed": "条款已更改。请重新加载页面以阅读新版本。",
+  "mfa.step_up": "此应用要求更强的登录方式。请通过第二步验证确认是您本人。",
+  "error.unmet_authentication_requirements": "此应用需要比您的账户所能提供的更强的登录方式。",
   "mail.footer_link": "如果按钮无效，请将此链接粘贴到浏览器中：",
   "mail.duration.days#other": "{n} 天",
   "mail.duration.hours#other": "{n} 小时",

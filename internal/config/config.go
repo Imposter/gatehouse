@@ -125,8 +125,10 @@ func (a *Access) normalize() error {
 
 // Client is a pre-registered OAuth/OIDC client (a web app, a CLI, a service).
 type Client struct {
-	ID                     string   `yaml:"client_id"`
-	Name                   string   `yaml:"name"`
+	ID   string `yaml:"client_id"`
+	Name string `yaml:"name"`
+	// RequireACR is the acr level every sign-in to the client must reach (acr.levels).
+	RequireACR             string   `yaml:"require_acr"`
 	SecretHash             string   `yaml:"secret_hash"` // "sha256:<hex>", from `gatehouse secret`
 	SecretFile             string   `yaml:"secret_file"` // or the plaintext secret, in a file
 	RedirectURIs           []string `yaml:"redirect_uris"`
@@ -219,6 +221,8 @@ type Resource struct {
 	Scopes []string `yaml:"scopes"`
 	Access *Access  `yaml:"access"`
 	Theme  string   `yaml:"theme"`
+	// RequireACR is the acr level a sign-in must reach for tokens for this resource.
+	RequireACR string `yaml:"require_acr"`
 	// SigningAlg signs access tokens for this resource. Default: signing.default.
 	SigningAlg string `yaml:"signing_alg"`
 	// Introspection lets the resource server call the introspection endpoint (RFC 7662).
@@ -425,6 +429,7 @@ type Config struct {
 	Captcha        Captcha       `yaml:"captcha"`
 	SMS            SMS           `yaml:"sms"`
 	MFA            MFA           `yaml:"mfa"`
+	ACR            ACR           `yaml:"acr"`
 	Terms          Terms         `yaml:"terms"`
 	I18n           I18n          `yaml:"i18n"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
@@ -815,6 +820,9 @@ func (c *Config) finish(baseDir string) error {
 	}
 
 	if err := c.finishAuthz(); err != nil {
+		return err
+	}
+	if err := c.finishACR(); err != nil {
 		return err
 	}
 
