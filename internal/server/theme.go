@@ -255,15 +255,26 @@ func (s *Server) handleThemeJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	w.Header().Set("Content-Type", "application/json")
-	writeJSONPublic(w, map[string]any{
-		"id":         t.id,
-		"name":       t.file.Name,
-		"logo":       asset(t.file.Logo),
-		"logo_dark":  asset(t.file.LogoDark),
-		"favicon":    asset(t.file.Favicon),
-		"stylesheet": s.cfg.URL("/theme/" + t.id + "/theme.css"),
-		"strings":    t.file.Strings,
+	writeJSONPublic(w, themeInfo{
+		ID:         t.id,
+		Name:       t.file.Name,
+		Logo:       asset(t.file.Logo),
+		LogoDark:   asset(t.file.LogoDark),
+		Favicon:    asset(t.file.Favicon),
+		Stylesheet: s.cfg.URL("/theme/" + t.id + "/theme.css"),
+		Strings:    t.file.Strings,
 	})
+}
+
+// themeInfo is a theme as the UI loads it.
+type themeInfo struct {
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	Logo       string            `json:"logo"`
+	LogoDark   string            `json:"logo_dark"`
+	Favicon    string            `json:"favicon"`
+	Stylesheet string            `json:"stylesheet"`
+	Strings    map[string]string `json:"strings"` // UI string overrides, by string key
 }
 
 func (s *Server) handleThemeAsset(w http.ResponseWriter, r *http.Request) {

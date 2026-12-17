@@ -296,7 +296,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("GET "+p+"/admin/api/v1/clients", s.adminClients)
 	}
 	handleFunc("GET "+p+"/healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSON(w, http.StatusOK, healthOK)
 	})
 }
 
@@ -365,6 +365,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
 }
+
+// healthOK is the answer of /healthz.
+var healthOK = struct {
+	Status string `json:"status"`
+}{"ok"}
 
 type oauthError struct {
 	Error       string `json:"error"`

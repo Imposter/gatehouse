@@ -94,7 +94,7 @@ func addRealms(tx *gorm.DB) error {
 			if err := finish(tx); err != nil {
 				return err
 			}
-			var broken []map[string]any
+			var broken []fkViolation
 			if err := tx.Raw(`PRAGMA foreign_key_check`).Scan(&broken).Error; err != nil {
 				return err
 			}

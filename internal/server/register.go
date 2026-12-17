@@ -31,6 +31,22 @@ type dcrMetadata struct {
 	JWKSURI string          `json:"jwks_uri,omitempty"`
 }
 
+// dcrResponse is the client information response (RFC 7591 §3.2.1).
+type dcrResponse struct {
+	ClientID         string `json:"client_id"`
+	ClientIDIssuedAt int64  `json:"client_id_issued_at"`
+	ClientSecret     string `json:"client_secret,omitempty"`
+	// With a secret: 0, it doesn't expire.
+	ClientSecretExpiresAt   *int64          `json:"client_secret_expires_at,omitempty"`
+	RedirectURIs            []string        `json:"redirect_uris"`
+	ClientName              string          `json:"client_name"`
+	TokenEndpointAuthMethod string          `json:"token_endpoint_auth_method"`
+	GrantTypes              []string        `json:"grant_types"`
+	ResponseTypes           []string        `json:"response_types"`
+	IDTokenAlg              string          `json:"id_token_signed_response_alg,omitempty"`
+	JWKS                    json.RawMessage `json:"jwks,omitempty"`
+}
+
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeOAuthError(w, http.StatusMethodNotAllowed, "invalid_request", "POST required")
@@ -126,24 +142,20 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "client_registered", ClientID: id, Detail: map[string]any{"name": meta.ClientName}})
-	resp := map[string]any{
-		"client_id":                  id,
-		"client_id_issued_at":        time.Now().Unix(),
-		"redirect_uris":              meta.RedirectURIs,
-		"client_name":                meta.ClientName,
-		"token_endpoint_auth_method": meta.TokenEndpointAuthMethod,
-		"grant_types":                meta.GrantTypes,
-		"response_types":             meta.ResponseTypes,
-	}
-	if meta.IDTokenAlg != "" {
-		resp["id_token_signed_response_alg"] = meta.IDTokenAlg
-	}
-	if len(meta.JWKS) > 0 {
-		resp["jwks"] = meta.JWKS
+	resp := dcrResponse{
+		ClientID:                id,
+		ClientIDIssuedAt:        time.Now().Unix(),
+		RedirectURIs:            meta.RedirectURIs,
+		ClientName:              meta.ClientName,
+		TokenEndpointAuthMethod: meta.TokenEndpointAuthMethod,
+		GrantTypes:              meta.GrantTypes,
+		ResponseTypes:           meta.ResponseTypes,
+		IDTokenAlg:              meta.IDTokenAlg,
+		JWKS:                    meta.JWKS,
 	}
 	if secret != "" {
-		resp["client_secret"] = secret
-		resp["client_secret_expires_at"] = 0
+		never := int64(0)
+		resp.ClientSecret, resp.ClientSecretExpiresAt = secret, &never
 	}
 	writeJSON(w, http.StatusCreated, resp)
 }

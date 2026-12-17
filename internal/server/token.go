@@ -513,9 +513,20 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 	}
 	var out idClaims
 	s.profileClaims(&out, u, scopes, s.rolesFor(u))
-	writeJSON(w, http.StatusOK, map[string]any{
-		"sub": u.ID, "email": out.Email, "email_verified": out.EmailVerified, "name": out.Name, "picture": out.Picture, "roles": out.Roles,
+	writeJSON(w, http.StatusOK, userinfo{
+		Subject: u.ID, Email: out.Email, EmailVerified: out.EmailVerified, Name: out.Name, Picture: out.Picture, Roles: out.Roles,
 	})
+}
+
+// userinfo is the UserInfo response (OpenID Connect Core §5.3.2). Every member is always
+// present: those the scopes don't cover as empty strings or null.
+type userinfo struct {
+	Subject       string   `json:"sub"`
+	Email         string   `json:"email"`
+	EmailVerified *bool    `json:"email_verified"`
+	Name          string   `json:"name"`
+	Picture       string   `json:"picture"`
+	Roles         []string `json:"roles"`
 }
 
 // handleRevoke is RFC 7009. Unknown tokens and other clients' tokens are ignored (200).

@@ -25,6 +25,14 @@ type apiRedirect struct {
 	Redirect string `json:"redirect"`
 }
 
+// apiLoginStep is a sign-in that needs another step before it can redirect: confirming the
+// email address (check_email), or a second factor (mfa, with the methods available).
+type apiLoginStep struct {
+	Stage   string   `json:"stage"`
+	Reason  string   `json:"reason,omitempty"`
+	Methods []string `json:"methods,omitempty"`
+}
+
 func (s *Server) checkCSRF(r *http.Request, expected string) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
 		return false
@@ -111,7 +119,7 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	out := map[string]any{"theme": s.cfg.UI.Theme}
+	var out apiInteractionState
 	var cl *client
 	if ix.Params.ClientID != "" {
 		cl, _ = s.resolveClient(r.Context(), ix.Params.ClientID)
@@ -119,31 +127,35 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 			return
 		}
-		out["client"] = apiClient{ID: cl.ID, Name: cl.DisplayName(), Host: cl.Host, Kind: string(cl.Kind), FirstParty: cl.FirstParty}
+		out.Client = &apiClient{ID: cl.ID, Name: cl.DisplayName(), Host: cl.Host, Kind: string(cl.Kind), FirstParty: cl.FirstParty}
 	}
 	res := s.cfg.Resource(ix.Params.Resource)
-	out["theme"] = s.themeFor(cl, res)
+	out.Theme = s.themeFor(cl, res)
+	out.CSRF = ix.CSRF
+	var resource *apiResource
+	if res != nil {
+		resource = &apiResource{URL: res.URL, Name: res.DisplayName()}
+	}
 	switch {
 	case ix.Kind == "logout":
-		out["stage"] = "logout"
-		out["csrf"] = ix.CSRF
+		out.Stage = "logout"
 	case ix.UserID == "" && ix.PendingUserID != "":
-		out["stage"] = "mfa"
-		out["methods"] = s.mfaMethods(r.Context(), ix.PendingUserID)
-		out["csrf"] = ix.CSRF
+		out.Stage = "mfa"
+		out.mfaStage = &mfaStage{Methods: s.mfaMethods(r.Context(), ix.PendingUserID)}
 	case ix.UserID == "":
-		out["stage"] = "login"
-		out["providers"] = s.providers(id)
-		out["csrf"] = ix.CSRF
-		out["reauth"] = hasPrompt(&ix.Params, "login") && ix.Kind == "account"
-		out["local"] = map[string]any{
-			"enabled":             s.cfg.LocalEnabled(),
-			"signup":              s.cfg.LocalEnabled() && s.cfg.Local.Signup != "invite",
-			"signup_domains":      s.signupDomains(),
-			"forgot":              s.cfg.LocalEnabled() && s.mailer != nil,
-			"password_min_length": s.cfg.Local.PasswordMinLength,
+		out.Stage = "login"
+		out.loginStage = &loginStage{
+			Providers: s.providers(id),
+			Reauth:    hasPrompt(&ix.Params, "login") && ix.Kind == "account",
+			Local: apiLocal{
+				Enabled:           s.cfg.LocalEnabled(),
+				Signup:            s.cfg.LocalEnabled() && s.cfg.Local.Signup != "invite",
+				SignupDomains:     s.signupDomains(),
+				Forgot:            s.cfg.LocalEnabled() && s.mailer != nil,
+				PasswordMinLength: s.cfg.Local.PasswordMinLength,
+			},
+			Passkeys: s.cfg.PasskeysEnabled(),
 		}
-		out["passkeys"] = s.cfg.PasskeysEnabled()
 	case ix.Kind == "device":
 		u, err := s.store.User(r.Context(), ix.UserID)
 		if err != nil {
@@ -154,13 +166,8 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 			return
 		}
-		out["stage"] = "device"
-		out["user"] = toAPIUser(u)
-		out["scopes"] = ix.Params.Scopes
-		out["csrf"] = ix.CSRF
-		if res != nil {
-			out["resource"] = apiResource{URL: res.URL, Name: res.DisplayName()}
-		}
+		out.Stage = "device"
+		out.approvalStage = &approvalStage{User: toAPIUser(u), Scopes: ix.Params.Scopes, Resource: resource}
 	case ix.Kind == "authorize":
 		u, err := s.store.User(r.Context(), ix.UserID)
 		if err != nil {
@@ -168,20 +175,58 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		redirect, _ := url.Parse(ix.Params.RedirectURI)
-		out["stage"] = "consent"
-		out["user"] = toAPIUser(u)
-		out["scopes"] = ix.Params.Scopes
-		out["redirect_host"] = redirect.Hostname()
-		out["loopback"] = isLoopbackRedirect(ix.Params.RedirectURI)
-		out["csrf"] = ix.CSRF
-		if res != nil {
-			out["resource"] = apiResource{URL: res.URL, Name: res.DisplayName()}
-		}
+		out.Stage = "consent"
+		out.approvalStage = &approvalStage{User: toAPIUser(u), Scopes: ix.Params.Scopes, Resource: resource}
+		out.consentStage = &consentStage{RedirectHost: redirect.Hostname(), Loopback: isLoopbackRedirect(ix.Params.RedirectURI)}
 	default:
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// apiInteractionState is what the UI shows for an interaction. The members of each stage
+// are in the embedded struct for it, present only at that stage.
+type apiInteractionState struct {
+	Stage  string     `json:"stage"` // login, mfa, consent, device, or logout
+	Theme  string     `json:"theme"`
+	Client *apiClient `json:"client,omitempty"`
+	CSRF   string     `json:"csrf"`
+	*loginStage
+	*mfaStage
+	*approvalStage // consent and device
+	*consentStage
+}
+
+type loginStage struct {
+	Providers []apiProvider `json:"providers"`
+	Reauth    bool          `json:"reauth"`
+	Local     apiLocal      `json:"local"`
+	Passkeys  bool          `json:"passkeys"`
+}
+
+// apiLocal describes local (password) accounts at the login page.
+type apiLocal struct {
+	Enabled           bool     `json:"enabled"`
+	Signup            bool     `json:"signup"`
+	SignupDomains     []string `json:"signup_domains"`
+	Forgot            bool     `json:"forgot"`
+	PasswordMinLength int      `json:"password_min_length"`
+}
+
+type mfaStage struct {
+	Methods []string `json:"methods"`
+}
+
+type approvalStage struct {
+	User     apiUser      `json:"user"`
+	Scopes   []string     `json:"scopes"`
+	Resource *apiResource `json:"resource,omitempty"`
+}
+
+type consentStage struct {
+	RedirectHost string `json:"redirect_host"`
+	Loopback     bool   `json:"loopback"`
 }
 
 func (s *Server) apiConsent(w http.ResponseWriter, r *http.Request) {
@@ -219,7 +264,7 @@ func (s *Server) apiConsent(w http.ResponseWriter, r *http.Request) {
 	if body.Decision != "allow" {
 		s.store.CompleteInteraction(r.Context(), ix.IDHash)
 		s.audit(r, store.AuditEvent{Event: "consent_denied", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
-		writeJSON(w, http.StatusOK, map[string]string{"redirect": s.clientRedirectURL(p, authErrorParams("access_denied", ""))})
+		writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.clientRedirectURL(p, authErrorParams("access_denied", ""))})
 		return
 	}
 	if !s.mayUse(cl, s.cfg.Resource(p.Resource), u) {
@@ -234,7 +279,7 @@ func (s *Server) apiConsent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": target})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: target})
 }
 
 // ---- logout ------------------------------------------------------------------------------
@@ -319,7 +364,7 @@ func (s *Server) apiLogoutConfirm(w http.ResponseWriter, r *http.Request) {
 		s.audit(r, store.AuditEvent{Event: "logout", ClientID: ix.Params.ClientID, UserID: user.ID})
 	}
 	s.clearCookie(w, cookieSession)
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.afterLogout(ix.Params.RedirectURI, ix.Params.State)})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.afterLogout(ix.Params.RedirectURI, ix.Params.State)})
 }
 
 // ---- account -----------------------------------------------------------------------------
@@ -374,20 +419,35 @@ func (s *Server) apiAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		apps = append(apps, app)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"user":     toAPIUser(user),
-		"roles":    s.rolesFor(user),
-		"sessions": outSessions,
-		"apps":     apps,
-		"csrf":     sess.CSRF,
-		"theme":    s.cfg.UI.Theme,
-		"profile": map[string]any{
-			"name":           user.Name,
-			"email":          user.Email,
-			"email_verified": user.EmailVerified,
-		},
-		"security": s.accountSecurity(r, sess, user),
+	writeJSON(w, http.StatusOK, apiAccountPage{
+		User:     toAPIUser(user),
+		Roles:    s.rolesFor(user),
+		Sessions: outSessions,
+		Apps:     apps,
+		CSRF:     sess.CSRF,
+		Theme:    s.cfg.UI.Theme,
+		Profile:  apiProfile{Name: user.Name, Email: user.Email, EmailVerified: user.EmailVerified},
+		Security: s.accountSecurity(r, sess, user),
 	})
+}
+
+// apiAccountPage is everything the account page shows.
+type apiAccountPage struct {
+	User     apiUser      `json:"user"`
+	Roles    []string     `json:"roles"`
+	Sessions []apiSession `json:"sessions"`
+	Apps     []apiApp     `json:"apps"`
+	CSRF     string       `json:"csrf"`
+	Theme    string       `json:"theme"`
+	Profile  apiProfile   `json:"profile"`
+	Security apiSecurity  `json:"security"`
+}
+
+// apiProfile is the profile the user edits (unlike apiUser, the email verification too).
+type apiProfile struct {
+	Name          string `json:"name"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
 }
 
 func (s *Server) apiAccountRevokeGrant(w http.ResponseWriter, r *http.Request) {
@@ -445,12 +505,18 @@ func (s *Server) apiAccountLogout(w http.ResponseWriter, r *http.Request) {
 	s.store.RevokeSession(r.Context(), sess.IDHash, "")
 	s.clearCookie(w, cookieSession)
 	s.audit(r, store.AuditEvent{Event: "logout", UserID: user.ID})
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.uiURL("logged-out", nil)})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.uiURL("logged-out", nil)})
 }
 
 // apiConfig is what every UI page needs before anything else.
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"issuer": s.cfg.Issuer, "theme": s.cfg.UI.Theme, "account_url": s.cfg.URL("/account")})
+	writeJSON(w, http.StatusOK, apiUIConfig{Issuer: s.cfg.Issuer, Theme: s.cfg.UI.Theme, AccountURL: s.cfg.URL("/account")})
+}
+
+type apiUIConfig struct {
+	Issuer     string `json:"issuer"`
+	Theme      string `json:"theme"`
+	AccountURL string `json:"account_url"`
 }
 
 func (s *Server) signupDomains() []string {

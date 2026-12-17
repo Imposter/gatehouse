@@ -32,7 +32,9 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 	if users == nil {
 		users = []*store.User{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+	writeJSON(w, http.StatusOK, struct {
+		Users []*store.User `json:"users"`
+	}{users})
 }
 
 func (s *Server) adminSetDisabled(disabled bool) http.HandlerFunc {
@@ -56,6 +58,14 @@ func (s *Server) adminSetDisabled(disabled bool) http.HandlerFunc {
 	}
 }
 
+// adminInvitation answers an invitation: the new account, and the link that sets its
+// password (also emailed when mail is configured).
+type adminInvitation struct {
+	User    *store.User `json:"user"`
+	Link    string      `json:"link"`
+	Emailed bool        `json:"emailed"`
+}
+
 func (s *Server) adminInvite(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email string `json:"email"`
@@ -73,7 +83,7 @@ func (s *Server) adminInvite(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_request"})
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"user": u, "link": link, "emailed": emailed})
+	writeJSON(w, http.StatusCreated, adminInvitation{User: u, Link: link, Emailed: emailed})
 }
 
 func (s *Server) adminResetLink(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +92,9 @@ func (s *Server) adminResetLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"link": link})
+	writeJSON(w, http.StatusOK, struct {
+		Link string `json:"link"`
+	}{link})
 }
 
 func (s *Server) adminResetMFA(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +125,9 @@ func (s *Server) adminGrants(w http.ResponseWriter, r *http.Request) {
 	if grants == nil {
 		grants = []*store.Grant{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"grants": grants})
+	writeJSON(w, http.StatusOK, struct {
+		Grants []*store.Grant `json:"grants"`
+	}{grants})
 }
 
 func (s *Server) adminRevokeGrant(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +158,9 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []*store.AuditEvent{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"events": events})
+	writeJSON(w, http.StatusOK, struct {
+		Events []*store.AuditEvent `json:"events"`
+	}{events})
 }
 
 func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
@@ -159,5 +175,7 @@ func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
 	for _, c := range s.cfg.Clients {
 		list = append(list, out{c.ID, c.Name, c.Public(), c.RedirectURIs, c.FirstParty})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"clients": list})
+	writeJSON(w, http.StatusOK, struct {
+		Clients []out `json:"clients"`
+	}{list})
 }
