@@ -702,7 +702,11 @@ func (s *Server) SyncDirectory(ctx context.Context, id string, force bool) (*Syn
 		return nil, errNotDue
 	}
 	res, err := s.syncDirectory(ctx, s.directoryFor(lc))
-	if ferr := s.store.FinishJob(context.WithoutCancel(ctx), run, err); ferr != nil {
+	var output []byte
+	if res != nil {
+		output, _ = json.Marshal(res) // what was done, also when it stopped part-way
+	}
+	if ferr := s.store.FinishJob(context.WithoutCancel(ctx), run, err, output); ferr != nil {
 		s.dbWarn("sync outcome not recorded", ferr)
 	}
 	if err != nil {
@@ -819,13 +823,29 @@ func (s *Server) syncDirectory(ctx context.Context, d *directory) (*SyncResult, 
 
 // DirectoryInfo is a directory as the admin API shows it.
 type DirectoryInfo struct {
-	ID           string           `json:"id"`
-	Name         string           `json:"name"`
-	URL          string           `json:"url"`
-	SyncInterval string           `json:"sync_interval,omitempty"`
-	MappedGroups []string         `json:"mapped_groups"`
-	Users        int              `json:"users"`
-	Sync         *store.JobStatus `json:"sync"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	URL          string `json:"url"`
+	SyncInterval string `json:"sync_interval,omitempty"`
+	// SyncSeconds is the interval in seconds (0: no periodic sync, only on demand).
+	SyncSeconds  int64         `json:"sync_interval_seconds"`
+	MappedGroups []string      `json:"mapped_groups"`
+	Users        int           `json:"users"`
+	Sync         directorySync `json:"sync"`
+}
+
+// directorySync is a directory's last sync: when, its outcome, what it did, and whether one
+// is running now.
+type directorySync struct {
+	Name       string `json:"name"`
+	LastRunAt  int64  `json:"last_run_at,omitempty"`
+	LastResult string `json:"last_result,omitempty"` // ok | failed
+	LastError  string `json:"last_error,omitempty"`
+	Running    bool   `json:"running"`
+	// Last is what the last run did (also a failed run's, up to where it stopped), or nil.
+	Last *SyncResult `json:"last,omitempty"`
+	// NextRunAt is when the periodic sync is next due (0: none, or due now).
+	NextRunAt int64 `json:"next_run_at,omitempty"`
 }
 
 // Directories lists the realm's directories with their last sync.
@@ -840,12 +860,23 @@ func (s *Server) Directories(ctx context.Context) ([]DirectoryInfo, error) {
 		if err != nil {
 			return nil, err
 		}
-		info := DirectoryInfo{ID: l.ID, Name: l.Name, URL: l.URL, MappedGroups: l.MappedGroups(), Users: len(ids), Sync: job}
+		info := DirectoryInfo{ID: l.ID, Name: l.Name, URL: l.URL, MappedGroups: l.MappedGroups(), Users: len(ids),
+			Sync: directorySync{Name: job.Name, LastRunAt: job.LastRunAt, LastResult: job.LastResult, LastError: job.LastError, Running: job.Running}}
+		if len(job.LastOutput) > 0 {
+			var last SyncResult
+			if json.Unmarshal(job.LastOutput, &last) == nil {
+				info.Sync.Last = &last
+			}
+		}
 		if info.MappedGroups == nil {
 			info.MappedGroups = []string{}
 		}
 		if l.Sync.Interval > 0 {
 			info.SyncInterval = l.Sync.Interval.D().String()
+			info.SyncSeconds = int64(l.Sync.Interval.D().Seconds())
+			if job.LastRunAt > 0 {
+				info.Sync.NextRunAt = job.LastRunAt + info.SyncSeconds
+			}
 		}
 		out = append(out, info)
 	}

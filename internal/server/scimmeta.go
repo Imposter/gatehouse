@@ -204,13 +204,23 @@ type SCIMClientInfo struct {
 	ID     string `json:"id"`
 	Users  int    `json:"users"`
 	Groups int    `json:"groups"`
+	// DisabledUsers are its users that are disabled (deprovisioned, with delete: disable).
+	DisabledUsers int `json:"disabled_users"`
+	// LastActivityAt is when it last created or changed a user or group (unix seconds), or 0.
+	LastActivityAt int64 `json:"last_activity_at"`
 }
 
 // SCIMInfo is the realm's SCIM provisioning, for the admin API.
 type SCIMInfo struct {
-	Endpoint string            `json:"endpoint"`
-	Delete   string            `json:"delete"`
-	Clients  []*SCIMClientInfo `json:"clients"`
+	Endpoint       string `json:"endpoint"`
+	Delete         string `json:"delete"`
+	TrustEmail     bool   `json:"trust_email"`
+	LinkUpstream   string `json:"link_upstream,omitempty"`
+	LocalPasswords bool   `json:"local_passwords"`
+	// Attributes maps Gatehouse attribute names to the SCIM attributes they are set from
+	// (the operator's names, so a map).
+	Attributes map[string]string `json:"attributes"`
+	Clients    []*SCIMClientInfo `json:"clients"`
 }
 
 // adminSCIM shows the SCIM clients and how many users and groups each provisioned.
@@ -230,7 +240,11 @@ func (s *Server) adminSCIM(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	out := &SCIMInfo{Endpoint: cfg.URL("/scim/v2"), Delete: cfg.SCIM.Delete, Clients: []*SCIMClientInfo{}}
+	out := &SCIMInfo{Endpoint: cfg.URL("/scim/v2"), Delete: cfg.SCIM.Delete, TrustEmail: cfg.SCIM.TrustEmail, LinkUpstream: cfg.SCIM.LinkUpstream,
+		LocalPasswords: cfg.SCIM.LocalPasswords, Attributes: cfg.SCIM.Attributes, Clients: []*SCIMClientInfo{}}
+	if out.Attributes == nil {
+		out.Attributes = map[string]string{}
+	}
 	byID := map[string]*SCIMClientInfo{}
 	for _, cl := range cfg.SCIM.Clients {
 		c := &SCIMClientInfo{ID: cl.ID}
@@ -240,11 +254,16 @@ func (s *Server) adminSCIM(w http.ResponseWriter, r *http.Request) {
 	for _, u := range users {
 		if c := byID[u.SCIM.ClientID]; c != nil {
 			c.Users++
+			if u.User.Disabled {
+				c.DisabledUsers++
+			}
+			c.LastActivityAt = max(c.LastActivityAt, u.SCIM.UpdatedAt)
 		}
 	}
 	for _, g := range groups {
 		if c := byID[g.SCIM.ClientID]; c != nil {
 			c.Groups++
+			c.LastActivityAt = max(c.LastActivityAt, g.SCIM.UpdatedAt)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

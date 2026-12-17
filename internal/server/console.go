@@ -283,6 +283,11 @@ type adminDashboard struct {
 	Recent    []*store.AuditEvent `json:"recent_audit"`
 	// Problems are runtime-defined entities left out of the configuration.
 	Problems []entityProblem `json:"problems"`
+	// From the audit log, over the last 24 hours: completed sign-ins (each starts a
+	// session), the users who signed in, and refused sign-ins.
+	Logins24h       int64 `json:"logins_24h"`
+	ActiveUsers24h  int64 `json:"active_users_24h"`
+	FailedLogins24h int64 `json:"failed_logins_24h"`
 }
 
 type outboxHealth struct {
@@ -333,6 +338,15 @@ func (s *Server) adminStats(w http.ResponseWriter, r *http.Request) {
 		f, _ := s.store.CountWebhookDeliveries(ctx, h.ID, "failed")
 		out.Webhooks = append(out.Webhooks, webhookHealth{ID: h.ID, Pending: p, Failed: f})
 	}
+	day := now - 86400
+	if out.Logins24h, out.ActiveUsers24h, err = s.store.CountAudit(ctx, "login", day); err != nil {
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+		return
+	}
+	if out.FailedLogins24h, _, err = s.store.CountAudit(ctx, "login_failed", day); err != nil {
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+		return
+	}
 	if out.Recent, err = s.store.AuditPage(ctx, store.AuditFilter{Limit: 10}); err != nil || out.Recent == nil {
 		out.Recent = []*store.AuditEvent{}
 	}
@@ -341,34 +355,6 @@ func (s *Server) adminStats(w http.ResponseWriter, r *http.Request) {
 		out.Problems = append(out.Problems, entityProblem{p.Kind, p.Name, p.Err.Error()})
 	}
 	s.runtime.mu.Unlock()
-	writeJSON(w, http.StatusOK, out)
-}
-
-// adminUserDetail is one user as the console shows them.
-type adminUserDetail struct {
-	User     *store.User      `json:"user"`
-	Sessions []*store.Session `json:"sessions"`
-	Grants   []*store.Grant   `json:"grants"`
-	// Console is the user's console level ("" for none).
-	Console string `json:"console"`
-}
-
-func (s *Server) adminGetUser(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	u, err := s.store.User(ctx, r.PathValue("id"))
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
-		return
-	}
-	out := adminUserDetail{User: u, Sessions: []*store.Session{}, Grants: []*store.Grant{}}
-	if sessions, err := s.store.UserSessions(ctx, u.ID); err == nil && sessions != nil {
-		out.Sessions = sessions
-	}
-	if grants, err := s.store.Grants(ctx, store.GrantFilter{UserID: u.ID}); err == nil && grants != nil {
-		out.Grants = grants
-	}
-	level, _ := s.consoleAccess(ctx, u)
-	out.Console = level.String()
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -388,16 +374,29 @@ func (s *Server) adminRevokeUserSession(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// adminAuditPage lists audit events: newest first, filtered by event and user, a page
-// at a time (before: the ID of the last event of the page before).
+// adminAuditPage lists audit events: newest first, filtered by event, user, client, IP
+// address and time, a page at a time (before: the ID of the last event of the page before).
 func (s *Server) adminAuditPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
-	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-	events, err := s.store.AuditPage(r.Context(), store.AuditFilter{Event: q.Get("event"), UserID: q.Get("user_id"), Before: before, Limit: limit})
+	f := store.AuditFilter{Event: q.Get("event"), UserID: q.Get("user_id"), ClientID: q.Get("client_id"), IP: q.Get("ip"), Limit: limit}
+	for _, p := range []struct {
+		name string
+		v    *int64
+	}{{"before", &f.Before}, {"since", &f.Since}, {"until", &f.Until}} {
+		if raw := q.Get(p.name); raw != "" {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || n < 0 {
+				writeJSON(w, http.StatusBadRequest, apiErrorDesc{Error: "invalid_request", Description: p.name + " must be a number"})
+				return
+			}
+			*p.v = n
+		}
+	}
+	events, err := s.store.AuditPage(r.Context(), f)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
@@ -405,9 +404,18 @@ func (s *Server) adminAuditPage(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []*store.AuditEvent{}
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Events []*store.AuditEvent `json:"events"`
-	}{events})
+	out := adminAuditList{Events: events}
+	if len(events) == limit {
+		out.NextBefore = events[len(events)-1].ID
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// adminAuditList is a page of the audit log.
+type adminAuditList struct {
+	Events []*store.AuditEvent `json:"events"`
+	// NextBefore is the before parameter for the next page (0: this page is the last).
+	NextBefore int64 `json:"next_before"`
 }
 
 // ---- clients, resources and roles -------------------------------------------------------
@@ -429,21 +437,26 @@ func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
 		writeDirectoryError(w, err)
 		return
 	}
-	cfg := s.cfg()
 	list := []adminClientItem{}
 	for _, e := range ents {
-		item := adminClientItem{ID: e.Name, Name: e.Name, Entity: e}
-		if c := cfg.Client(e.Name); c != nil {
-			item.Name, item.Public, item.RedirectURIs, item.FirstParty = c.Name, c.Public(), c.RedirectURIs, c.FirstParty
-		}
-		if item.RedirectURIs == nil {
-			item.RedirectURIs = []string{}
-		}
-		list = append(list, item)
+		list = append(list, s.clientItem(e))
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Clients []adminClientItem `json:"clients"`
 	}{list})
+}
+
+// clientItem is a client's summary, from its entity and (when it is in use) its
+// configuration.
+func (s *Server) clientItem(e *Entity) adminClientItem {
+	item := adminClientItem{ID: e.Name, Name: e.Name, Entity: e}
+	if c := s.cfg().Client(e.Name); c != nil {
+		item.Name, item.Public, item.RedirectURIs, item.FirstParty = c.Name, c.Public(), c.RedirectURIs, c.FirstParty
+	}
+	if item.RedirectURIs == nil {
+		item.RedirectURIs = []string{}
+	}
+	return item
 }
 
 func (s *Server) adminEntities(kind, field string) http.HandlerFunc {
