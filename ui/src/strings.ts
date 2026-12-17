@@ -71,6 +71,8 @@ export const defaults: Record<string, string> = {
   "device.body": "Enter the code shown on the device you want to sign in on.",
   "device.code": "Code",
   "device.code_hint": "Eight letters, like BCDF-GHJK.",
+  "device.connects": "This code connects {client}.",
+  "device.link_warning": "This code came in a link. Only continue if you started this yourself and the device in front of you shows the same code. If someone sent you this link, close this page.",
   "device.approve_title": "Sign in to {client} on your device?",
   "device.warning": "Only continue if you started this yourself, on a device in front of you, and the code came from its screen. If someone sent you this code or asked you to enter it, deny: approving would give them access to your account through {client}.",
   "device.allow": "Approve",

@@ -52,9 +52,14 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
   exchanged, ends with the user's grant, and carries no refresh token.
 - Device codes and user codes are stored hashed. User codes are eight characters from a
   20-letter alphabet (about 34 bits), expire after 10 minutes, and each network may enter 10
-  wrong ones a minute. The approval page always shows the client and a warning against codes
-  someone else sent, and is never skipped (RFC 8628 §5.4). Polling faster than the interval
-  gets `slow_down`, and a device code works once.
+  wrong ones a minute. The approval page shows the client and a warning against codes
+  someone else sent (RFC 8628 §5.4), whatever the user approved before. Only `first_party`
+  clients skip it: for them the user typing the code, or for a code that came in a link,
+  seeing the client's name and a warning and clicking Continue, followed by the sign-in, is
+  the approval. A link alone never approves anything. That leaves the user's attention at
+  that one step as the defence against someone sending them a code for a device of theirs,
+  so `first_party` on a device client is a trade-off to make only for your own apps. Polling
+  faster than the interval gets `slow_down`, and a device code works once.
 
 ## Browser
 

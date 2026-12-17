@@ -99,7 +99,7 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ix.Kind == "device" {
-		s.proceedDevice(w, r, id, ix, cl, user)
+		s.proceedDevice(w, r, id, ix, cl, user, sess)
 		return
 	}
 	s.proceed(w, r, id, ix, cl, user, sess)

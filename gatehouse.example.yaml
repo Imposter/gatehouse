@@ -156,6 +156,7 @@ clients:
   #   name: Notes for TV
   #   grant_types: [urn:ietf:params:oauth:grant-type:device_code, refresh_token]
   #   access: {any_user: true}
+  #   # first_party: true        # skip the approval page after the code and sign-in (own apps only)
 
 # Client ID metadata documents: a client_id that is an https URL is fetched and used as the
 # client's registration. Off until allowed_hosts names the hosts you trust to publish them.

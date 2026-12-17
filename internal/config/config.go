@@ -126,7 +126,8 @@ type Client struct {
 	// Resources (RFC 8707) the client may request tokens for. Empty: any configured resource.
 	Resources []string `yaml:"resources"`
 	Access    *Access  `yaml:"access"`
-	// FirstParty clients skip the consent page.
+	// FirstParty clients skip the consent page (and, with the device grant, the device
+	// approval page once the user has entered the code).
 	FirstParty bool   `yaml:"first_party"`
 	Theme      string `yaml:"theme"`
 	// SigningAlg signs this client's ID tokens (and its access tokens when no resource is
@@ -666,8 +667,12 @@ func (c *Config) finish(baseDir string) error {
 				return fmt.Errorf("client %s: set access (emails, subjects, domains or any_user: true)", cl.ID)
 			}
 		}
-		if !cl.AllowsGrant(GrantAuthCode) && (len(cl.RedirectURIs) > 0 || len(cl.PostLogoutRedirectURIs) > 0 || cl.FirstParty) {
-			return fmt.Errorf("client %s: redirect URIs and first_party are for clients with the authorization_code grant", cl.ID)
+		if !cl.AllowsGrant(GrantAuthCode) && (len(cl.RedirectURIs) > 0 || len(cl.PostLogoutRedirectURIs) > 0) {
+			return fmt.Errorf("client %s: redirect URIs are for clients with the authorization_code grant", cl.ID)
+		}
+		// first_party skips the consent page, and for the device grant the approval page.
+		if cl.FirstParty && !cl.AllowsGrant(GrantAuthCode) && !cl.AllowsGrant(GrantDeviceCode) {
+			return fmt.Errorf("client %s: first_party is for clients with the authorization_code or device grant", cl.ID)
 		}
 		for _, ru := range append(slices.Clone(cl.RedirectURIs), cl.PostLogoutRedirectURIs...) {
 			if err := ValidateRedirectURI(ru); err != nil {

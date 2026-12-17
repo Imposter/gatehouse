@@ -1,16 +1,39 @@
 import { useEffect, useState } from "react";
 import { Card, useUI } from "../App";
-import { api, ApiError, go, type Interaction, type Redirect } from "../api";
+import { api, ApiError, go, type Client, type Interaction, type Redirect } from "../api";
 import { ErrorPage } from "./ErrorPage";
-import { Field, Form } from "../ui";
+import { Alert, errorCode, Field, Form } from "../ui";
 
-/** The device verification page: the user types the code their device shows. */
+interface DeviceCodeResult extends Redirect {
+  client: Client;
+}
+
+/**
+ * The device verification page: the user types the code their device shows. A code that
+ * came in the link is looked up at once, so the page can name the client, but nothing
+ * happens until the user clicks Continue: for a first-party client that click (and signing
+ * in) is the approval.
+ */
 export function DeviceEntry() {
   const { t, setTheme } = useUI();
   const q = new URLSearchParams(window.location.search);
-  const [code, setCode] = useState(q.get("code") ?? "");
+  const prefilled = q.get("code") ?? "";
+  const [code, setCode] = useState(prefilled);
+  const [found, setFound] = useState<{ code: string; result: DeviceCodeResult }>();
+  const [lookupErr, setLookupErr] = useState<string>();
   const done = q.get("done");
   useEffect(() => setTheme("default"), []);
+  useEffect(() => {
+    if (!prefilled || done) return;
+    let live = true;
+    api
+      .public<DeviceCodeResult>("/api/v1/device", { user_code: prefilled })
+      .then((result) => live && setFound({ code: prefilled, result }))
+      .catch((e) => live && setLookupErr(errorCode(e)));
+    return () => {
+      live = false;
+    };
+  }, []);
   if (done === "approved" || done === "denied")
     return (
       <Card>
@@ -20,14 +43,25 @@ export function DeviceEntry() {
         </p>
       </Card>
     );
+  const shown = found && found.code === code ? found.result : undefined;
   return (
     <Card>
       <h1>{t("device.title")}</h1>
       <p className="gh-muted">{t("device.body")}</p>
+      {lookupErr && !shown && code === prefilled && <Alert code={lookupErr} />}
+      {shown && (
+        <>
+          <p className="gh-resource">{t("device.connects", { client: shown.client.name })}</p>
+          <p className="gh-warning" role="note">
+            {t("device.link_warning")}
+          </p>
+        </>
+      )}
       <Form
         submit={t("continue")}
         onSubmit={async () => {
-          const r = await api.public<Redirect>("/api/v1/device", { user_code: code });
+          if (shown) return go(shown.redirect);
+          const r = await api.public<DeviceCodeResult>("/api/v1/device", { user_code: code });
           go(r.redirect);
         }}
       >
