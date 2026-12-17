@@ -131,6 +131,10 @@ clients:
     # jwks_uri: https://notes.example.com/.well-known/jwks.json   # or jwks: {keys: [...]}
     # token_endpoint_auth_method: private_key_jwt   # or tls_client_auth, self_signed_tls_client_auth;
     #                                               # default: from what is set
+    # Hardening (each off by default):
+    # require_pushed_authorization_requests: true   # authorization requests only through <issuer>/par
+    # require_signed_request_object: true           # only as request objects signed with its jwks/jwks_uri
+    # dpop_bound_access_tokens: true                # every token request carries a DPoP proof (RFC 9449)
   # A service that calls an API as itself (client credentials): no user, no redirect URIs.
   # - client_id: billing-worker
   #   grant_types: [client_credentials]
@@ -157,6 +161,19 @@ clients:
   #   grant_types: [urn:ietf:params:oauth:grant-type:device_code, refresh_token]
   #   access: {any_user: true}
   #   # first_party: true        # skip the approval page after the code and sign-in (own apps only)
+
+# Pushed authorization requests (RFC 9126) at <issuer>/par. Always available; required with
+# required: true (or per client, require_pushed_authorization_requests).
+# par:
+  # required: false
+  # request_uri_ttl: 60s       # how long a request_uri works (once); 5s to 10m
+
+# DPoP (RFC 9449): clients that send a DPoP proof get tokens bound to their key. Always
+# available; dpop_bound_access_tokens on a client requires it.
+# dpop:
+  # require_nonce: false       # proofs must carry a nonce Gatehouse handed out (DPoP-Nonce)
+  # nonce_ttl: 5m
+  # proof_max_age: 5m          # how old a proof's iat may be
 
 # Client ID metadata documents: a client_id that is an https URL is fetched and used as the
 # client's registration. Off until allowed_hosts names the hosts you trust to publish them.

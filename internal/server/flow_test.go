@@ -189,7 +189,7 @@ func TestAuthorizeRejections(t *testing.T) {
 		{"plain PKCE", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"code_challenge_method": {"plain"}}}, "invalid_request"},
 		{"no PKCE", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"code_challenge": {""}}}, "invalid_request"},
 		{"implicit", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"response_type": {"token"}}}, "unsupported_response_type"},
-		{"request object", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"request": {"x.y.z"}}}, "request_not_supported"},
+		{"request object", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"request": {"x.y.z"}}}, "page:invalid_request"}, // not signed by the client's keys
 		{"duplicate param", &authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"scope": {"openid", "email"}}}, "invalid_request"},
 	}
 	for _, c := range cases {

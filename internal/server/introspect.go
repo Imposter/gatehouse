@@ -75,7 +75,7 @@ func (s *Server) tokenFromClientCredentials(w http.ResponseWriter, r *http.Reque
 	}
 	s.audit(r, store.AuditEvent{Event: "client_token_issued", ClientID: cl.ID, Resource: res.URL, Detail: map[string]any{"scope": at.Scope}})
 	w.Header().Set("Pragma", "no-cache")
-	writeJSON(w, http.StatusOK, tokenResponse{AccessToken: access, TokenType: "Bearer", ExpiresIn: ttl, Scope: at.Scope})
+	writeJSON(w, http.StatusOK, tokenResponse{AccessToken: access, TokenType: tokenType(bind), ExpiresIn: ttl, Scope: at.Scope})
 }
 
 // introspector is who asks the introspection endpoint: a confidential client, or a
@@ -173,7 +173,7 @@ func (s *Server) introspect(ctx context.Context, caller *introspector, token str
 		return nil
 	}
 	out := map[string]any{
-		"active": true, "token_type": "Bearer", "iss": c.Issuer, "sub": c.Subject, "aud": c.Audience,
+		"active": true, "token_type": tokenType(c.Cnf), "iss": c.Issuer, "sub": c.Subject, "aud": c.Audience,
 		"client_id": c.ClientID, "scope": c.Scope, "iat": c.IssuedAt, "nbf": c.NotBefore, "exp": c.Expiry, "jti": c.JTI,
 	}
 	if c.GrantID != "" {

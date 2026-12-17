@@ -53,9 +53,27 @@ func (a *actor) depth() int {
 	return n
 }
 
-// cnf binds a token to the client's TLS certificate (RFC 8705 §3.1).
+// cnf binds a token to the client's TLS certificate (RFC 8705 §3.1), its DPoP key (RFC
+// 9449 §6), or both.
 type cnf struct {
-	X5tS256 string `json:"x5t#S256"`
+	X5tS256 string `json:"x5t#S256,omitempty"`
+	JKT     string `json:"jkt,omitempty"`
+}
+
+// dpopJKT is the DPoP key a token is bound to, or "".
+func (c *cnf) dpopJKT() string {
+	if c == nil {
+		return ""
+	}
+	return c.JKT
+}
+
+// tokenType is the token_type of an access token with this binding.
+func tokenType(c *cnf) string {
+	if c.dpopJKT() != "" {
+		return "DPoP"
+	}
+	return "Bearer"
 }
 
 // isClientToken: a client credentials token has no user (and no grant).
@@ -133,6 +151,24 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 		bind = &cnf{X5tS256: certThumbprint(cert)}
 	}
+	// DPoP-bound access tokens (RFC 9449 §5): a request with a proof gets tokens bound to
+	// its key, and a client registered for DPoP must send one.
+	proof, derr := s.checkDPoP(r, "/token", "")
+	if derr != nil {
+		s.writeDPoPError(w, derr)
+		return
+	}
+	if proof == nil && cl.DPoPBound {
+		s.writeDPoPError(w, &dpopError{"invalid_dpop_proof", "this client must send a DPoP proof"})
+		return
+	}
+	if proof != nil {
+		if bind == nil {
+			bind = &cnf{}
+		}
+		bind.JKT = proof.JKT
+		s.setDPoPNonce(w)
+	}
 	switch gt {
 	case config.GrantAuthCode:
 		s.tokenFromCode(w, r, form, cl, bind)
@@ -198,6 +234,11 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource does not match the authorization grant")
 		return
 	}
+	// A code bound with dpop_jkt is redeemed only with a proof from that key (RFC 9449 §10).
+	if code.DPoPJKT != "" && subtle.ConstantTimeCompare([]byte(code.DPoPJKT), []byte(bind.dpopJKT())) != 1 {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the authorization code is bound to another DPoP key")
+		return
+	}
 	user, err := s.store.User(ctx, code.UserID)
 	if err != nil || user.Disabled {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "user is not active")
@@ -211,7 +252,7 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 			return
 		}
 	}
-	grant, refresh, err := s.store.RedeemCode(ctx, code, s.cfg.Tokens.RefreshAbsolute.D(), s.cfg.Tokens.RefreshSliding.D())
+	grant, refresh, err := s.store.RedeemCode(ctx, code, refreshBinding(cl, bind), s.cfg.Tokens.RefreshAbsolute.D(), s.cfg.Tokens.RefreshSliding.D())
 	if errors.Is(err, store.ErrNotFound) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid authorization code")
 		return
@@ -252,6 +293,11 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 	}
 	if st.ExpiresAt < time.Now().Unix() {
 		invalid()
+		return
+	}
+	// A public client's refresh tokens are bound to the DPoP key it first used (RFC 9449 §5).
+	if g.DPoPJKT != "" && subtle.ConstantTimeCompare([]byte(g.DPoPJKT), []byte(bind.dpopJKT())) != 1 {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the refresh token is bound to another DPoP key")
 		return
 	}
 	if !s.requestedResource(form, g.Resource) {
@@ -296,6 +342,16 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 	s.respondTokens(w, cl, user, g, scopes, next, "", "", "", bind)
 }
 
+// refreshBinding is the DPoP key a new grant's refresh tokens are bound to: a public
+// client's proof key. A confidential client's refresh tokens are already bound to it by
+// client authentication, so they are not bound to a key (RFC 9449 §5), and it may change keys.
+func refreshBinding(cl *client, bind *cnf) string {
+	if cl.public {
+		return bind.dpopJKT()
+	}
+	return ""
+}
+
 func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User, g *store.Grant, scopes []string, refresh, nonce, sessionHash, amr string, bind *cnf) {
 	now := time.Now().Unix()
 	ttl := int64(s.cfg.Tokens.AccessTTL.D().Seconds())
@@ -323,7 +379,7 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
-	resp := tokenResponse{AccessToken: access, TokenType: "Bearer", ExpiresIn: ttl, RefreshToken: refresh, Scope: strings.Join(scopes, " ")}
+	resp := tokenResponse{AccessToken: access, TokenType: tokenType(bind), ExpiresIn: ttl, RefreshToken: refresh, Scope: strings.Join(scopes, " ")}
 	if slices.Contains(scopes, "openid") {
 		idAlg := cl.SigningAlg
 		if idAlg == "" {
@@ -363,7 +419,7 @@ func (s *Server) profileClaims(c *idClaims, u *store.User, scopes []string, role
 
 // certBindingHolds: a token bound to a certificate is only good with that certificate.
 func (s *Server) certBindingHolds(r *http.Request, c *AccessClaims) bool {
-	if c.Cnf == nil {
+	if c.Cnf == nil || c.Cnf.X5tS256 == "" {
 		return true
 	}
 	cert := s.clientCert(r)
@@ -387,13 +443,18 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	authz := r.Header.Get("Authorization")
-	token, ok := strings.CutPrefix(authz, "Bearer ")
+	// Bearer tokens (RFC 6750), and DPoP-bound ones with a proof (RFC 9449 §7).
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	isDPoP := strings.EqualFold(scheme, "DPoP")
 	deny := func(code string) {
-		w.Header().Set("WWW-Authenticate", `Bearer error="`+code+`"`)
+		if isDPoP {
+			w.Header().Set("WWW-Authenticate", dpopChallenge(code))
+		} else {
+			w.Header().Set("WWW-Authenticate", `Bearer error="`+code+`"`)
+		}
 		writeOAuthError(w, http.StatusUnauthorized, code, "")
 	}
-	if !ok || token == "" {
+	if (!isDPoP && !strings.EqualFold(scheme, "Bearer")) || token == "" || strings.ContainsAny(token, " \t") {
 		deny("invalid_request")
 		return
 	}
@@ -407,6 +468,32 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 	if c.isClientToken() || !s.certBindingHolds(r, c) {
 		deny("invalid_token")
 		return
+	}
+	// A DPoP-bound token comes with the DPoP scheme and a proof of its key; an unbound one
+	// with Bearer.
+	if jkt := c.Cnf.dpopJKT(); jkt != "" || isDPoP {
+		if !isDPoP || jkt == "" {
+			isDPoP = true
+			deny("invalid_token")
+			return
+		}
+		proof, derr := s.checkDPoP(r, "/userinfo", token)
+		if derr == nil && proof == nil {
+			derr = &dpopError{"invalid_dpop_proof", ""}
+		}
+		if derr == nil && subtle.ConstantTimeCompare([]byte(proof.JKT), []byte(jkt)) != 1 {
+			derr = &dpopError{"invalid_dpop_proof", ""}
+		}
+		if derr != nil {
+			if derr.code == "server_error" {
+				writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
+				return
+			}
+			s.setDPoPNonce(w)
+			deny(derr.code)
+			return
+		}
+		s.setDPoPNonce(w)
 	}
 	g, err := s.store.Grant(r.Context(), c.GrantID)
 	if err != nil || g.RevokedAt != nil {

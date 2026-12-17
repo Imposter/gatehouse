@@ -3,7 +3,7 @@
 [← Back to the README](../README.md)
 
 ```sh
-go test ./...                       # Go tests on SQLite (server flows, store, config, keys, CIMD, client JWKS, verifier)
+go test ./...                       # Go tests on SQLite (server flows, store, config, keys, CIMD, client JWKS, DPoP proofs, verifier)
 cd ui && npm ci && npm run dev      # Vite dev server for the UI
 cd ui && npm run build              # rebuild ui/dist (commit it)
 ```

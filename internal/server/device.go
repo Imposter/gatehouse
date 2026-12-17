@@ -343,7 +343,7 @@ func (s *Server) tokenFromDeviceCode(w http.ResponseWriter, r *http.Request, for
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the sign-in that approved this device has ended")
 		return
 	}
-	grant, refresh, err := s.store.RedeemDevice(ctx, d, s.cfg.Tokens.RefreshAbsolute.D(), s.cfg.Tokens.RefreshSliding.D())
+	grant, refresh, err := s.store.RedeemDevice(ctx, d, refreshBinding(cl, bind), s.cfg.Tokens.RefreshAbsolute.D(), s.cfg.Tokens.RefreshSliding.D())
 	if errors.Is(err, store.ErrNotFound) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid device code")
 		return

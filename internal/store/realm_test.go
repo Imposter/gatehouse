@@ -116,10 +116,10 @@ func TestRealmsAreIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := a.RedeemCode(ctx, c, time.Hour, time.Hour); !errors.Is(err, ErrNotFound) {
+	if _, _, err := a.RedeemCode(ctx, c, "", time.Hour, time.Hour); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a redeemed b's code: %v", err)
 	}
-	g, refresh, err := b.RedeemCode(ctx, c, time.Hour, time.Hour)
+	g, refresh, err := b.RedeemCode(ctx, c, "", time.Hour, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
