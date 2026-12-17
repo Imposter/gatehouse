@@ -232,6 +232,13 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
 		return
 	}
+	if s.scimManaged(ctx, u.ID) {
+		// A password set before scim.local_passwords was turned off: the provider signs the
+		// account in now. (Said only to someone who knows the password.)
+		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "provisioned_account"}})
+		writeJSON(w, http.StatusForbidden, apiError{Error: "provisioned_account"})
+		return
+	}
 	if s.cfg().RequireVerifiedEmail() && !u.EmailVerified {
 		s.sendVerification(r, u, u.Email)
 		writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email", Reason: "unverified"})

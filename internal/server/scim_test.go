@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
 )
@@ -582,5 +583,82 @@ scim:
 		if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%q: %v, want %q", c.yaml, err, c.want)
 		}
+	}
+}
+
+// scimSignedIn provisions alice (linked to the test upstream) and signs her in there.
+func scimSignedIn(t *testing.T, e *env) (string, *browser) {
+	t.Helper()
+	id := scim[scimUser](e, 201, entraToken, "POST", "/Users", `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],
+		"userName":"alice@example.com","externalId":"alice-sub","emails":[{"value":"alice@example.com","primary":true}]}`).ID
+	e.idp.setUser(fakeUser{Sub: "alice-sub", Email: "alice@example.com", Verified: true})
+	b := e.browser()
+	a := webReq()
+	if u := b.follow(b.signInWith(a, "test").String()); u.Path == "/ui/consent" {
+		b.consent(u, "allow", false)
+	}
+	return id, b
+}
+
+func TestSCIMLocalPasswords(t *testing.T) {
+	t.Parallel()
+	e := scimEnv(t, "  link_upstream: test\n  trust_email: true\n"+emailCodeYAML)
+	id, b := scimSignedIn(t, e)
+
+	// No password from the account page, a required action, or an admin's reset link.
+	acct := account(t, b)
+	if acct.Security.Features.Password {
+		t.Errorf("the account page offers a password: %+v", acct.Security.Features)
+	}
+	if st, out := b.call("POST", "/api/v1/account/password", acct.CSRF, map[string]any{"new": "a whole new password"}); st != 409 || out.Error != "provisioned_account" {
+		t.Errorf("password set: %d %v", st, out)
+	}
+	if st, out := e.admin("POST", "/users/"+id+"/reset-link", nil); st != 409 || out.Error != "provisioned_account" {
+		t.Errorf("reset link: %d %v", st, out)
+	}
+
+	// A password the account got before (scim.local_passwords was on): no reset link by
+	// email (with the answer a link would get), and no sign-in with it.
+	hash, err := hashPassword(e.ctx(), "an old long password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetPassword(e.ctx(), id, hash); err != nil {
+		t.Fatal(err)
+	}
+	if st, out := e.browser().send("/api/v1/password/forgot", map[string]any{"email": "alice@example.com"}); st != 200 || !as[apiEmailSent](out).Email {
+		t.Errorf("forgot: %d %v", st, out)
+	}
+	pb := e.browser()
+	pid, csrf := pb.loginPage(webReq())
+	if st, out := pb.call("POST", "/api/v1/interactions/"+pid+"/password", csrf, map[string]any{"email": "alice@example.com", "password": "an old long password"}); st != 403 || out.Error != "provisioned_account" {
+		t.Errorf("password sign-in: %d %v", st, out)
+	}
+	if st, out := pb.call("POST", "/api/v1/interactions/"+pid+"/password", csrf, map[string]any{"email": "alice@example.com", "password": "wrong long password"}); st != 401 || out.Error != "invalid_credentials" {
+		t.Errorf("wrong password: %d %v", st, out)
+	}
+
+	// Email codes: the account signs in through the provider (link_upstream), so none is
+	// sent; the answer is the one for any address.
+	cb := e.browser()
+	cid, ccsrf := cb.loginPage(webReq())
+	if st, out := cb.askEmailCode(cid, ccsrf, "alice@example.com"); st != 200 || out.Stage != "email_code" {
+		t.Errorf("email code: %d %v", st, out)
+	}
+	e.gh.waitMail(5 * time.Second)
+	if n := e.mail.countTo("alice@example.com"); n != 0 {
+		t.Errorf("%d emails to a provisioned account", n)
+	}
+}
+
+func TestSCIMLocalPasswordsAllowed(t *testing.T) {
+	t.Parallel()
+	e := scimEnv(t, "  link_upstream: test\n  local_passwords: true\nlocal: {signup: invite}\n")
+	id, b := scimSignedIn(t, e)
+	if acct := account(t, b); !acct.Security.Features.Password {
+		t.Errorf("no password offered: %+v", acct.Security.Features)
+	}
+	if st, out := e.admin("POST", "/users/"+id+"/reset-link", nil); st != 200 {
+		t.Errorf("reset link: %d %v", st, out)
 	}
 }

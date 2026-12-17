@@ -202,6 +202,7 @@
   "error.rate_limited": "Zu viele Versuche. Warten Sie eine Minute und versuchen Sie es erneut.",
   "error.server_error": "In Gatehouse ist ein Fehler aufgetreten. Versuchen Sie es gleich noch einmal.",
   "error.directory_account": "Ihr Passwort wird im Verzeichnis Ihrer Organisation verwaltet: Ändern oder zurücksetzen können Sie es nur dort.",
+  "error.provisioned_account": "Ihr Konto wird von Ihrer Organisation verwaltet: Melden Sie sich über deren Anmeldedienst an. Hier gibt es kein Passwort.",
   "error.temporarily_unavailable": "Die Anmeldung ist gerade nicht verfügbar. Versuchen Sie es gleich noch einmal.",
   "error.not_found": "Diese Seite gibt es nicht.",
   "error.invalid_credentials": "E-Mail-Adresse und Passwort passen nicht zusammen.",

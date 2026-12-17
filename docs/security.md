@@ -329,7 +329,9 @@ never counts as a wrong password.
   network). SCIM never adopts an existing account (a matching email, `userName` or
   upstream subject is `409`), and sees only the accounts and groups it provisioned. It
   takes no passwords and can't grant roles; groups it creates never take a configured
-  group's name.
+  group's name. Provisioned accounts can't get a Gatehouse password, or (with
+  `link_upstream`) email codes, unless `scim.local_passwords` is on, so they can't get
+  around the provider's sign-in policy.
 
 ## Reporting a vulnerability
 

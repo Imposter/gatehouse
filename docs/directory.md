@@ -155,6 +155,7 @@ scim:
   # trust_email: true              # provisioned emails are verified (default false)
   # link_upstream: entra-oidc      # the externalId is the subject at this upstream
   # max_results: 200               # the largest page, 1 to 1000
+  # local_passwords: false         # provisioned accounts may have a Gatehouse password
   attributes:                      # Gatehouse attribute -> SCIM attribute
     department: urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department
     employee_id: urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber
@@ -169,6 +170,7 @@ scim:
 | `link_upstream` | An [upstream](configuration.md#upstreams) ID. A user created with an `externalId` gets an identity at that upstream with the `externalId` as its subject, so signing in there reaches the provisioned account. |
 | `attributes` | [Custom attributes](configuration.md#custom-user-attributes) from SCIM attributes: `title`, `userType`, `preferredLanguage`, `locale`, `timezone`, `nickName`, `profileUrl`, and the enterprise extension's `employeeNumber`, `costCenter`, `organization`, `division`, `department` and `manager` (its `value`), written with the extension's URN. |
 | `max_results` | Default 200. |
+| `local_passwords` | Default `false`: provisioned accounts can't have a Gatehouse password (see [signing in](#how-provisioned-users-sign-in)). `true` lets them set one like any account. |
 | `rate_limits.scim` | Requests per minute per IP. Default 600. |
 
 Create a token with `gatehouse secret`, put its hash in the config and the token in the
@@ -197,9 +199,35 @@ A SCIM user is a Gatehouse account:
 Other attributes (phone numbers, addresses, photos, roles...) are accepted and not kept.
 
 The profile of a provisioned user is locked: the user can't change their email or name on
-the account page; the provider does. Provisioned users sign in through `link_upstream`
-(usually the same provider, over OpenID Connect), or any way the realm offers that starts
-from an email address.
+the account page; the provider does.
+
+### How provisioned users sign in
+
+The provider decides who exists, and normally how they sign in: through `link_upstream`,
+the same provider over OpenID Connect, where its sign-in policy (MFA, conditional access,
+blocked sign-ins) applies. A Gatehouse password would get around that policy, so unless
+`scim.local_passwords` is `true`:
+
+- the account page offers no password, and setting one answers `409 provisioned_account`;
+  so do reset links (an admin's `reset-link` too), and the "update password" required
+  action is skipped;
+- "forgot password" sends nothing for the account, with the usual answer, so it doesn't
+  tell which addresses are provisioned;
+- a password the account already has (set while `local_passwords` was on) no longer signs
+  in: the right password answers `403 provisioned_account`, a wrong one the usual
+  `invalid_credentials`.
+
+**Email codes and sign-in links** (`local.email_code`, `local.magic_link`) follow the same
+rule when the account has a provider to sign in with: with `link_upstream` set and
+`local_passwords` off, a provisioned account gets no code (the answer is the one for any
+address), since a code would get around the provider's policy just as a password would.
+Without `link_upstream`, the provider only provisions and isn't a sign-in method, so email
+codes are how provisioned users sign in, and they work. Passkeys and second factors a user
+adds after signing in through the provider keep working: adding them needed that sign-in.
+
+Turning `local_passwords` on lets provisioned accounts set, reset and use a password like
+any account. An account that SCIM deleted (`delete: disable`) is no longer provisioned and
+follows the realm's usual rules if an admin enables it again.
 
 **Existing accounts are never adopted.** A user whose email address, `userName` or
 `externalId` subject another account already has is refused with `409 uniqueness`: a

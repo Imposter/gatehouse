@@ -45,7 +45,7 @@ func (s *Server) pendingActions(ctx context.Context, u *store.User) []string {
 	}
 	left := func(a string) bool { return stored(a) && !slices.Contains(done, a) }
 	need(config.ActionVerifyEmail, left(config.ActionVerifyEmail) && s.mailer != nil)
-	need(config.ActionUpdatePassword, left(config.ActionUpdatePassword) && s.cfg().LocalEnabled() && !s.directoryBacked(ctx, u.ID))
+	need(config.ActionUpdatePassword, left(config.ActionUpdatePassword) && s.cfg().LocalEnabled() && s.passwordOwner(ctx, u.ID) == "")
 	need(config.ActionConfigureTOTP, left(config.ActionConfigureTOTP) && s.cfg().LocalEnabled())
 	need(config.ActionConfigureMFA, (left(config.ActionConfigureMFA) || s.mfaRequired(ctx, u)) && s.canEnrollFactor(ctx, u) && !s.hasEnrolledFactor(ctx, u.ID))
 	need(config.ActionUpdateProfile, left(config.ActionUpdateProfile) || s.missingAttributes(ctx, u))

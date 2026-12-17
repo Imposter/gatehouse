@@ -591,6 +591,33 @@ func (s *Server) applyDirectory(ctx context.Context, d *directory, userID string
 	return nil
 }
 
+// passwordOwner says who owns the user's password when it isn't Gatehouse: the error code
+// "directory_account" (an LDAP directory checks it) or "provisioned_account" (SCIM
+// provisioned the account and scim.local_passwords is off: the provider decides how it
+// signs in). "" when the account may have a Gatehouse password.
+func (s *Server) passwordOwner(ctx context.Context, userID string) string {
+	if s.directoryBacked(ctx, userID) {
+		return "directory_account"
+	}
+	if s.scimManaged(ctx, userID) {
+		return "provisioned_account"
+	}
+	return ""
+}
+
+// scimManaged reports whether SCIM provisioned the user and scim.local_passwords is off:
+// no Gatehouse password, and no email code where the provider signs the account in.
+func (s *Server) scimManaged(ctx context.Context, userID string) bool {
+	if s.cfg().SCIM.LocalPasswords {
+		return false
+	}
+	ok, err := s.store.IsProvisioned(ctx, userID)
+	if err != nil {
+		return true // fail closed, as directoryBacked
+	}
+	return ok
+}
+
 // directoryBacked reports whether the user signs in with a directory password: the
 // directory owns it, so Gatehouse doesn't set, reset or change one for them.
 func (s *Server) directoryBacked(ctx context.Context, userID string) bool {

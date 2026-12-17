@@ -399,6 +399,7 @@ ui:
 #       token_hash: ${SCIM_ENTRA_TOKEN_HASH}   # from `gatehouse secret`; or token_file
 #   delete: disable              # disable (default) | delete
 #   link_upstream: entra-oidc    # the externalId is the subject at this upstream
+#   local_passwords: false       # true: provisioned accounts may have a Gatehouse password
 #   attributes: {department: "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department"}
 
 # The languages of the pages and emails (docs/localization.md). A page's is the app's

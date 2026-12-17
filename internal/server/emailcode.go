@@ -68,6 +68,11 @@ func (s *Server) apiEmailCode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
+	if u != nil && s.cfg().SCIM.LinkUpstream != "" && s.scimManaged(ctx, u.ID) {
+		// A provisioned account that signs in through the provider (scim.link_upstream) gets
+		// no code, as if it had no account: a code would get around the provider's policy.
+		u = nil
+	}
 	key := codeKeyEmail + ix.IDHash
 	ec, ml := &s.cfg().Local.EmailCode, &s.cfg().Local.MagicLink
 	code := newDigits(ec.Length)

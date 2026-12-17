@@ -224,8 +224,10 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 	s.captchaFailure(r.Context(), config.CaptchaPasswordForgot, keys) // every request counts
 	// The answer is the same whether or not the address has an account.
 	// A request the mail limits refuse makes no link, so it can't replace a working one.
+	// Accounts whose password isn't Gatehouse's (a directory's, or a provisioning provider's)
+	// get no link: the answer is the same, so it doesn't tell them apart.
 	if login, err := s.store.PasswordLogin(r.Context(), body.Email); err == nil && !login.User.Disabled &&
-		s.reserveMail(r, mailReset, login.User.Email, login.User.ID) {
+		s.passwordOwner(r.Context(), login.User.ID) == "" && s.reserveMail(r, mailReset, login.User.Email, login.User.ID) {
 		ttl := s.cfg().Local.ResetTTL.D()
 		tok, err := s.store.CreateEmailToken(r.Context(), login.User.ID, "reset", login.User.Email, ttl)
 		if err == nil {
@@ -344,8 +346,8 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	if s.directoryBacked(ctx, u.ID) {
-		writeJSON(w, http.StatusConflict, apiError{Error: "directory_account"}) // the directory owns the password
+	if owner := s.passwordOwner(ctx, u.ID); owner != "" {
+		writeJSON(w, http.StatusConflict, apiError{Error: owner}) // the directory or the provider owns the password
 		return
 	}
 	if err := s.store.SetPassword(ctx, u.ID, hash); err != nil {
@@ -588,8 +590,11 @@ func (s *Server) ResetLink(ctx context.Context, userID string) (string, error) {
 	if u.Email == "" {
 		return "", errors.New("the user has no email address to sign in with")
 	}
-	if s.directoryBacked(ctx, u.ID) {
+	switch s.passwordOwner(ctx, u.ID) {
+	case "directory_account":
 		return "", refused(http.StatusConflict, "directory_account", "the user signs in with a directory (ldap) password, which the directory resets")
+	case "provisioned_account":
+		return "", refused(http.StatusConflict, "provisioned_account", "SCIM provisioned the user, who signs in through the provider (scim.local_passwords is off)")
 	}
 	tok, err := s.store.CreateEmailToken(ctx, u.ID, "reset", u.Email, s.cfg().Local.LinkTTL.D())
 	if err != nil {

@@ -435,6 +435,10 @@ type SCIM struct {
 	Attributes map[string]string `yaml:"attributes"`
 	// MaxResults is the most resources one page lists. Default 200.
 	MaxResults int `yaml:"max_results"`
+	// LocalPasswords lets provisioned accounts have a Gatehouse password (set through a
+	// reset link or the account page) and sign in with it. Default false: the provider
+	// decides how they sign in, and a local password would get around its policy.
+	LocalPasswords bool `yaml:"local_passwords"`
 }
 
 // SCIMClient is a provisioning client: an identity provider with its bearer token.

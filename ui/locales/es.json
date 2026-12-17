@@ -202,6 +202,7 @@
   "error.rate_limited": "Demasiados intentos. Espera un minuto e inténtalo de nuevo.",
   "error.server_error": "Gatehouse ha tenido un error. Inténtalo de nuevo en un momento.",
   "error.directory_account": "Tu contraseña la gestiona el directorio de tu organización: cámbiala o restablécela allí.",
+  "error.provisioned_account": "Tu cuenta la gestiona tu organización: inicia sesión con su proveedor de inicio de sesión. Aquí no tiene contraseña.",
   "error.temporarily_unavailable": "El inicio de sesión no está disponible ahora mismo. Inténtalo de nuevo en un momento.",
   "error.not_found": "Esta página no existe.",
   "error.invalid_credentials": "Ese correo y esa contraseña no coinciden.",
