@@ -505,9 +505,31 @@ func (c *Config) finishSCIM(baseDir string) error {
 		if c.Attribute(name) == nil {
 			return fmt.Errorf("scim.attributes: no attribute %q is configured (attributes:)", name)
 		}
-		if path == "" || strings.ContainsAny(path, " []\"") {
-			return fmt.Errorf("scim.attributes.%s: %q is not an attribute path", name, path)
+		canon := CanonicalSCIMAttribute(path)
+		if canon == "" {
+			return fmt.Errorf("scim.attributes.%s: %q is not one of %s", name, path, strings.Join(SCIMAttributes, ", "))
 		}
+		s.Attributes[name] = canon
 	}
 	return nil
+}
+
+// SCIMEnterprise is the enterprise User extension's schema (RFC 7643 §4.3).
+const SCIMEnterprise = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+
+// SCIMAttributes are the SCIM User attributes scim.attributes can map: single-valued
+// strings of the core schema, and of the enterprise extension (written with its URN).
+var SCIMAttributes = []string{"title", "userType", "preferredLanguage", "locale", "timezone", "nickName", "profileUrl",
+	SCIMEnterprise + ":employeeNumber", SCIMEnterprise + ":costCenter", SCIMEnterprise + ":organization",
+	SCIMEnterprise + ":division", SCIMEnterprise + ":department", SCIMEnterprise + ":manager"}
+
+// CanonicalSCIMAttribute is a SCIMAttributes entry as written there (names compare
+// case-insensitively), or "".
+func CanonicalSCIMAttribute(path string) string {
+	for _, a := range SCIMAttributes {
+		if strings.EqualFold(a, path) {
+			return a
+		}
+	}
+	return ""
 }

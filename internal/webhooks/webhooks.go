@@ -124,6 +124,7 @@ var eventTypes = map[string]string{
 
 	"many_failed_logins": "security.many_failed_logins",
 	"captcha_failed":     "security.captcha_failed",
+	"scim_auth_failed":   "security.scim_auth_failed",
 }
 
 // notSent are the audit events deliberately sent to no webhook: token issuance and refusals

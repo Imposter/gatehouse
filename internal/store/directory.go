@@ -613,3 +613,19 @@ func (s *Store) ProvisionedGroupIDs(ctx context.Context, userID string) ([]*SCIM
 	return out, s.q(ctx).Where("realm = ? AND group_id IN (?)", s.realm, s.q(ctx).Model(&groupMember{}).Select("group_id").Where("user_id = ?", userID)).
 		Order("display_name_key").Find(&out).Error
 }
+
+// UnprovisionUser forgets that SCIM provisioned a user (the account stays): its SCIM record
+// and its memberships of provisioned groups go.
+func (s *Store) UnprovisionUser(ctx context.Context, userID string) error {
+	return s.tx(ctx, func(tx *gorm.DB) error {
+		res := tx.Where("user_id = ? AND realm = ?", userID, s.realm).Delete(&SCIMUser{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return tx.Where("user_id = ? AND group_id IN (?)", userID, tx.Model(&SCIMGroup{}).Select("group_id").Where("realm = ?", s.realm)).
+			Delete(&groupMember{}).Error
+	})
+}
