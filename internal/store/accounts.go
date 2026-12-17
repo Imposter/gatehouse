@@ -30,7 +30,7 @@ type Profile struct {
 // an account created elsewhere.
 func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 	var userID string
-	err := s.tx(ctx, func(tx *gorm.DB) error {
+	err := s.txInsert(ctx, func(tx *gorm.DB) error {
 		t := now()
 		var id Identity
 		err := tx.Take(&id, "upstream = ? AND upstream_sub = ?", p.Upstream, p.Subject).Error
@@ -81,7 +81,7 @@ func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 // LinkIdentity adds an upstream sign-in to an existing user. ErrConflict if that provider
 // account already signs in to another user.
 func (s *Store) LinkIdentity(ctx context.Context, userID string, p *Profile) error {
-	return s.tx(ctx, func(tx *gorm.DB) error {
+	return s.txInsert(ctx, func(tx *gorm.DB) error {
 		var id Identity
 		err := tx.Take(&id, "upstream = ? AND upstream_sub = ?", p.Upstream, p.Subject).Error
 		if err == nil {
@@ -273,10 +273,11 @@ func (s *Store) SetEmailVerified(ctx context.Context, userID string) error {
 }
 
 // DeleteUser removes a user and everything that belongs to them (sessions, grants and
-// refresh tokens, consents, sign-ins, factors).
+// refresh tokens, consents, sign-ins, factors, links, guess counters). The rows are deleted
+// here, not left to the schema's cascades, so nothing stays even in a database without them.
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 	return s.tx(ctx, func(tx *gorm.DB) error {
-		if err := tx.Where("user_id = ?", userID).Delete(&AuthCode{}).Error; err != nil {
+		if err := deleteUserRows(tx, userID); err != nil {
 			return err
 		}
 		res := tx.Where("id = ?", userID).Delete(&User{})
@@ -288,6 +289,30 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 		}
 		return nil
 	})
+}
+
+// deleteUserRows deletes every row that belongs to userID, except the users row itself.
+func deleteUserRows(tx *gorm.DB, userID string) error {
+	if err := tx.Where("grant_id IN (?)", tx.Model(&Grant{}).Select("id").Where("user_id = ?", userID)).Delete(&refreshToken{}).Error; err != nil {
+		return err
+	}
+	for _, t := range append([]string{"auth_codes"}, userTables...) {
+		if err := tx.Exec(`DELETE FROM `+t+` WHERE user_id = ?`, userID).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deleteOrphans deletes rows whose user (or, for refresh tokens, whose grant) no longer
+// exists: what a delete leaves behind in a database without cascading references.
+func deleteOrphans(tx *gorm.DB) error {
+	for _, t := range append([]string{"auth_codes"}, userTables...) {
+		if err := tx.Exec(`DELETE FROM ` + t + ` WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = ` + t + `.user_id)`).Error; err != nil {
+			return err
+		}
+	}
+	return tx.Exec(`DELETE FROM refresh_tokens WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.id = refresh_tokens.grant_id)`).Error
 }
 
 // ---- TOTP and recovery codes ---------------------------------------------------------------

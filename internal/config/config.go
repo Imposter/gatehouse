@@ -422,6 +422,14 @@ func (c *Config) finish(baseDir string) error {
 	if strings.Contains(c.Database, "://") && !isDatabaseURL(c.Database) {
 		return fmt.Errorf("database: %q is neither a file path nor a postgres:// URL", redactURL(c.Database))
 	}
+	if isDatabaseURL(c.Database) {
+		if err := checkDatabaseURL(c.Database); err != nil {
+			return fmt.Errorf("database: %w", err)
+		}
+	} else if keywordDSN.MatchString(c.Database) {
+		// Would otherwise become a SQLite file named after the settings, password included.
+		return errors.New("database: looks like PostgreSQL connection settings (host=... password=...); write them as a postgres:// URL")
+	}
 	if !isDatabaseURL(c.Database) && c.Database != ":memory:" && !filepath.IsAbs(c.Database) {
 		c.Database = filepath.Join(baseDir, c.Database)
 	}
@@ -762,6 +770,31 @@ func ValidateRedirectURI(raw string) error {
 // SQLite file).
 func isDatabaseURL(s string) bool {
 	return strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://")
+}
+
+// keywordDSN matches PostgreSQL's keyword/value connection strings.
+var keywordDSN = regexp.MustCompile(`(^|\s)(host|hostaddr|port|user|password|dbname|sslmode)\s*=`)
+
+// checkDatabaseURL checks a PostgreSQL URL. Its messages never include the URL, which may
+// carry the password. A server on another host must say how to use TLS: left out, the
+// driver tries TLS without checking the certificate and falls back to plain text.
+func checkDatabaseURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" && u.Query().Get("host") == "" {
+		return errors.New("the PostgreSQL URL doesn't parse: percent-encode @ : / ? # % in the user name and password")
+	}
+	host := u.Hostname()
+	if host == "" {
+		host = u.Query().Get("host")
+	}
+	local := host == "localhost" || strings.HasPrefix(host, "/")
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		local = true
+	}
+	if !local && u.Query().Get("sslmode") == "" {
+		return fmt.Errorf("the PostgreSQL URL for %s has no sslmode: add sslmode=verify-full (or sslmode=disable for a server on a private network without TLS)", host)
+	}
+	return nil
 }
 
 // redactURL drops the password from a URL, for messages.

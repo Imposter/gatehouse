@@ -52,6 +52,9 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 	max := s.cfg.Local.MaxFailedLogins
 	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, s.cfg.Local.Lockout.D())
 	if err != nil {
+		// Refused, so a database problem can't open the door to unlimited guesses; logged,
+		// so a refusal that isn't a lock is visible.
+		s.log.Error("password attempt not reserved", "err", err)
 		return false
 	}
 	if a.AccountLocked && email != "" {
@@ -70,6 +73,7 @@ func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
 	max := s.cfg.Local.MaxFailedLogins
 	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg.Local.Lockout.D())
 	if err != nil {
+		s.log.Error("second-factor attempt not reserved", "err", err)
 		return false
 	}
 	if a.AccountLocked || a.SourceLocked {
@@ -100,7 +104,11 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) {
 		alertAt = 2 * s.cfg.Local.MaxFailedLogins
 	}
 	alert, err := s.store.RecordFailure(context.WithoutCancel(r.Context()), u.ID, kind, alertAt)
-	if err != nil || !alert || u.Email == "" {
+	if err != nil {
+		s.log.Error("failed sign-in not recorded", "err", err)
+		return
+	}
+	if !alert || u.Email == "" {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "many_failed_logins", UserID: u.ID})

@@ -12,14 +12,18 @@ import (
 
 // legacyDatabase builds a database as the earlier hand-written migrations left it at
 // version 006 (testdata/legacy_006_*.sql), with one user signed in with Google.
-func legacyDatabase(t *testing.T) string {
+func legacyDatabase(t *testing.T) string { return fixtureDatabase(t, "legacy_006") }
+
+// fixtureDatabase builds a database from testdata/<name>_<kind>.sql, with one user signed in
+// with Google.
+func fixtureDatabase(t *testing.T, name string) string {
 	t.Helper()
 	database := testDatabase(t)
 	kind := SQLite
 	if IsPostgresURL(database) {
 		kind = Postgres
 	}
-	raw, err := os.ReadFile("testdata/legacy_006_" + kind + ".sql")
+	raw, err := os.ReadFile("testdata/" + name + "_" + kind + ".sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +133,7 @@ func TestRefuseOlderLegacyDatabase(t *testing.T) {
 	db := openBare(t, database)
 	db.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at BIGINT NOT NULL)`)
 	db.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES ('004_known_sources', 1)`)
+	db.Exec(`CREATE TABLE users (id TEXT PRIMARY KEY)`) // (an older Gatehouse always had users)
 	if _, err := Open(database); err == nil || !strings.Contains(err.Error(), legacyVersion) {
 		t.Errorf("an older legacy database was opened: %v", err)
 	}
@@ -147,5 +152,119 @@ func TestFreshDatabase(t *testing.T) {
 	st.db.Table(versionTable).Pluck("id", &ids)
 	if len(ids) != 1+len(migrations) || ids[0] != "SCHEMA_INIT" {
 		t.Errorf("recorded migrations %v", ids)
+	}
+}
+
+// A database the first GORM version created (no references to users) is repaired by
+// migration 007: rows whose user is gone are deleted, every reference is added with its
+// cascade, and the tables keep their rows and indexes.
+func TestRepairGORMDatabase(t *testing.T) {
+	database := fixtureDatabase(t, "gorm_04582cb")
+	bare := openBare(t, database)
+	// What the bug left: rows of a user deleted before the upgrade, and a live user's rows.
+	for _, q := range []string{
+		`INSERT INTO sessions (id_hash, user_id, csrf, upstream, auth_time, created_at, last_seen_at, expires_at) VALUES ('s-gone', 'u-gone', 'c', 'local', 1, 1, 1, 9999999999)`,
+		`INSERT INTO passwords (user_id, hash, changed_at) VALUES ('u-gone', 'argon-hash', 1)`,
+		`INSERT INTO identities (id, user_id, upstream, upstream_sub, email, created_at, last_login_at) VALUES ('i-gone', 'u-gone', 'google', 'g-gone', 'gone@example.com', 1, 1)`,
+		`INSERT INTO grants (id, user_id, client_id, scopes, resource, auth_time, created_at, last_used_at, absolute_expires_at) VALUES ('g-gone', 'u-gone', 'c', 'a', 'r', 1, 1, 1, 9999999999)`,
+		`INSERT INTO refresh_tokens (token_hash, grant_id, created_at, expires_at) VALUES ('r-gone', 'g-gone', 1, 9999999999)`,
+		`INSERT INTO sessions (id_hash, user_id, csrf, upstream, auth_time, created_at, last_seen_at, expires_at) VALUES ('s-old', 'u-old', 'c', 'google', 1, 1, 1, 9999999999)`,
+	} {
+		if err := bare.Exec(q).Error; err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	indexesBefore := indexNames(t, bare)
+	st, err := Open(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got := r7ForeignKeys(t, st); strings.Join(got, "\n") != strings.Join(r7LegacyFKs, "\n") {
+		t.Errorf("references after the repair:\n  %s", strings.Join(got, "\n  "))
+	}
+	if after := indexNames(t, st.db); strings.Join(after, ",") != strings.Join(indexesBefore, ",") {
+		t.Errorf("indexes changed:\n before %v\n after  %v", indexesBefore, after)
+	}
+	if left := r7Left(t, st, "u-gone"); len(left) > 0 {
+		t.Errorf("rows of a deleted user survived the repair: %v", left)
+	}
+	var n int64
+	st.db.Table("sessions").Where("user_id = ?", "u-old").Count(&n)
+	if n != 1 {
+		t.Fatalf("a live user's session was lost: %d", n)
+	}
+	// The references cascade now, even without the store's own deletes.
+	if err := st.db.Exec(`DELETE FROM users WHERE id = 'u-old'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if left := r7Left(t, st, "u-old"); len(left) > 0 {
+		t.Errorf("no cascade after the repair: %v", left)
+	}
+	// The migration is recorded, so reopening changes nothing.
+	st.Close()
+	if st, err = Open(database); err != nil {
+		t.Fatalf("reopening: %v", err)
+	}
+}
+
+// The legacy schema already has the references: migration 007 leaves it as it is.
+func TestLegacyReferencesKept(t *testing.T) {
+	st, err := Open(legacyDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got := r7ForeignKeys(t, st); strings.Join(got, "\n") != strings.Join(r7LegacyFKs, "\n") {
+		t.Errorf("references:\n  %s", strings.Join(got, "\n  "))
+	}
+}
+
+// indexNames lists the index names of the current schema, sorted.
+func indexNames(t *testing.T, db *gorm.DB) []string {
+	t.Helper()
+	var names []string
+	q := `SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name`
+	if db.Dialector.Name() == Postgres {
+		q = `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() ORDER BY indexname`
+	}
+	if err := db.Raw(q).Scan(&names).Error; err != nil {
+		t.Fatal(err)
+	}
+	return names
+}
+
+// A schema_migrations table of another program sharing the database (golang-migrate's
+// shape here) is not taken for Gatehouse's own.
+func TestOtherProgramsMigrationsTable(t *testing.T) {
+	database := testDatabase(t)
+	if err := openBare(t, database).Exec(`CREATE TABLE schema_migrations (version BIGINT PRIMARY KEY, dirty BOOLEAN NOT NULL)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(database)
+	if err != nil {
+		t.Fatalf("a fresh database beside another program's migrations: %v", err)
+	}
+	st.Close()
+}
+
+// Instances started together on an empty database all start: one creates the schema, the
+// others wait for it.
+func TestConcurrentFirstStart(t *testing.T) {
+	database := testDatabase(t)
+	errs := make(chan error, 4)
+	for i := 0; i < cap(errs); i++ {
+		go func() {
+			st, err := Open(database)
+			if err == nil {
+				st.Close()
+			}
+			errs <- err
+		}()
+	}
+	for i := 0; i < cap(errs); i++ {
+		if err := <-errs; err != nil {
+			t.Errorf("an instance failed to start: %v", err)
+		}
 	}
 }

@@ -10,8 +10,11 @@ import "encoding/json"
 // code, refresh token, email link) is stored only as its SHA-256 hash. Rows that belong to a
 // user reference users (id) and are deleted with the user.
 
-// ownedByUser is embedded in rows that belong to a user, for the cascading reference.
-type ownedByUser struct {
+// OwnedByUser is embedded in rows that belong to a user, for the cascading reference. It
+// must be exported: GORM ignores embedded structs whose type name isn't. The store also
+// deletes these rows itself (deleteUserRows), so a database without the reference is still
+// cleaned up.
+type OwnedByUser struct {
 	Owner *User `gorm:"foreignKey:UserID;references:ID;constraint:OnDelete:CASCADE" json:"-"`
 }
 
@@ -45,7 +48,7 @@ type Session struct {
 	IP         string `gorm:"column:ip;not null;default:''" json:"ip"`
 	RevokedAt  *int64 `gorm:"column:revoked_at" json:"-"`
 	AMR        string `gorm:"column:amr;not null;default:''" json:"amr"` // space-separated RFC 8176 methods: pwd otp hwk fed ...
-	ownedByUser
+	OwnedByUser
 }
 
 func (Session) TableName() string { return "sessions" }
@@ -104,7 +107,7 @@ type Grant struct {
 	AbsoluteExpiresAt int64    `gorm:"column:absolute_expires_at;not null" json:"expires_at"`
 	RevokedAt         *int64   `gorm:"column:revoked_at" json:"revoked_at,omitempty"`
 	RevokedReason     string   `gorm:"column:revoked_reason;not null;default:''" json:"revoked_reason,omitempty"`
-	ownedByUser
+	OwnedByUser
 }
 
 func (Grant) TableName() string { return "grants" }
@@ -126,7 +129,7 @@ type consent struct {
 	Resource  string   `gorm:"column:resource;primaryKey"`
 	Scopes    []string `gorm:"column:scopes;not null;serializer:json;type:text"`
 	GrantedAt int64    `gorm:"column:granted_at;not null"`
-	ownedByUser
+	OwnedByUser
 }
 
 func (consent) TableName() string { return "consents" }
@@ -177,7 +180,7 @@ type Identity struct {
 	Email       string `gorm:"column:email;not null;default:''" json:"email,omitempty"`
 	CreatedAt   int64  `gorm:"column:created_at;not null;autoCreateTime:false" json:"created_at"`
 	LastLoginAt int64  `gorm:"column:last_login_at;not null" json:"last_login_at"`
-	ownedByUser
+	OwnedByUser
 }
 
 func (Identity) TableName() string { return "identities" }
@@ -190,7 +193,7 @@ type password struct {
 	ChangedAt   int64  `gorm:"column:changed_at;not null"`
 	FailedCount int64  `gorm:"column:failed_count;not null;default:0"`
 	LockedUntil int64  `gorm:"column:locked_until;not null;default:0"`
-	ownedByUser
+	OwnedByUser
 }
 
 func (password) TableName() string { return "passwords" }
@@ -201,7 +204,7 @@ type totp struct {
 	Secret    []byte `gorm:"column:secret;not null"`
 	CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
 	LastStep  int64  `gorm:"column:last_step;not null;default:0"`
-	ownedByUser
+	OwnedByUser
 }
 
 func (totp) TableName() string { return "totp" }
@@ -211,7 +214,7 @@ type recoveryCode struct {
 	CodeHash  string `gorm:"column:code_hash;primaryKey"`
 	CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
 	UsedAt    *int64 `gorm:"column:used_at"`
-	ownedByUser
+	OwnedByUser
 }
 
 func (recoveryCode) TableName() string { return "recovery_codes" }
@@ -223,7 +226,7 @@ type passkeyRow struct {
 	Credential string `gorm:"column:credential;not null"` // the go-webauthn Credential, as JSON
 	CreatedAt  int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
 	LastUsedAt int64  `gorm:"column:last_used_at;not null;default:0"`
-	ownedByUser
+	OwnedByUser
 }
 
 func (passkeyRow) TableName() string { return "passkeys" }
@@ -237,7 +240,7 @@ type emailToken struct {
 	CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
 	ExpiresAt int64  `gorm:"column:expires_at;not null"`
 	UsedAt    *int64 `gorm:"column:used_at"`
-	ownedByUser
+	OwnedByUser
 }
 
 func (emailToken) TableName() string { return "email_tokens" }
@@ -264,7 +267,7 @@ type loginThrottle struct {
 	LockedUntil int64  `gorm:"column:locked_until;not null;default:0"`
 	UpdatedAt   int64  `gorm:"column:updated_at;not null;autoUpdateTime:false"`
 	Alerted     bool   `gorm:"column:alerted;not null;default:false"`
-	ownedByUser
+	OwnedByUser
 }
 
 func (loginThrottle) TableName() string { return "login_throttle" }
@@ -274,10 +277,14 @@ type loginSource struct {
 	UserID   string `gorm:"column:user_id;primaryKey"`
 	Source   string `gorm:"column:source;primaryKey"`
 	LastOKAt int64  `gorm:"column:last_ok_at;not null"`
-	ownedByUser
+	OwnedByUser
 }
 
 func (loginSource) TableName() string { return "login_sources" }
+
+// userTables are the tables whose rows belong to a user (user_id references users (id)).
+var userTables = []string{"sessions", "grants", "consents", "identities", "passwords", "totp",
+	"recovery_codes", "passkeys", "email_tokens", "login_throttle", "login_sources"}
 
 // models is every table, in an order that creates referenced tables first.
 var models = []any{

@@ -29,12 +29,25 @@ pure-Go `modernc.org/sqlite` driver, so builds need no cgo) or PostgreSQL.
 - **Databases from before GORM** (schema version `006_wider_sources`, recorded in
   `schema_migrations`) are adopted as they are. `TestModelsMatchLegacySchema` checks that
   every model column exists in such a database.
-- **Transactions on PostgreSQL** run at `SERIALIZABLE` and are retried on a serialization
-  conflict, so read-then-write steps (guess counting, registration caps, one-time links)
-  behave as they do on SQLite, where one connection runs everything in order. A function
-  passed to `s.tx` may run more than once and must set its results afresh.
+- **Transactions on PostgreSQL** run at `SERIALIZABLE` and are retried, after a random
+  pause, on a serialization conflict, so read-then-write steps (registration caps, one-time
+  links) behave as they do on SQLite, where one connection runs everything in order. A
+  function passed to `s.tx` may run more than once and must set its results afresh.
+  - Guess counting and known networks (`s.txAccount`) take a lock on the account instead,
+    so a burst of guesses queues rather than running out of retries.
+  - A transaction that creates a row another request may create at the same moment (a first
+    sign-in) uses `s.txInsert`, which runs once more after a unique violation.
+- **Deleting a user** deletes their rows in every table explicitly (`deleteUserRows`), and
+  the schema's references cascade as well. Embedded structs in models must be exported:
+  GORM ignores the fields of an unexported one, references included.
+- **Start-up** migrates under a PostgreSQL advisory lock, so instances started together
+  don't race.
 - **Queries never log.** GORM's logger is off, since queries carry token hashes and email
   addresses.
+- **No C SQLite in the image.** `gorm.io/driver/sqlite` imports `mattn/go-sqlite3`, but the
+  store opens the pure-Go `modernc.org/sqlite` driver. The image and the README's build
+  command use `CGO_ENABLED=0`, where mattn's package is an empty stub. Builds with cgo on
+  (the race detector in CI) compile its C code without using it.
 
 The store and server tests run on PostgreSQL too when `GATEHOUSE_TEST_POSTGRES` names a
 database. Each test gets a schema of its own (`internal/store/storetest`), so the suite runs
