@@ -39,6 +39,7 @@ func r8Dump(t *testing.T, db *gorm.DB) map[string][]string {
 		if tbl == versionTable {
 			continue
 		}
+		// Each table has its own columns: read rows as maps to list them.
 		var rows []map[string]any
 		if err := db.Table(tbl).Find(&rows).Error; err != nil {
 			t.Fatal(err)

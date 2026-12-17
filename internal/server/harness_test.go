@@ -69,18 +69,39 @@ var testKey = func() *rsa.PrivateKey {
 	return k
 }()
 
+// fakeIdPMetadata is the fake provider's discovery document.
+type fakeIdPMetadata struct {
+	Issuer                string   `json:"issuer"`
+	AuthorizationEndpoint string   `json:"authorization_endpoint"`
+	TokenEndpoint         string   `json:"token_endpoint"`
+	JWKSURI               string   `json:"jwks_uri"`
+	IDTokenSigningAlgs    []string `json:"id_token_signing_alg_values_supported"`
+	ResponseTypes         []string `json:"response_types_supported"`
+	SubjectTypes          []string `json:"subject_types_supported"`
+}
+
+// fakeIDClaims are the claims of the fake provider's ID tokens.
+type fakeIDClaims struct {
+	jwt.Claims
+	AuthTime      int64  `json:"auth_time"`
+	Nonce         string `json:"nonce"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Name          string `json:"name"`
+}
+
 func newFakeIdP(t *testing.T) *fakeIdP {
 	f := &fakeIdP{t: t, key: testKey, codes: map[string]fakeCode{}, user: fakeUser{Sub: "alice-sub", Email: "alice@example.com", Name: "Alice", Verified: true}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{
-			"issuer":                                f.srv.URL,
-			"authorization_endpoint":                f.srv.URL + "/authorize",
-			"token_endpoint":                        f.srv.URL + "/token",
-			"jwks_uri":                              f.srv.URL + "/jwks",
-			"id_token_signing_alg_values_supported": []string{"RS256"},
-			"response_types_supported":              []string{"code"},
-			"subject_types_supported":               []string{"public"},
+		json.NewEncoder(w).Encode(fakeIdPMetadata{
+			Issuer:                f.srv.URL,
+			AuthorizationEndpoint: f.srv.URL + "/authorize",
+			TokenEndpoint:         f.srv.URL + "/token",
+			JWKSURI:               f.srv.URL + "/jwks",
+			IDTokenSigningAlgs:    []string{"RS256"},
+			ResponseTypes:         []string{"code"},
+			SubjectTypes:          []string{"public"},
 		})
 	})
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +139,7 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 		if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge || r.PostForm.Get("redirect_uri") != c.redirect {
 			w.WriteHeader(400)
-			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
+			json.NewEncoder(w).Encode(oauthError{Error: "invalid_grant"})
 			return
 		}
 		signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: f.key, KeyID: "up1"}}, nil)
@@ -129,12 +150,15 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 			authTime = now.Add(-time.Hour).Unix()
 		}
 		f.mu.Unlock()
-		idt, _ := jwt.Signed(signer).Claims(map[string]any{
-			"iss": f.srv.URL, "sub": c.user.Sub, "aud": "upstream-client", "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "auth_time": authTime,
-			"nonce": c.nonce, "email": c.user.Email, "email_verified": c.user.Verified, "name": c.user.Name,
+		idt, _ := jwt.Signed(signer).Claims(fakeIDClaims{
+			Claims: jwt.Claims{
+				Issuer: f.srv.URL, Subject: c.user.Sub, Audience: jwt.Audience{"upstream-client"},
+				IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(5 * time.Minute)),
+			},
+			AuthTime: authTime, Nonce: c.nonce, Email: c.user.Email, EmailVerified: c.user.Verified, Name: c.user.Name,
 		}).Serialize()
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"access_token": "upstream-at", "token_type": "Bearer", "expires_in": 300, "id_token": idt})
+		json.NewEncoder(w).Encode(tokenResponse{AccessToken: "upstream-at", TokenType: "Bearer", ExpiresIn: 300, IDToken: idt})
 	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
@@ -370,13 +394,17 @@ func (b *browser) follow(u string) *url.URL {
 	return nil
 }
 
-// reply is a JSON response body. Error and Redirect, which most tests check, are decoded;
-// a test decodes the body into the response's own type for the rest (into).
+// reply is a JSON response body. What most tests check is decoded: the error (of the UI
+// API or OAuth), and the UI API's redirect or next sign-in stage. A test decodes the body
+// into the response's own type for the rest (into, as).
 type reply struct {
-	Error    string `json:"error"`
-	Redirect string `json:"redirect"`
-	t        testing.TB
-	body     []byte
+	Error       string `json:"error"`
+	Description string `json:"error_description"`
+	LoginURL    string `json:"login_url"`
+	Redirect    string `json:"redirect"`
+	Stage       string `json:"stage"`
+	t           testing.TB
+	body        []byte
 }
 
 func readReply(t testing.TB, res *http.Response) reply {
@@ -400,6 +428,14 @@ func (r reply) into(v any) {
 }
 
 func (r reply) String() string { return strings.TrimSpace(string(r.body)) }
+
+// as decodes a reply into T.
+func as[T any](r reply) T {
+	r.t.Helper()
+	var v T
+	r.into(&v)
+	return v
+}
 
 // call sends a JSON API request the way the UI does.
 func (b *browser) call(method, path, csrf string, body any) (int, reply) {
@@ -505,40 +541,63 @@ func (b *browser) interaction(id string) (int, interactionView) {
 	return st, ix
 }
 
+// account loads the account page.
+func (b *browser) account() (int, apiAccountPage) {
+	b.e.t.Helper()
+	st, out := b.call("GET", "/api/v1/account", "", nil)
+	var acc apiAccountPage
+	if st == 200 {
+		out.into(&acc)
+	}
+	return st, acc
+}
+
 // metadata is the part of the discovery documents the tests check.
 type metadata struct {
-	Issuer                            string   `json:"issuer"`
-	AuthorizationEndpoint             string   `json:"authorization_endpoint"`
-	TokenEndpoint                     string   `json:"token_endpoint"`
-	DeviceAuthorizationEndpoint       string   `json:"device_authorization_endpoint"`
-	IntrospectionEndpoint             string   `json:"introspection_endpoint"`
-	RevocationEndpoint                string   `json:"revocation_endpoint"`
-	RegistrationEndpoint              string   `json:"registration_endpoint"`
-	UserinfoEndpoint                  string   `json:"userinfo_endpoint"`
-	EndSessionEndpoint                string   `json:"end_session_endpoint"`
-	JWKSURI                           string   `json:"jwks_uri"`
-	ScopesSupported                   []string `json:"scopes_supported"`
-	GrantTypesSupported               []string `json:"grant_types_supported"`
-	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported"`
-	CertificateBoundAccessTokens      *bool    `json:"tls_client_certificate_bound_access_tokens"`
-	MTLSEndpointAliases               *struct {
-		TokenEndpoint string `json:"token_endpoint"`
-	} `json:"mtls_endpoint_aliases"`
+	Issuer                                     string   `json:"issuer"`
+	TokenEndpoint                              string   `json:"token_endpoint"`
+	RegistrationEndpoint                       string   `json:"registration_endpoint"`
+	IntrospectionEndpoint                      string   `json:"introspection_endpoint"`
+	DeviceAuthorizationEndpoint                string   `json:"device_authorization_endpoint"`
+	GrantTypesSupported                        []string `json:"grant_types_supported"`
+	CodeChallengeMethodsSupported              []string `json:"code_challenge_methods_supported"`
+	IDTokenSigningAlgValuesSupported           []string `json:"id_token_signing_alg_values_supported"`
+	TokenEndpointAuthMethodsSupported          []string `json:"token_endpoint_auth_methods_supported"`
+	IntrospectionEndpointAuthMethodsSupported  []string `json:"introspection_endpoint_auth_methods_supported"`
+	TokenEndpointAuthSigningAlgValuesSupported []string `json:"token_endpoint_auth_signing_alg_values_supported"`
+	ClientIDMetadataDocumentSupported          bool     `json:"client_id_metadata_document_supported"`
+	AuthorizationResponseISSParameterSupported bool     `json:"authorization_response_iss_parameter_supported"`
+	CertificateBoundAccessTokens               *bool    `json:"tls_client_certificate_bound_access_tokens"`
+	ResponseModesSupported                     []string `json:"response_modes_supported"`
+	AuthorizationSigningAlgValuesSupported     []string `json:"authorization_signing_alg_values_supported"`
+	PAREndpoint                                string   `json:"pushed_authorization_request_endpoint"`
+	RequirePAR                                 bool     `json:"require_pushed_authorization_requests"`
+	RequestParameterSupported                  bool     `json:"request_parameter_supported"`
+	RequestURIParameterSupported               *bool    `json:"request_uri_parameter_supported"`
+	RequestObjectSigningAlgValuesSupported     []string `json:"request_object_signing_alg_values_supported"`
+	DPoPSigningAlgValuesSupported              []string `json:"dpop_signing_alg_values_supported"`
 }
 
 // introspection is an introspection response (RFC 7662).
 type introspection struct {
-	Active    bool     `json:"active"`
-	ClientID  string   `json:"client_id"`
-	Subject   string   `json:"sub"`
-	Audience  string   `json:"aud"`
-	Scope     string   `json:"scope"`
-	TokenType string   `json:"token_type"`
-	Expiry    int64    `json:"exp"`
-	Username  string   `json:"username"`
-	Roles     []string `json:"roles"`
-	Cnf       *cnf     `json:"cnf"`
-	Act       *actor   `json:"act"`
+	Active        bool     `json:"active"`
+	TokenType     string   `json:"token_type"`
+	Issuer        string   `json:"iss"`
+	Subject       string   `json:"sub"`
+	Audience      string   `json:"aud"`
+	ClientID      string   `json:"client_id"`
+	Scope         string   `json:"scope"`
+	IssuedAt      int64    `json:"iat"`
+	NotBefore     int64    `json:"nbf"`
+	Expiry        int64    `json:"exp"`
+	JTI           string   `json:"jti"`
+	GrantID       string   `json:"grant_id"`
+	AuthTime      int64    `json:"auth_time"`
+	Email         string   `json:"email"`
+	EmailVerified *bool    `json:"email_verified"`
+	Roles         []string `json:"roles"`
+	Cnf           *cnf     `json:"cnf"`
+	Act           *actor   `json:"act"`
 }
 
 // introspect asks the introspection endpoint about a token.
@@ -550,16 +609,6 @@ func (e *env) introspect(token, user, pass string) (int, introspection) {
 		out.into(&in)
 	}
 	return st, in
-}
-
-// Map-based forms of the helpers above, for the tests that still decode into maps.
-
-func (b *browser) api(method, path, csrf string, body any) (int, map[string]any) {
-	b.e.t.Helper()
-	st, r := b.call(method, path, csrf, body)
-	var out map[string]any
-	json.Unmarshal(r.body, &out)
-	return st, out
 }
 
 // ---- OAuth client helpers -----------------------------------------------------------------
@@ -603,6 +652,11 @@ func (e *env) authorizeURL(a *authReq) string {
 	return e.issuer + "/authorize?" + q.Encode()
 }
 
+type consentBody struct {
+	Decision string `json:"decision"`
+	Remember bool   `json:"remember"`
+}
+
 // consent approves the consent page the browser landed on and returns the client redirect.
 func (b *browser) consent(at *url.URL, decision string, remember bool) *url.URL {
 	b.e.t.Helper()
@@ -610,15 +664,15 @@ func (b *browser) consent(at *url.URL, decision string, remember bool) *url.URL 
 		b.e.t.Fatalf("expected the consent page, got %s", at)
 	}
 	id := at.Query().Get("i")
-	st, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
-	if st != 200 || ix["stage"] != "consent" {
-		b.e.t.Fatalf("interaction: %d %v", st, ix)
+	st, ix := b.interaction(id)
+	if st != 200 || ix.Stage != "consent" {
+		b.e.t.Fatalf("interaction: %d %+v", st, ix)
 	}
-	st, out := b.api("POST", "/api/v1/interactions/"+id+"/consent", ix["csrf"].(string), map[string]any{"decision": decision, "remember": remember})
+	st, out := b.call("POST", "/api/v1/interactions/"+id+"/consent", ix.CSRF, consentBody{decision, remember})
 	if st != 200 {
 		b.e.t.Fatalf("consent: %d %v", st, out)
 	}
-	u, _ := url.Parse(out["redirect"].(string))
+	u, _ := url.Parse(out.Redirect)
 	return u
 }
 
@@ -726,82 +780,6 @@ func (b *browser) loginTokens(a *authReq) tokenReply {
 	}
 	code := b.e.codeFrom(u, a)
 	st, tok := b.e.redeemCode(a, code)
-	if st != 200 {
-		b.e.t.Fatalf("token: %d %v", st, tok)
-	}
-	return tok
-}
-
-// Map-based forms of the helpers above, for the tests that still decode into maps.
-
-func (e *env) token(form url.Values, basicUser, basicPass string) (int, map[string]any) {
-	e.t.Helper()
-	req, _ := http.NewRequest("POST", e.issuer+"/token", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if basicUser != "" {
-		req.SetBasicAuth(url.QueryEscape(basicUser), url.QueryEscape(basicPass))
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer res.Body.Close()
-	var out map[string]any
-	json.NewDecoder(res.Body).Decode(&out)
-	if res.Header.Get("Cache-Control") != "no-store" {
-		e.t.Errorf("token response Cache-Control = %q", res.Header.Get("Cache-Control"))
-	}
-	return res.StatusCode, out
-}
-
-func (e *env) exchange(a *authReq, code string) (int, map[string]any) {
-	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {a.redirect}, "code_verifier": {a.verifier}}
-	if a.resource != "" {
-		form.Set("resource", a.resource)
-	}
-	if a.clientID == "web" {
-		return e.token(form, "web", e.webCSec)
-	}
-	form.Set("client_id", a.clientID)
-	return e.token(form, "", "")
-}
-
-func (e *env) refresh(clientID, rt, resource string) (int, map[string]any) {
-	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}}
-	if resource != "" {
-		form.Set("resource", resource)
-	}
-	if clientID == "web" {
-		return e.token(form, "web", e.webCSec)
-	}
-	form.Set("client_id", clientID)
-	return e.token(form, "", "")
-}
-
-// claims decodes a JWT's payload without verifying it (tests verify separately).
-func claims(t *testing.T, tok string) map[string]any {
-	t.Helper()
-	parts := strings.Split(tok, ".")
-	if len(parts) != 3 {
-		t.Fatalf("not a JWT: %q", tok)
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out map[string]any
-	json.Unmarshal(raw, &out)
-	return out
-}
-
-func (b *browser) fullLogin(a *authReq) map[string]any {
-	b.e.t.Helper()
-	u := b.follow(b.e.authorizeURL(a))
-	if u.Path == "/ui/consent" {
-		u = b.consent(u, "allow", false)
-	}
-	code := b.e.codeFrom(u, a)
-	st, tok := b.e.exchange(a, code)
 	if st != 200 {
 		b.e.t.Fatalf("token: %d %v", st, tok)
 	}

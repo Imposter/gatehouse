@@ -52,9 +52,10 @@ func TestDPoP(t *testing.T) {
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	jkt, _ := dpop.Thumbprint(jose.JSONWebKey{Key: &k.PublicKey})
 	now := time.Now().Unix()
-	bound := is.sign(t, 0, "at+jwt", map[string]any{"iss": is.srv.URL, "aud": aud, "sub": "u1", "client_id": "web", "grant_id": "g", "iat": now, "exp": now + 600,
-		"cnf": map[string]any{"jkt": jkt}})
-	bearer := is.sign(t, 0, "at+jwt", map[string]any{"iss": is.srv.URL, "aud": aud, "sub": "u1", "client_id": "web", "grant_id": "g", "iat": now, "exp": now + 600})
+	bound := is.sign(t, 0, "at+jwt", tokenClaims{Claims: jwt.Claims{Issuer: is.srv.URL, Audience: jwt.Audience{aud}, Subject: "u1", IssuedAt: at(now), Expiry: at(now + 600)},
+		ClientID: "web", GrantID: "g", Confirmation: &Confirmation{JKT: jkt}})
+	bearer := is.sign(t, 0, "at+jwt", tokenClaims{Claims: jwt.Claims{Issuer: is.srv.URL, Audience: jwt.Audience{aud}, Subject: "u1", IssuedAt: at(now), Expiry: at(now + 600)},
+		ClientID: "web", GrantID: "g"})
 	v, _ := New(Config{Issuer: is.srv.URL, Audience: aud, JWKSURL: is.srv.URL})
 	h := v.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if FromContext(r.Context()).DPoPKey() != jkt && FromContext(r.Context()).DPoPKey() != "" {

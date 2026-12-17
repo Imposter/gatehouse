@@ -90,8 +90,42 @@ type apiIdentity struct {
 	LastLoginAt int64  `json:"last_login_at"`
 }
 
-// accountSecurity is the account page's security section.
-func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *store.User) map[string]any {
+// apiSecurity is the account page's security section.
+type apiSecurity struct {
+	HasPassword       bool             `json:"has_password"`
+	TOTP              bool             `json:"totp"`
+	RecoveryCodesLeft int              `json:"recovery_codes_left"`
+	Passkeys          []*store.Passkey `json:"passkeys"`
+	Identities        []apiIdentity    `json:"identities"`
+	Linkable          []apiProvider    `json:"linkable"`
+	RecentAuth        bool             `json:"recent_auth"`
+	ReauthURL         string           `json:"reauth_url"`
+	AMR               []string         `json:"amr"`
+	Features          accountFeatures  `json:"features"`
+	PasswordMinLength int              `json:"password_min_length"`
+}
+
+// accountFeatures are the account page's optional parts that this deployment offers.
+type accountFeatures struct {
+	Password bool `json:"password"`
+	Passkeys bool `json:"passkeys"`
+	Link     bool `json:"link"`
+	Delete   bool `json:"delete"`
+	Email    bool `json:"email"`
+}
+
+// apiRecoveryCodes carries newly made recovery codes: always from the recovery codes
+// endpoint, and from adding a first second factor when the account had none (nil: absent).
+type apiRecoveryCodes struct {
+	RecoveryCodes *[]string `json:"recovery_codes,omitempty"`
+}
+
+// apiPending answers an email change: pending until the new address is confirmed.
+type apiPending struct {
+	Pending bool `json:"pending"`
+}
+
+func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *store.User) apiSecurity {
 	ctx := r.Context()
 	_, pwErr := s.store.PasswordHash(ctx, user.ID)
 	_, totpErr := s.store.TOTPSecret(ctx, user.ID)
@@ -116,24 +150,24 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 			}
 		}
 	}
-	return map[string]any{
-		"has_password":        pwErr == nil,
-		"totp":                totpErr == nil,
-		"recovery_codes_left": recovery,
-		"passkeys":            passkeys,
-		"identities":          identities,
-		"linkable":            linkable,
-		"recent_auth":         s.recentAuth(sess),
-		"reauth_url":          s.cfg.URL("/account?reauth=1"),
-		"amr":                 strings.Fields(sess.AMR),
-		"features": map[string]bool{
-			"password": s.cfg.LocalEnabled(),
-			"passkeys": s.cfg.PasskeysEnabled(),
-			"link":     *s.cfg.Account.AllowLink && len(s.cfg.Upstreams) > 0,
-			"delete":   *s.cfg.Account.AllowDelete,
-			"email":    s.mailer != nil,
+	return apiSecurity{
+		HasPassword:       pwErr == nil,
+		TOTP:              totpErr == nil,
+		RecoveryCodesLeft: recovery,
+		Passkeys:          passkeys,
+		Identities:        identities,
+		Linkable:          linkable,
+		RecentAuth:        s.recentAuth(sess),
+		ReauthURL:         s.cfg.URL("/account?reauth=1"),
+		AMR:               strings.Fields(sess.AMR),
+		Features: accountFeatures{
+			Password: s.cfg.LocalEnabled(),
+			Passkeys: s.cfg.PasskeysEnabled(),
+			Link:     *s.cfg.Account.AllowLink && len(s.cfg.Upstreams) > 0,
+			Delete:   *s.cfg.Account.AllowDelete,
+			Email:    s.mailer != nil,
 		},
-		"password_min_length": s.cfg.Local.PasswordMinLength,
+		PasswordMinLength: s.cfg.Local.PasswordMinLength,
 	}
 }
 
@@ -199,7 +233,7 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 			ValidFor: s.cfg.Local.LinkTTL.D(),
 		})
 		s.audit(r, store.AuditEvent{Event: "email_change_requested", UserID: user.ID})
-		writeJSON(w, http.StatusOK, map[string]any{"pending": true})
+		writeJSON(w, http.StatusOK, apiPending{Pending: true})
 		return
 	}
 	// No email: the address changes now, unverified (so it matches no domain rule).
@@ -208,7 +242,7 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "email_changed", UserID: user.ID})
-	writeJSON(w, http.StatusOK, map[string]any{"pending": false})
+	writeJSON(w, http.StatusOK, apiPending{Pending: false})
 }
 
 // apiChangePassword sets or changes the password. Changing one needs the current password;
@@ -323,7 +357,10 @@ func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	if account == "" {
 		account = user.Name
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"secret": b32.EncodeToString(secret), "uri": s.totpURI(secret, account)})
+	writeJSON(w, http.StatusOK, struct {
+		Secret string `json:"secret"`
+		URI    string `json:"uri"`
+	}{b32.EncodeToString(secret), s.totpURI(secret, account)})
 }
 
 func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
@@ -361,9 +398,10 @@ func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, store.AuditEvent{Event: "mfa_added", UserID: user.ID, Detail: map[string]any{"method": "totp"}})
 	s.notifySignInAdded(r, user, "an authenticator app for two-step verification")
-	out := map[string]any{}
+	var out apiRecoveryCodes
 	if n, _ := s.store.RecoveryCodesLeft(ctx, user.ID); n == 0 {
-		out["recovery_codes"] = s.newRecoveryCodes(r, user.ID)
+		codes := s.newRecoveryCodes(r, user.ID)
+		out.RecoveryCodes = &codes
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -404,7 +442,8 @@ func (s *Server) apiRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "no_mfa"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": s.newRecoveryCodes(r, user.ID)})
+	codes := s.newRecoveryCodes(r, user.ID)
+	writeJSON(w, http.StatusOK, apiRecoveryCodes{RecoveryCodes: &codes})
 }
 
 // ---- passkeys -----------------------------------------------------------------------------
@@ -497,9 +536,10 @@ func (s *Server) apiPasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 	}
 	s.audit(r, store.AuditEvent{Event: "passkey_added", UserID: user.ID})
 	s.notifySignInAdded(r, user, "a passkey ("+name+")")
-	out := map[string]any{}
+	var out apiRecoveryCodes
 	if n, _ := s.store.RecoveryCodesLeft(ctx, user.ID); n == 0 {
-		out["recovery_codes"] = s.newRecoveryCodes(r, user.ID)
+		codes := s.newRecoveryCodes(r, user.ID)
+		out.RecoveryCodes = &codes
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -542,7 +582,7 @@ func (s *Server) apiLinkStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/login/" + up.ID + "?" + url.Values{"interaction": {id}}.Encode())})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg.URL("/login/" + up.ID + "?" + url.Values{"interaction": {id}}.Encode())})
 }
 
 // finishLink attaches the provider identity from an upstream callback to the user who
@@ -629,7 +669,7 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	if email != "" {
 		s.sendMail(r, mailChange, email, letter{Subject: "Your account was deleted", Intro: "Your account and everything connected to it were deleted. Apps can no longer use it."})
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.uiURL("logged-out", nil)})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.uiURL("logged-out", nil)})
 }
 
 // usableSignIns counts the ways a user can sign in with the current configuration (a

@@ -115,7 +115,7 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := s.introspect(r.Context(), caller, token)
 	if resp == nil {
-		resp = map[string]any{"active": false}
+		resp = inactiveToken{Active: false}
 	}
 	w.Header().Set("Pragma", "no-cache")
 	writeJSON(w, http.StatusOK, resp)
@@ -153,9 +153,50 @@ func (s *Server) authenticateIntrospector(w http.ResponseWriter, r *http.Request
 	return &introspector{client: cl}, true
 }
 
+// Introspection responses (RFC 7662 §2.2): for an access token, a refresh token, and any
+// token that is not active or that the caller may not see.
+type accessIntrospection struct {
+	Active    bool   `json:"active"`
+	TokenType string `json:"token_type"`
+	Issuer    string `json:"iss"`
+	Subject   string `json:"sub"`
+	Audience  string `json:"aud"`
+	ClientID  string `json:"client_id"`
+	Scope     string `json:"scope"`
+	IssuedAt  int64  `json:"iat"`
+	NotBefore int64  `json:"nbf"`
+	Expiry    int64  `json:"exp"`
+	JTI       string `json:"jti"`
+	// A user's token: its grant and sign-in time.
+	GrantID  string `json:"grant_id,omitempty"`
+	AuthTime int64  `json:"auth_time,omitempty"`
+	// Set together, when the token carries an email address.
+	Email         string   `json:"email,omitempty"`
+	EmailVerified *bool    `json:"email_verified,omitempty"`
+	Roles         []string `json:"roles,omitempty"`
+	Cnf           *cnf     `json:"cnf,omitempty"`
+	Act           *actor   `json:"act,omitempty"`
+}
+
+type refreshIntrospection struct {
+	Active   bool   `json:"active"`
+	Issuer   string `json:"iss"`
+	Subject  string `json:"sub"`
+	Audience string `json:"aud,omitempty"` // the grant's resource, if it has one
+	ClientID string `json:"client_id"`
+	Scope    string `json:"scope"`
+	Expiry   int64  `json:"exp"`
+	AuthTime int64  `json:"auth_time"`
+	GrantID  string `json:"grant_id"`
+}
+
+type inactiveToken struct {
+	Active bool `json:"active"`
+}
+
 // introspect returns the introspection response for an active token the caller may see, or
 // nil.
-func (s *Server) introspect(ctx context.Context, caller *introspector, token string) map[string]any {
+func (s *Server) introspect(ctx context.Context, caller *introspector, token string) any {
 	if st, err := s.store.RefreshToken(ctx, token); err == nil {
 		return s.introspectRefresh(ctx, caller, st)
 	}
@@ -172,24 +213,13 @@ func (s *Server) introspect(ctx context.Context, caller *introspector, token str
 	if !s.accessActive(ctx, c) {
 		return nil
 	}
-	out := map[string]any{
-		"active": true, "token_type": tokenType(c.Cnf), "iss": c.Issuer, "sub": c.Subject, "aud": c.Audience,
-		"client_id": c.ClientID, "scope": c.Scope, "iat": c.IssuedAt, "nbf": c.NotBefore, "exp": c.Expiry, "jti": c.JTI,
-	}
-	if c.GrantID != "" {
-		out["grant_id"], out["auth_time"] = c.GrantID, c.AuthTime
+	out := accessIntrospection{
+		Active: true, TokenType: tokenType(c.Cnf), Issuer: c.Issuer, Subject: c.Subject, Audience: c.Audience,
+		ClientID: c.ClientID, Scope: c.Scope, IssuedAt: c.IssuedAt, NotBefore: c.NotBefore, Expiry: c.Expiry, JTI: c.JTI,
+		GrantID: c.GrantID, AuthTime: c.AuthTime, Roles: c.Roles, Cnf: c.Cnf, Act: c.Act,
 	}
 	if c.Email != "" {
-		out["email"], out["email_verified"] = c.Email, c.EmailVerified
-	}
-	if len(c.Roles) > 0 {
-		out["roles"] = c.Roles
-	}
-	if c.Cnf != nil {
-		out["cnf"] = c.Cnf
-	}
-	if c.Act != nil {
-		out["act"] = c.Act
+		out.Email, out.EmailVerified = c.Email, &c.EmailVerified
 	}
 	return out
 }
@@ -236,7 +266,7 @@ func (s *Server) accessActive(ctx context.Context, c *AccessClaims) bool {
 }
 
 // introspectRefresh: a refresh token is visible to the client it was issued to only.
-func (s *Server) introspectRefresh(ctx context.Context, caller *introspector, st *store.RefreshState) map[string]any {
+func (s *Server) introspectRefresh(ctx context.Context, caller *introspector, st *store.RefreshState) any {
 	g := st.Grant
 	if caller.client == nil || subtle.ConstantTimeCompare([]byte(g.ClientID), []byte(caller.client.ID)) != 1 {
 		return nil
@@ -248,12 +278,8 @@ func (s *Server) introspectRefresh(ctx context.Context, caller *introspector, st
 	if err != nil || !s.mayUse(caller.client, s.cfg.Resource(g.Resource), u) || (g.Resource != "" && s.cfg.Resource(g.Resource) == nil) {
 		return nil
 	}
-	out := map[string]any{
-		"active": true, "iss": s.cfg.Issuer, "sub": g.UserID, "client_id": g.ClientID, "scope": strings.Join(g.Scopes, " "),
-		"exp": st.ExpiresAt, "auth_time": g.AuthTime, "grant_id": g.ID,
+	return refreshIntrospection{
+		Active: true, Issuer: s.cfg.Issuer, Subject: g.UserID, Audience: g.Resource, ClientID: g.ClientID,
+		Scope: strings.Join(g.Scopes, " "), Expiry: st.ExpiresAt, AuthTime: g.AuthTime, GrantID: g.ID,
 	}
-	if g.Resource != "" {
-		out["aud"] = g.Resource
-	}
-	return out
 }

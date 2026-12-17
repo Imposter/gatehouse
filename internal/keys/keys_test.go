@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 )
 
 func TestEveryAlgorithm(t *testing.T) {
@@ -22,12 +23,12 @@ func TestEveryAlgorithm(t *testing.T) {
 		if err != nil || st.Mode().Perm() != 0o600 {
 			t.Errorf("%s key file: %v %v", alg, err, st)
 		}
-		tok, err := s.Sign(TypAccess, map[string]any{"sub": "x"}, string(alg))
+		tok, err := s.Sign(TypAccess, jwt.Claims{Subject: "x"}, string(alg))
 		if err != nil {
 			t.Fatalf("%s: %v", alg, err)
 		}
-		var out map[string]any
-		if err := s.Verify(tok, TypAccess, &out); err != nil || out["sub"] != "x" {
+		var out jwt.Claims
+		if err := s.Verify(tok, TypAccess, &out); err != nil || out.Subject != "x" {
 			t.Errorf("%s verify: %v", alg, err)
 		}
 		if err := s.Verify(tok, TypID, &out); err == nil {
@@ -39,7 +40,7 @@ func TestEveryAlgorithm(t *testing.T) {
 	if err != nil || s2.KID() != s.KID() {
 		t.Fatalf("reload changed keys: %v", err)
 	}
-	if _, err := s.Sign(TypAccess, map[string]any{}, "HS256"); err == nil {
+	if _, err := s.Sign(TypAccess, jwt.Claims{}, "HS256"); err == nil {
 		t.Error("HS256 signing allowed")
 	}
 }
@@ -47,7 +48,7 @@ func TestEveryAlgorithm(t *testing.T) {
 func TestRotation(t *testing.T) {
 	dir := t.TempDir()
 	old, _ := Load(filepath.Join(dir, "old"), []jose.SignatureAlgorithm{jose.ES256}, jose.ES256, nil)
-	tok, _ := old.Sign(TypAccess, map[string]any{"sub": "x"})
+	tok, _ := old.Sign(TypAccess, jwt.Claims{Subject: "x"})
 	prev, _ := ParsePrevious("ES256:" + filepath.Join(dir, "old", FileName(jose.ES256)))
 	cur, err := Load(filepath.Join(dir, "new"), []jose.SignatureAlgorithm{jose.ES256}, jose.ES256, []Previous{prev})
 	if err != nil {
@@ -56,7 +57,7 @@ func TestRotation(t *testing.T) {
 	if len(cur.JWKS().Keys) != 2 {
 		t.Errorf("JWKS has %d keys", len(cur.JWKS().Keys))
 	}
-	var out map[string]any
+	var out jwt.Claims
 	if err := cur.Verify(tok, TypAccess, &out); err != nil {
 		t.Errorf("token from the previous key: %v", err)
 	}
@@ -70,8 +71,8 @@ func TestRotation(t *testing.T) {
 // The header's alg must match the key's algorithm (no algorithm confusion).
 func TestAlgorithmBoundToKey(t *testing.T) {
 	s, _ := Load(t.TempDir(), []jose.SignatureAlgorithm{jose.RS256, jose.PS256}, jose.RS256, nil)
-	tok, _ := s.Sign(TypAccess, map[string]any{"sub": "x"}, "PS256")
-	var out map[string]any
+	tok, _ := s.Sign(TypAccess, jwt.Claims{Subject: "x"}, "PS256")
+	var out jwt.Claims
 	if err := s.Verify(tok, TypAccess, &out); err != nil {
 		t.Fatal(err)
 	}

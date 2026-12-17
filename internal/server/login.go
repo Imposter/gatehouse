@@ -133,7 +133,7 @@ func (s *Server) loginDone(w http.ResponseWriter, r *http.Request, ix *store.Int
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": target})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: target})
 }
 
 // mfaMethods lists the second factors a user has.
@@ -215,7 +215,7 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.cfg.RequireVerifiedEmail() && !u.EmailVerified {
 		s.sendVerification(r, u, u.Email)
-		writeJSON(w, http.StatusOK, map[string]any{"stage": "check_email", "reason": "unverified"})
+		writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email", Reason: "unverified"})
 		return
 	}
 	if methods := s.mfaMethods(ctx, u.ID); len(methods) > 0 {
@@ -225,7 +225,7 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"stage": "mfa", "methods": methods})
+		writeJSON(w, http.StatusOK, apiLoginStep{Stage: "mfa", Methods: methods})
 		return
 	}
 	s.store.LoginSucceeded(ctx, u.ID)
@@ -414,7 +414,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 				Link:    s.cfg.URL("/ui/forgot"),
 				Note:    "If this wasn't you, you can ignore this email.",
 			})
-			writeJSON(w, http.StatusOK, map[string]any{"stage": "check_email"})
+			writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email"})
 			return
 		}
 		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
@@ -434,7 +434,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		s.sendVerification(r, u, email)
 	}
 	if s.cfg.RequireVerifiedEmail() {
-		writeJSON(w, http.StatusOK, map[string]any{"stage": "check_email"})
+		writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email"})
 		return
 	}
 	s.store.LoginSucceeded(ctx, u.ID) // signed in: never pruned as unusable
