@@ -418,6 +418,31 @@ type outboxRow struct {
 
 func (outboxRow) TableName() string { return "backchannel_outbox" }
 
+// webhookDelivery is an event queued for, or delivered to, a webhook (see webhooks.go).
+// msg_id is the stable message ID receivers deduplicate by. claimed_until and claim are a
+// worker's lease.
+type webhookDelivery struct {
+	ID            int64  `gorm:"column:id;primaryKey;autoIncrement"`
+	Realm         string `gorm:"column:realm;not null;index:webhook_deliveries_due,priority:1;index:webhook_deliveries_log,priority:1"`
+	WebhookID     string `gorm:"column:webhook_id;not null;index:webhook_deliveries_log,priority:2"`
+	MsgID         string `gorm:"column:msg_id;not null;uniqueIndex:webhook_deliveries_msg"`
+	EventType     string `gorm:"column:event_type;not null"`
+	Payload       []byte `gorm:"column:payload;not null"`
+	Status        string `gorm:"column:status;not null;index:webhook_deliveries_due,priority:2"`
+	Attempts      int    `gorm:"column:attempts;not null;default:0"`
+	NextAt        int64  `gorm:"column:next_at;not null;index:webhook_deliveries_due,priority:3"`
+	ClaimedUntil  int64  `gorm:"column:claimed_until;not null;default:0"`
+	Claim         string `gorm:"column:claim;not null;default:''"`
+	LastAttemptAt int64  `gorm:"column:last_attempt_at;not null;default:0"`
+	LastStatus    int    `gorm:"column:last_status;not null;default:0"`
+	LastError     string `gorm:"column:last_error;not null;default:''"`
+	DeliveredAt   int64  `gorm:"column:delivered_at;not null;default:0"`
+	CreatedAt     int64  `gorm:"column:created_at;not null;autoCreateTime:false;index:webhook_deliveries_created"`
+	ExpiresAt     int64  `gorm:"column:expires_at;not null"`
+}
+
+func (webhookDelivery) TableName() string { return "webhook_deliveries" }
+
 // CIBARequest is a client-initiated backchannel authentication request (OpenID Connect
 // CIBA): a client asks for a user's sign-in, the user approves it on their account page, and
 // the client polls the token endpoint (or is pinged, then asks). auth_req_id is stored only
@@ -459,5 +484,5 @@ var models = []any{
 	&passkeyRow{}, &emailToken{}, &challenge{}, &loginThrottle{}, &loginSource{},
 	&usedJTI{}, &mailOutbox{}, &DeviceCode{}, &rpSession{}, &outboxRow{}, &CIBARequest{},
 	&Group{}, &groupMember{}, &RoleAssignment{}, &UserAttribute{},
-	&Organization{}, &OrgMember{}, &OrgInvite{}, &LoginCode{},
+	&Organization{}, &OrgMember{}, &OrgInvite{}, &LoginCode{}, &webhookDelivery{},
 }

@@ -23,7 +23,9 @@ import (
 	"github.com/Imposter/gatehouse/internal/jwks"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/mail"
+	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/webhooks"
 )
 
 const (
@@ -58,6 +60,10 @@ type Options struct {
 	CaptchaVerifyURL string
 	// SMSBaseURL replaces https://api.twilio.com and https://verify.twilio.com (for tests).
 	SMSBaseURL string
+	// WebhookTransport delivers webhook messages. nil: http.DefaultTransport.
+	WebhookTransport http.RoundTripper
+	// Metrics records the server's metrics. nil: none.
+	Metrics *metrics.Metrics
 }
 
 type Server struct {
@@ -95,6 +101,10 @@ type Server struct {
 	// The realm's offered languages, for matching (i18n.go).
 	matcher     *i18n.Matcher
 	matcherOnce sync.Once
+	// Webhooks: their HTTP client and the worker's wake-up.
+	webhookHTTP   *http.Client
+	webhookWorker deliveryWorker
+	metrics       *metrics.Metrics
 }
 
 func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Server, error) {
@@ -105,7 +115,14 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		log:       opts.Logger,
 		upHTTP:    opts.UpstreamHTTPClient,
 		upstreams: map[string]*upstreamClient{},
+		metrics:   opts.Metrics,
 	}
+	// Every audited action can go on to the realm's webhooks: the store queues it with
+	// the audit row.
+	if r := webhooks.NewRouter(cfg); r != nil {
+		s.store = st.WithEvents(r)
+	}
+	s.webhookHTTP = newWebhookClient(opts.WebhookTransport)
 	if s.log == nil {
 		s.log = slog.Default()
 	}
@@ -225,6 +242,7 @@ func (s *Server) setHSTS(w http.ResponseWriter) {
 // wrap is every route's handler: the realm's own response headers.
 func (s *Server) wrap(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		noteRoute(r)
 		s.setHSTS(w)
 		h.ServeHTTP(w, r)
 	})
@@ -376,10 +394,15 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/members/{user}", s.adminRemoveOrgMember)
 		admin("POST "+p+"/admin/api/v1/organizations/{org}/invitations", s.adminInviteToOrg)
 		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/invitations/{id}", s.adminRevokeOrgInvite)
+		admin("GET "+p+"/admin/api/v1/webhooks", s.adminWebhooks)
+		admin("GET "+p+"/admin/api/v1/webhooks/{id}/deliveries", s.adminWebhookDeliveries)
+		admin("POST "+p+"/admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver", s.adminRedeliverWebhook)
+		admin("POST "+p+"/admin/api/v1/webhooks/{id}/test", s.adminTestWebhook)
 	}
 	handleFunc("GET "+p+"/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, healthOK)
 	})
+	handleFunc("GET "+p+"/readyz", s.handleReady)
 }
 
 // withHost puts host into a mux pattern ("GET /x" becomes "GET host/x").
@@ -560,6 +583,7 @@ func (s *Server) audit(r *http.Request, e store.AuditEvent) {
 	if err := s.store.Audit(r.Context(), &e); err != nil {
 		s.log.Error("audit write failed", "err", err)
 	}
+	s.audited(&e)
 	s.log.Info("audit", "event", e.Event, "client", e.ClientID, "user", e.UserID, "resource", e.Resource, "grant", e.GrantID, "ip", e.IP)
 }
 

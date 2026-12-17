@@ -29,6 +29,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/mail"
+	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
@@ -224,6 +225,8 @@ type env struct {
 	captcha *fakeCaptcha
 	// sms is the fake text message provider (Twilio's APIs, and a webhook at {sms}/hook).
 	sms *fakeSMS
+	// metrics are the server's (every test env records them, as a server with metrics on).
+	metrics *metrics.Metrics
 }
 
 const (
@@ -343,6 +346,8 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	}
 	e.mail = &fakeMailer{}
 	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", SMSBaseURL: e.sms.srv.URL, UI: ui, Logger: slog.New(slog.DiscardHandler)}
+	e.metrics = metrics.New("test")
+	opts.Metrics = e.metrics
 	if e.cfg.SMTP.Enabled() {
 		opts.Mailer = e.mail
 	}
@@ -355,7 +360,8 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	if gh.mailer != nil {
 		e.startMail(t)
 	}
-	e.srv = &httptest.Server{Listener: ln, Config: &http.Server{Handler: gh}}
+	RegisterMetrics(e.metrics, gh)
+	e.srv = &httptest.Server{Listener: ln, Config: &http.Server{Handler: Instrument(gh, e.metrics)}}
 	e.srv.Start()
 	t.Cleanup(e.srv.Close)
 	return e

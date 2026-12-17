@@ -56,6 +56,7 @@ type Store struct {
 	kind     string
 	realm    string
 	accounts *accountLocks
+	events   EventRouter // nil: audit events go to no webhook
 }
 
 // Realm returns the store limited to realm id.
@@ -605,13 +606,36 @@ type AuditEvent struct {
 	Detail map[string]any `json:"detail,omitempty"`
 }
 
+// Audit records an event in the audit log, and queues it for the webhooks that want it
+// (see webhooks.go) in the same transaction. It is written even if ctx is done.
 func (s *Store) Audit(ctx context.Context, e *AuditEvent) error {
-	row := auditRow{TS: now(), Realm: s.realm, Event: e.Event, ClientID: e.ClientID, UserID: e.UserID, Resource: e.Resource, GrantID: e.GrantID, IP: e.IP}
+	ctx = context.WithoutCancel(ctx)
+	if e.TS == 0 {
+		e.TS = now()
+	}
+	row := auditRow{TS: e.TS, Realm: s.realm, Event: e.Event, ClientID: e.ClientID, UserID: e.UserID, Resource: e.Resource, GrantID: e.GrantID, IP: e.IP}
 	if len(e.Detail) > 0 {
 		b, _ := json.Marshal(e.Detail)
 		row.Detail = string(b)
 	}
-	return s.db.WithContext(context.WithoutCancel(ctx)).Create(&row).Error
+	var msgs []*WebhookMessage
+	if s.events != nil {
+		msgs = s.events.Route(ctx, s, e)
+	}
+	if len(msgs) == 0 {
+		return s.db.WithContext(ctx).Create(&row).Error
+	}
+	hooks := webhookRows(s.realm, e.TS, msgs)
+	return s.tx(ctx, func(tx *gorm.DB) error {
+		row.ID = 0
+		if err := tx.Create(&row).Error; err != nil {
+			return err
+		}
+		for i := range hooks {
+			hooks[i].ID = 0
+		}
+		return tx.Create(&hooks).Error
+	})
 }
 
 func (s *Store) AuditEvents(ctx context.Context, event string, limit int) ([]*AuditEvent, error) {
@@ -714,6 +738,10 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		// Registered clients never used within a day (idle ones above).
 		{&DCRClient{}, "used_at IS NULL AND created_at < ?", []any{t - 86400}},
 		{&auditRow{}, "ts < ?", []any{t - 31536000}}, // a year of audit history
+		// The webhook delivery log, a week of it; and deliveries no worker got to in time
+		// (webhooks removed from the config, say).
+		{&webhookDelivery{}, "created_at < ? AND status <> ?", []any{t - int64(WebhookLogKept.Seconds()), WebhookPending}},
+		{&webhookDelivery{}, "expires_at < ? AND claimed_until < ?", []any{t - int64(WebhookLogKept.Seconds()), t}},
 	} {
 		if err := db.Where(d.where, d.args...).Delete(d.model).Error; err != nil {
 			return err

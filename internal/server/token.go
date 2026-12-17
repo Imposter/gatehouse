@@ -174,6 +174,17 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "unauthorized_client", "the client may not use this grant type")
 		return
 	}
+	if s.metrics != nil {
+		rec := &statusRecorder{ResponseWriter: w}
+		w = rec
+		defer func() {
+			result := "issued"
+			if rec.code() != http.StatusOK {
+				result = "error"
+			}
+			s.metrics.Token(s.Realm(), gt, s.clientLabel(cl.ID), result)
+		}()
+	}
 	// Certificate-bound access tokens (RFC 8705 §3): every token request carries the
 	// certificate the tokens are bound to.
 	var bind *cnf

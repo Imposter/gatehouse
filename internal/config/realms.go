@@ -34,7 +34,7 @@ import (
 const DefaultRealm = "default"
 
 // serverKeys are settings of the server as a whole: top level only, never in a realm.
-var serverKeys = []string{"listen", "data_dir", "database", "trusted_proxies", "rate_limits", "secret_key_file", "mtls", "redis", "realms"}
+var serverKeys = []string{"listen", "data_dir", "database", "trusted_proxies", "rate_limits", "secret_key_file", "mtls", "redis", "metrics", "realms"}
 
 // serverUIKeys are the ui settings that belong to the server; ui.theme is per realm.
 var serverUIKeys = []string{"dir", "themes_dir"}
@@ -52,7 +52,7 @@ var realmIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 // issuer is under another realm's on the same host can't start with one of them, or its
 // routes and the other realm's would be the same.
 var ReservedSegments = []string{".well-known", "jwks.json", "authorize", "token", "revoke", "userinfo", "logout",
-	"register", "login", "callback", "account", "resume", "api", "theme", "ui", "admin", "healthz", "introspect", "device_authorization", "device", "par", "bc-authorize"}
+	"register", "login", "callback", "account", "resume", "api", "theme", "ui", "admin", "healthz", "introspect", "device_authorization", "device", "par", "bc-authorize", "readyz"}
 
 // RealmID is the realm this configuration is for.
 func (c *Config) RealmID() string { return c.realmID }
