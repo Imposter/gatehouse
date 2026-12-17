@@ -173,7 +173,7 @@ func (s *Server) actionsInteraction(w http.ResponseWriter, r *http.Request, post
 		return nil, nil, false
 	}
 	sess, u := s.currentSession(r)
-	if ix.UserID == "" || (ix.Kind != "authorize" && ix.Kind != "device") || sess == nil || sess.IDHash != ix.SessionHash || u.ID != ix.UserID {
+	if ix.UserID == "" || (ix.Kind != "authorize" && ix.Kind != "device" && ix.Kind != "saml") || sess == nil || sess.IDHash != ix.SessionHash || u.ID != ix.UserID {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return nil, nil, false
 	}

@@ -65,6 +65,12 @@ func (s *Server) audited(e *store.AuditEvent) {
 		s.metrics.StepUp(realm)
 	case "terms_accepted":
 		s.metrics.TermsAccepted(realm)
+	case "saml_assertion_issued":
+		s.metrics.SAML(realm, "idp", "issued")
+	case "saml_request_rejected":
+		s.metrics.SAML(realm, "idp", "rejected")
+	case "saml_response_rejected":
+		s.metrics.SAML(realm, "sp", "rejected")
 	}
 }
 

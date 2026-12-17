@@ -118,6 +118,7 @@ Without it an event names a user only by their Gatehouse ID (their `sub`).
 | `ciba.approved`, `ciba.denied` | `ciba_approved`, `ciba_denied` |
 | `directory.synced`, `directory.sync_failed` | `directory_synced`, `directory_sync_failed` (an [LDAP sync](directory.md#sync)) |
 | `security.many_failed_logins`, `security.captcha_failed`, `security.scim_auth_failed` | `many_failed_logins`, `captcha_failed`, `scim_auth_failed` (a wrong [SCIM](directory.md#scim-20-provisioning) token) |
+| `security.saml_rejected` | `saml_request_rejected` (an AuthnRequest or LogoutRequest refused), `saml_response_rejected` (a SAML upstream's Response refused) |
 | `webhook.test` | sent by `gatehouse webhooks test` and the admin API only |
 
 Not sent: token issuance and refusals (`code_issued`, `token_refreshed`, `refresh_denied`,
@@ -232,6 +233,7 @@ suffixes, with the same attributes (dots for underscores).
 | `gatehouse_step_ups_total` | `realm` | Sessions sent to sign in again for a stronger ACR level. |
 | `gatehouse_terms_accepted_total` | `realm` | Terms of service accepted. |
 | `gatehouse_rate_limited_total` | `realm`, `limit` | Requests a rate limit refused (`authorize`, `token`, `api`, `login`, `register`, `scim`). |
+| `gatehouse_saml_messages_total` | `realm`, `role` (`idp`, `sp`), `result` (`issued`, `rejected`) | SAML assertions issued, and SAML messages refused ([SAML](saml.md)). |
 | `gatehouse_captcha_verifications_total` | `realm`, `flow`, `result` | `passed`, `failed`, `missing`, `unavailable`. |
 | `gatehouse_directory_operations_total` | `realm`, `directory`, `operation`, `result` | LDAP `search` (`found`, `not_found`, `error`), `bind` (`success`, `failure`, `error`) and `sync` (`success`, `error`). |
 | `gatehouse_directory_changes_total` | `realm`, `directory`, `change` | What directories changed: `group_added`, `group_removed`, `disabled`, `enabled`. |

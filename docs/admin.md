@@ -111,6 +111,7 @@ of two ways, and the same handlers serve both:
 | `GET /admin/api/v1/webhooks/{id}/deliveries?status=&limit=&payload=true` | V | The delivery log, newest first (up to 1000, default 100): `id`, `msg_id`, `event_type`, `status` (`pending`, `delivered`, `failed`), `attempts`, `last_status`, `last_error`, `next_at`, `delivered_at`, and with `payload=true` the body sent. |
 | `POST /admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver` | O | Send a delivery again now, with the same `webhook-id`, retried for the webhook's `retry_for`. `204`. |
 | `POST /admin/api/v1/webhooks/{id}/test` | O | Queue a `webhook.test` message. `202 {"msg_id"}`. |
+| `GET /admin/api/v1/saml` | V | The realm's [SAML](saml.md) identity provider (`enabled`, `entity_id`, `metadata_url`) and `service_providers` (`entity_id`, `name`, `acs_urls`, `metadata`, `name_id_format`, `attributes` and the signing, encryption and IdP-initiated options). Read-only. |
 
 Errors are JSON `{"error", "error_description"}`: `400` for a bad value (`invalid_name`,
 `unknown_role`, `invalid_attribute`, `invalid_definition`, ...), `401 unauthorized` (a

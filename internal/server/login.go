@@ -54,7 +54,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 	s.audit(r, store.AuditEvent{Event: "login", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"method": method, "amr": amr}})
 
 	switch ix.Kind {
-	case "authorize", "device":
+	case "authorize", "device", "saml":
 		// The browser continues at /resume with an interaction ID it knows. (After an
 		// upstream callback only the old interaction's hash is known, so a new one is made.)
 		if ixID == "" {
@@ -94,7 +94,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("interaction")
 	ix, err := s.store.PendingInteraction(r.Context(), id)
-	if err != nil || (ix.Kind != "authorize" && ix.Kind != "device") || ix.UserID == "" {
+	if err != nil || (ix.Kind != "authorize" && ix.Kind != "device" && ix.Kind != "saml") || ix.UserID == "" {
 		s.errorPage(w, r, "expired")
 		return
 	}
@@ -105,6 +105,10 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 	sess, user := s.currentSession(r)
 	if sess == nil || sess.IDHash != ix.SessionHash || user.ID != ix.UserID {
 		s.errorPage(w, r, "expired")
+		return
+	}
+	if ix.Kind == "saml" {
+		s.proceedSAML(w, r, id, ix, user, sess, false)
 		return
 	}
 	cl, err := s.resolveClient(r.Context(), ix.Params.ClientID)
@@ -133,7 +137,7 @@ func (s *Server) loginInteraction(w http.ResponseWriter, r *http.Request) (*stor
 		writeJSON(w, http.StatusForbidden, apiError{Error: "csrf"})
 		return nil, false
 	}
-	if ix.UserID != "" || (ix.Kind != "authorize" && ix.Kind != "account" && ix.Kind != "device") {
+	if ix.UserID != "" || (ix.Kind != "authorize" && ix.Kind != "account" && ix.Kind != "device" && ix.Kind != "saml") {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return nil, false
 	}

@@ -41,7 +41,7 @@ var serverUIKeys = []string{"dir", "themes_dir"}
 
 // realmKeys are settings that only make sense in a realm: with a realms list they are
 // refused at the top level rather than copied into every realm.
-var realmKeys = []string{"issuer", "clients", "resources", "roles", "groups"}
+var realmKeys = []string{"issuer", "clients", "resources", "roles", "groups", "saml", "saml_service_providers"}
 
 // realmSigningKeys are the signing settings that are a realm's own (its keys).
 var realmSigningKeys = []string{"keys_dir", "previous_keys"}
@@ -52,7 +52,7 @@ var realmIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 // issuer is under another realm's on the same host can't start with one of them, or its
 // routes and the other realm's would be the same.
 var ReservedSegments = []string{".well-known", "jwks.json", "authorize", "token", "revoke", "userinfo", "logout",
-	"register", "login", "callback", "account", "resume", "api", "theme", "ui", "admin", "healthz", "introspect", "device_authorization", "device", "par", "bc-authorize", "readyz", "scim"}
+	"register", "login", "callback", "account", "resume", "api", "theme", "ui", "admin", "healthz", "introspect", "device_authorization", "device", "par", "bc-authorize", "readyz", "scim", "saml"}
 
 // RealmID is the realm this configuration is for.
 func (c *Config) RealmID() string { return c.realmID }

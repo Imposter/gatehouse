@@ -202,6 +202,28 @@ export interface EntityChange {
   secret?: string;
 }
 
+export interface SAMLServiceProvider {
+  entity_id: string;
+  name?: string;
+  acs_urls: string[];
+  /** The metadata URL, or "file" or "config" (none: the endpoints are in the configuration). */
+  metadata: string;
+  name_id_format: "persistent" | "email";
+  sign_assertion: boolean;
+  sign_response: boolean;
+  encrypt_assertion: boolean;
+  want_authn_requests_signed: boolean;
+  allow_idp_initiated: boolean;
+  attributes: string[];
+}
+
+export interface SAMLOverview {
+  enabled: boolean;
+  entity_id?: string;
+  metadata_url?: string;
+  service_providers: SAMLServiceProvider[];
+}
+
 export interface Webhook {
   id: string;
   url: string;
@@ -297,6 +319,7 @@ export function adminApi(csrf: string) {
     rotateSecret: (kind: EntityKind, name: string) => call<EntityChange>("POST", entityPath(kind, name, "/secret"), {}),
 
     webhooks: () => call<{ webhooks: Webhook[] }>("GET", `${base}/webhooks`),
+    saml: () => call<SAMLOverview>("GET", `${base}/saml`),
     deliveries: (id: string, status: string) =>
       call<{ deliveries: WebhookDelivery[] }>("GET", `${base}/webhooks/${e(id)}/deliveries${q({ status, limit: 100 })}`),
     redeliver: (id: string, delivery: number) => call<void>("POST", `${base}/webhooks/${e(id)}/deliveries/${delivery}/redeliver`, {}),

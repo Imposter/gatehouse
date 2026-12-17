@@ -65,6 +65,18 @@ upstreams:
   #   # pkce: true
   #   claims: {sub: id, email: email, email_verified: email_verified, name: name, picture: avatar_url}
   #   # trust_email: false   # only for a provider without email_verified that only returns confirmed addresses
+  # A SAML 2.0 identity provider (ADFS, Okta, Entra ID, Shibboleth), with Gatehouse as the
+  # service provider. Register at the IdP: entity ID / metadata <issuer>/saml/sp/<id>, ACS
+  # <issuer>/saml/acs/<id> (HTTP-POST). See docs/saml.md.
+  # - id: corp
+  #   type: saml
+  #   saml:
+  #     metadata_url: https://idp.corp.example/metadata   # or metadata_file
+  #     subject: employeeID      # a stable ID attribute; default the NameID (persistent or unspecified)
+  #     email: mail
+  #     name: displayName
+  #     # require_signed: either  # | response | assertion | both
+  #     # trust_email: false
 
 # Password accounts kept in Gatehouse itself.
 local:
@@ -186,6 +198,26 @@ smtp:
 #     # include_pii: false     # true adds the user's email and name, and the client's IP
 #     # timeout: 10s           # each attempt, at most 30s
 #     # retry_for: 24h         # retried with exponential backoff, then given up
+
+# Gatehouse as a SAML 2.0 identity provider for applications that only speak SAML. Its
+# metadata is at <issuer>/saml/metadata. See docs/saml.md.
+# saml:
+#   idp:
+#     enabled: true
+#     # key_type: rsa          # | ecdsa; saml-idp.key/.crt in signing.keys_dir, generated
+#     # assertion_ttl: 5m
+# saml_service_providers:
+#   - entity_id: https://wiki.example.com/saml/metadata
+#     name: Wiki
+#     metadata_url: https://wiki.example.com/saml/metadata   # or metadata_file, or acs_urls + certificate_file
+#     acs_urls: [https://wiki.example.com/saml/acs]          # compared exactly
+#     access: {groups: [staff]}
+#     # name_id_format: persistent   # pairwise and opaque | email
+#     # encrypt_assertion: false
+#     # want_authn_requests_signed: false
+#     # allow_idp_initiated: false   # unsolicited responses: login CSRF risk, see docs/saml.md
+#     # attributes:                  # default: mail and displayName
+#     #   - {name: roles, roles: realm}
 
 # Prometheus metrics (/metrics), /healthz and /readyz on a private listener of their own.
 # Server-wide. Off unless listen is set.

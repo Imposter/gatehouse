@@ -164,6 +164,29 @@ See [Administration](admin.md#admin-console).
   the user is emailed. The admin's own session waits in a separate HttpOnly cookie and
   comes back when the impersonation ends.
 
+## SAML
+
+The details are in [SAML](saml.md); in short:
+
+- XML is parsed and verified by `crewjam/saml` and `goxmldsig`: only the element a signature
+  covers is read (no signature wrapping), DTDs and entity declarations are refused (no XXE or
+  entity expansion), and comments can't split a NameID.
+- As an identity provider, an authentication request is fully checked (issuer, destination,
+  time, signature, ACS URL compared exactly against the configured ones, one use per ID)
+  before anyone signs in, and a bad one never gets a response posted anywhere. NameIDs are
+  pairwise and opaque by default. IdP-initiated sign-in is off by default (login CSRF and
+  replay risk). Impersonated sessions can't sign in to SAML service providers.
+- As a service provider, every response must be signed, for this ACS URL and audience, in
+  its validity window, a bearer assertion, the only one in the document, and in response to
+  a request the same browser started; each assertion is accepted once. Transient NameIDs and
+  emails are never taken as the account ID, and an email is verified only with `trust_email`.
+- Metadata is fetched over https only, through the same address guard as other outgoing
+  requests (no private addresses), capped at 1 MiB, and can be required to carry a signature
+  made with a pinned certificate. The last good copy is kept if a refresh fails.
+- Cross-site POSTs (requests to the SSO endpoint, responses to the ACS) carry no
+  SameSite=Lax cookies, so they are checked first, kept server-side for a few minutes, and
+  continued by a same-site redirect that has the browser's cookies.
+
 ## Lockout
 
 Guesses are counted before they are checked, so a burst of parallel requests

@@ -125,6 +125,10 @@ var eventTypes = map[string]string{
 	"many_failed_logins": "security.many_failed_logins",
 	"captcha_failed":     "security.captcha_failed",
 	"scim_auth_failed":   "security.scim_auth_failed",
+	// A SAML message refused: an authentication or logout request from a service
+	// provider, or a response from a SAML upstream.
+	"saml_request_rejected":  "security.saml_rejected",
+	"saml_response_rejected": "security.saml_rejected",
 }
 
 // notSent are the audit events deliberately sent to no webhook: token issuance and refusals
@@ -136,6 +140,7 @@ var notSent = []string{
 	"mail_failed", "mail_dropped", "sms_sent", "sms_failed", "sms_dropped",
 	"backchannel_logout_delivered", "backchannel_logout_failed", "ciba_ping_delivered", "ciba_ping_failed",
 	"email_code_sent", "email_change_requested", "password_reset_link",
+	"saml_assertion_issued",
 }
 
 // EventType is the webhook event type of an audit event, or "".

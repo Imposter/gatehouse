@@ -38,6 +38,7 @@ type Metrics struct {
 	directory    metric.Int64Counter
 	dirChanges   metric.Int64Counter
 	scim         metric.Int64Counter
+	saml         metric.Int64Counter
 }
 
 // New makes the instruments from mp, and a build_info gauge for version. nil mp: nil.
@@ -68,6 +69,7 @@ func New(mp metric.MeterProvider, version string) (*Metrics, error) {
 	counter(&m.directory, "gatehouse.directory_operations", "LDAP directory operations, by realm, directory (a configured ID), operation (search, bind, sync) and result (found, not_found, success, failure, error).", "{operation}")
 	counter(&m.dirChanges, "gatehouse.directory_changes", "Changes the LDAP directories made to accounts, by realm, directory and change (disabled, enabled, group_added, group_removed).", "{change}")
 	counter(&m.scim, "gatehouse.scim_requests", "SCIM provisioning requests, by realm, client (a configured SCIM client ID, or \"none\"), resource (Users, Groups, other), method and status.", "{request}")
+	counter(&m.saml, "gatehouse.saml_messages", "SAML messages, by realm, role (idp: Gatehouse as the identity provider; sp: as a SAML upstream's service provider) and result (issued, rejected).", "{message}")
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +117,13 @@ func (m *Metrics) HTTP(ctx context.Context, route, method string, status int, d 
 func (m *Metrics) Token(realm, grantType, client, result string) {
 	if m != nil {
 		add(m.tokens, realmAttr(realm), attribute.String("grant_type", grantType), attribute.String("client", client), attribute.String("result", result))
+	}
+}
+
+// SAML records a SAML message: an assertion issued (role idp), or a message refused.
+func (m *Metrics) SAML(realm, role, result string) {
+	if m != nil {
+		add(m.saml, realmAttr(realm), attribute.String("role", role), attribute.String("result", result))
 	}
 }
 
