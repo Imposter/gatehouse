@@ -148,9 +148,29 @@ account:
 
 # Roles go into access tokens as "roles": [...] (and into ID tokens with the roles scope).
 # Rules (here and in every `access`) match any of: emails, domains (both need a verified
-# email), subjects (Gatehouse user IDs, or "<upstream id>:<sub>" of a linked provider sign-in), any_user.
+# email), subjects (Gatehouse user IDs, or "<upstream id>:<sub>" of a linked provider sign-in),
+# groups (inherited ones too), any_user. Roles are also assigned to users with
+# `gatehouse users grant-role` or the admin API.
 roles:
   admin: {emails: [you@example.com]}
+  # admin: {emails: [you@example.com], includes: [editor]}   # composite: admins are editors
+  # editor: {groups: [writers]}
+  # auditor: {}                  # no rule: assigned only
+
+# Groups: configured here (members by rule), or kept in the database (`gatehouse groups`,
+# the admin API). A group's members are in its parent too.
+# groups:
+#   - {name: staff, members: {domains: [example.com]}}
+#   - {name: writers, parent: staff, members: {emails: [pat@example.com]}}
+
+# Custom user attributes: typed values per user. Clients put them in tokens with claims.
+# attributes:
+#   - {name: department, label: Department, user_editable: true, pattern: "[A-Za-z ]+"}
+#   - {name: cost_center, type: int}           # string, bool, int or string_list
+
+# Organizations (B2B): members with owner/admin/member and custom roles, invitations,
+# email domains and a provider per organization. See docs/organizations.md.
+# organizations: {enabled: true, roles: [billing]}
 
 # APIs that accept Gatehouse access tokens. The URL is the token audience
 # (aud) and must be exactly what the resource server checks. Each needs an access rule.
@@ -181,6 +201,12 @@ clients:
     # resources: [https://api.example.com/notes]   # resources it may request; default any
     # signing_alg: EdDSA       # its ID tokens (and access tokens without a resource)
     # theme: notes
+    # roles: {editor: {groups: [writers]}}   # its own roles, in resource_access
+    # groups_claim: names        # the groups scope puts "groups" in its tokens (or paths)
+    # claims:                    # claim mappers: attribute, groups, upstream_claim or value
+    #   - {claim: department, attribute: department}
+    #   - {claim: hd, upstream_claim: hd, upstream: google, tokens: [id_token]}
+    # organization: required     # every sign-in is for one of the user's organizations (or optional)
     # grant_types: [authorization_code, refresh_token]   # the default; add client_credentials for a service
     # Instead of a secret, sign client assertions (private_key_jwt) with keys published here:
     # jwks_uri: https://notes.example.com/.well-known/jwks.json   # or jwks: {keys: [...]}
