@@ -458,23 +458,182 @@ See [Signing algorithms](signing.md).
 
 ## Roles and access rules
 
-An access rule (`roles.<name>`, `resources[].access`, `clients[].access`) matches a user if
-any of its parts match:
+An access rule (`roles.<name>`, `resources[].access`, `clients[].access`, `groups[].members`)
+matches a user if any of its parts match:
 
 | Part | Matches |
 |---|---|
 | `emails: [a@example.com]` | the user's email, only if it is verified |
 | `domains: [example.com]` | the domain of a **verified** email (subdomains don't match) |
 | `subjects: [...]` | a Gatehouse user ID, or `<upstream id>:<sub>` for a provider sign-in the user currently has linked (for example `google:1098...`). A bare provider `sub` is refused at startup. |
+| `groups: [eng]` | members of a [group](#groups), including members of its subgroups (not in `groups[].members`) |
 | `any_user: true` | everyone who can sign in |
 
 ```yaml
 roles:
-  admin: {emails: [you@example.com]}       # access tokens get "roles": ["admin"]
+  admin: {emails: [you@example.com], includes: [editor]}   # admins are editors too
+  editor: {groups: [eng], includes: [viewer]}
+  viewer: {domains: [example.com]}
+  auditor: {}                       # no rule: granted only by assignment
 ```
 
 Roles go into every access token as `roles`, and into ID tokens and userinfo when the
 `roles` scope is granted. Disabled users can't sign in, get tokens or refresh them.
+
+A user has a role when its rule matches them, when it is assigned to them (`gatehouse users
+grant-role`, or the [admin API](admin.md#groups-roles-and-attributes)), or when a role they
+have `includes` it. Composite roles nest; a cycle (`a` includes `b` includes `a`) or an
+unknown role in `includes` is refused at startup. Role names are letters, digits and `_ . : -`.
+
+### Client and resource roles
+
+A client or a resource may have roles of its own, with the same rules, `includes` and
+assignments:
+
+```yaml
+clients:
+  - client_id: notes
+    # ...
+    roles:
+      editor: {groups: [writers]}
+      reader: {}
+resources:
+  - url: https://api.example.com/notes
+    # ...
+    roles:
+      operator: {groups: [ops]}
+```
+
+They appear only in tokens for that audience, in `resource_access` (the shape Keycloak
+uses):
+
+```json
+"roles": ["admin", "viewer"],
+"resource_access": {"https://api.example.com/notes": {"roles": ["operator"]}}
+```
+
+An access token for a resource carries the resource's roles; one without a resource (its
+`aud` is the client ID) carries the client's. ID tokens and userinfo carry the client's
+roles with the `roles` scope. Realm roles stay in `roles`.
+
+### Groups
+
+Groups collect users so rules and roles can name them. They come from the config, or are
+kept in the database and managed with the [admin API](admin.md#groups-roles-and-attributes)
+and `gatehouse groups`:
+
+```yaml
+groups:
+  - name: staff
+    description: Everyone at Example
+    members: {domains: [example.com]}   # a rule: who is in it (no groups: here)
+  - name: contractors
+    parent: staff                        # optional; members of contractors are in staff too
+    members: {emails: [pat@partner.example]}
+```
+
+- Names are unique in a realm, configured or not: `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`.
+- A group has at most one parent. A configured group's parent is a configured group, a
+  database group's a database group. Cycles are refused, and groups nest at most 8 deep.
+- A user is in a group when they are a member (by its `members` rule, or added in the
+  database), and then in all of its ancestors too.
+- A database group with children can't be deleted; a configured group's members can't be
+  edited at run time.
+
+A client that wants the groups in its tokens sets `groups_claim` and asks for the `groups`
+scope:
+
+```yaml
+clients:
+  - client_id: notes
+    groups_claim: names     # names: every group the user is in, inherited ones too, sorted
+                            # paths: the groups the user is a member of, as /parent/child
+```
+
+The claim is `groups`, in the ID token, the access token and userinfo. Other clients can't
+ask for the scope.
+
+## Custom user attributes
+
+Attributes are typed values per user, defined in the config:
+
+```yaml
+attributes:
+  - name: department            # lowercase letters, digits and _
+    label: Department           # what the account page and sign-up form show; default the name
+    description: As in the staff directory
+    type: string                # string (default), bool, int or string_list
+    user_editable: true         # users change it on the account page
+    required_at_signup: true    # the sign-up form asks for it (needs user_editable)
+    pattern: "[a-z]+"           # strings and list items must match in full (RE2 syntax)
+    max_length: 64              # per string or item; default 256, at most 4096
+  - name: cost_center
+    type: int                   # set by admins only (admin API, `gatehouse users set-attribute`)
+  - name: projects
+    type: string_list
+    max_items: 10               # default 20, at most 100
+```
+
+Values are checked against the definition wherever they are set: strings are trimmed and
+may not hold control characters, lists drop empty and repeated items, and an empty value
+removes the attribute. Attributes reach tokens only through [claim mappers](#claim-mappers).
+An attribute removed from the config keeps its stored values but is no longer shown or
+issued.
+
+## Claim mappers
+
+A client (or a resource) adds claims to its tokens with `claims`:
+
+```yaml
+clients:
+  - client_id: notes
+    # ...
+    scopes: [hr]
+    claims:
+      - {claim: department, attribute: department}           # a user attribute
+      - {claim: teams, groups: paths}                        # groups: names or paths
+      - {claim: hd, upstream_claim: hd, upstream: google}    # a claim the provider sent
+      - {claim: tier, value: gold, tokens: [access_token]}   # a constant
+      - {claim: cost_center, attribute: cost_center, scope: hr}   # only with the hr scope
+resources:
+  - url: https://api.example.com/notes
+    claims:
+      - {claim: department, attribute: department}           # in its access tokens
+```
+
+- Each mapper sets exactly one of `attribute`, `groups`, `upstream_claim` or `value` (a
+  string, number, boolean or list of strings).
+- `tokens` picks where the claim goes: `id_token`, `access_token`, `userinfo`. A client's
+  mappers default to all three; a resource's claims go in its access tokens only. An access
+  token for a resource carries the resource's mapped claims, not the client's.
+- `scope` adds the claim only when that scope is granted. List the scope in the client's
+  `scopes` (or the resource's) so it can be requested.
+- A claim with no value (an attribute the user doesn't have) is left out.
+- `upstream_claim` reads the claims of the user's latest sign-in through `upstream` (or any
+  upstream when it's left out): the ID token's claims, or the userinfo document of a plain
+  OAuth 2.0 provider. Only the claims some mapper names are kept, with the linked sign-in.
+- Claims Gatehouse sets itself can't be mapped: `iss sub aud exp iat nbf jti cnf act
+  may_act client_id scope azp nonce at_hash c_hash s_hash auth_time sid amr acr typ
+  grant_id events email email_verified name picture locale roles groups resource_access
+  org_id org_name org_slug org_roles _claim_names _claim_sources` (in any letter case).
+
+Mapped claims are not in introspection responses.
+
+## Organizations
+
+```yaml
+organizations:
+  enabled: true
+  roles: [billing, support]        # custom organization roles, besides owner, admin and member
+clients:
+  - client_id: dashboard
+    # ...
+    organization: required         # or optional
+```
+
+Organizations are business customers in a realm: each has members with organization
+roles, invitations, email domains and optionally a provider its members sign in with. See
+[Organizations](organizations.md).
 
 ## Resources
 
@@ -523,6 +682,10 @@ clients:
     resources: [https://api.example.com/notes]   # resources it may request; empty = any
     signing_alg: EdDSA                # its ID tokens, and its access tokens when no resource is requested
     theme: notes
+    roles: {editor: {groups: [writers]}}   # its own roles: see Client and resource roles
+    groups_claim: names               # the groups scope: see Groups
+    claims: [{claim: department, attribute: department}]   # see Claim mappers
+    organization: optional            # see Organizations
 ```
 
 - Redirect URIs must be https, http on a loopback address, or a reverse-domain custom

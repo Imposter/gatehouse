@@ -304,7 +304,168 @@ var migrations = []*gormigrate.Migration{
 			return tx.Exec(`ALTER TABLE users ADD COLUMN locale TEXT NOT NULL DEFAULT ''`).Error
 		},
 	},
+	{
+		// Groups kept in the database, and their members.
+		ID: "018_groups",
+		Migrate: func(tx *gorm.DB) error {
+			if err := tx.Migrator().CreateTable(&group018{}); err != nil {
+				return err
+			}
+			return tx.Migrator().CreateTable(&member018{})
+		},
+	},
+	{
+		// Roles assigned to users directly.
+		ID: "019_user_roles",
+		Migrate: func(tx *gorm.DB) error {
+			return tx.Migrator().CreateTable(&role019{})
+		},
+	},
+	{
+		// Custom user attributes, and the upstream claims claim mappers use.
+		ID: "020_user_attributes",
+		Migrate: func(tx *gorm.DB) error {
+			if err := tx.Migrator().CreateTable(&attr020{}); err != nil {
+				return err
+			}
+			if tx.Migrator().HasColumn("identities", "claims") {
+				return nil
+			}
+			return tx.Exec(`ALTER TABLE identities ADD COLUMN claims TEXT NOT NULL DEFAULT ''`).Error
+		},
+	},
+	{
+		// Organizations, their members and invitations, and the organization a grant is for.
+		ID: "021_organizations",
+		Migrate: func(tx *gorm.DB) error {
+			if err := tx.Migrator().CreateTable(&org021{}); err != nil {
+				return err
+			}
+			if err := tx.Migrator().CreateTable(&member021{}); err != nil {
+				return err
+			}
+			if err := tx.Migrator().CreateTable(&invite021{}); err != nil {
+				return err
+			}
+			for _, t := range []string{"auth_codes", "grants"} {
+				if tx.Migrator().HasColumn(t, "org_id") {
+					continue
+				}
+				if err := tx.Exec(`ALTER TABLE ` + t + ` ADD COLUMN org_id TEXT NOT NULL DEFAULT ''`).Error; err != nil {
+					return fmt.Errorf("%s: %w", t, err)
+				}
+			}
+			return nil
+		},
+	},
 }
+
+// The tables migrations 016 to 019 create, as they created them (with the references
+// to the tables they name).
+
+type group018 struct {
+	ID          string `gorm:"column:id;primaryKey"`
+	Realm       string `gorm:"column:realm;not null;uniqueIndex:user_groups_realm_name,priority:1"`
+	Name        string `gorm:"column:name;not null;uniqueIndex:user_groups_realm_name,priority:2"`
+	Description string `gorm:"column:description;not null;default:''"`
+	ParentID    string `gorm:"column:parent_id;not null;default:'';index:user_groups_parent"`
+	CreatedAt   int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+}
+
+func (group018) TableName() string { return "user_groups" }
+
+type user018 struct {
+	ID string `gorm:"column:id;primaryKey"`
+}
+
+func (user018) TableName() string { return "users" }
+
+type member018 struct {
+	GroupID   string    `gorm:"column:group_id;primaryKey"`
+	UserID    string    `gorm:"column:user_id;primaryKey;index:group_members_user"`
+	CreatedAt int64     `gorm:"column:created_at;not null;autoCreateTime:false"`
+	Group     *group018 `gorm:"foreignKey:GroupID;references:ID;constraint:OnDelete:CASCADE"`
+	Owner     *user018  `gorm:"foreignKey:UserID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (member018) TableName() string { return "group_members" }
+
+type user019 struct {
+	ID string `gorm:"column:id;primaryKey"`
+}
+
+func (user019) TableName() string { return "users" }
+
+type role019 struct {
+	UserID    string   `gorm:"column:user_id;primaryKey"`
+	Target    string   `gorm:"column:target;primaryKey"`
+	Role      string   `gorm:"column:role;primaryKey"`
+	CreatedAt int64    `gorm:"column:created_at;not null;autoCreateTime:false"`
+	Owner     *user019 `gorm:"foreignKey:UserID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (role019) TableName() string { return "user_roles" }
+
+type user020 struct {
+	ID string `gorm:"column:id;primaryKey"`
+}
+
+func (user020) TableName() string { return "users" }
+
+type attr020 struct {
+	UserID    string   `gorm:"column:user_id;primaryKey"`
+	Name      string   `gorm:"column:name;primaryKey"`
+	Value     string   `gorm:"column:value;not null;type:text"`
+	UpdatedAt int64    `gorm:"column:updated_at;not null;autoUpdateTime:false"`
+	Owner     *user020 `gorm:"foreignKey:UserID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (attr020) TableName() string { return "user_attributes" }
+
+type org021 struct {
+	ID        string `gorm:"column:id;primaryKey"`
+	Realm     string `gorm:"column:realm;not null;uniqueIndex:organizations_realm_slug,priority:1"`
+	Slug      string `gorm:"column:slug;not null;uniqueIndex:organizations_realm_slug,priority:2"`
+	Name      string `gorm:"column:name;not null"`
+	Domains   string `gorm:"column:domains;not null;type:text"`
+	Upstream  string `gorm:"column:upstream;not null;default:''"`
+	CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+}
+
+func (org021) TableName() string { return "organizations" }
+
+type user021 struct {
+	ID string `gorm:"column:id;primaryKey"`
+}
+
+func (user021) TableName() string { return "users" }
+
+type member021 struct {
+	OrgID     string   `gorm:"column:org_id;primaryKey"`
+	UserID    string   `gorm:"column:user_id;primaryKey;index:org_members_user"`
+	Role      string   `gorm:"column:role;not null"`
+	Roles     string   `gorm:"column:roles;not null;type:text"`
+	CreatedAt int64    `gorm:"column:created_at;not null;autoCreateTime:false"`
+	Org       *org021  `gorm:"foreignKey:OrgID;references:ID;constraint:OnDelete:CASCADE"`
+	Owner     *user021 `gorm:"foreignKey:UserID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (member021) TableName() string { return "org_members" }
+
+type invite021 struct {
+	ID        string  `gorm:"column:id;primaryKey"`
+	Realm     string  `gorm:"column:realm;not null"`
+	OrgID     string  `gorm:"column:org_id;not null;index:org_invites_org"`
+	Email     string  `gorm:"column:email;not null;index:org_invites_email"`
+	Role      string  `gorm:"column:role;not null"`
+	Roles     string  `gorm:"column:roles;not null;type:text"`
+	InvitedBy string  `gorm:"column:invited_by;not null;default:''"`
+	CreatedAt int64   `gorm:"column:created_at;not null;autoCreateTime:false"`
+	ExpiresAt int64   `gorm:"column:expires_at;not null"`
+	Org       *org021 `gorm:"foreignKey:OrgID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (invite021) TableName() string { return "org_invites" }
 
 // addUserReferences is migration 007. The tables are listed here, not taken from the
 // models, so the migration keeps doing the same thing as the models change.

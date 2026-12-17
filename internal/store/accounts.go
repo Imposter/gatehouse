@@ -20,6 +20,9 @@ var ErrConflict = errors.New("conflict")
 type Profile struct {
 	Upstream, Subject, Email, Name, Picture string
 	EmailVerified                           bool
+	// Claims are the provider's claims the configuration keeps (see KeepClaims), a JSON
+	// object or "": they replace the identity's at each sign-in.
+	Claims string
 }
 
 // LoginIdentity records a sign-in through an upstream provider and returns the user it
@@ -41,7 +44,7 @@ func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 			if err := tx.Create(u).Error; err != nil {
 				return err
 			}
-			return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, CreatedAt: t, LastLoginAt: t}).Error
+			return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, Claims: p.Claims, CreatedAt: t, LastLoginAt: t}).Error
 		case err != nil:
 			return err
 		}
@@ -51,6 +54,9 @@ func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 		idUpdate := map[string]any{"last_login_at": t}
 		if id.Email != p.Email {
 			idUpdate["email"] = p.Email
+		}
+		if id.Claims != p.Claims {
+			idUpdate["claims"] = p.Claims
 		}
 		if err := tx.Model(&Identity{}).Where("id = ?", id.ID).Updates(idUpdate).Error; err != nil {
 			return err
@@ -109,7 +115,7 @@ func (s *Store) LinkIdentity(ctx context.Context, userID string, p *Profile) err
 			return err
 		}
 		t := now()
-		return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, CreatedAt: t, LastLoginAt: t}).Error
+		return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, Claims: p.Claims, CreatedAt: t, LastLoginAt: t}).Error
 	})
 }
 

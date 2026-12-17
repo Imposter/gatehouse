@@ -150,8 +150,10 @@ func (s *Server) tokenFromExchange(w http.ResponseWriter, r *http.Request, form 
 	at := AccessClaims{
 		Issuer: s.cfg.Issuer, Subject: sub.user.ID, Audience: res.URL, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
 		IssuedAt: now, NotBefore: now, Expiry: exp, JTI: store.NewID(), AuthTime: sub.grant.AuthTime, GrantID: sub.grant.ID,
-		Roles: s.rolesFor(sub.user), Cnf: bind, Act: act,
+		Cnf: bind, Act: act,
 	}
+	// The resource's roles and claims; the organization of the user's grant.
+	s.fillAccess(r.Context(), &at, s.principalOf(r.Context(), sub.user), cl, res, scopes, sub.grant.OrgID)
 	if sub.user.EmailVerified && slices.Contains(scopes, "email") {
 		at.Email, at.EmailVerified = sub.user.Email, true
 	}
