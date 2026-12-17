@@ -497,10 +497,16 @@ type EmailToken struct {
 
 // CreateEmailToken returns a one-time token; earlier unused tokens of the same kind for the
 // user stop working.
+//
+// It runs under the account's lock (txAccount), not SERIALIZABLE: the UPDATE's scan and the
+// INSERT touch the same pages of email_tokens_user for every user, so under SERIALIZABLE
+// links asked for by different users at the same moment cancel each other as serialization
+// conflicts, often enough to run out of retries under load. The lock makes two requests for
+// one account take turns, so the second still spends the first's token.
 func (s *Store) CreateEmailToken(ctx context.Context, userID, kind, email string, ttl time.Duration) (string, error) {
 	token := NewSecret()
 	t := now()
-	err := s.tx(ctx, func(tx *gorm.DB) error {
+	err := s.txAccount(ctx, userID, func(tx *gorm.DB) error {
 		if err := tx.Model(&emailToken{}).Where("user_id = ? AND kind = ? AND used_at IS NULL", userID, kind).Update("used_at", t).Error; err != nil {
 			return err
 		}

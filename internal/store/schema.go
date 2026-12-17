@@ -936,7 +936,8 @@ func (s *Store) tx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 // burst of guesses from many networks queues, and the owner's own sign-in still goes
 // through. With that lock the transaction needs no more than READ COMMITTED (SERIALIZABLE
 // would take its snapshot before the wait). Every read-then-write of login_throttle and
-// login_sources runs in one of these; the other changes there are plain deletes.
+// login_sources runs in one of these; the other changes there are plain deletes. So does
+// CreateEmailToken, which spends the account's earlier links before adding one.
 //
 // Calls for one account also queue in the process before taking a connection, so a burst
 // at one account holds at most one of the pool's connections per instance, and the

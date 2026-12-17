@@ -753,3 +753,54 @@ func TestMigrationLockPerSchema(t *testing.T) {
 		t.Errorf("after the lock was released: %v", err)
 	}
 }
+
+// CreateEmailToken runs at READ COMMITTED under the account's lock: links asked for at the
+// same moment for one account still leave only one that works, and links for different
+// accounts don't fail each other.
+func TestCreateEmailTokenConcurrent(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	one := r8User(t, s)
+	others := make([]*User, 16)
+	for i := range others {
+		others[i] = r8User(t, s)
+	}
+	var wg sync.WaitGroup
+	var errs sync.Map
+	toks := make([]string, 16)
+	for i := range toks {
+		wg.Add(2)
+		go func(i int) {
+			defer wg.Done()
+			tok, err := s.CreateEmailToken(ctx, one.ID, "verify", one.Email, time.Hour)
+			if err != nil {
+				errs.Store(r8Class(err), true)
+			}
+			toks[i] = tok
+		}(i)
+		go func(i int) {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				if _, err := s.CreateEmailToken(ctx, others[i].ID, "verify", others[i].Email, time.Hour); err != nil {
+					errs.Store(r8Class(err), true)
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	errs.Range(func(k, _ any) bool { t.Errorf("CreateEmailToken failed: %v", k); return true })
+	var live int64
+	s.db.Model(&emailToken{}).Where("user_id = ? AND kind = ? AND used_at IS NULL", one.ID, "verify").Count(&live)
+	if live != 1 {
+		t.Errorf("%d unused links for one account after concurrent requests, want 1", live)
+	}
+	usable := 0
+	for _, tok := range toks {
+		if _, err := s.UseEmailToken(ctx, tok, "verify"); err == nil {
+			usable++
+		}
+	}
+	if usable != 1 {
+		t.Errorf("%d of the concurrent links worked, want 1", usable)
+	}
+}
