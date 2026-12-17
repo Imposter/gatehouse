@@ -15,9 +15,10 @@ import (
 // a command-line tool): the device asks for a code pair at /device_authorization, shows
 // the user code and the verification URI, and polls the token endpoint; the user opens the
 // URI on another device, enters the code, signs in, and approves. The approval page is
-// always shown, whatever the client's first-party status or the user's saved consents:
-// approving it is what ties the device to the account, and someone could have sent the
-// user a code of their own device (RFC 8628 §5.4).
+// shown whatever the user's saved consents: approving it is what ties the device to the
+// account, and someone could have sent the user a code of their own device (RFC 8628
+// §5.4). Only first-party clients skip it: for them, entering (or, when the link carried
+// the code, confirming) the code and signing in approve the device.
 
 const (
 	// devicePollInterval is the minimum time between polls, at first (slow_down adds 5 s).
@@ -118,6 +119,13 @@ func (s *Server) deviceGuessLimits(ip string) []rateKey {
 	return out
 }
 
+// deviceCodeResult answers a user code: where the browser goes next, and which client the
+// code is for (the page names it before the user continues with a code that came in a link).
+type deviceCodeResult struct {
+	Redirect string    `json:"redirect"`
+	Client   apiClient `json:"client"`
+}
+
 // apiDeviceCode takes the user code someone typed and starts the sign-in and approval for
 // its device.
 func (s *Server) apiDeviceCode(w http.ResponseWriter, r *http.Request) {
@@ -163,19 +171,20 @@ func (s *Server) apiDeviceCode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
+	out := deviceCodeResult{Redirect: s.loginURL(id), Client: apiClient{ID: cl.ID, Name: cl.DisplayName(), Kind: string(cl.Kind), FirstParty: cl.FirstParty}}
 	if sess, user := s.currentSession(r); sess != nil {
 		if err := s.store.SetInteractionUser(ctx, ix.IDHash, user.ID, sess.IDHash); err != nil {
 			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/resume?" + url.Values{"interaction": {id}}.Encode())})
-		return
+		out.Redirect = s.cfg.URL("/resume?" + url.Values{"interaction": {id}}.Encode())
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.loginURL(id)})
+	writeJSON(w, http.StatusOK, out)
 }
 
-// proceedDevice runs once the user is known: policy, then the approval page.
-func (s *Server) proceedDevice(w http.ResponseWriter, r *http.Request, interactionID string, ix *store.Interaction, cl *client, u *store.User) {
+// proceedDevice runs once the user is known: policy, then the approval page, or for a
+// first-party client the approval itself.
+func (s *Server) proceedDevice(w http.ResponseWriter, r *http.Request, interactionID string, ix *store.Interaction, cl *client, u *store.User, sess *store.Session) {
 	ctx := r.Context()
 	if _, err := s.store.PendingDevice(ctx, ix.Params.DeviceCode); err != nil {
 		s.store.CompleteInteraction(ctx, ix.IDHash)
@@ -189,7 +198,34 @@ func (s *Server) proceedDevice(w http.ResponseWriter, r *http.Request, interacti
 		s.errorPage(w, r, "access_denied")
 		return
 	}
+	if cl.Kind == kindConfig && cl.FirstParty {
+		if !s.approveDevice(r, ix, cl, u, sess, "first_party") {
+			s.errorPage(w, r, "expired")
+			return
+		}
+		http.Redirect(w, r, s.uiURL("device", url.Values{"done": {"approved"}}), http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, s.uiURL("device", url.Values{"i": {interactionID}}), http.StatusSeeOther)
+}
+
+// approveDevice ends the interaction and approves its device for the user's session, and
+// says whether it did (not if the interaction or the device code was used meanwhile).
+// approval is how: "user" on the approval page, "first_party" without it.
+func (s *Server) approveDevice(r *http.Request, ix *store.Interaction, cl *client, u *store.User, sess *store.Session, approval string) bool {
+	ctx := r.Context()
+	p := &ix.Params
+	if done, err := s.store.CompleteInteraction(ctx, ix.IDHash); err != nil || !done {
+		return false
+	}
+	decided, err := s.store.DecideDevice(ctx, p.DeviceCode, store.DeviceDecision{
+		Approve: true, UserID: u.ID, SessionHash: sess.IDHash, AuthTime: sess.AuthTime, AMR: sess.AMR,
+	})
+	if err != nil || !decided {
+		return false
+	}
+	s.audit(r, store.AuditEvent{Event: "device_approved", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource, Detail: map[string]any{"approval": approval}})
+	return true
 }
 
 // apiDeviceDecision records the user's approval or refusal of the device.
@@ -237,18 +273,10 @@ func (s *Server) apiDeviceDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
 		return
 	}
-	if done, err := s.store.CompleteInteraction(ctx, ix.IDHash); err != nil || !done {
+	if !s.approveDevice(r, ix, cl, u, sess, "user") {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
-	decided, err := s.store.DecideDevice(ctx, p.DeviceCode, store.DeviceDecision{
-		Approve: true, UserID: u.ID, SessionHash: sess.IDHash, AuthTime: sess.AuthTime, AMR: sess.AMR,
-	})
-	if err != nil || !decided {
-		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
-		return
-	}
-	s.audit(r, store.AuditEvent{Event: "device_approved", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.uiURL("device", url.Values{"done": {"approved"}})})
 }
 

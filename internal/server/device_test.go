@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -26,6 +27,11 @@ func deviceYAML() string {
     grant_types: [` + dc + `]
     resources: [` + resourceURL + `]
     access: {any_user: true}
+  - client_id: fp-cli
+    name: Company CLI
+    grant_types: [` + dc + `]
+    first_party: true
+    access: {domains: [example.com]}
 `
 }
 
@@ -177,6 +183,92 @@ func TestDeviceFlow(t *testing.T) {
 	// Unknown device code.
 	if st, out := e.token(deviceGrant(url.Values{"client_id": {"tv"}, "device_code": {"nope"}}), "", ""); st != 400 || out["error"] != "invalid_grant" {
 		t.Errorf("unknown: %d %v", st, out)
+	}
+}
+
+// deviceEntry is the answer to an entered user code.
+type deviceEntry struct {
+	Redirect string `json:"redirect"`
+	Client   struct {
+		Name       string `json:"name"`
+		FirstParty bool   `json:"first_party"`
+	} `json:"client"`
+}
+
+func (b *browser) enterDeviceCode(userCode string) deviceEntry {
+	b.e.t.Helper()
+	st, out := b.public("/api/v1/device", map[string]any{"user_code": userCode})
+	if st != 200 {
+		b.e.t.Fatalf("user code: %d %v", st, out)
+	}
+	raw, _ := json.Marshal(out)
+	var d deviceEntry
+	if err := json.Unmarshal(raw, &d); err != nil {
+		b.e.t.Fatal(err)
+	}
+	return d
+}
+
+// A first-party client skips the approval page: entering the code and signing in approve.
+func TestDeviceFirstParty(t *testing.T) {
+	e := newEnv(t, deviceYAML())
+	b := e.browser()
+	d := e.startDevice("fp-cli", nil)
+	entry := b.enterDeviceCode(d["user_code"].(string))
+	if entry.Client.Name != "Company CLI" || !entry.Client.FirstParty {
+		t.Errorf("entry: %+v", entry)
+	}
+	// Not signed in: sign in, then straight to the success page.
+	if u := b.follow(entry.Redirect); u.Path != "/ui/device" || u.Query().Get("done") != "approved" || u.Query().Get("i") != "" {
+		t.Fatalf("after sign-in: %s", u)
+	}
+	poll := url.Values{"client_id": {"fp-cli"}, "device_code": {d["device_code"].(string)}}
+	if st, tok := e.token(deviceGrant(poll), "", ""); st != 200 || tok["access_token"] == nil {
+		t.Fatalf("token: %d %v", st, tok)
+	}
+	evs, _ := e.store.AuditEvents(e.ctx(), "device_approved", 5)
+	if len(evs) != 1 || evs[0].ClientID != "fp-cli" || evs[0].Detail["approval"] != "first_party" {
+		t.Errorf("audit: %+v", evs)
+	}
+
+	// Signed in already: entering the code approves it.
+	d = e.startDevice("fp-cli", nil)
+	entry = b.enterDeviceCode(d["user_code"].(string))
+	if !strings.HasPrefix(entry.Redirect, e.issuer+"/resume?") {
+		t.Fatalf("signed in: %s", entry.Redirect)
+	}
+	if u := b.follow(entry.Redirect); u.Query().Get("done") != "approved" {
+		t.Fatalf("signed in: %s", u)
+	}
+	e.pollReady()
+	if st, tok := e.token(deviceGrant(url.Values{"client_id": {"fp-cli"}, "device_code": {d["device_code"].(string)}}), "", ""); st != 200 {
+		t.Errorf("token: %d %v", st, tok)
+	}
+
+	// A third-party client still gets the approval page, for the same signed-in user.
+	d = e.startDevice("tv", nil)
+	entry = b.enterDeviceCode(d["user_code"].(string))
+	if entry.Client.FirstParty || entry.Client.Name != "Living Room TV" {
+		t.Errorf("tv entry: %+v", entry)
+	}
+	if u := b.follow(entry.Redirect); u.Query().Get("i") == "" || u.Query().Get("done") != "" {
+		t.Errorf("tv: %s", u)
+	}
+	b.approveDevice(d["user_code"].(string), "allow")
+	evs, _ = e.store.AuditEvents(e.ctx(), "device_approved", 5)
+	if len(evs) != 3 || evs[0].ClientID != "tv" || evs[0].Detail["approval"] != "user" {
+		t.Errorf("audit: %+v", evs)
+	}
+
+	// The access policy still applies: someone outside it is refused, and the device denied.
+	e.idp.setUser(fakeUser{Sub: "carol", Email: "carol@elsewhere.org", Name: "Carol", Verified: true})
+	d = e.startDevice("fp-cli", nil)
+	cb := e.browser()
+	if u := cb.follow(cb.enterDeviceCode(d["user_code"].(string)).Redirect); u.Path != "/ui/error" || u.Query().Get("code") != "access_denied" {
+		t.Errorf("refused user: %s", u)
+	}
+	if st, out := e.token(deviceGrant(url.Values{"client_id": {"fp-cli"}, "device_code": {d["device_code"].(string)}}), "", ""); st != 400 || out["error"] != "access_denied" {
+		t.Errorf("poll after a refused user: %d %v", st, out)
 	}
 }
 

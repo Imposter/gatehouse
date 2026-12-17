@@ -457,15 +457,23 @@ clients:
   interval, which then grows by 5 seconds), `access_denied`, `expired_token`, or the tokens:
   an ID token when `openid` was asked for, a refresh token if the client has
   `refresh_token`. A device code works once; using it again revokes what it gave.
-- On the verification page the user signs in as usual (provider, password, passkey, second
-  factor), then sees the client, the account, the resource and scopes, and a warning to deny
-  a code someone else sent them. The approval page is always shown, whatever `first_party`
-  says and whatever the user approved before: approving it is what ties the device to the
-  account. Approving saves no consent. The client's and resource's access rules apply.
+- On the verification page the user enters the code (or, when it came filled in from
+  `verification_uri_complete`, sees which client it is for and a warning, and clicks
+  Continue), signs in as usual (provider, password, passkey, second factor), then sees the
+  client, the account, the resource and scopes, and a warning to deny a code someone else
+  sent them. The approval page is shown whatever the user approved before: approving it is
+  what ties the device to the account. Approving saves no consent. The client's and
+  resource's access rules apply.
+- `first_party: true` skips the approval page: once the user has entered or confirmed the
+  code and signed in (and the access rules admit them), the device is approved and the page
+  says so. Set it only for your own apps, and only if your users won't be sent codes by
+  others: the code-entry step is then the only check against a code someone else started
+  (see [security](security.md)).
 - Each network may enter 10 wrong codes a minute (IPv6 networks by /64, with wider limits
   for /56 and /48); then every code is refused from it until the minute is up. With
   [Redis](#redis) set up, the count is shared by every instance.
-- Audited: `device_code_issued`, `device_approved`, `device_denied`, `grant_created`
+- Audited: `device_code_issued`, `device_approved` (with `approval: user`, or
+  `first_party` when the page was skipped), `device_denied`, `grant_created`
   (with `via: device`), `device_code_reuse_detected`.
 
 ## mTLS (client certificates)
