@@ -141,7 +141,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		}
 	}
 	if cfg.Redis.Enabled() {
-		if s.shared, err = newShared(&cfg.Redis); err != nil {
+		if s.shared, err = newShared(&cfg.Redis, s.box.subkey("redis-keys")); err != nil {
 			return nil, err
 		}
 		// Not fatal: until Redis answers, each instance counts on its own.
