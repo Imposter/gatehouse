@@ -157,7 +157,7 @@ func (s *Server) loginDone(w http.ResponseWriter, r *http.Request, ix *store.Int
 // ---- password sign-in ---------------------------------------------------------------------
 
 func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg().LocalEnabled() {
+	if !s.cfg().LocalEnabled() && !s.cfg().DirectoryPasswords() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -184,6 +184,11 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.checkCaptcha(w, r, config.CaptchaPasswordLogin, body.Captcha, captchaBinding(ix), keys) {
 		return
 	}
+	// A directory (ldap) that has an entry for the username answers for it: its password
+	// is the directory's, and a local account doesn't shadow it.
+	if s.cfg().DirectoryPasswords() && s.directoryLogin(w, r, ix, body.Email, body.Password, keys) {
+		return
+	}
 	// The hash slot comes first, so a request turned away for lack of one has counted
 	// nothing, and is given back right after the hash. A paused account answers exactly
 	// like a wrong password (and costs the same), so the answer doesn't reveal which
@@ -195,6 +200,9 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	reason := ""
 	login, err := s.store.PasswordLogin(ctx, body.Email)
+	if !s.cfg().LocalEnabled() {
+		login, err = nil, store.ErrNotFound // only the directories sign in with a password
+	}
 	switch {
 	case err != nil:
 		checkPasswordHeld(dummyHash, body.Password)
@@ -222,6 +230,13 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	u := login.User
 	if u.Disabled {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
+		return
+	}
+	if s.scimManaged(ctx, u.ID) {
+		// A password set before scim.local_passwords was turned off: the provider signs the
+		// account in now. (Said only to someone who knows the password.)
+		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "provisioned_account"}})
+		writeJSON(w, http.StatusForbidden, apiError{Error: "provisioned_account"})
 		return
 	}
 	if s.cfg().RequireVerifiedEmail() && !u.EmailVerified {
@@ -301,6 +316,8 @@ func (s *Server) pendingMethod(ix *store.Interaction) string {
 		return su.Method
 	}
 	switch f := strings.Fields(ix.PendingAMR); {
+	case slices.Contains(f, "pwd") && ix.UpstreamID != "" && s.cfg().LDAPProvider(ix.UpstreamID) != nil:
+		return ix.UpstreamID // a directory's password
 	case slices.Contains(f, "pwd"):
 		return "local"
 	case slices.Contains(f, "email"):

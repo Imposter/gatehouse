@@ -104,6 +104,8 @@ export interface PasswordPolicy {
 }
 export interface LocalOptions {
   enabled: boolean;
+  /** The password form also signs in to a directory (LDAP), with a username. */
+  directory?: boolean;
   signup: boolean;
   signup_domains?: string[];
   forgot: boolean;

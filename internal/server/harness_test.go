@@ -581,6 +581,7 @@ type interactionView struct {
 
 type localSettings struct {
 	Enabled           bool           `json:"enabled"`
+	Directory         bool           `json:"directory"`
 	Signup            bool           `json:"signup"`
 	SignupDomains     []string       `json:"signup_domains"`
 	Forgot            bool           `json:"forgot"`

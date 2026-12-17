@@ -523,6 +523,58 @@ var migrations = []*gormigrate.Migration{
 			return tx.Exec(`ALTER TABLE sessions ADD COLUMN impersonator_id TEXT NOT NULL DEFAULT ''`).Error
 		},
 	},
+	{
+		// Directory integration: the jobs one instance runs at a time (the LDAP sync), the
+		// users a sync disabled, and the users and groups provisioned over SCIM.
+		ID: "029_directory",
+		Migrate: func(tx *gorm.DB) error {
+			type job029 struct {
+				Realm        string `gorm:"column:realm;primaryKey"`
+				Name         string `gorm:"column:name;primaryKey"`
+				ClaimedUntil int64  `gorm:"column:claimed_until;not null;default:0"`
+				Claim        string `gorm:"column:claim;not null;default:''"`
+				LastRunAt    int64  `gorm:"column:last_run_at;not null;default:0"`
+				LastResult   string `gorm:"column:last_result;not null;default:''"`
+				LastError    string `gorm:"column:last_error;not null;default:''"`
+			}
+			type disabled029 struct {
+				UserID     string   `gorm:"column:user_id;primaryKey"`
+				Provider   string   `gorm:"column:provider;not null"`
+				DisabledAt int64    `gorm:"column:disabled_at;not null"`
+				Owner      *user018 `gorm:"foreignKey:UserID;references:ID;constraint:OnDelete:CASCADE"`
+			}
+			type scimUser029 struct {
+				UserID      string   `gorm:"column:user_id;primaryKey"`
+				Realm       string   `gorm:"column:realm;not null;uniqueIndex:scim_users_name,priority:1;index:scim_users_external,priority:1"`
+				UserName    string   `gorm:"column:user_name;not null"`
+				UserNameKey string   `gorm:"column:user_name_key;not null;uniqueIndex:scim_users_name,priority:2"`
+				ExternalID  string   `gorm:"column:external_id;not null;default:'';index:scim_users_external,priority:2"`
+				GivenName   string   `gorm:"column:given_name;not null;default:''"`
+				FamilyName  string   `gorm:"column:family_name;not null;default:''"`
+				ClientID    string   `gorm:"column:client_id;not null;default:''"`
+				CreatedAt   int64    `gorm:"column:created_at;not null;autoCreateTime:false"`
+				UpdatedAt   int64    `gorm:"column:updated_at;not null;autoUpdateTime:false"`
+				Owner       *user018 `gorm:"foreignKey:UserID;references:ID;constraint:OnDelete:CASCADE"`
+			}
+			type scimGroup029 struct {
+				GroupID        string    `gorm:"column:group_id;primaryKey"`
+				Realm          string    `gorm:"column:realm;not null;uniqueIndex:scim_groups_name,priority:1"`
+				DisplayName    string    `gorm:"column:display_name;not null"`
+				DisplayNameKey string    `gorm:"column:display_name_key;not null;uniqueIndex:scim_groups_name,priority:2"`
+				ExternalID     string    `gorm:"column:external_id;not null;default:''"`
+				ClientID       string    `gorm:"column:client_id;not null;default:''"`
+				CreatedAt      int64     `gorm:"column:created_at;not null;autoCreateTime:false"`
+				UpdatedAt      int64     `gorm:"column:updated_at;not null;autoUpdateTime:false"`
+				Group          *group018 `gorm:"foreignKey:GroupID;references:ID;constraint:OnDelete:CASCADE"`
+			}
+			for name, m := range map[string]any{"directory_jobs": &job029{}, "directory_disabled": &disabled029{}, "scim_users": &scimUser029{}, "scim_groups": &scimGroup029{}} {
+				if err := tx.Table(name).Migrator().CreateTable(m); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references
