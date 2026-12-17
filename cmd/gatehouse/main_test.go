@@ -35,6 +35,12 @@ func TestParseArgs(t *testing.T) {
 		{args: []string{"--", "a"}, pos: []string{"a"}},
 		{args: []string{"a", "--confg", "x"}, err: "not defined"},
 		{args: []string{"a", "-"}, pos: []string{"a", "-"}},
+		{args: []string{"-AbCdEfGhIjKlMnOpQrStU", "--json"}, json: true, pos: []string{"-AbCdEfGhIjKlMnOpQrStU"}}, // an ID
+		{args: []string{"--event", "x", "--AbCdEfGhIjKlMnOpQrSt"}, event: "x", pos: []string{"--AbCdEfGhIjKlMnOpQrSt"}},
+		{args: []string{"--event", "-AbCdEfGhIjKlMnOpQrStU"}, event: "-AbCdEfGhIjKlMnOpQrStU", pos: []string{}}, // a flag's value
+		{args: []string{"-json", "a"}, json: true, pos: []string{"a"}},
+		{args: []string{"a", "-AbC"}, err: "after \"--\""}, // not an ID, so a misspelled flag
+		{args: []string{"a", "--event"}, err: "needs an argument"},
 		{args: nil, pos: []string{}},
 	} {
 		fs := flag.NewFlagSet("t", flag.ContinueOnError)
@@ -99,7 +105,10 @@ func TestConfigFlagAnywhere(t *testing.T) {
 	if list[0].Name != "Demo User" {
 		t.Fatalf("name saved as %q", list[0].Name)
 	}
-	id := list[0].ID
+	// Run the commands below on a user whose ID starts with "-", as IDs made by older
+	// versions could, so the hard case is checked every run rather than by chance.
+	id := "-OlderIdStartingWithAD"
+	addUser(t, cfgPath, "old@example.com", id)
 
 	for _, args := range [][]string{
 		{"users", "reset-link", id, "--config", cfgPath},
@@ -125,6 +134,96 @@ func TestConfigFlagAnywhere(t *testing.T) {
 	} {
 		if err := run(args); err == nil {
 			t.Errorf("%q: no error", args)
+		}
+	}
+}
+
+// addUser adds a local user with this ID to the database behind the config.
+func addUser(t *testing.T, cfgPath, email, id string) {
+	t.Helper()
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	u, err := st.CreateLocalUser(context.Background(), email, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB().Model(&store.User{}).Where("id = ?", u.ID).Update("id", id).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every command that takes an ID accepts one that starts with "-", as it is and after "--".
+func TestDashIDs(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "gh.yaml")
+	os.WriteFile(cfgPath, []byte("issuer: http://localhost:8080\nlisten: 127.0.0.1:8080\ndata_dir: "+filepath.Join(dir, "data")+"\nlocal: {signup: invite}\n"), 0o600)
+	quiet(t)
+	const (
+		user  = "-UserIdThatLooksLikeAF"
+		user2 = "--UserIdWithTwoDashesX"
+	)
+	addUser(t, cfgPath, "a@example.com", user)
+	addUser(t, cfgPath, "b@example.com", user2)
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	grantIDs := []string{"-GrantIdThatLooksLikeA", "-GrantIdNumberTwoAbcde"}
+	for _, g := range grantIDs {
+		if err := st.DB().Create(&store.Grant{ID: g, Realm: config.DefaultRealm, ClientID: "c", UserID: user2, Scopes: []string{"openid"}, AbsoluteExpiresAt: 1 << 40}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+
+	for _, args := range [][]string{
+		{"users", "disable", user, "--config", cfgPath},
+		{"users", "enable", "--config", cfgPath, user},
+		{"users", "disable", "--config", cfgPath, "--", user},
+		{"users", "enable", "--config=" + cfgPath, "--", user},
+		{"users", "reset-link", user, "--config", cfgPath},
+		{"users", "reset-link", "--config", cfgPath, "--", user2},
+		{"users", "reset-mfa", user, "--config", cfgPath},
+		{"users", "reset-mfa", "--config", cfgPath, "--", user},
+		{"grants", "list", "--user", user2, "--config", cfgPath},
+		{"grants", "revoke", grantIDs[0], "--config", cfgPath},
+		{"grants", "revoke", "--config", cfgPath, "--", grantIDs[1]},
+		{"users", "delete", user2, "--config", cfgPath},
+		{"users", "delete", "--config", cfgPath, "--", user},
+	} {
+		if err := run(args); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+
+	st, err = store.Open(cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if list, _ := st.Users(ctx, ""); len(list) != 0 {
+		t.Errorf("users left: %v", list)
+	}
+	events, _ := st.AuditEvents(ctx, "", 100)
+	got := map[string]int{}
+	for _, e := range events {
+		got[e.Event]++
+	}
+	for event, n := range map[string]int{"user_disabled": 2, "user_enabled": 2, "grant_revoked": 2, "account_deleted": 2} {
+		if got[event] != n {
+			t.Errorf("%s audited %d times, want %d", event, got[event], n)
 		}
 	}
 }
