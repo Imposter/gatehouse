@@ -211,6 +211,7 @@ type requestObjectClaims struct {
 	MaxAge              flexString `json:"max_age"`
 	Resource            stringList `json:"resource"`
 	DPoPJKT             string     `json:"dpop_jkt"`
+	UILocales           string     `json:"ui_locales"`
 	// Refused when present.
 	Request    json.RawMessage `json:"request"`
 	RequestURI json.RawMessage `json:"request_uri"`
@@ -224,6 +225,7 @@ func (c *requestObjectClaims) params(clientID string) url.Values {
 		"response_type": c.ResponseType, "response_mode": c.ResponseMode, "redirect_uri": c.RedirectURI,
 		"scope": c.Scope, "state": c.State, "nonce": c.Nonce, "code_challenge": c.CodeChallenge,
 		"code_challenge_method": c.CodeChallengeMethod, "prompt": c.Prompt, "max_age": string(c.MaxAge), "dpop_jkt": c.DPoPJKT,
+		"ui_locales": c.UILocales,
 	} {
 		if x != "" {
 			v.Set(k, x)

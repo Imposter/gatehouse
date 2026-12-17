@@ -30,6 +30,8 @@ async function request<T>(method: string, path: string, csrf?: string, body?: un
   // X-Gatehouse marks requests from this UI; a cross-site form can't send it.
   const headers: Record<string, string> = { Accept: "application/json", "X-Gatehouse": "1" };
   if (csrf) headers["X-CSRF-Token"] = csrf;
+  // The page's language, for any email this call sends.
+  if (document.documentElement.lang) headers["X-Gatehouse-Locale"] = document.documentElement.lang;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(basePath + path, {
     method,
@@ -162,7 +164,7 @@ export interface Security {
   password_policy: PasswordPolicy;
 }
 export interface Account {
-  profile: { name: string; email: string; email_verified: boolean };
+  profile: { name: string; email: string; email_verified: boolean; locale: string; locales: string[] };
   security: Security;
   user: User;
   roles: string[];

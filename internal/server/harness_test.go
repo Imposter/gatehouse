@@ -331,7 +331,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	}
 	e.keys = ks
 	ui := fstest.MapFS{
-		"index.html":      {Data: []byte("<!doctype html><title>ui</title>")},
+		"index.html":      {Data: []byte(`<!doctype html><html lang="en"><title>ui</title><noscript>This page needs JavaScript.</noscript></html>`)},
 		"assets/app-1.js": {Data: []byte("console.log(1)")},
 	}
 	e.mail = &fakeMailer{}

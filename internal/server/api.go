@@ -334,7 +334,7 @@ func (s *Server) handleEndSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	browser := s.browserID(w, r)
-	id, _, err := s.store.CreateInteraction(r.Context(), "logout", store.AuthParams{ClientID: clientID, RedirectURI: postLogout, State: state}, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, _, err := s.store.CreateInteraction(r.Context(), "logout", store.AuthParams{ClientID: clientID, RedirectURI: postLogout, State: state, UILocales: cleanUILocales(form.Get("ui_locales"))}, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
 	if err != nil {
 		s.errorPage(w, r, "server_error")
 		return
@@ -433,7 +433,7 @@ func (s *Server) apiAccount(w http.ResponseWriter, r *http.Request) {
 		Apps:     apps,
 		CSRF:     sess.CSRF,
 		Theme:    s.cfg.UI.Theme,
-		Profile:  apiProfile{Name: user.Name, Email: user.Email, EmailVerified: user.EmailVerified},
+		Profile:  apiProfile{Name: user.Name, Email: user.Email, EmailVerified: user.EmailVerified, Locale: user.Locale, Locales: s.offeredLocales()},
 		Security: s.accountSecurity(r, sess, user),
 	})
 }
@@ -455,6 +455,9 @@ type apiProfile struct {
 	Name          string `json:"name"`
 	Email         string `json:"email"`
 	EmailVerified bool   `json:"email_verified"`
+	// Locale is the user's chosen language ("": the browser's); Locales are those offered.
+	Locale  string   `json:"locale"`
+	Locales []string `json:"locales"`
 }
 
 func (s *Server) apiAccountRevokeGrant(w http.ResponseWriter, r *http.Request) {

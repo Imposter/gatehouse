@@ -15,7 +15,8 @@ names:
   "favicon": "favicon.png",
   "tokens":      {"color-primary": "#0b7a5a", "radius": "6px"},
   "dark_tokens": {"color-primary": "#4fd1a5"},
-  "strings":     {"login.title": "Sign in to Notes", "app.name": "Notes"},
+  "strings":     {"login.title": "Sign in to Notes", "app.name": "Notes",
+                  "de": {"login.title": "Bei Notes anmelden"}},
   "css": "extra.css"
 }
 ```
@@ -30,10 +31,13 @@ names:
   `color-focus` (the focus ring). A theme that sets only `color-primary` still looks right,
   because the rest fall back to the default theme's values.
   Token values can't contain `; { } < > \`, newlines or `url(`.
-- **strings** override UI text by key. The default text and its keys are in
-  [`ui/src/strings.ts`](../ui/src/strings.ts). Some strings take placeholders such as
-  `{client}`, `{provider}`, `{name}` and `{resource}`. Those placeholders are listed next to
-  the strings that use them.
+- **strings** override UI text by message id, in every language. A map under a language's
+  tag (`"de": {...}`) overrides messages in that language only, over the plain ones. The
+  messages and their ids are in the catalogs in [`ui/locales`](../ui/locales), English in
+  [`en.json`](../ui/locales/en.json). Some take placeholders such as `{client}`,
+  `{provider}`, `{name}` and `{resource}`; a message that depends on a number has one id per
+  plural form (`account.recovery_left#one`, `#other`), and a plain override of the bare id
+  (`account.recovery_left`) replaces all of them. See [Localization](localization.md).
 - **logo**, **logo_dark** and **favicon** are files in the theme folder.
 - **css** is an extra `.css` file in the folder, appended to the generated stylesheet.
 - **extends** inherits from another theme. Every theme extends `default` unless it says
@@ -48,6 +52,8 @@ notices) go out as plain text with an HTML version. The HTML uses the `ui.theme`
 `color-*` and font tokens. Mail clients ignore stylesheets, so the values are written into
 the email itself, and only plain hex colours (`#1f5c4a`) and font lists are used. Any other
 value falls back to the default. The email header shows the name from `passkeys.rp_name`.
+Emails are written in the recipient's language ([Localization](localization.md)), and the
+`ui.theme` theme's `strings` override their messages (the `mail.*` ids) too.
 
 ## Choosing a theme
 

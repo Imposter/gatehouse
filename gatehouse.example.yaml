@@ -282,6 +282,13 @@ ui:
   # themes_dir: themes         # your own themes: themes/<name>/theme.json (see README)
   # dir: ui-build              # replace the whole UI with your own build
 
+# The languages of the pages and emails (docs/localization.md). A page's is the app's
+# ui_locales, the user's saved choice, the picker's cookie, Accept-Language, then the default.
+# i18n:
+#   default_locale: en
+#   locales: [en, de, es, fr, pt-BR, ja, zh-Hans, ar]   # default: every shipped language
+#   picker: true               # language picker on the sign-in pages
+
 rate_limits: {authorize: 60, token: 120, api: 120, register: 10, login: 20}   # per IP per minute
 
 # The admin API (/admin/api/v1/...). Create a token with `gatehouse secret`.
