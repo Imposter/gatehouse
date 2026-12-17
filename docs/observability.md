@@ -1,12 +1,14 @@
-# Observability: webhooks, metrics, health
+# Observability: webhooks, metrics, traces, health
 
 [← Back to the README](../README.md)
 
 - [Webhooks](#webhooks): the realm's events (sign-ups, sign-ins, revocations, changes),
   signed and pushed to your endpoints.
-- [Metrics](#metrics): Prometheus metrics on a listener of their own.
+- [Metrics](#metrics): OpenTelemetry metrics, scraped by Prometheus on a listener of their
+  own, pushed over OTLP, or both.
+- [Tracing](#tracing): OpenTelemetry traces over OTLP, sampled; off by default.
+- [What is never recorded](#what-is-never-recorded) in a metric or a span.
 - [Health and readiness](#health-and-readiness): `/healthz` and `/readyz`.
-- [Tracing](#tracing): not built in, and why.
 
 ## Webhooks
 
@@ -177,20 +179,47 @@ every message carries both signatures; move the receiver to the new secret; then
 
 ## Metrics
 
-Off by default. With `metrics.listen`, Gatehouse serves Prometheus metrics at `/metrics` (and
-[`/healthz` and `/readyz`](#health-and-readiness)) on a listener of its own, which isn't the
-public port: keep it on a private address and let only Prometheus reach it. It's a setting
-of the whole server (top level, with realms).
+Gatehouse records its metrics with [OpenTelemetry](https://opentelemetry.io), and sends them
+where you configure, both if you like. Off by default.
+
+- **Prometheus.** With `metrics.listen`, Gatehouse serves `/metrics` in the Prometheus text
+  format (and [`/healthz` and `/readyz`](#health-and-readiness)) on a listener of its own,
+  which isn't the public port: keep it on a private address and let only Prometheus reach it.
+- **OTLP push.** With `telemetry.otlp.endpoint`, Gatehouse pushes the same metrics to an
+  OpenTelemetry collector (or any OTLP receiver) every `telemetry.metrics.export_interval`.
+
+Both are settings of the whole server (top level, with realms).
 
 ```yaml
 metrics:
-  listen: 127.0.0.1:9090
+  listen: 127.0.0.1:9090                   # Prometheus scrapes http://127.0.0.1:9090/metrics
+
+telemetry:
+  service_name: gatehouse                  # service.name (default)
+  resource_attributes:                     # added to every metric and span
+    deployment.environment.name: production
+  otlp:
+    endpoint: https://otel.example.com:4318   # /v1/metrics and /v1/traces are added
+    # protocol: http/protobuf              # or grpc (endpoint is then host:port)
+    headers_file: secrets/otlp-headers     # "Authorization: Bearer ..." lines (or headers:)
+    # insecure: false                      # true (plain http) only to a collector on localhost
+    # timeout: 10s                         # each export; 1s to 1m
+  metrics:
+    # enabled: true                        # push metrics with an endpoint; false: traces only
+    # export_interval: 60s                 # at least 5s
+  traces:
+    enabled: false                         # see Tracing
+    # sample_ratio: 0.1
+    # db_statements: false
 ```
+
+Names below are as Prometheus shows them; over OTLP they are the OpenTelemetry names
+(`http.server.request.duration`, `gatehouse.sign_ins`, ...), without the `_total` and unit
+suffixes, with the same attributes (dots for underscores).
 
 | Metric | Labels | |
 |---|---|---|
-| `gatehouse_http_requests_total` | `route`, `method`, `status` | Requests. `route` is the pattern matched (`/api/v1/interactions/{id}`, with the realm's issuer path), never the path itself; anything unmatched is `unmatched`, and unusual methods `other`. |
-| `gatehouse_http_request_duration_seconds` | `route`, `method` | Latency histogram. |
+| `http_server_request_duration_seconds` | `http_route`, `http_request_method`, `http_response_status_code` | The [semantic conventions'](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/) request duration histogram (its `_count` counts requests). `http_route` is the pattern matched (`/api/v1/interactions/{id}`, with the realm's issuer path), never the path itself, and absent when nothing matched; unusual methods are `_OTHER`. |
 | `gatehouse_token_requests_total` | `realm`, `grant_type`, `client`, `result` | Token requests from authenticated clients: `issued` or `error`. |
 | `gatehouse_sign_ins_total` | `realm`, `method`, `result` | `method` is `local`, `passkey`, `email` (a code or link), a configured provider's ID, or `second_factor` for a failed second step; `result` is `success`, `failure` or `denied`. |
 | `gatehouse_mfa_verifications_total` | `realm`, `method`, `result` | Second factors at sign-in (`totp`, `sms`, `email`, `passkey`, `recovery`). |
@@ -200,18 +229,77 @@ metrics:
 | `gatehouse_rate_limited_total` | `realm`, `limit` | Requests a rate limit refused (`authorize`, `token`, `api`, `login`, `register`). |
 | `gatehouse_captcha_verifications_total` | `realm`, `flow`, `result` | `passed`, `failed`, `missing`, `unavailable`. |
 | `gatehouse_outbox_deliveries_total` | `realm`, `queue`, `result` | Mail, back-channel notifications and webhooks: `delivered`, `retry`, `failed`. |
-| `gatehouse_outbox_pending` | `realm`, `queue` | Messages waiting, read at each scrape. |
+| `gatehouse_outbox_pending` | `realm`, `queue` | Messages waiting, read at each collection. |
 | `gatehouse_outbox_oldest_age_seconds` | `realm`, `queue` | The oldest waiting message's age: alert on it. |
-| `gatehouse_database_up` | | 1 if the database answered the scrape and its schema is current. |
+| `gatehouse_database_up` | | 1 if the database answered at this collection and its schema is current. |
 | `gatehouse_redis_up` | | 1 if Redis answered (only with `redis`). |
-| `go_sql_*` | | The database connection pool. |
-| `gatehouse_build_info`, `go_build_info` | `version` | Build information. |
-| `go_*`, `process_*` | | Go runtime and process. |
+| `db_client_connection_count` | `db_client_connection_state` (`idle`, `used`) | The database connection pool, as the semantic conventions name it; also `db_client_connection_max`, `db_client_connection_wait_count_total` and `db_client_connection_wait_time_seconds_total`. |
+| `gatehouse_build_info` | `version` | Build information. |
+| `go_*` | | The Go runtime (`go_memory_used_bytes`, `go_goroutine_count`, ...), from OpenTelemetry's runtime instrumentation. |
+| `target_info` | `service_name`, `service_version`, ... | The resource. |
 
 **Labels stay few.** They never hold a user ID, an email, an address or a value from a
 request: routes are patterns, a `client` label is a configured client's ID, and every
 metadata-document or registered client (whose IDs anyone can mint) counts as `dynamic`.
 Sign-in methods outside the known set are `other`.
+
+## Tracing
+
+Off by default; with it off, nothing is instrumented and tracing costs nothing. With
+`telemetry.traces.enabled` (and `telemetry.otlp.endpoint`), Gatehouse exports spans over
+OTLP:
+
+- **A server span for every request**, named by the method and route pattern
+  (`GET /authorize`, `POST /realms/acme/token`), never the path.
+- **A client span for every outbound request**: to upstream providers (discovery, code
+  exchange, user info), webhooks, back-channel logout and CIBA pings, client metadata
+  documents and `jwks_uri` keys, the captcha provider, the breached-password check and the
+  text message provider. Each is named by its method and has `gatehouse.peer` (`upstream`,
+  `webhook`, `backchannel`, `client_metadata`, `jwks`, `captcha`, `breach_check`, `sms`).
+- **A span for every database statement**, named by its operation and table
+  (`SELECT users`), and one for every Redis command (with `redis`).
+
+**Propagation.** A request's W3C `traceparent` (and `tracestate`) is continued, and sent on
+in every outbound request the request makes, so a trace runs from your proxy or client
+through Gatehouse to the upstream provider. Background work (mail, webhook and back-channel
+deliveries) starts traces of its own.
+
+**Sampling.** `sample_ratio` (default `0.1`, 0 to 1) is the share of traces kept, decided
+from the trace ID. A child of one of Gatehouse's own sampled spans is always kept. A
+request with a `traceparent` from outside is continued in its trace, but sampled by
+`sample_ratio` whatever its sampled flag says: anyone on the internet can send that header,
+and it must not make every request recorded.
+
+**Statements.** `db_statements: true` adds each statement's SQL to its span (with
+placeholders, never the values). It is off by default: Gatehouse never logs its queries,
+and a statement's shape is seldom worth it.
+
+**Headers.** `telemetry.otlp.headers` (or `headers_file`, one `Name: value` per line, kept
+out of the config) are sent with every export, usually a collector's token.
+`insecure: true` exports without TLS, and only to a collector on localhost (a sidecar).
+
+## What is never recorded
+
+Metrics and spans hold only the method, the route pattern, the scheme, the status, the
+realm and Gatehouse's own labels (above), and for outbound requests the peer's host name.
+Never:
+
+- the raw path (it carries IDs), the query string (codes, states, login hints), any header
+  (cookies, `Authorization`, the user agent), or a request or response body;
+- the client's IP address, a user's ID, email, name or phone number, a token or a code;
+- an outbound request's path or query (an upstream's URLs or a client's `jwks_uri` can carry
+  identifiers);
+- a database or Redis statement's values (and the statement itself unless
+  `db_statements`), or an error's message: a failed span has `error.type`
+  (`db_error`, `connection`, `timeout`, a status code) and no exception event, since a
+  database's or a network error's text can quote an email, a hash or an address.
+
+That's also why Gatehouse instruments its HTTP server and client with its own small
+middleware rather than the contrib `otelhttp` package (which records the client's address,
+the user agent and outbound URLs with their queries), and the database with its own GORM
+callbacks rather than `gorm.io/plugin/opentelemetry` (which records error messages, and
+links database drivers Gatehouse doesn't use). Redis spans come from `redisotel`, with
+statements off.
 
 ## Health and readiness
 
@@ -222,11 +310,3 @@ Sign-in methods outside the known set are `other`.
 
 Both are under each realm's issuer (`/realms/acme/readyz`) and at the root with several
 realms, and on the metrics listener. They need no token and say nothing beyond the above.
-
-## Tracing
-
-OpenTelemetry tracing is not built in. Its Go SDK with the OTLP exporter and HTTP
-instrumentation adds about 7 MB (some 12%) to the binary, including gRPC, which Gatehouse
-doesn't otherwise use; for a single small binary that was too much for what logs, metrics
-and the audit log already show. Every log line is structured JSON, and a reverse proxy or
-service mesh in front of Gatehouse can trace requests at the edge.
