@@ -374,7 +374,7 @@ type ClaimMapper struct {
 var ReservedClaims = []string{
 	"iss", "sub", "aud", "exp", "iat", "nbf", "jti", "cnf", "act", "may_act", "client_id", "scope", "azp",
 	"nonce", "at_hash", "c_hash", "s_hash", "auth_time", "sid", "amr", "acr", "typ", "grant_id", "events",
-	"email", "email_verified", "name", "picture", "roles", "groups", "resource_access",
+	"email", "email_verified", "name", "picture", "locale", "roles", "groups", "resource_access",
 	"org_id", "org_name", "org_slug", "org_roles", "_claim_names", "_claim_sources",
 }
 

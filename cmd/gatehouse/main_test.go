@@ -206,7 +206,20 @@ func TestAuthzCommands(t *testing.T) {
 	ctx := context.Background()
 	list, _ := st.Users(ctx, "")
 	id := list[0].ID
-	c := func(args ...string) []string { return append(args, "--config", cfgPath) }
+	// Flags first, then "--": a user ID may start with "-".
+	c := func(args ...string) []string {
+		out := []string{args[0], args[1], "--config", cfgPath}
+		var pos []string
+		for i := 2; i < len(args); i++ {
+			if strings.HasPrefix(args[i], "--") && args[i] != id {
+				out = append(out, args[i], args[i+1])
+				i++
+			} else {
+				pos = append(pos, args[i])
+			}
+		}
+		return append(append(out, "--"), pos...)
+	}
 	for _, args := range [][]string{
 		c("groups", "create", "eng", "--description", "Engineering"),
 		c("groups", "create", "ops", "--parent", "eng"),

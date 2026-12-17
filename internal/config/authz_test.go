@@ -65,6 +65,7 @@ func TestAuthzConfigRejects(t *testing.T) {
 		"reserved claim":       strings.Replace(authzClient, "%s", ", claims: [{claim: sub, value: x}]", 1),
 		"reserved case":        strings.Replace(authzClient, "%s", ", claims: [{claim: Email, value: x}]", 1),
 		"reserved roles":       strings.Replace(authzClient, "%s", ", claims: [{claim: resource_access, value: x}]", 1),
+		"reserved locale":      strings.Replace(authzClient, "%s", ", claims: [{claim: locale, value: x}]", 1),
 		"mapper two sources":   "attributes: [{name: dept}]\n" + strings.Replace(authzClient, "%s", ", claims: [{claim: d, attribute: dept, value: x}]", 1),
 		"mapper no source":     strings.Replace(authzClient, "%s", ", claims: [{claim: d}]", 1),
 		"mapper unknown attr":  strings.Replace(authzClient, "%s", ", claims: [{claim: d, attribute: dept}]", 1),
