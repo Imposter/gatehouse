@@ -72,9 +72,11 @@ Turnstile, Google reCAPTCHA) and an optional account **lockout**.
 </td>
 <td width="50%" valign="top">
 
-### 🎨 Easy theming
+### 🎨 Easy theming, in your language
 A theme is a folder with a `theme.json`: **colours, logo, dark mode tokens, UI text** and
-extra CSS. Pick a theme per client or per resource, or replace the UI.
+extra CSS. Pick a theme per client or per resource, or replace the UI. Pages and emails are
+**localized** (English, German, Spanish, French, Brazilian Portuguese, Japanese, Simplified
+Chinese and right-to-left Arabic), chosen by `ui_locales`, the user or the browser.
 
 </td>
 </tr>
@@ -235,6 +237,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 | [Security](docs/security.md) | Protocol and browser protections, password policy, captchas, lockout, rate limits, email limits, reporting a vulnerability |
 | [Signing keys](docs/signing.md) | The ten algorithms, choosing one per client or resource, key rotation |
 | [Theming](docs/theming.md) | `theme.json`, tokens, strings, logos, CSP rules, replacing the UI |
+| [Localization](docs/localization.md) | Languages, how a page's is chosen, emails, per-language theme text, adding a language |
 | [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, introspection, protected resource metadata |
 | [Web apps](docs/web-apps.md) | Connecting an app with any OpenID Connect library, client authentication, services, logout, revocation |
 | [Administration](docs/admin.md) | The CLI and the admin API |

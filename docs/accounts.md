@@ -86,7 +86,8 @@ account from the account page. Only a verified provider email is stored (see
 
 The account page (`<issuer>/account`) lets people manage:
 
-- Their profile name.
+- Their profile name, and their language for the pages and emails
+  ([Localization](localization.md)). The `profile` scope shares it with apps as `locale`.
 - Their email. With SMTP, a change takes effect once the new address is confirmed, and the
   old address gets a notice. Without SMTP, it changes at once but stays unverified.
 - Their password: set, change (needs the current one) or remove.

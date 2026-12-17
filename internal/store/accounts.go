@@ -267,6 +267,11 @@ func (s *Store) UpdateName(ctx context.Context, userID, name string) error {
 	return s.q(ctx).Model(&User{}).Where("id = ?", userID).Updates(map[string]any{"name": name, "profile_locked": true}).Error
 }
 
+// SetLocale saves a user's chosen language ("" for none: the browser's).
+func (s *Store) SetLocale(ctx context.Context, userID, locale string) error {
+	return s.q(ctx).Model(&User{}).Where("id = ?", userID).Update("locale", locale).Error
+}
+
 // SetEmail changes a user's email. ErrConflict if another account owns it.
 func (s *Store) SetEmail(ctx context.Context, userID, email string, verified bool) error {
 	email = normEmail(email)

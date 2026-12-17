@@ -284,16 +284,18 @@ func (s *Server) notifyCIBA(r *http.Request, cl *client, u *store.User, binding 
 	if u.Email == "" || !u.EmailVerified {
 		return
 	}
-	intro := cl.DisplayName() + " asks to sign you in."
+	m := s.mailText(nil, u) // the client's request says nothing of the user's language
+	intro := m.T("mail.ciba.intro", "client", cl.DisplayName())
 	if binding != "" {
-		intro += " It shows this code: " + binding + "."
+		intro = m.T("mail.ciba.intro_code", "client", cl.DisplayName(), "code", binding)
 	}
 	s.sendMail(r, mailSecurity, u.Email, letter{
-		Subject: "Sign-in request from " + cl.DisplayName(),
-		Intro:   intro + " Approve or deny the request on your account page.",
-		Action:  "Review the request",
+		text:    m,
+		Subject: m.T("mail.ciba.subject", "client", cl.DisplayName()),
+		Intro:   intro,
+		Action:  m.T("mail.ciba.action"),
 		Link:    s.cfg.URL("/account") + "#sign-in-requests",
-		Note:    "If you didn't ask to sign in, deny it. It expires in " + human(s.cfg.Tokens.CIBARequestTTL.D()) + ".",
+		Note:    m.T("mail.ciba.note", "duration", m.duration(s.cfg.Tokens.CIBARequestTTL.D())),
 	})
 }
 

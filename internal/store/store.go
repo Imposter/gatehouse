@@ -244,6 +244,9 @@ type AuthParams struct {
 	ResponseAlg string `json:"response_alg,omitempty"`
 	// DPoPJKT binds the code to a DPoP key (RFC 9449 §10).
 	DPoPJKT string `json:"dpop_jkt,omitempty"`
+	// UILocales is the app's preferred languages for the pages (OpenID Connect ui_locales):
+	// well-formed BCP 47 tags, space-separated, most preferred first.
+	UILocales string `json:"ui_locales,omitempty"`
 }
 
 // CreateInteraction stores a pending login/consent and returns its (unhashed) ID.

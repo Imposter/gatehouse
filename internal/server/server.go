@@ -19,6 +19,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/cimd"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/i18n"
 	"github.com/Imposter/gatehouse/internal/jwks"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/mail"
@@ -87,6 +88,9 @@ type Server struct {
 	pwnedHTTP *http.Client
 	captcha   *captchaVerifier // nil without captcha
 	failures  failureCounts    // for captcha after_failures mode, without Redis
+	// The realm's offered languages, for matching (i18n.go).
+	matcher     *i18n.Matcher
+	matcherOnce sync.Once
 }
 
 func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Server, error) {
@@ -267,6 +271,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	api("GET "+p+"/api/v1/account/ciba", s.apiAccountCIBA)
 	api("POST "+p+"/api/v1/account/ciba/{id}", s.apiAccountCIBADecision)
 	api("GET "+p+"/api/v1/config", s.apiConfig)
+	api("POST "+p+"/api/v1/locale", s.apiSetLocale)
 
 	// Signing in inside an interaction.
 	handle("GET "+p+"/resume", s.limit("authorize", http.HandlerFunc(s.handleResume)))
@@ -305,6 +310,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	handleFunc("GET "+p+"/theme/{name}/assets/{file}", s.handleThemeAsset)
 
 	handleFunc("GET "+p+"/ui/assets/{file...}", s.handleUIAsset)
+	handleFunc("GET "+p+"/ui/locales/{file}", s.handleCatalog)
 	handleFunc("GET "+p+"/ui/{page}", s.handleUIPage)
 	handleFunc("GET "+p+"/ui/{$}", s.handleUIPage)
 
@@ -521,7 +527,14 @@ func (s *Server) uiURL(page string, q url.Values) string {
 // errorPage sends the browser to the UI's error page. The code is one of a fixed set the
 // UI knows how to explain; nothing from the request is reflected.
 func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, code string) {
-	http.Redirect(w, r, s.uiURL("error", url.Values{"code": {code}}), http.StatusSeeOther)
+	q := url.Values{"code": {code}}
+	// An app's ui_locales holds for the error page about its request too.
+	if r.Form != nil {
+		if l := cleanUILocales(r.Form.Get("ui_locales")); l != "" {
+			q.Set("ui_locales", l)
+		}
+	}
+	http.Redirect(w, r, s.uiURL("error", q), http.StatusSeeOther)
 }
 
 func (s *Server) Prune(ctx context.Context) error {

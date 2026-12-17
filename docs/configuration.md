@@ -963,6 +963,21 @@ A refresh token is issued with every authorization code exchange, to clients wit
 | `ui.themes_dir` | none | Your theme folders. |
 | `ui.dir` | none | Serve your own UI build instead of the embedded one. |
 
+## Localization
+
+The pages and emails are in one of the offered languages: the app's `ui_locales`, the
+user's saved choice, the language picker's cookie, `Accept-Language`, then the default. See
+[Localization](localization.md).
+
+| Key | Default | |
+|---|---|---|
+| `i18n.default_locale` | `en` | The language when nothing else matches. Must be one of `i18n.locales`. |
+| `i18n.locales` | every shipped language | The languages offered: `en`, `de`, `es`, `fr`, `pt-BR`, `ja`, `zh-Hans`, `ar`. Discovery lists them as `ui_locales_supported`. |
+| `i18n.picker` | `true` | A language picker under the sign-in pages (when more than one language is offered). |
+
+Tags are matched case-insensitively and stored in canonical form (`pt-br` is `pt-BR`). Each
+realm may set its own.
+
 ## Rate limits
 
 These limits are per client IP, per minute.

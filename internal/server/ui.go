@@ -37,7 +37,7 @@ func (s *Server) handleUIPage(w http.ResponseWriter, r *http.Request) {
 		// Only the pages that may show the widget allow the provider's origins.
 		w.Header().Set("Content-Security-Policy", captchaCSP(&s.cfg.Captcha))
 	}
-	w.Write(b)
+	w.Write(s.localizePage(w, r, b))
 }
 
 func (s *Server) handleUIAsset(w http.ResponseWriter, r *http.Request) {

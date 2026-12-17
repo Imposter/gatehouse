@@ -84,7 +84,10 @@ function scriptURL(c: CaptchaSettings): string {
   if (c.provider === "turnstile") return "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
   const host = c.script_host ?? "www.google.com";
   const render = c.provider === "recaptcha_v3" ? encodeURIComponent(c.site_key) : "explicit";
-  return `https://${host}/recaptcha/api.js?render=${render}`;
+  // The widget in the page's language (Google's codes: zh-CN rather than zh-Hans).
+  const lang = document.documentElement.lang;
+  const hl = lang ? `&hl=${encodeURIComponent(lang === "zh-Hans" ? "zh-CN" : lang)}` : "";
+  return `https://${host}/recaptcha/api.js?render=${render}${hl}`;
 }
 
 const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;

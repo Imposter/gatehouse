@@ -4,16 +4,13 @@ import { api, ApiError, go, type CIBARequest, type CIBARequests } from "../api";
 import { Alert, errorCode } from "../ui";
 import { Section } from "./Security";
 
-function when(unix: number) {
-  return new Date(unix * 1000).toLocaleTimeString(undefined, { timeStyle: "short" });
-}
-
 /**
  * Sign-in requests (OpenID Connect CIBA): apps that asked to sign the user in from
  * elsewhere, waiting for their approval. Shown only while there are some.
  */
 export function SignInRequests({ csrf }: { csrf: string }) {
-  const { t } = useUI();
+  const { t, fmt } = useUI();
+  const when = fmt.time;
   const [data, setData] = useState<CIBARequests>();
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);

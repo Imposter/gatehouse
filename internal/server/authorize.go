@@ -58,7 +58,8 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		IntrospectionAuthSigningAlgs:           assertionAlgs,
 		CodeChallengeMethodsSupported:          []string{"S256"},
 		PromptValuesSupported:                  []string{"none", "login", "consent"},
-		ClaimsSupported:                        []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "email", "email_verified", "name", "picture", "roles"},
+		UILocalesSupported:                     s.offeredLocales(),
+		ClaimsSupported:                        []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "email", "email_verified", "name", "picture", "locale", "roles"},
 		ClaimsParameterSupported:               false,
 		RequestParameterSupported:              true,  // signed request objects only
 		RequestURIParameterSupported:           false, // only PAR's URNs: request objects are never fetched
@@ -114,6 +115,7 @@ type providerMetadata struct {
 	IntrospectionAuthSigningAlgs           []string `json:"introspection_endpoint_auth_signing_alg_values_supported"`
 	CodeChallengeMethodsSupported          []string `json:"code_challenge_methods_supported"`
 	PromptValuesSupported                  []string `json:"prompt_values_supported"`
+	UILocalesSupported                     []string `json:"ui_locales_supported"`
 	ClaimsSupported                        []string `json:"claims_supported"`
 	ClaimsParameterSupported               bool     `json:"claims_parameter_supported"`
 	RequestParameterSupported              bool     `json:"request_parameter_supported"`
@@ -319,7 +321,7 @@ func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthPa
 	default:
 		return fail("invalid_request", "response_mode must be query, query.jwt or jwt")
 	}
-	for _, k := range []string{"state", "response_type", "code_challenge", "code_challenge_method", "scope", "nonce", "prompt", "max_age", "dpop_jkt"} {
+	for _, k := range []string{"state", "response_type", "code_challenge", "code_challenge_method", "scope", "nonce", "prompt", "max_age", "dpop_jkt", "ui_locales"} {
 		if _, ok := get(k); !ok {
 			return fail("invalid_request", "duplicate parameter "+k)
 		}
@@ -380,6 +382,8 @@ func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthPa
 		return fail("invalid_request", "prompt=none cannot be combined")
 	}
 	p.Prompt = prompt
+	uiLocales, _ := get("ui_locales")
+	p.UILocales = cleanUILocales(uiLocales) // a hint: tags Gatehouse can't read are ignored
 	if ma, _ := get("max_age"); ma != "" {
 		n, err := strconv.ParseInt(ma, 10, 64)
 		if err != nil || n < 0 {

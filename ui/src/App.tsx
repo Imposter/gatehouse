@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { loadTheme, type Theme } from "./theme";
 import { makeStrings, type Strings } from "./strings";
+import { chooseLocale, formatter, languageName, loadCatalog, readBoot, type Boot } from "./i18n";
 import { Login } from "./pages/Login";
 import { Consent } from "./pages/Consent";
 import { Logout } from "./pages/Logout";
@@ -16,9 +17,15 @@ interface Ctx {
   theme?: Theme;
   t: Strings;
   setTheme: (name: string) => void;
+  /** The page's language, and dates and times in it. */
+  locale: string;
+  boot: Boot;
+  fmt: ReturnType<typeof formatter>;
 }
 
-const ThemeCtx = createContext<Ctx>({ t: makeStrings(), setTheme: () => {} });
+const boot = readBoot();
+
+const ThemeCtx = createContext<Ctx>({ t: makeStrings(), setTheme: () => {}, locale: "en", boot, fmt: formatter("en") });
 export const useUI = () => useContext(ThemeCtx);
 
 function page(): string {
@@ -29,18 +36,55 @@ function page(): string {
 export function App() {
   const [theme, setThemeState] = useState<Theme>();
   const [themeName, setTheme] = useState<string>();
+  // undefined: still loading; null: English, built in.
+  const [catalog, setCatalog] = useState<Record<string, string> | null | undefined>(boot.locale === "en" ? null : undefined);
   useEffect(() => {
     if (!themeName) return;
     loadTheme(themeName).then(setThemeState, () => loadTheme("default").then(setThemeState, () => {}));
   }, [themeName]);
-  const t = makeStrings(theme?.strings);
+  useEffect(() => {
+    if (catalog !== undefined) return;
+    loadCatalog(boot).then(
+      (c) => setCatalog(c ?? null),
+      () => setCatalog(null),
+    );
+  }, []);
+  const locale = catalog === null && boot.locale !== "en" ? "en" : boot.locale;
+  const t = useMemo(
+    () => makeStrings(locale, catalog ?? undefined, theme?.strings, theme?.locale_strings?.[locale]),
+    [locale, catalog, theme],
+  );
+  const fmt = useMemo(() => formatter(locale), [locale]);
   useEffect(() => {
     document.title = t("app.name");
-  }, [theme]);
+    const root = document.documentElement;
+    root.lang = locale;
+    if (locale === "en" && boot.locale !== "en") root.dir = "ltr"; // the catalog failed: English
+  }, [t, locale]);
+  // Wait for the catalog rather than flash English text.
+  if (catalog === undefined) return null;
   return (
-    <ThemeCtx.Provider value={{ theme, t, setTheme }}>
+    <ThemeCtx.Provider value={{ theme, t, setTheme, locale, boot, fmt }}>
       <Router />
     </ThemeCtx.Provider>
+  );
+}
+
+/** The language picker on the sign-in pages: shown when Gatehouse offers it. */
+export function LanguagePicker() {
+  const { t, locale, boot: b } = useUI();
+  if (!b.picker || b.locales.length < 2) return null;
+  return (
+    <div className="gh-language">
+      <label htmlFor="gh-language">{t("language.label")}</label>
+      <select id="gh-language" className="gh-select" value={locale} onChange={(e) => chooseLocale(e.target.value).catch(() => {})}>
+        {b.locales.map((l) => (
+          <option key={l} value={l} lang={l}>
+            {languageName(l)}
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }
 
@@ -136,6 +180,7 @@ export function Card({ children, wide }: { children: ReactNode; wide?: boolean }
         </header>
         {children}
       </div>
+      {!wide && <LanguagePicker />}
     </main>
   );
 }
