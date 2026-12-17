@@ -197,6 +197,28 @@ Emailed codes and links (`local.email_code`, `local.magic_link`) are off by defa
   both factors. It is only offered as an alternative when another factor is enrolled, or
   when a policy needs a second step.
 
+## Text messages
+
+SMS codes (`sms`) are off by default. NIST SP 800-63B lists them as a restricted
+authenticator: a number can be taken over by a SIM swap or a port-out, and messages can be
+intercepted. Offer them where people have nothing better, and steer them to an
+authenticator app or a passkey.
+
+- **Toll fraud.** Attackers trigger messages to premium numbers they are paid for. So
+  `allowed_prefixes` is required (there is no "send anywhere"), `blocked_prefixes` can carve
+  out ranges, and messages are capped per number (hour and day), per account (day), per
+  network (hour) and per realm (`daily_cap`), shared through Redis when it is set up.
+  Refused messages are audited (`sms_dropped`) and count against nothing. Only a signed-in
+  account with a recent sign-in, or a sign-in that already passed its password, can cause a
+  message.
+- **Codes** are bound to what they're for (one sign-in, or one account's number change),
+  kept as an HMAC, expire after `code_ttl`, work once and allow 5 guesses. Guesses also count
+  toward the account's second-factor throttle and lockout.
+- **Numbers** must be E.164 and are saved only after their code comes back. Logs and audit
+  events show them masked.
+- Provider credentials come from files or the environment (`auth_token_file`,
+  `secret_file`, `${VAR}`), and the webhook body is signed.
+
 ## Captchas
 
 Optional Cloudflare Turnstile or Google reCAPTCHA (v2 or v3) in front of sign-up, password

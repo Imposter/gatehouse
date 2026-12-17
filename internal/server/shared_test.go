@@ -179,3 +179,42 @@ func TestServerUsesRedis(t *testing.T) {
 		t.Fatal("nothing in Redis")
 	}
 }
+
+// Text message limits span an hour and a day across instances; a message refused by the
+// daily limit takes nothing from the hourly one.
+func TestSharedSMSQuotas(t *testing.T) {
+	mr := miniredis.RunT(t)
+	clock := newTestClock()
+	a, b := testShared(t, mr, clock), testShared(t, mr, clock)
+	ctx := context.Background()
+	allow := func(r *shared, hourLimit, dayLimit int) bool {
+		ok, err := r.allowQuotas(ctx, "sms", []quotaWindow{
+			{keys: []string{"num:+1"}, limits: []int{hourLimit}, window: time.Hour},
+			{keys: []string{"realm:x"}, limits: []int{dayLimit}, window: 24 * time.Hour},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !allow(a, 2, 1) || allow(b, 2, 1) {
+		t.Fatal("daily cap not shared")
+	}
+	// The refused one didn't count against the hour: one more fits there.
+	if !allow(b, 2, 5) || allow(a, 2, 5) {
+		t.Fatal("hourly limit counted a refused message")
+	}
+	clock.add(2*time.Hour + time.Second)
+	if !allow(a, 2, 5) {
+		t.Fatal("not allowed after the hour")
+	}
+	// The in-memory fallback behaves the same.
+	q := newSMSQuota()
+	h := quotaWindow{keys: []string{"num:+1"}, limits: []int{2}}
+	if !q.allow(h, quotaWindow{keys: []string{"r"}, limits: []int{1}}) || q.allow(h, quotaWindow{keys: []string{"r"}, limits: []int{1}}) {
+		t.Fatal("memory: daily cap")
+	}
+	if !q.allow(h, quotaWindow{keys: []string{"r2"}, limits: []int{5}}) || q.allow(h, quotaWindow{keys: []string{"r2"}, limits: []int{5}}) {
+		t.Fatal("memory: hourly limit counted a refused message")
+	}
+}

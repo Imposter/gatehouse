@@ -254,7 +254,7 @@ export function TwoStep({ data, reload }: { data: Account; reload: Reload }) {
               </button>
             )}
           </li>
-          {(sec.totp || sec.passkeys.length > 0) && (
+          {(sec.totp || sec.passkeys.length > 0 || (sec.phone_verified && sec.features.sms)) && (
             <li>
               <div>
                 <div className="gh-strong">{t("account.recovery")}</div>
@@ -275,6 +275,69 @@ export function TwoStep({ data, reload }: { data: Account; reload: Reload }) {
   );
 }
 
+/** The account's phone number: added once the code texted to it is typed back. */
+export function Phone({ data, reload }: { data: Account; reload: Reload }) {
+  const { t } = useUI();
+  const sec = data.security;
+  const [phone, setPhone] = useState("");
+  const [sent, setSent] = useState<string>();
+  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState<string[]>();
+  const a = useAction(reload);
+  if (!sec.features.phone) return null;
+  return (
+    <Section title={t("account.phone")}>
+      {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(undefined)} />}
+      <Alert code={a.err} />
+      {sec.phone && !sent && (
+        <ul className="gh-list">
+          <li>
+            <div>
+              <div className="gh-strong" dir="ltr">{sec.phone}</div>
+              <div className="gh-muted gh-small">
+                {t(!sec.phone_verified ? "account.phone_unverified" : sec.features.sms ? "account.phone_sms_on" : "account.phone_verified")}
+              </div>
+            </div>
+            <button className="gh-button gh-button-small gh-button-secondary" disabled={a.busy} onClick={() => a.run(() => api.del("/api/v1/account/phone", data.csrf))}>
+              {t("account.phone_remove")}
+            </button>
+          </li>
+        </ul>
+      )}
+      {sent ? (
+        <Form
+          submit={t("mfa.verify")}
+          onSubmit={async () => {
+            const r = await guarded(api.post<{ recovery_codes?: string[] }>("/api/v1/account/phone/verify", data.csrf, { code }));
+            setSent(undefined);
+            setCode("");
+            setPhone("");
+            if (r.recovery_codes) setCodes(r.recovery_codes);
+            await reload();
+          }}
+          secondary={
+            <button type="button" className="gh-button gh-button-secondary gh-push" onClick={() => setSent(undefined)}>
+              {t("consent.deny")}
+            </button>
+          }
+        >
+          <p className="gh-muted">{t("account.phone_sent", { phone: sent })}</p>
+          <Field label={t("mfa.code")} value={code} onChange={setCode} autoComplete="one-time-code" inputMode="numeric" autoFocus />
+        </Form>
+      ) : (
+        <Form
+          submit={t(sec.phone ? "account.phone_change" : "account.phone_add")}
+          onSubmit={async () => {
+            await guarded(api.post("/api/v1/account/phone", data.csrf, { phone }));
+            setSent(phone);
+          }}
+        >
+          <Field label={t("account.phone_new")} type="tel" value={phone} onChange={setPhone} autoComplete="tel" hint={t("account.phone_hint")} />
+        </Form>
+      )}
+    </Section>
+  );
+}
 
 export function Passkeys({ data, reload }: { data: Account; reload: Reload }) {
   const { t, fmt } = useUI();

@@ -24,7 +24,8 @@ import (
 
 const (
 	codeKeyEmail = "email:" // + interaction hash: a sign-in code (and link)
-	codeKeyMFA   = "mfa:"   // + interaction hash: a second step by email or text message
+	codeKeyMFA   = "mfa:"   // + method, ":" and interaction hash: a second step by email or text message
+	codeKeyPhone = "phone:" // + user ID: confirming a phone number added on the account page
 )
 
 // apiEmailCodeStep answers a request for a sign-in code: the code page, and whether the
@@ -286,7 +287,7 @@ func (s *Server) apiMFASend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_request"})
 		return
 	}
-	key := codeKeyMFA + ix.IDHash
+	key := codeKeyMFA + body.Method + ":" + ix.IDHash
 	switch body.Method {
 	case factorEmail:
 		ttl := s.cfg.Local.EmailCode.TTL.D()
@@ -308,7 +309,7 @@ func (s *Server) apiMFASend(w http.ResponseWriter, r *http.Request) {
 			ValidFor: ttl,
 		})
 	case factorSMS:
-		if code := s.sendSMSCode(w, r, key, u, userPhone(u), "sms.mfa"); code == "" {
+		if !s.sendSMSCode(w, r, key, u, userPhone(u), "mfa") {
 			return
 		}
 	}
@@ -321,13 +322,9 @@ type apiCodeSent struct {
 }
 
 // checkSentCode checks the code for a second step sent by email or text message.
-func (s *Server) checkSentCode(r *http.Request, ix *store.Interaction, u *store.User, typed string) bool {
-	c, err := s.store.TryLoginCode(r.Context(), codeKeyMFA+ix.IDHash, maxCodeAttempts)
-	if err != nil || c.UserID != u.ID || !s.codeMatches(c, typed) {
-		return false
-	}
-	used, err := s.store.UseLoginCode(r.Context(), c.Key)
-	return err == nil && used
+func (s *Server) checkSentCode(r *http.Request, ix *store.Interaction, u *store.User, method, typed string) bool {
+	_, ok := s.checkCode(r.Context(), codeKeyMFA+method+":"+ix.IDHash, u.ID, typed)
+	return ok
 }
 
 func without(list []string, v string) []string {

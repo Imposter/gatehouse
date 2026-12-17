@@ -274,7 +274,7 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 				s.audit(r, store.AuditEvent{Event: "recovery_code_used", UserID: u.ID})
 			}
 		case factorEmail, factorSMS:
-			ok = s.checkSentCode(r, ix, u, body.Code)
+			ok = s.checkSentCode(r, ix, u, body.Method, body.Code)
 		}
 	}
 	if !ok {

@@ -423,6 +423,53 @@ passkeys:
 `passkeys.enabled: false`. Use `localhost` for local testing. Passkeys are created as
 discoverable credentials with user verification required.
 
+## SMS
+
+Codes by text message: a second factor, and the check that a number people add on the
+account page is theirs. Off unless `provider` is set. NIST SP 800-63B calls SMS a
+*restricted* authenticator (SIM swaps, number porting, interception), so prefer TOTP or
+passkeys; see [Security](security.md#text-messages).
+
+```yaml
+sms:
+  provider: twilio             # twilio_verify | twilio | webhook
+  allowed_prefixes: ["+1", "+44"] # required: E.164 prefixes (country codes or longer)
+  blocked_prefixes: ["+1900"]  # refused even under an allowed prefix
+  second_factor: true          # default true; false only verifies numbers
+  code_ttl: 5m                 # default 5m, 1m to 15m
+  code_length: 6               # default 6, 6 to 8 (twilio_verify makes its own)
+  timeout: 10s                 # one call to the provider; default 10s
+  limits:
+    per_number_per_hour: 3     # default 3
+    per_number_per_day: 10     # default 10
+    per_account_per_day: 10    # default 10
+    per_network_per_hour: 10   # default 10
+    daily_cap: 500             # the realm's messages per day, all numbers; default 500
+  twilio:
+    account_sid: AC0123...     # twilio and twilio_verify
+    auth_token_file: /run/secrets/twilio # or auth_token: ${TWILIO_AUTH_TOKEN}
+    from: "+14155550199"       # twilio: from or messaging_service_sid
+    # messaging_service_sid: MG0123...
+    # verify_service_sid: VA0123...   # twilio_verify
+  # webhook:
+  #   url: https://sms-gateway.internal/send
+  #   secret_file: /run/secrets/sms-webhook # at least 32 characters
+```
+
+- `twilio_verify`: Twilio Verify makes, sends and checks the code (and picks the message
+  and its language). Gatehouse still binds the code to the sign-in and counts guesses.
+- `twilio`: Gatehouse makes the code and sends its own localized message through
+  Programmable Messaging.
+- `webhook`: Gatehouse POSTs `{"to", "message", "code", "locale"}` as JSON to `url`, with a
+  `Gatehouse-Signature: t=<unix time>,v1=<hex>` header, where `v1` is HMAC-SHA256 of
+  `<t>.<body>` under the secret. Check the signature and reject old `t` values. Any 2xx
+  answer is success. The URL must be https (http only to localhost).
+- Every limit applies before a message is sent, and a message refused by one counts against
+  none. With [Redis](#redis) they are shared by every instance, otherwise per instance.
+- People add a number on the account page (a recent sign-in is needed). It is saved once
+  the texted code is typed back; until then the old number stays. Removing it, or an admin
+  MFA reset, removes the second factor. `amr` gets `sms mfa`.
+
 ## SMTP
 
 ```yaml

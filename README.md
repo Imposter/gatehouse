@@ -43,9 +43,10 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 
 ### 🔑 Sign-in your way
 **Upstream OpenID Connect providers** (Google or any issuer) and **OAuth 2.0 providers**
-(GitHub, Discord, Facebook, X presets, or any with a user info API), **local password accounts**
+(GitHub, Discord, Facebook, X presets, or any with a user info API), **local password accounts**,
 **passkeys**, and optional **emailed codes and sign-in links** that only work in the browser
-that asked. TOTP and passkeys work as second factors, with recovery codes.
+that asked. TOTP and passkeys work as second factors, with recovery codes; **SMS codes**
+(Twilio Verify, Twilio or your own webhook, with toll-fraud limits) are an opt-in one.
 
 </td>
 <td width="50%" valign="top">
@@ -236,7 +237,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 
 | Guide | What it covers |
 |---|---|
-| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMTP, roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
+| [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMS, SMTP, roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
 | [Organizations](docs/organizations.md) | B2B organizations: members and roles, invitations, the organization picker, org claims, home realm discovery |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |
 | [Security](docs/security.md) | Protocol and browser protections, password policy, captchas, lockout, rate limits, email limits, reporting a vulnerability |

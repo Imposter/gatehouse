@@ -378,6 +378,26 @@ var migrations = []*gormigrate.Migration{
 			return tx.Table("login_codes").AutoMigrate(&loginCode022{})
 		},
 	},
+	{
+		// A user's phone number, for codes by text message.
+		ID: "023_user_phone",
+		Migrate: func(tx *gorm.DB) error {
+			type user023 struct {
+				Phone         string `gorm:"column:phone;not null;default:''"`
+				PhoneVerified bool   `gorm:"column:phone_verified;not null;default:false"`
+			}
+			m := tx.Table("users").Migrator()
+			for _, f := range []string{"Phone", "PhoneVerified"} {
+				if m.HasColumn(&user023{}, f) {
+					continue
+				}
+				if err := m.AddColumn(&user023{}, f); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references
