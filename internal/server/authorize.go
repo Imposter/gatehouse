@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -19,34 +20,49 @@ var standardScopes = []string{"openid", "profile", "email", "roles", "offline_ac
 var pkceChallenge = regexp.MustCompile(`^[A-Za-z0-9_-]{43,128}$`)
 
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
-	authMethods := []string{"none", "client_secret_basic", "client_secret_post"}
+	authMethods := []string{config.AuthNone, config.AuthSecretBasic, config.AuthSecretPost, config.AuthPrivateKeyJWT}
+	if s.cfg.MTLS.Enabled() {
+		if s.cfg.MTLS.Roots() != nil {
+			authMethods = append(authMethods, config.AuthTLS)
+		}
+		authMethods = append(authMethods, config.AuthSelfSignedTLS)
+	}
+	assertionAlgs := keys.AssertionAlgorithms()
 	doc := map[string]any{
-		"issuer":                                         s.cfg.Issuer,
-		"authorization_endpoint":                         s.cfg.URL("/authorize"),
-		"token_endpoint":                                 s.cfg.URL("/token"),
-		"userinfo_endpoint":                              s.cfg.URL("/userinfo"),
-		"jwks_uri":                                       s.cfg.URL("/jwks.json"),
-		"revocation_endpoint":                            s.cfg.URL("/revoke"),
-		"end_session_endpoint":                           s.cfg.URL("/logout"),
-		"scopes_supported":                               s.cfg.AllScopes(),
-		"response_types_supported":                       []string{"code"},
-		"response_modes_supported":                       []string{"query"},
-		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
-		"subject_types_supported":                        []string{"public"},
-		"id_token_signing_alg_values_supported":          s.keys.Algorithms(),
-		"token_endpoint_auth_methods_supported":          authMethods,
-		"revocation_endpoint_auth_methods_supported":     authMethods,
-		"code_challenge_methods_supported":               []string{"S256"},
-		"prompt_values_supported":                        []string{"none", "login", "consent"},
-		"claims_supported":                               []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "email", "email_verified", "name", "picture", "roles"},
-		"claims_parameter_supported":                     false,
-		"request_parameter_supported":                    false,
-		"request_uri_parameter_supported":                false,
-		"client_id_metadata_document_supported":          *s.cfg.CIMD.Enabled,
-		"authorization_response_iss_parameter_supported": true,
+		"issuer":                                                   s.cfg.Issuer,
+		"authorization_endpoint":                                   s.cfg.URL("/authorize"),
+		"token_endpoint":                                           s.cfg.URL("/token"),
+		"userinfo_endpoint":                                        s.cfg.URL("/userinfo"),
+		"jwks_uri":                                                 s.cfg.URL("/jwks.json"),
+		"revocation_endpoint":                                      s.cfg.URL("/revoke"),
+		"end_session_endpoint":                                     s.cfg.URL("/logout"),
+		"scopes_supported":                                         s.cfg.AllScopes(),
+		"response_types_supported":                                 []string{"code"},
+		"response_modes_supported":                                 []string{"query"},
+		"grant_types_supported":                                    []string{config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds},
+		"subject_types_supported":                                  []string{"public"},
+		"id_token_signing_alg_values_supported":                    s.keys.Algorithms(),
+		"token_endpoint_auth_methods_supported":                    authMethods,
+		"revocation_endpoint_auth_methods_supported":               authMethods,
+		"introspection_endpoint":                                   s.cfg.URL("/introspect"),
+		"introspection_endpoint_auth_methods_supported":            authMethods[1:], // not none
+		"token_endpoint_auth_signing_alg_values_supported":         assertionAlgs,
+		"revocation_endpoint_auth_signing_alg_values_supported":    assertionAlgs,
+		"introspection_endpoint_auth_signing_alg_values_supported": assertionAlgs,
+		"code_challenge_methods_supported":                         []string{"S256"},
+		"prompt_values_supported":                                  []string{"none", "login", "consent"},
+		"claims_supported":                                         []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "email", "email_verified", "name", "picture", "roles"},
+		"claims_parameter_supported":                               false,
+		"request_parameter_supported":                              false,
+		"request_uri_parameter_supported":                          false,
+		"client_id_metadata_document_supported":                    *s.cfg.CIMD.Enabled,
+		"authorization_response_iss_parameter_supported":           true,
 	}
 	if s.cfg.DCR.Enabled {
 		doc["registration_endpoint"] = s.cfg.URL("/register")
+	}
+	if s.cfg.MTLS.Enabled() {
+		doc["tls_client_certificate_bound_access_tokens"] = true
 	}
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("Content-Type", "application/json")
@@ -114,7 +130,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cl, err := s.resolveClient(r.Context(), clientID)
-	if err != nil {
+	if err != nil || !cl.allowsGrant(config.GrantAuthCode) {
 		s.errorPage(w, r, "invalid_client")
 		return
 	}

@@ -27,7 +27,10 @@ import (
 	"syscall"
 	"time"
 
+	jose "github.com/go-jose/go-jose/v4"
+
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/keys"
 )
 
 // Error is a refusal; its message is safe to log and show to admins.
@@ -46,7 +49,12 @@ type Document struct {
 	RedirectURIs []string `json:"redirect_uris"`
 	// IDTokenAlg is id_token_signed_response_alg, if the document sets one.
 	IDTokenAlg string `json:"id_token_signed_response_alg,omitempty"`
-	Host       string `json:"-"`
+	// AuthMethod is "none" or "private_key_jwt". A private_key_jwt client publishes its
+	// keys inline (JWKS) or at JWKSURI, on the client_id's own host.
+	AuthMethod string              `json:"-"`
+	JWKS       *jose.JSONWebKeySet `json:"-"`
+	JWKSURI    string              `json:"-"`
+	Host       string              `json:"-"`
 }
 
 // Cache stores fetched documents (the database, in production).
@@ -333,8 +341,14 @@ func (f *Fetcher) validate(clientID, host string, raw []byte) (*Document, error)
 			return nil, refuse("metadata document must not contain %s", k)
 		}
 	}
+	out := &Document{ClientID: clientID, ClientName: name, Host: host, AuthMethod: "none"}
 	if m, ok := doc["token_endpoint_auth_method"]; ok && m != "none" {
-		return nil, refuse("only public clients (token_endpoint_auth_method none) are supported")
+		if m != "private_key_jwt" {
+			return nil, refuse("token_endpoint_auth_method must be none or private_key_jwt")
+		}
+		if err := documentKeys(doc, host, out); err != nil {
+			return nil, err
+		}
 	}
 	if gt, ok := doc["grant_types"]; ok {
 		list, ok := gt.([]any)
@@ -357,7 +371,6 @@ func (f *Fetcher) validate(clientID, host string, raw []byte) (*Document, error)
 	if !ok || len(list) == 0 {
 		return nil, refuse("metadata document has no redirect_uris")
 	}
-	out := &Document{ClientID: clientID, ClientName: name, Host: host}
 	if v, ok := doc["id_token_signed_response_alg"]; ok {
 		alg, _ := v.(string)
 		if alg == "" || strings.HasPrefix(alg, "HS") || strings.EqualFold(alg, "none") {
@@ -393,6 +406,37 @@ func (f *Fetcher) validate(clientID, host string, raw []byte) (*Document, error)
 		out.LogoURI = v
 	}
 	return out, nil
+}
+
+// documentKeys reads the keys of a private_key_jwt client: an inline jwks, or a jwks_uri on
+// the client_id's own host (which is allowlisted), over https on the default port.
+func documentKeys(doc map[string]any, host string, out *Document) error {
+	out.AuthMethod = "private_key_jwt"
+	rawKeys, hasKeys := doc["jwks"]
+	uri, hasURI := doc["jwks_uri"]
+	switch {
+	case hasKeys == hasURI:
+		return refuse("a private_key_jwt client needs jwks or jwks_uri (one of them)")
+	case hasKeys:
+		raw, err := json.Marshal(rawKeys)
+		if err != nil {
+			return refuse("invalid jwks")
+		}
+		set, err := keys.ParseClientJWKS(raw)
+		if err != nil {
+			return refuse("jwks: %s", err.Error())
+		}
+		out.JWKS = set
+	default:
+		s, _ := uri.(string)
+		u, err := url.Parse(s)
+		if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || strings.Contains(s, "#") ||
+			(u.Port() != "" && u.Port() != "443") || !strings.EqualFold(u.Hostname(), host) {
+			return refuse("jwks_uri must be an https URL on the client_id's host")
+		}
+		out.JWKSURI = s
+	}
+	return nil
 }
 
 type inflight struct {

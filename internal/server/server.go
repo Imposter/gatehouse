@@ -19,6 +19,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/cimd"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/jwks"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/store"
@@ -40,6 +41,8 @@ type Options struct {
 	UpstreamHTTPClient *http.Client
 	// CIMDTransport fetches client metadata documents. nil: the address-guarded transport.
 	CIMDTransport http.RoundTripper
+	// JWKSTransport fetches clients' jwks_uri key sets. nil: the address-guarded transport.
+	JWKSTransport http.RoundTripper
 	// UI is the built React app (index.html and assets/). Overridden by ui.dir in config.
 	UI     fs.FS
 	Logger *slog.Logger
@@ -52,6 +55,7 @@ type Server struct {
 	store     *store.Store
 	keys      *keys.Set
 	cimd      *cimd.Fetcher
+	jwks      *jwks.Fetcher
 	log       *slog.Logger
 	ui        fs.FS
 	themes    *themeSet
@@ -84,6 +88,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		s.upHTTP = &http.Client{Timeout: 10 * time.Second}
 	}
 	s.cimd = cimd.New(&cfg.CIMD, st, opts.CIMDTransport)
+	s.jwks = jwks.New(opts.JWKSTransport)
 	s.ui = opts.UI
 	if cfg.UI.Dir != "" {
 		s.ui = osDirFS(cfg.UI.Dir)
@@ -192,6 +197,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	handle(p+"/authorize", s.limit("authorize", http.HandlerFunc(s.handleAuthorize)))
 	handle(p+"/token", cors(s.limit("token", http.HandlerFunc(s.handleToken))))
 	handle(p+"/revoke", cors(s.limit("token", http.HandlerFunc(s.handleRevoke))))
+	handle(p+"/introspect", s.limit("token", http.HandlerFunc(s.handleIntrospect)))
 	handle(p+"/userinfo", cors(s.limit("api", http.HandlerFunc(s.handleUserinfo))))
 	handle(p+"/logout", s.limit("api", http.HandlerFunc(s.handleEndSession)))
 	if s.cfg.DCR.Enabled {

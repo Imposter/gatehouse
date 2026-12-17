@@ -61,6 +61,9 @@ func r8Dump(t *testing.T, db *gorm.DB) map[string][]string {
 	return out
 }
 
+// tablesAddedAfter009 are the tables migrations after 009 create.
+var tablesAddedAfter009 = []string{"jtis"}
+
 // r8OldStore opens a database with the 04582cb schema (no references to users) without
 
 // migrating, and fills every table for two users through the store's own methods.
@@ -121,7 +124,8 @@ func TestRepairKeepsEveryRow(t *testing.T) {
 			t.Errorf("%s changed in the repair:\n before %d rows %v\n after  %d rows %v", tbl, len(rows), rows, len(after[tbl]), after[tbl])
 		}
 	}
-	if len(after) != len(before) {
+	// Later migrations add tables of their own.
+	if len(after) != len(before)+len(tablesAddedAfter009) {
 		t.Errorf("tables before %d, after %d", len(before), len(after))
 	}
 	if st.kind == SQLite {

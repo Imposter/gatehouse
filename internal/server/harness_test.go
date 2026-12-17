@@ -187,6 +187,7 @@ type env struct {
 	store   *store.Store
 	keys    *keys.Set
 	cimd    *cimdDocs
+	jwks    *cimdDocs // documents served at jwks_uri URLs
 	mail    *fakeMailer
 	issuer  string
 	webCSec string // the web client's secret
@@ -203,7 +204,7 @@ type envOpt func(cfg *string)
 
 func newEnv(t *testing.T, extraYAML ...string) *env {
 	t.Helper()
-	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), webCSec: "web-secret-value"}
+	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), jwks: &cimdDocs{hits: map[string]int{}, docs: map[string]string{}}, webCSec: "web-secret-value"}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +229,7 @@ resources:
   - url: %s
     name: Other API
     access: {emails: [bob@example.com]}
-clients:
+%sclients:
   - client_id: web
     name: Web App
     secret_hash: %s
@@ -241,14 +242,29 @@ clients:
     redirect_uris: [https://spa.example.com/cb]
     resources: [%s]
     access: {domains: [example.com]}
-roles:
+%sroles:
   admin: {emails: [alice@example.com]}
 admin:
   token_hash: %s
 rate_limits: {authorize: 1000, token: 1000, api: 1000, register: 1000, login: 1000}
 signing: {algorithms: [ES256, RS256, EdDSA]}
 cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
-`, e.issuer, dir, e.idp.srv.URL, resourceURL, otherRes, config.HashSecret(e.webCSec), webRedirect, resourceURL, config.HashSecret(adminToken))
+`, e.issuer, dir, e.idp.srv.URL, resourceURL, otherRes, "%s", config.HashSecret(e.webCSec), webRedirect, resourceURL, "%s", config.HashSecret(adminToken))
+	// Entries starting "resources+:" or "clients+:" add to those lists.
+	var moreResources, moreClients string
+	var rest []string
+	for _, x := range extraYAML {
+		if r, ok := strings.CutPrefix(x, "resources+:\n"); ok {
+			moreResources += r
+		} else if c, ok := strings.CutPrefix(x, "clients+:\n"); ok {
+			moreClients += c
+		} else {
+			rest = append(rest, x)
+		}
+	}
+	yaml = strings.Replace(yaml, "%s", moreResources, 1)
+	yaml = strings.Replace(yaml, "%s", moreClients, 1)
+	extraYAML = rest
 	accounts := false
 	for _, x := range extraYAML {
 		yaml += x
@@ -281,7 +297,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 		"assets/app-1.js": {Data: []byte("console.log(1)")},
 	}
 	e.mail = &fakeMailer{}
-	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, UI: ui, Logger: slog.New(slog.DiscardHandler)}
+	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, UI: ui, Logger: slog.New(slog.DiscardHandler)}
 	if e.cfg.SMTP.Enabled() {
 		opts.Mailer = e.mail
 	}

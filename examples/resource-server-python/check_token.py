@@ -22,10 +22,15 @@ class InvalidToken(Exception):
 
 
 class GatehouseVerifier:
-    def __init__(self, issuer: str, audience: str, jwks_url: str | None = None, leeway: int = 30):
+    def __init__(self, issuer: str, audience: str, jwks_url: str | None = None, leeway: int = 30,
+                 accept_client_tokens: bool = False):
         self.issuer = issuer
         self.audience = audience
         self.leeway = leeway
+        # Tokens a client got for itself (client credentials) have no user: their sub is the
+        # client_id. Refused unless asked for, so code that reads sub as a user ID never
+        # sees a client there.
+        self.accept_client_tokens = accept_client_tokens
         self.jwks = jwt.PyJWKClient(jwks_url or issuer.rstrip("/") + "/jwks.json", cache_keys=True, lifespan=3600)
 
     def __call__(self, token: str) -> dict:
@@ -48,6 +53,10 @@ class GatehouseVerifier:
             )
         except (jwt.PyJWTError, KeyError) as e:
             raise InvalidToken(str(e)) from e
+        if not claims.get("grant_id") and claims.get("sub") == claims.get("client_id") and not self.accept_client_tokens:
+            raise InvalidToken("a client's own token, without a user")
+        # A token with cnf is bound to a TLS client certificate (RFC 8705): compare
+        # claims["cnf"]["x5t#S256"] with the base64url SHA-256 of the certificate presented.
         return claims
 
 
