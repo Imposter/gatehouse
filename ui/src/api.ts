@@ -3,18 +3,25 @@ import type { CaptchaSettings } from "./captcha";
 // The JSON API Gatehouse serves for its UI. Every request is same-origin; state-changing
 // ones carry the CSRF token from the matching GET in the X-CSRF-Token header.
 
-/** The issuer's base path: everything before /ui/ in this page's path. */
+/** The issuer's base path: everything before /ui/ (or the console's /admin/) in this page's path. */
 export const basePath = (() => {
   const p = window.location.pathname;
   const i = p.lastIndexOf("/ui/");
-  return i >= 0 ? p.slice(0, i) : "";
+  if (i >= 0) return p.slice(0, i);
+  const a = p.lastIndexOf("/admin/");
+  return a >= 0 ? p.slice(0, a) : "";
 })();
+
+/** Whether this page is the admin console (<issuer>/admin/). */
+export const isConsole = window.location.pathname.endsWith("/admin/");
 
 export class ApiError extends Error {
   constructor(
     public status: number,
     public code: string,
     public loginUrl?: string,
+    /** The admin API's explanation, when it gives one (in English). */
+    public description?: string,
   ) {
     super(code);
   }
@@ -24,9 +31,10 @@ export class ApiError extends Error {
 interface ErrorBody {
   error?: string;
   login_url?: string;
+  error_description?: string;
 }
 
-async function request<T>(method: string, path: string, csrf?: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, csrf?: string, body?: unknown): Promise<T> {
   // X-Gatehouse marks requests from this UI; a cross-site form can't send it.
   const headers: Record<string, string> = { Accept: "application/json", "X-Gatehouse": "1" };
   if (csrf) headers["X-CSRF-Token"] = csrf;
@@ -49,7 +57,7 @@ async function request<T>(method: string, path: string, csrf?: string, body?: un
   }
   if (!res.ok) {
     const e = (data ?? {}) as ErrorBody;
-    throw new ApiError(res.status, e.error ?? "server_error", e.login_url);
+    throw new ApiError(res.status, e.error ?? "server_error", e.login_url, e.error_description);
   }
   return data as T;
 }
@@ -207,6 +215,8 @@ export interface Account {
   attributes: AttributeField[];
   /** The realm has organizations: the account page shows the organization panel. */
   organizations: boolean;
+  /** Someone from the console is signed in as the user: security settings are hidden. */
+  impersonation?: Impersonation;
 }
 export interface OrgMembership {
   organization: Org;
@@ -260,6 +270,14 @@ export interface UIConfig {
   theme: string;
   account_url: string;
   captcha?: CaptchaSettings;
+  /** The browser is in an impersonation: the UI shows a banner. */
+  impersonation?: Impersonation;
+}
+/** A console user signed in as the user (impersonation), until expires_at. */
+export interface Impersonation {
+  admin: string;
+  expires_at: number;
+  csrf: string;
 }
 export interface Redirect {
   redirect: string;
