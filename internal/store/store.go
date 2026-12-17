@@ -45,8 +45,9 @@ func Hash(secret string) string {
 func now() int64 { return time.Now().Unix() }
 
 type Store struct {
-	db   *gorm.DB
-	kind string
+	db       *gorm.DB
+	kind     string
+	accounts accountLocks
 }
 
 // q is the database handle for one call.
@@ -516,7 +517,11 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		// forever: one keeps it only while it is new (an hour, for someone confirming late)
 		// and only within a hard limit on the account's age (30 days past the usual).
 		before := t - int64(o.UnverifiedAfter.Seconds())
-		err := s.tx(ctx, func(db *gorm.DB) error {
+		// READ COMMITTED on PostgreSQL: these deletes scan whole tables, which under
+		// SERIALIZABLE would conflict with sign-ins running beside them. Nothing here reads
+		// then writes, except that an invite sent at this very moment to an account being
+		// pruned may come too late; it then fails on the missing user.
+		err := s.txReadCommitted(ctx, func(db *gorm.DB) error {
 			if err := db.Where(`upstream = 'local' AND email_verified = ? AND last_login_at = 0 AND created_at < ?
 			AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM sessions x WHERE x.user_id = users.id)

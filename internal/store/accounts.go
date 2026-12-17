@@ -46,8 +46,13 @@ func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 			return err
 		}
 		userID = id.UserID
-		if err := tx.Model(&Identity{}).Where("upstream = ? AND upstream_sub = ?", p.Upstream, p.Subject).
-			Updates(map[string]any{"email": p.Email, "last_login_at": t}).Error; err != nil {
+		// Only what changed is written: rewriting indexed columns with the same values makes
+		// concurrent sign-ins of different users conflict on PostgreSQL.
+		idUpdate := map[string]any{"last_login_at": t}
+		if id.Email != p.Email {
+			idUpdate["email"] = p.Email
+		}
+		if err := tx.Model(&Identity{}).Where("id = ?", id.ID).Updates(idUpdate).Error; err != nil {
 			return err
 		}
 		var u User
@@ -69,7 +74,11 @@ func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 		} else if taken {
 			email, verified = u.Email, false
 		}
-		return tx.Model(&User{}).Where("id = ? AND upstream = ? AND upstream_sub = ? AND profile_locked = ?", userID, p.Upstream, p.Subject, false).
+		if u.Upstream != p.Upstream || u.UpstreamSub != p.Subject || u.ProfileLocked ||
+			u.Email == email && u.EmailVerified == verified && u.Name == p.Name && u.Picture == p.Picture {
+			return nil // the profile doesn't follow this provider, or nothing changed
+		}
+		return tx.Model(&User{}).Where("id = ? AND profile_locked = ?", userID, false).
 			Updates(map[string]any{"email": email, "email_verified": verified, "name": p.Name, "picture": p.Picture}).Error
 	})
 	if err != nil {
@@ -275,8 +284,11 @@ func (s *Store) SetEmailVerified(ctx context.Context, userID string) error {
 // DeleteUser removes a user and everything that belongs to them (sessions, grants and
 // refresh tokens, consents, sign-ins, factors, links, guess counters). The rows are deleted
 // here, not left to the schema's cascades, so nothing stays even in a database without them.
+//
+// It holds the account's lock (txAccount), so guesses at the account wait for it instead of
+// making the delete fail; guesses after it fail on the missing user and are refused.
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
-	return s.tx(ctx, func(tx *gorm.DB) error {
+	return s.txAccount(ctx, userID, func(tx *gorm.DB) error {
 		if err := deleteUserRows(tx, userID); err != nil {
 			return err
 		}
@@ -296,12 +308,13 @@ func deleteUserRows(tx *gorm.DB, userID string) error {
 	if err := tx.Where("grant_id IN (?)", tx.Model(&Grant{}).Select("id").Where("user_id = ?", userID)).Delete(&refreshToken{}).Error; err != nil {
 		return err
 	}
-	for _, t := range append([]string{"auth_codes"}, userTables...) {
+	for _, t := range append([]string{"auth_codes", "challenges"}, userTables...) {
 		if err := tx.Exec(`DELETE FROM `+t+` WHERE user_id = ?`, userID).Error; err != nil {
 			return err
 		}
 	}
-	return nil
+	// Sign-ins in progress for the user, or waiting for their second step.
+	return tx.Where("user_id = ? OR pending_user_id = ?", userID, userID).Delete(&Interaction{}).Error
 }
 
 // deleteOrphans deletes rows whose user (or, for refresh tokens, whose grant) no longer

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gopkg.in/yaml.v3"
 )
 
@@ -428,7 +429,7 @@ func (c *Config) finish(baseDir string) error {
 		}
 	} else if keywordDSN.MatchString(c.Database) {
 		// Would otherwise become a SQLite file named after the settings, password included.
-		return errors.New("database: looks like PostgreSQL connection settings (host=... password=...); write them as a postgres:// URL")
+		return errors.New("database: looks like PostgreSQL connection settings (key=value pairs); write them as a postgres:// URL")
 	}
 	if !isDatabaseURL(c.Database) && c.Database != ":memory:" && !filepath.IsAbs(c.Database) {
 		c.Database = filepath.Join(baseDir, c.Database)
@@ -772,29 +773,70 @@ func isDatabaseURL(s string) bool {
 	return strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://")
 }
 
-// keywordDSN matches PostgreSQL's keyword/value connection strings.
-var keywordDSN = regexp.MustCompile(`(^|\s)(host|hostaddr|port|user|password|dbname|sslmode)\s*=`)
+// keywordDSN matches a PostgreSQL keyword/value connection string: nothing but key=value
+// pairs. (A SQLite file named like one, "user=alice.db", is refused too.)
+var keywordDSN = regexp.MustCompile(`^\s*[A-Za-z_]+\s*=\s*('[^']*'|\S*)(\s+[A-Za-z_]+\s*=\s*('[^']*'|\S*))*\s*$`)
 
-// checkDatabaseURL checks a PostgreSQL URL. Its messages never include the URL, which may
-// carry the password. A server on another host must say how to use TLS: left out, the
-// driver tries TLS without checking the certificate and falls back to plain text.
+// checkDatabaseURL checks a PostgreSQL URL. Its messages never include the URL or any part
+// of it, which may carry the password. The hosts and TLS settings are taken from the
+// driver's own reading of the URL (pgconn.ParseConfig, which also reads PGHOST, PGSSLMODE
+// and the like), so the check and the connection can't disagree. A server on another host
+// must say how to use TLS: by default the driver tries TLS without checking the
+// certificate and falls back to plain text.
 func checkDatabaseURL(s string) error {
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" && u.Query().Get("host") == "" {
-		return errors.New("the PostgreSQL URL doesn't parse: percent-encode @ : / ? # % in the user name and password")
+	const encode = "the PostgreSQL URL doesn't parse: percent-encode @ : / ? # % in the user name and password"
+	// The user name and password end at the first @ for the driver, but at the last for
+	// other parsers: refuse anything they could read differently.
+	rest := s[strings.Index(s, "://")+3:]
+	if k := strings.Index(rest, "/"); k >= 0 {
+		rest = rest[:k]
 	}
-	host := u.Hostname()
-	if host == "" {
-		host = u.Query().Get("host")
+	if at := strings.LastIndex(rest, "@"); strings.Contains(s, "#") || at >= 0 && (strings.Count(rest, "@") > 1 || strings.Contains(rest[:at], "?")) {
+		return errors.New(encode)
 	}
-	local := host == "localhost" || strings.HasPrefix(host, "/")
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		local = true
+	if _, err := url.Parse(s); err != nil {
+		return errors.New(encode)
 	}
-	if !local && u.Query().Get("sslmode") == "" {
-		return fmt.Errorf("the PostgreSQL URL for %s has no sslmode: add sslmode=verify-full (or sslmode=disable for a server on a private network without TLS)", host)
+	cfg, err := pgconn.ParseConfig(s)
+	if err != nil {
+		return errors.New(encode)
+	}
+	type target struct {
+		host string
+		tls  bool
+	}
+	targets := []target{{cfg.Host, cfg.TLSConfig != nil}}
+	for _, f := range cfg.Fallbacks {
+		targets = append(targets, target{f.Host, f.TLSConfig != nil})
+	}
+	withTLS, withoutTLS := map[string]bool{}, map[string]bool{}
+	for _, t := range targets {
+		if localDatabaseHost(t.host) {
+			continue
+		}
+		if t.tls {
+			withTLS[t.host] = true
+		} else {
+			withoutTLS[t.host] = true
+		}
+	}
+	for h := range withTLS {
+		if withoutTLS[h] {
+			// sslmode prefer (the default) or allow: TLS if offered, otherwise plain text.
+			return errors.New("the PostgreSQL URL names a server on another host but no sslmode: add sslmode=verify-full (or sslmode=disable for a server on a private network without TLS)")
+		}
 	}
 	return nil
+}
+
+// localDatabaseHost reports a server on this machine: a socket directory, localhost or a
+// loopback address.
+func localDatabaseHost(h string) bool {
+	if strings.HasPrefix(h, "/") || h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // redactURL drops the password from a URL, for messages.

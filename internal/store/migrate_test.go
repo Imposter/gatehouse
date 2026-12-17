@@ -183,8 +183,14 @@ func TestRepairGORMDatabase(t *testing.T) {
 	if got := r7ForeignKeys(t, st); strings.Join(got, "\n") != strings.Join(r7LegacyFKs, "\n") {
 		t.Errorf("references after the repair:\n  %s", strings.Join(got, "\n  "))
 	}
-	if after := indexNames(t, st.db); strings.Join(after, ",") != strings.Join(indexesBefore, ",") {
-		t.Errorf("indexes changed:\n before %v\n after  %v", indexesBefore, after)
+	after := map[string]bool{}
+	for _, n := range indexNames(t, st.db) {
+		after[n] = true
+	}
+	for _, n := range append(indexesBefore, "email_tokens_user") {
+		if !after[n] {
+			t.Errorf("index %s is missing after the migrations", n)
+		}
 	}
 	if left := r7Left(t, st, "u-gone"); len(left) > 0 {
 		t.Errorf("rows of a deleted user survived the repair: %v", left)
@@ -265,6 +271,31 @@ func TestConcurrentFirstStart(t *testing.T) {
 	for i := 0; i < cap(errs); i++ {
 		if err := <-errs; err != nil {
 			t.Errorf("an instance failed to start: %v", err)
+		}
+	}
+}
+
+// Every index the models declare exists after upgrading a legacy database, as on a fresh one.
+func TestLegacyIndexesMatchModels(t *testing.T) {
+	st, err := Open(legacyDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, m := range models {
+		stmt := &gorm.Statement{DB: st.db}
+		if err := stmt.Parse(m); err != nil {
+			t.Fatal(err)
+		}
+		for _, idx := range stmt.Schema.ParseIndexes() {
+			// The legacy schema declares these two as UNIQUE (upstream, upstream_sub) in
+			// the table: the same constraint under the database's own name.
+			if idx.Name == "users_upstream_upstream_sub" || idx.Name == "identities_upstream_upstream_sub" {
+				continue
+			}
+			if !st.db.Migrator().HasIndex(m, idx.Name) {
+				t.Errorf("%s: index %s is missing", stmt.Schema.Table, idx.Name)
+			}
 		}
 	}
 }

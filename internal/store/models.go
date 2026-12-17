@@ -234,8 +234,8 @@ func (passkeyRow) TableName() string { return "passkeys" }
 // emailToken is a one-time link sent by email or handed out by an admin.
 type emailToken struct {
 	TokenHash string `gorm:"column:token_hash;primaryKey"`
-	UserID    string `gorm:"column:user_id;not null"`
-	Kind      string `gorm:"column:kind;not null"`
+	UserID    string `gorm:"column:user_id;not null;index:email_tokens_user,priority:1"`
+	Kind      string `gorm:"column:kind;not null;index:email_tokens_user,priority:2"`
 	Email     string `gorm:"column:email;not null;default:''"`
 	CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
 	ExpiresAt int64  `gorm:"column:expires_at;not null"`

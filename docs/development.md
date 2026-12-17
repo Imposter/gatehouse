@@ -33,15 +33,20 @@ pure-Go `modernc.org/sqlite` driver, so builds need no cgo) or PostgreSQL.
   pause, on a serialization conflict, so read-then-write steps (registration caps, one-time
   links) behave as they do on SQLite, where one connection runs everything in order. A
   function passed to `s.tx` may run more than once and must set its results afresh.
-  - Guess counting and known networks (`s.txAccount`) take a lock on the account instead,
-    so a burst of guesses queues rather than running out of retries.
+  - Guess counting, known networks and deleting a user (`s.txAccount`) take a lock on the
+    account instead, so a burst of guesses queues rather than running out of retries.
+    Callers for one account queue in the process first, so they hold at most one pooled
+    connection per instance.
   - A transaction that creates a row another request may create at the same moment (a first
     sign-in) uses `s.txInsert`, which runs once more after a unique violation.
-- **Deleting a user** deletes their rows in every table explicitly (`deleteUserRows`), and
-  the schema's references cascade as well. Embedded structs in models must be exported:
+- **Deleting a user** deletes their rows in every table of theirs explicitly
+  (`deleteUserRows`, which also ends their sign-ins in progress), and the schema's
+  references cascade as well. It holds the account's lock, like guess counting. Embedded structs in models must be exported:
   GORM ignores the fields of an unexported one, references included.
-- **Start-up** migrates under a PostgreSQL advisory lock, so instances started together
-  don't race.
+- **Start-up** migrates in one PostgreSQL transaction holding an advisory lock for the
+  schema (it logs when it has to wait, and gives up after five minutes), so instances
+  started together don't race. On SQLite, `open` holds an exclusive lock on
+  `<database>.lock` while it sets the file up.
 - **Queries never log.** GORM's logger is off, since queries carry token hashes and email
   addresses.
 - **No C SQLite in the image.** `gorm.io/driver/sqlite` imports `mattn/go-sqlite3`, but the
