@@ -55,7 +55,7 @@ func saveThrottle(tx *gorm.DB, r *loginThrottle, update ...string) error {
 // forgotten; RecordFailure keeps the day's count for alerts.
 func (s *Store) ReserveAttempt(ctx context.Context, userID, kind, source string, perSource, perAccount int, lock time.Duration) (Attempt, error) {
 	var a Attempt
-	err := s.tx(ctx, func(tx *gorm.DB) error {
+	err := s.txAccount(ctx, userID, func(tx *gorm.DB) error {
 		a = Attempt{}
 		t := now()
 		knownSource := false
@@ -132,7 +132,7 @@ func (s *Store) ReserveAttempt(ctx context.Context, userID, kind, source string,
 // first failure) and reports whether this one reached alertAt for the first time in the
 // window: guessing slow enough never to lock still gets the owner told, once a day.
 func (s *Store) RecordFailure(ctx context.Context, userID, kind string, alertAt int) (alert bool, err error) {
-	err = s.tx(ctx, func(tx *gorm.DB) error {
+	err = s.txAccount(ctx, userID, func(tx *gorm.DB) error {
 		alert = false
 		t := now()
 		var r loginThrottle
@@ -159,7 +159,9 @@ func (s *Store) RecordFailure(ctx context.Context, userID, kind string, alertAt 
 // AttemptSucceeded clears all of a user's guess counters, after something only the owner
 // can do (a reset from their inbox, a password change, an email confirmation).
 func (s *Store) AttemptSucceeded(ctx context.Context, userID string) error {
-	return s.q(ctx).Where("user_id = ?", userID).Delete(&loginThrottle{}).Error
+	return s.txAccount(ctx, userID, func(tx *gorm.DB) error {
+		return tx.Where("user_id = ?", userID).Delete(&loginThrottle{}).Error
+	})
 }
 
 // SignedInFrom records a completed sign-in from source: its own guess counters are cleared
@@ -168,7 +170,7 @@ func (s *Store) AttemptSucceeded(ctx context.Context, userID string) error {
 // the account-wide counts; other counters stay, so an attacker's guesses aren't forgiven
 // whenever the owner signs in.
 func (s *Store) SignedInFrom(ctx context.Context, userID, source string, usedPassword, usedCode bool) error {
-	return s.tx(ctx, func(tx *gorm.DB) error {
+	return s.txAccount(ctx, userID, func(tx *gorm.DB) error {
 		t := now()
 		if err := tx.Where("user_id = ? AND source IN ?", userID, []string{ThrottlePassword + source, ThrottleCode + source}).Delete(&loginThrottle{}).Error; err != nil {
 			return err
@@ -284,9 +286,13 @@ func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit i
 				oldest = oldest.Where(where, args...)
 			}
 			if first != nil {
-				oldest = oldest.Order(*first)
+				// The whole ordering as one clause.OrderBy expression: Order drops a bare
+				// clause.Expr without an error, and a later Order call replaces an expression.
+				oldest = oldest.Order(clause.OrderBy{Expression: clause.Expr{SQL: first.SQL + ", created_at, client_id", Vars: first.Vars}})
+			} else {
+				oldest = oldest.Order("created_at").Order("client_id")
 			}
-			oldest = oldest.Order("created_at").Order("client_id").Limit(1)
+			oldest = oldest.Limit(1)
 			var id string
 			if err := oldest.Scan(&id).Error; err != nil {
 				return false, err

@@ -122,7 +122,10 @@ func TestDatabaseSetting(t *testing.T) {
 		{"db/gh.db", filepath.Join(dir, "db", "gh.db"), "sqlite"},
 		{"/var/lib/gh.db", "/var/lib/gh.db", "sqlite"},
 		{"postgres://gh:pw@db.internal/gatehouse?sslmode=verify-full", "postgres://gh:pw@db.internal/gatehouse?sslmode=verify-full", "postgres"},
-		{"postgresql://db.internal/gatehouse", "postgresql://db.internal/gatehouse", "postgres"},
+		{"postgresql://db.internal/gatehouse?sslmode=disable", "postgresql://db.internal/gatehouse?sslmode=disable", "postgres"},
+		{"postgres://gh:pw@127.0.0.1:5432/gatehouse", "postgres://gh:pw@127.0.0.1:5432/gatehouse", "postgres"},
+		{"postgres://gh@localhost/gatehouse", "postgres://gh@localhost/gatehouse", "postgres"},
+		{"postgres:///gatehouse?host=/run/postgresql", "postgres:///gatehouse?host=/run/postgresql", "postgres"},
 	} {
 		y := base
 		if tc.value != "" {
@@ -133,8 +136,18 @@ func TestDatabaseSetting(t *testing.T) {
 			t.Errorf("%q: %v %q %s", tc.value, err, c.Database, c.DatabaseKind())
 		}
 	}
-	_, err := Parse([]byte(base+"database: mysql://u:hunter2@h/db\n"), dir)
-	if err == nil || strings.Contains(err.Error(), "hunter2") {
-		t.Errorf("an unsupported URL: %v", err)
+	for _, bad := range []string{
+		"mysql://u:hunter2@h/db",
+		// No sslmode for a server on another host: the driver would fall back to plain text.
+		"postgres://u:hunter2@db.internal/gatehouse",
+		// A password with an unencoded character.
+		"postgres://u:hun#ter2@db.internal/gatehouse?sslmode=verify-full",
+		// Keyword settings would become a SQLite file named after them.
+		"'host=db.internal user=u password=hunter2 dbname=gatehouse'",
+	} {
+		_, err := Parse([]byte(base+"database: "+bad+"\n"), dir)
+		if err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "ter2") {
+			t.Errorf("%s: %v", bad, err)
+		}
 	}
 }

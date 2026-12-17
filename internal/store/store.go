@@ -516,14 +516,21 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		// forever: one keeps it only while it is new (an hour, for someone confirming late)
 		// and only within a hard limit on the account's age (30 days past the usual).
 		before := t - int64(o.UnverifiedAfter.Seconds())
-		if err := db.Where(`upstream = 'local' AND email_verified = ? AND last_login_at = 0 AND created_at < ?
+		err := s.tx(ctx, func(db *gorm.DB) error {
+			if err := db.Where(`upstream = 'local' AND email_verified = ? AND last_login_at = 0 AND created_at < ?
 			AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM sessions x WHERE x.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM email_tokens e WHERE e.user_id = users.id AND e.expires_at > ? AND e.used_at IS NULL
 				AND (e.kind = 'invite' OR (e.created_at > ? AND users.created_at > ?)))`,
-			false, before, t, t-3600, before-30*86400).Delete(&User{}).Error; err != nil {
+				false, before, t, t-3600, before-30*86400).Delete(&User{}).Error; err != nil {
+				return err
+			}
+			// What belonged to them goes too (the email links, a password set by an invite).
+			return deleteOrphans(db)
+		})
+		if err != nil {
 			return err
 		}
 	}
