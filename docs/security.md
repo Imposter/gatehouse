@@ -114,7 +114,7 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
 ## Operations
 
 - Rate limits apply per client IP, per minute, for each group of endpoints.
-- An audit log records sign-ins, grants, refreshes, reuse detections and account changes.
+- An audit log records sign-ins, grants, refreshes, reuse detections and account changes. [Webhooks](observability.md#webhooks) can send it on: signed (HMAC-SHA256, Standard Webhooks), only to configured URLs, without following redirects, and without personal data unless `include_pii` is set.
   It is kept in the database and also written to stderr as JSON.
 - Tokens, codes and secrets never appear in logs, and personal data never appears in URLs.
   Email links (verify, reset, invite, email change) carry their token in the URL `#fragment`,

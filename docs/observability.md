@@ -1,0 +1,232 @@
+# Observability: webhooks, metrics, health
+
+[← Back to the README](../README.md)
+
+- [Webhooks](#webhooks): the realm's events (sign-ups, sign-ins, revocations, changes),
+  signed and pushed to your endpoints.
+- [Metrics](#metrics): Prometheus metrics on a listener of their own.
+- [Health and readiness](#health-and-readiness): `/healthz` and `/readyz`.
+- [Tracing](#tracing): not built in, and why.
+
+## Webhooks
+
+Every action Gatehouse audits can be sent on to a webhook: one place (the audit log) feeds
+both, so a webhook sees exactly what `gatehouse audit` shows, whether it was done in a
+browser, through the admin API or with the CLI. Webhooks are per realm, and off unless
+configured.
+
+```yaml
+webhooks:
+  - id: crm                                # names it in the admin API, the CLI and the delivery log
+    url: https://hooks.example.com/gatehouse
+    secret_file: secrets/webhook-crm       # whsec_..., from `gatehouse webhooks secret` (or secret:)
+    events: [user.created, user.deleted, login.failed, grant.revoked]   # or ["*"]
+    # include_pii: false                   # true adds the user's email, name and the client's IP
+    # timeout: 10s                         # each attempt; at most 30s
+    # retry_for: 24h                       # how long a failing delivery is retried (1m to 168h)
+    # previous_secret_file: secrets/webhook-crm.old   # while rotating: both signatures are sent
+```
+
+- **The URL is the operator's.** Events go only to the URLs in the config, over https (http
+  only to localhost). Redirects are not followed (a `3xx` counts as a failure), each attempt
+  has the webhook's timeout, and at most 4 KiB of an answer is read (and ignored).
+- **Delivered at least once, in no particular order.** An event is queued in the database in
+  the same transaction as its audit row, and a worker on any instance delivers it. A `2xx`
+  answer delivers it. Anything else (an error, a timeout, a `4xx` or `5xx`) is retried after
+  5s, doubling to at most an hour between attempts (with some jitter), until `retry_for` has
+  passed; then it is given up and shows as `failed` in the delivery log. A worker that dies
+  mid-delivery loses its lease after a minute and another instance sends the message again,
+  so a message can arrive twice: deduplicate by `webhook-id`, which is the same on every
+  attempt and redelivery. Retries and several workers mean messages can arrive out of
+  order: use `timestamp` (when the event happened) to order them.
+- **The delivery log** keeps a week of deliveries (pending, delivered, failed), with their
+  attempts and the last answer: `gatehouse webhooks deliveries ID` or the admin API. Any
+  delivery can be redelivered, and `gatehouse webhooks test ID` sends a `webhook.test`
+  message.
+
+### Messages
+
+Messages follow [Standard Webhooks](https://www.standardwebhooks.com): a JSON `POST` with
+these headers.
+
+| Header | |
+|---|---|
+| `webhook-id` | The message's ID (`msg_...`): the same on every attempt. |
+| `webhook-timestamp` | When this attempt was signed, in Unix seconds. |
+| `webhook-signature` | `v1,<base64 HMAC-SHA256>`; two of them, space-separated, while a `previous_secret` is set. |
+| `content-type` | `application/json` |
+| `user-agent` | `Gatehouse-Webhooks/1` |
+
+```json
+{
+  "type": "user.created",
+  "timestamp": "2026-12-17T09:30:12Z",
+  "data": {
+    "id": "evt_3cW0b...",
+    "realm": "default",
+    "audit_event": "signup",
+    "user_id": "q1Zt2...",
+    "client_id": "web",
+    "ip": "203.0.113.7",
+    "user": {"email": "ada@example.com", "email_verified": false, "name": "Ada", "upstream": "local", "disabled": false}
+  }
+}
+```
+
+`data.id` is the event's ID, the same for every webhook it goes to. `user_id`, `client_id`,
+`grant_id` and `resource` are there when the event has them; `detail` is the audit event's
+own particulars, as the audit log has them. `ip` and `user` (the user's current email, name
+and state, when the user still exists) are sent only to webhooks with `include_pii: true`.
+Without it an event names a user only by their Gatehouse ID (their `sub`).
+
+### Event types
+
+| Type | Audit events |
+|---|---|
+| `user.created` | `signup`, `user_invited`, `user_created` (first sign-in with a provider) |
+| `user.updated` | `profile_updated`, `attributes_changed` |
+| `user.deleted` | `account_deleted` (by the user, an admin or the CLI) |
+| `user.disabled`, `user.enabled` | `user_disabled`, `user_enabled` |
+| `user.locked`, `user.unlocked` | `account_locked`, `account_locked_out`, `second_factor_locked`; `account_unlocked` |
+| `user.required_actions_set`, `user.terms_accepted` | `required_actions_set`, `terms_accepted` |
+| `login.succeeded`, `login.failed`, `login.denied` | `login`, `login_failed`, `login_denied` (any method: password, passkey, emailed code or link, provider) |
+| `login.stepped_up` | `step_up` (a session sent to sign in again for a stronger ACR level) |
+| `session.ended` | `logout`, `session_revoked` |
+| `grant.created`, `grant.revoked`, `consent.denied` | `grant_created`, `grant_revoked`, `consent_denied` |
+| `token.revoked` | `token_revoked` |
+| `token.reuse_detected` | `refresh_reuse_detected`, `code_reuse_detected`, `device_code_reuse_detected`, `ciba_reuse_detected` |
+| `password.changed`, `password.removed`, `password.reset_requested` | `password_changed`, `password_set`; `password_removed`; `password_reset_requested` |
+| `mfa.enrolled`, `mfa.removed` | `mfa_added`; `mfa_removed`, `mfa_reset` |
+| `mfa.recovery_codes_created`, `mfa.recovery_code_used` | `recovery_codes_created`, `recovery_code_used` |
+| `passkey.added`, `passkey.removed` | `passkey_added`, `passkey_removed` |
+| `identity.linked`, `identity.unlinked` | `identity_linked`, `identity_unlinked` |
+| `email.verified`, `email.changed` | `email_verified`, `email_changed` |
+| `phone.verified`, `phone.removed` | `phone_verified`, `phone_removed` |
+| `role.assigned`, `role.unassigned` | `role_assigned`, `role_unassigned` |
+| `group.created`, `group.updated`, `group.deleted`, `group.member_added`, `group.member_removed` | the `group_*` events |
+| `org.created`, `org.updated`, `org.deleted`, `org.member_removed` | the `org_*` events |
+| `org.member_added` | `org_member_set` (also when a member's roles change) |
+| `org.invitation_created`, `org.invitation_accepted`, `org.invitation_declined`, `org.invitation_revoked` | `org_invited`, `org_invitation_*` |
+| `client.registered` | `client_registered` (dynamic client registration) |
+| `device.approved`, `device.denied` | `device_approved`, `device_denied` |
+| `ciba.approved`, `ciba.denied` | `ciba_approved`, `ciba_denied` |
+| `security.many_failed_logins`, `security.captcha_failed` | `many_failed_logins`, `captcha_failed` |
+| `webhook.test` | sent by `gatehouse webhooks test` and the admin API only |
+
+Not sent: token issuance and refusals (`code_issued`, `token_refreshed`, `refresh_denied`,
+...: high volume, and [metrics](#metrics) count them), Gatehouse's own deliveries (mail,
+text messages, `email_code_sent`, back-channel notifications), and requests whose outcome
+is an event of its own (`ciba_requested`, `email_change_requested`).
+
+### Verifying a message
+
+Check the signature over the raw body (before parsing it), with a constant-time compare,
+and refuse timestamps more than five minutes from your clock. The key is the base64 after
+`whsec_`. Any [Standard Webhooks library](https://github.com/standard-webhooks/standard-webhooks)
+does all of this; by hand:
+
+```go
+func verify(secret string, r *http.Request, body []byte) bool {
+	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+	if err != nil {
+		return false
+	}
+	id, ts := r.Header.Get("webhook-id"), r.Header.Get("webhook-timestamp")
+	t, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil || math.Abs(float64(time.Now().Unix()-t)) > 300 {
+		return false
+	}
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(id + "." + ts + "."))
+	m.Write(body)
+	want := m.Sum(nil)
+	for _, sig := range strings.Fields(r.Header.Get("webhook-signature")) {
+		if v, b64, ok := strings.Cut(sig, ","); ok && v == "v1" {
+			if got, err := base64.StdEncoding.DecodeString(b64); err == nil && hmac.Equal(got, want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+```
+
+```python
+import base64, hashlib, hmac, time
+
+def verify(secret: str, headers, body: bytes) -> bool:
+    key = base64.b64decode(secret.removeprefix("whsec_"))
+    msg_id, ts = headers["webhook-id"], headers["webhook-timestamp"]
+    if abs(time.time() - int(ts)) > 300:
+        return False
+    signed = msg_id.encode() + b"." + ts.encode() + b"." + body
+    want = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()
+    return any(
+        hmac.compare_digest(sig.split(",", 1)[1], want)
+        for sig in headers["webhook-signature"].split()
+        if sig.startswith("v1,")
+    )
+```
+
+Then answer `2xx` quickly (queue the work), and drop a `webhook-id` you have already
+handled.
+
+**Rotating a secret:** add the new one as `secret` and the old one as `previous_secret`, so
+every message carries both signatures; move the receiver to the new secret; then remove
+`previous_secret`.
+
+## Metrics
+
+Off by default. With `metrics.listen`, Gatehouse serves Prometheus metrics at `/metrics` (and
+[`/healthz` and `/readyz`](#health-and-readiness)) on a listener of its own, which isn't the
+public port: keep it on a private address and let only Prometheus reach it. It's a setting
+of the whole server (top level, with realms).
+
+```yaml
+metrics:
+  listen: 127.0.0.1:9090
+```
+
+| Metric | Labels | |
+|---|---|---|
+| `gatehouse_http_requests_total` | `route`, `method`, `status` | Requests. `route` is the pattern matched (`/api/v1/interactions/{id}`, with the realm's issuer path), never the path itself; anything unmatched is `unmatched`, and unusual methods `other`. |
+| `gatehouse_http_request_duration_seconds` | `route`, `method` | Latency histogram. |
+| `gatehouse_token_requests_total` | `realm`, `grant_type`, `client`, `result` | Token requests from authenticated clients: `issued` or `error`. |
+| `gatehouse_sign_ins_total` | `realm`, `method`, `result` | `method` is `local`, `passkey`, `email` (a code or link), a configured provider's ID, or `second_factor` for a failed second step; `result` is `success`, `failure` or `denied`. |
+| `gatehouse_mfa_verifications_total` | `realm`, `method`, `result` | Second factors at sign-in (`totp`, `sms`, `email`, `passkey`, `recovery`). |
+| `gatehouse_mfa_enrollments_total` | `realm`, `method` | TOTP, SMS and passkeys added. |
+| `gatehouse_step_ups_total` | `realm` | Sessions sent to sign in again for a stronger ACR level. |
+| `gatehouse_terms_accepted_total` | `realm` | Terms of service accepted. |
+| `gatehouse_rate_limited_total` | `realm`, `limit` | Requests a rate limit refused (`authorize`, `token`, `api`, `login`, `register`). |
+| `gatehouse_captcha_verifications_total` | `realm`, `flow`, `result` | `passed`, `failed`, `missing`, `unavailable`. |
+| `gatehouse_outbox_deliveries_total` | `realm`, `queue`, `result` | Mail, back-channel notifications and webhooks: `delivered`, `retry`, `failed`. |
+| `gatehouse_outbox_pending` | `realm`, `queue` | Messages waiting, read at each scrape. |
+| `gatehouse_outbox_oldest_age_seconds` | `realm`, `queue` | The oldest waiting message's age: alert on it. |
+| `gatehouse_database_up` | | 1 if the database answered the scrape and its schema is current. |
+| `gatehouse_redis_up` | | 1 if Redis answered (only with `redis`). |
+| `go_sql_*` | | The database connection pool. |
+| `gatehouse_build_info`, `go_build_info` | `version` | Build information. |
+| `go_*`, `process_*` | | Go runtime and process. |
+
+**Labels stay few.** They never hold a user ID, an email, an address or a value from a
+request: routes are patterns, a `client` label is a configured client's ID, and every
+metadata-document or registered client (whose IDs anyone can mint) counts as `dynamic`.
+Sign-in methods outside the known set are `other`.
+
+## Health and readiness
+
+| Path | |
+|---|---|
+| `/healthz` | `200 {"status":"ok"}` while the process serves. For liveness checks; `gatehouse health` asks it. |
+| `/readyz` | `200` when the database answers, its schema is current (every migration this build knows is applied) and Redis, when configured, answers; otherwise `503`, with which check failed: `{"status":"unavailable","checks":{"database":"ok","migrations":"pending","redis":"unreachable"}}`. For readiness checks and load balancers. |
+
+Both are under each realm's issuer (`/realms/acme/readyz`) and at the root with several
+realms, and on the metrics listener. They need no token and say nothing beyond the above.
+
+## Tracing
+
+OpenTelemetry tracing is not built in. Its Go SDK with the OTLP exporter and HTTP
+instrumentation adds about 7 MB (some 12%) to the binary, including gRPC, which Gatehouse
+doesn't otherwise use; for a single small binary that was too much for what logs, metrics
+and the audit log already show. Every log line is structured JSON, and a reverse proxy or
+service mesh in front of Gatehouse can trace requests at the edge.

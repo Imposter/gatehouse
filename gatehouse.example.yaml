@@ -176,6 +176,22 @@ smtp:
 #   url: rediss://redis.internal:6380/0
 #   password: ${REDIS_PASSWORD}  # or password_file: secrets/redis
 
+# Send audited events (sign-ups, sign-ins, deletions, revocations, ...) to your endpoints,
+# signed as Standard Webhooks. See docs/observability.md for the event types and verifying.
+# webhooks:
+#   - id: crm
+#     url: https://hooks.example.com/gatehouse
+#     secret_file: secrets/webhook-crm   # whsec_..., from `gatehouse webhooks secret`
+#     events: [user.created, user.deleted, login.failed, grant.revoked]   # or ["*"]
+#     # include_pii: false     # true adds the user's email and name, and the client's IP
+#     # timeout: 10s           # each attempt, at most 30s
+#     # retry_for: 24h         # retried with exponential backoff, then given up
+
+# Prometheus metrics (/metrics), /healthz and /readyz on a private listener of their own.
+# Server-wide. Off unless listen is set.
+# metrics:
+#   listen: 127.0.0.1:9090
+
 # What people may do on their account page.
 account:
   allow_delete: true           # default true
