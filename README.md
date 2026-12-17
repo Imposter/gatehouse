@@ -189,7 +189,9 @@ gatehouse audit [--event NAME] [--limit N] [--json]
 gatehouse version
 ```
 
-Every command reads `--config` (default `$GATEHOUSE_CONFIG`, else `./gatehouse.yaml`). The
+Every command reads `--config` (default `$GATEHOUSE_CONFIG`, else `./gatehouse.yaml`). Flags
+can go anywhere: before the command, between its words or after its arguments. An argument
+that starts with `-` goes after `--`. The
 admin API is described in [Administration](docs/admin.md).
 
 </details>

@@ -59,6 +59,7 @@ func usage() error {
 }
 
 func run(args []string) error {
+	args = configFirst(args)
 	if len(args) == 0 {
 		args = []string{"serve"}
 	}
@@ -74,7 +75,7 @@ func run(args []string) error {
 		fmt.Printf("ok: issuer %s, %s database, %d upstream(s), %d client(s), %d resource(s)\n", cfg.Issuer, cfg.DatabaseKind(), len(cfg.Upstreams), len(cfg.Clients), len(cfg.Resources))
 		return nil
 	case "keygen":
-		if len(rest) != 2 {
+		if len(rest) != 2 || strings.HasPrefix(rest[0], "-") || strings.HasPrefix(rest[1], "-") {
 			return fmt.Errorf("usage: gatehouse keygen ALG FILE   (ALG: %v)", keys.Supported)
 		}
 		alg, err := keys.ParseAlg(rest[0])
@@ -139,11 +140,66 @@ func configFlag(fs *flag.FlagSet) *string {
 	return fs.String("config", def, "config file")
 }
 
+// configFirst moves a --config given before the command to after it, where the command's
+// own flags are parsed: "gatehouse --config FILE users list" works like
+// "gatehouse users list --config FILE".
+func configFirst(args []string) []string {
+	var lead []string
+	for len(args) > 0 {
+		a := args[0]
+		name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if !strings.HasPrefix(a, "-") || name != "config" {
+			break
+		}
+		if hasValue || len(args) < 2 {
+			lead, args = append(lead, a), args[1:]
+		} else {
+			lead, args = append(lead, a, args[1]), args[2:]
+		}
+	}
+	if len(lead) == 0 {
+		return args
+	}
+	if len(args) == 0 {
+		return append([]string{"serve"}, lead...)
+	}
+	return append(append([]string{args[0]}, lead...), args[1:]...)
+}
+
+// parseArgs parses flags wherever they appear among the arguments, not only before the
+// first one, so "users invite EMAIL NAME --config FILE" applies --config instead of making it
+// part of the name. A misspelled flag is an error wherever it is, so it never ends up in
+// stored data. Everything after "--" is an argument, even if it starts with "-". Afterwards
+// fs.Args() holds the arguments.
+func parseArgs(fs *flag.FlagSet, args []string) error {
+	var pos []string
+	for len(args) > 0 {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		used := len(args) - len(fs.Args())
+		if used > 0 && args[used-1] == "--" {
+			pos = append(pos, fs.Args()...)
+			break
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			break
+		}
+		pos = append(pos, rest[0])
+		args = rest[1:]
+	}
+	return fs.Parse(append([]string{"--"}, pos...))
+}
+
 func loadConfig(args []string) (*config.Config, error) {
 	fs := flag.NewFlagSet("gatehouse", flag.ContinueOnError)
 	path := configFlag(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return nil, err
+	}
+	if fs.NArg() > 0 {
+		return nil, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	return config.Load(*path)
 }
@@ -220,7 +276,7 @@ func withServer(args []string, fn func(*store.Store, *server.Server, *flag.FlagS
 	if setup != nil {
 		setup(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseArgs(fs, args); err != nil {
 		return err
 	}
 	cfg, err := config.Load(*path)
@@ -255,6 +311,7 @@ func adminAudit(st *store.Store, event, userID string) {
 }
 
 func users(args []string) error {
+	args = configFirst(args)
 	if len(args) == 0 {
 		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | delete ID")
 	}
@@ -332,6 +389,7 @@ func users(args []string) error {
 }
 
 func grants(args []string) error {
+	args = configFirst(args)
 	if len(args) == 0 {
 		return errors.New("usage: gatehouse grants list [--user ID] [--client ID] [--all] | revoke ID")
 	}
