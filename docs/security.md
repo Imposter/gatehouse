@@ -310,6 +310,27 @@ never counts as a wrong password.
   NAT, or the whole deployment when its proxy is missing from `trusted_proxies`. Someone
   on the same address can use it up for an hour.
 
+## Directories
+
+- **LDAP** connections are TLS (`ldaps://`, or StartTLS on `ldap://`, TLS 1.2 or later with
+  certificates checked); plain LDAP only to a loopback address with `insecure`. Referrals
+  are not followed.
+- The typed username is escaped into the search filter (RFC 4515) and must match exactly
+  one entry. An empty password is never sent as a bind, since an empty simple bind is
+  anonymous and succeeds. The password is checked by a bind on a fresh connection, not the
+  service account's.
+- Accounts are linked by the entry's stable ID (`objectGUID`, `entryUUID`...), never its
+  DN, username or email, which are renamed and reused.
+- A first sign-in has no Gatehouse account to lock out: rely on the directory's lockout
+  policy as well as Gatehouse's rate limits and captcha.
+- A sync that finds no users changes nothing, so a wrong base DN can't disable everyone.
+- **SCIM** tokens are stored as SHA-256 hashes and compared in constant time. Wrong
+  tokens are rate limited and audited (`scim_auth_failed`, at most once a minute per
+  network). SCIM never adopts an existing account (a matching email, `userName` or
+  upstream subject is `409`), and sees only the accounts and groups it provisioned. It
+  takes no passwords and can't grant roles; groups it creates never take a configured
+  group's name.
+
 ## Reporting a vulnerability
 
 Please report security issues privately through GitHub's [private vulnerability reporting](https://github.com/Imposter/gatehouse/security/advisories/new), not in a public issue.

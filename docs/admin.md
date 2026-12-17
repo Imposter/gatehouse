@@ -140,6 +140,19 @@ See [groups](configuration.md#groups), [roles](configuration.md#roles-and-access
 | `GET /admin/api/v1/users/{id}/attributes` | V | `{"attributes": {"name": value, ...}}`. |
 | `PATCH /admin/api/v1/users/{id}/attributes` | A | `{"attributes": {...}}`: set the values given; `null` removes one. Returns the attributes. |
 
+### Directories and SCIM
+
+See [Directories](directory.md).
+
+| Method and path | Level | |
+|---|---|---|
+| `GET /admin/api/v1/directories` | V | Each LDAP directory and its last sync. |
+| `POST /admin/api/v1/directories/{id}/sync` | O | Run a directory's sync now: `200` with its counts, `409 running`, `502 sync_failed`. |
+| `GET /admin/api/v1/scim` | V | The SCIM endpoint, the delete mode, and each client with the users and groups it created. |
+
+Directory accounts have no Gatehouse password: `POST /admin/api/v1/users/{id}/reset-link`
+answers `409 directory_account`.
+
 ### Organizations
 
 See [Organizations](organizations.md). `{org}` is an organization's ID or slug.
