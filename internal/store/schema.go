@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-gormigrate/gormigrate/v2"
@@ -139,6 +141,15 @@ var migrations = []*gormigrate.Migration{
 		ID:      "007_user_references",
 		Migrate: addUserReferences,
 	},
+	{
+		// New links end a user's earlier ones of the same kind (CreateEmailToken). Without
+		// an index that update scans the table, and on PostgreSQL concurrent links for
+		// different users then conflict.
+		ID: "008_email_tokens_user",
+		Migrate: func(tx *gorm.DB) error {
+			return tx.Exec(`CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens (user_id, kind)`).Error
+		},
+	},
 }
 
 // addUserReferences is migration 007. The tables are listed here, not taken from the
@@ -182,28 +193,49 @@ func addUserReferences(tx *gorm.DB) error {
 	// SQLite can't add a constraint to a table: rebuild each table with it, the way SQLite
 	// documents (https://sqlite.org/lang_altertable.html#otheralter). Foreign keys are off
 	// during the rebuild, so dropping the old table cascades nowhere, and checked at the end.
-	if err := tx.Exec(`PRAGMA foreign_keys = OFF`).Error; err != nil {
+	// One pinned connection for the PRAGMA, the transaction and turning them back on.
+	return tx.Connection(func(conn *gorm.DB) (err error) {
+		conn = conn.Session(&gorm.Session{})
+		if err := conn.Exec(`PRAGMA foreign_keys = OFF`).Error; err != nil {
+			return err
+		}
+		defer func() {
+			if on := conn.Exec(`PRAGMA foreign_keys = ON`).Error; on != nil && err == nil {
+				err = fmt.Errorf("turning foreign keys back on: %w", on)
+			}
+		}()
+		return conn.Transaction(func(tx *gorm.DB) error {
+			return rebuildTables(tx, orphans, missing)
+		})
+	})
+}
+
+// rebuildTables is migration 007's work on SQLite, inside its transaction.
+func rebuildTables(tx *gorm.DB, orphans func(*gorm.DB) error, missing []string) error {
+	// With foreign keys on, dropping grants would delete every refresh token.
+	var on int
+	if err := tx.Raw(`PRAGMA foreign_keys`).Scan(&on).Error; err != nil {
 		return err
 	}
-	defer tx.Exec(`PRAGMA foreign_keys = ON`)
-	return tx.Transaction(func(tx *gorm.DB) error {
-		if err := orphans(tx); err != nil {
-			return err
+	if on != 0 {
+		return errors.New("foreign keys are still on: not rebuilding tables")
+	}
+	if err := orphans(tx); err != nil {
+		return err
+	}
+	for _, t := range missing {
+		if err := rebuildWithUserReference(tx, t); err != nil {
+			return fmt.Errorf("%s: %w", t, err)
 		}
-		for _, t := range missing {
-			if err := rebuildWithUserReference(tx, t); err != nil {
-				return fmt.Errorf("%s: %w", t, err)
-			}
-		}
-		var broken []map[string]any
-		if err := tx.Raw(`PRAGMA foreign_key_check`).Scan(&broken).Error; err != nil {
-			return err
-		}
-		if len(broken) > 0 {
-			return fmt.Errorf("%d rows reference missing rows after adding the references", len(broken))
-		}
-		return nil
-	})
+	}
+	var broken []map[string]any
+	if err := tx.Raw(`PRAGMA foreign_key_check`).Scan(&broken).Error; err != nil {
+		return err
+	}
+	if len(broken) > 0 {
+		return fmt.Errorf("%d rows reference missing rows after adding the references", len(broken))
+	}
+	return nil
 }
 
 // referencesUsers reports whether table t has a foreign key to users.
@@ -232,7 +264,8 @@ func rebuildWithUserReference(tx *gorm.DB, t string) error {
 	prefix := "CREATE TABLE `" + t + "` ("
 	end := strings.LastIndex(ddl, ")")
 	if !strings.HasPrefix(ddl, prefix) || end < len(prefix) {
-		return fmt.Errorf("unexpected table definition")
+		return fmt.Errorf("the table's definition isn't the one Gatehouse created, so it can't add the reference to users itself: " +
+			"delete the table's rows whose user is gone and recreate it with FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE, then start again")
 	}
 	tmp := t + "__007"
 	create := "CREATE TABLE `" + tmp + "` (" + ddl[len(prefix):end] +
@@ -255,27 +288,37 @@ func rebuildWithUserReference(tx *gorm.DB, t string) error {
 // which the models in models.go reproduce. Such a database is adopted as it is.
 const legacyVersion = "006_wider_sources"
 
-// migrate brings the schema up to date. On PostgreSQL it holds a lock while it does, so
-// instances started together don't create the same tables at once: the others wait, then
-// find nothing left to do. On SQLite a lock file does the same.
+// migrate brings the schema up to date. On PostgreSQL the whole migration is one
+// transaction holding a lock for the database's schema, so instances started together don't
+// create the same tables at once: the others wait, then find nothing left to do. The lock
+// is the transaction's, so it can't outlive it, even behind a pooler. On SQLite, open's
+// lock file does the same.
 func (s *Store) migrate() error {
 	if s.kind != Postgres {
-		return migrateOn(s.db, s.kind) // under open's lock file
+		return migrateOn(s.db, false)
 	}
-	return s.db.Connection(func(conn *gorm.DB) error {
-		// A new session on the pinned connection: the handle Connection passes keeps the
-		// state of each call for the next, unlike s.db.
-		conn = conn.Session(&gorm.Session{})
-		const key = "gatehouse/migrate"
-		if err := conn.Exec(`SELECT pg_advisory_lock(hashtext(?))`, key).Error; err != nil {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		// One key per schema, so deployments in other schemas of the database don't wait.
+		const key = `hashtext('gatehouse/migrate/' || current_schema())`
+		var got bool
+		if err := tx.Raw(`SELECT pg_try_advisory_xact_lock(` + key + `)`).Scan(&got).Error; err != nil {
 			return err
 		}
-		defer conn.Exec(`SELECT pg_advisory_unlock(hashtext(?))`, key)
-		return migrateOn(conn, s.kind)
+		if !got {
+			slog.Warn("waiting for another Gatehouse instance to finish migrating the database")
+			if err := tx.Exec(`SET LOCAL lock_timeout = '5min'`).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`SELECT pg_advisory_xact_lock(` + key + `)`).Error; err != nil {
+				return fmt.Errorf("waiting for another instance's migration: %w", err)
+			}
+		}
+		return migrateOn(tx, false) // already in a transaction
 	})
 }
 
-func migrateOn(db *gorm.DB, kind string) error {
+// migrateOn runs the migrations on db, each in a transaction of its own if inTx.
+func migrateOn(db *gorm.DB, inTx bool) error {
 	if err := adoptLegacy(db); err != nil {
 		return err
 	}
@@ -283,7 +326,7 @@ func migrateOn(db *gorm.DB, kind string) error {
 		TableName:      versionTable,
 		IDColumnName:   "id",
 		IDColumnSize:   255,
-		UseTransaction: kind == Postgres, // SQLite: DDL with one connection, in order
+		UseTransaction: inTx,
 	}, migrations)
 	m.InitSchema(func(tx *gorm.DB) error {
 		return tx.AutoMigrate(models...)
@@ -330,9 +373,9 @@ func (s *Store) tx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	}
 	opts := &sql.TxOptions{Isolation: sql.LevelSerializable}
 	var err error
-	for attempt := 0; attempt < 10; attempt++ {
+	for attempt := 0; attempt < txAttempts; attempt++ {
 		err = s.db.WithContext(ctx).Transaction(fn, opts)
-		if !retryable(err) {
+		if !retryable(err) || attempt == txAttempts-1 {
 			return err
 		}
 		// Back off for a random time that grows with each attempt, so transactions that
@@ -353,10 +396,19 @@ func (s *Store) tx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 // through. With that lock the transaction needs no more than READ COMMITTED (SERIALIZABLE
 // would take its snapshot before the wait). Every read-then-write of login_throttle and
 // login_sources runs in one of these; the other changes there are plain deletes.
+//
+// Calls for one account also queue in the process before taking a connection, so a burst
+// at one account holds at most one of the pool's connections per instance, and the
+// database lock only orders instances against each other.
 func (s *Store) txAccount(ctx context.Context, userID string, fn func(tx *gorm.DB) error) error {
 	if s.kind != Postgres {
 		return s.tx(ctx, fn)
 	}
+	release, err := s.accounts.acquire(ctx, userID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext(?))`, "gatehouse/account/"+userID).Error; err != nil {
 			return err
@@ -365,16 +417,29 @@ func (s *Store) txAccount(ctx context.Context, userID string, fn func(tx *gorm.D
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }
 
+// txReadCommitted runs fn in a transaction at READ COMMITTED on PostgreSQL, for bulk
+// deletes that must not take part in serialization conflicts (see Prune). On SQLite it is tx.
+func (s *Store) txReadCommitted(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	if s.kind != Postgres {
+		return s.tx(ctx, fn)
+	}
+	return s.db.WithContext(ctx).Transaction(fn, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
 // txInsert is tx for a transaction that creates a row another request may create at the
 // same moment, such as the user and identity of a first sign-in with a provider account.
 // When the other request wins (a unique violation), it runs once more and finds that row.
 func (s *Store) txInsert(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	err := s.tx(ctx, fn)
-	if isUnique(err) {
+	if s.kind == Postgres && isUnique(err) { // (SQLite runs one transaction at a time)
 		err = s.tx(ctx, fn)
 	}
 	return err
 }
+
+// txAttempts is how often tx tries a transaction that keeps meeting serialization
+// conflicts. The pauses between tries grow, about 2 s in all at worst.
+const txAttempts = 20
 
 // retryable reports a PostgreSQL serialization failure or deadlock, which a retry resolves.
 func retryable(err error) bool {
@@ -401,4 +466,47 @@ func notFound(err error) error {
 		return ErrNotFound
 	}
 	return err
+}
+
+// accountLocks queues callers per account within the process (see txAccount).
+type accountLocks struct {
+	mu sync.Mutex
+	m  map[string]*accountLock
+}
+
+type accountLock struct {
+	ch   chan struct{} // holds one token while the account is in use
+	refs int           // callers holding or waiting
+}
+
+// acquire waits for the account's turn, or until ctx ends.
+func (l *accountLocks) acquire(ctx context.Context, key string) (release func(), err error) {
+	l.mu.Lock()
+	if l.m == nil {
+		l.m = map[string]*accountLock{}
+	}
+	a := l.m[key]
+	if a == nil {
+		a = &accountLock{ch: make(chan struct{}, 1)}
+		l.m[key] = a
+	}
+	a.refs++
+	l.mu.Unlock()
+	done := func(held bool) {
+		if held {
+			<-a.ch
+		}
+		l.mu.Lock()
+		if a.refs--; a.refs == 0 {
+			delete(l.m, key)
+		}
+		l.mu.Unlock()
+	}
+	select {
+	case a.ch <- struct{}{}:
+		return func() { done(true) }, nil
+	case <-ctx.Done():
+		done(false)
+		return nil, ctx.Err()
+	}
 }

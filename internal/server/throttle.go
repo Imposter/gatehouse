@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/netip"
 	"sync"
@@ -54,7 +55,7 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 	if err != nil {
 		// Refused, so a database problem can't open the door to unlimited guesses; logged,
 		// so a refusal that isn't a lock is visible.
-		s.log.Error("password attempt not reserved", "err", err)
+		s.dbWarn("password attempt not reserved", err)
 		return false
 	}
 	if a.AccountLocked && email != "" {
@@ -73,7 +74,7 @@ func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
 	max := s.cfg.Local.MaxFailedLogins
 	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg.Local.Lockout.D())
 	if err != nil {
-		s.log.Error("second-factor attempt not reserved", "err", err)
+		s.dbWarn("second-factor attempt not reserved", err)
 		return false
 	}
 	if a.AccountLocked || a.SourceLocked {
@@ -105,7 +106,7 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) {
 	}
 	alert, err := s.store.RecordFailure(context.WithoutCancel(r.Context()), u.ID, kind, alertAt)
 	if err != nil {
-		s.log.Error("failed sign-in not recorded", "err", err)
+		s.dbWarn("failed sign-in not recorded", err)
 		return
 	}
 	if !alert || u.Email == "" {
@@ -145,4 +146,12 @@ func (o *onceEvery) allow(key string, period time.Duration) bool {
 	}
 	o.last[key] = now
 	return true
+}
+
+// dbWarn logs a store error on the sign-in path, unless the request simply ended.
+func (s *Server) dbWarn(msg string, err error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return
+	}
+	s.log.Warn(msg, "err", err)
 }

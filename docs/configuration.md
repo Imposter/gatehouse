@@ -30,7 +30,10 @@ Gatehouse runs on **SQLite** or **PostgreSQL** (13 or later). The schema is crea
 start and upgraded on later ones, on either.
 
 - **SQLite** is the default: one file, `<data_dir>/gatehouse.db`, with no server to run.
-  It suits one Gatehouse instance. Back up the file with `secret.key`.
+  It suits one Gatehouse instance. Back up the file with `secret.key`. The empty
+  `gatehouse.db.lock` beside it lets the server and the CLI open the file together; it
+  needs no backup. The folder must be on a file system with file locks (not some network
+  mounts).
 - **PostgreSQL** suits running several instances behind a load balancer, or a database you
   already back up and monitor. Set `database` to a URL. Put the password in an environment
   variable (`${DB_PASSWORD}`), percent-encoded if it contains `@ : / ? # %`. The user needs
@@ -41,9 +44,11 @@ database: postgres://gatehouse:${DB_PASSWORD}@db.internal:5432/gatehouse?sslmode
 ```
 
 - **TLS.** A URL for a server on another host must set `sslmode`: `verify-full` checks the
-  server's certificate, and `disable` is for a private network without TLS. Left out, the
-  driver would try TLS without checking anything and fall back to plain text, so Gatehouse
-  refuses to start. Write the settings as a URL: `host=... password=...` strings are refused.
+  server's certificate, and `disable` is for a private network without TLS. Left out (or
+  set to `prefer` or `allow`), the driver would try TLS without checking anything and fall
+  back to plain text, so Gatehouse refuses to start. The check reads the URL as the driver
+  does, `?host=` and `PGHOST` included. Write the settings as a URL: `key=value` strings
+  are refused, and so are URLs with a `#` or with an unencoded `@` or `?` in the password.
 - **A schema of its own.** Gatehouse's tables (`users`, `sessions`, `grants` and so on) and
   its `gatehouse_migrations` table go in the URL's schema, `public` unless the URL adds
   `search_path=<schema>`. In a database shared with other programs, give Gatehouse a
