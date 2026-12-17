@@ -41,13 +41,16 @@ func (m *SMTP) Send(ctx context.Context, to string, msg Message) error {
 	if _, err := mail.ParseAddress(to); err != nil || strings.ContainsAny(to, "\r\n") {
 		return errors.New("mail: bad recipient")
 	}
+	head, body, err := encode(msg)
+	if err != nil {
+		return err
+	}
 	from, _ := mail.ParseAddress(m.cfg.From)
 	addr := net.JoinHostPort(m.cfg.Host, fmt.Sprint(m.cfg.Port))
 	d := net.Dialer{Timeout: 10 * time.Second}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var conn net.Conn
-	var err error
 	tlsCfg := &tls.Config{ServerName: m.cfg.Host, MinVersion: tls.VersionTLS12}
 	if m.cfg.TLS == "tls" {
 		conn, err = (&tls.Dialer{NetDialer: &d, Config: tlsCfg}).DialContext(ctx, "tcp", addr)
@@ -86,10 +89,6 @@ func (m *SMTP) Send(ctx context.Context, to string, msg Message) error {
 	if err != nil {
 		return err
 	}
-	head, body, err := encode(msg)
-	if err != nil {
-		return err
-	}
 	raw := "From: " + m.cfg.From + "\r\n" +
 		"To: " + to + "\r\n" +
 		"Subject: " + mime.QEncoding.Encode("utf-8", msg.Subject) + "\r\n" +
@@ -124,7 +123,8 @@ func encode(m Message) (head, body string, err error) {
 		sb.WriteString(qp(p.content) + "\r\n")
 	}
 	sb.WriteString("--" + boundary + "--\r\n")
-	return "Content-Type: multipart/alternative; boundary=\"" + boundary + "\"\r\n", sb.String(), nil
+	// Folded, so the header line stays under 78 characters.
+	return "Content-Type: multipart/alternative;\r\n boundary=\"" + boundary + "\"\r\n", sb.String(), nil
 }
 
 func qp(s string) string {

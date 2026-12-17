@@ -70,4 +70,9 @@ func TestAlternative(t *testing.T) {
 		t.Fatalf("parts %q", parts)
 	}
 	// Plain text first: clients show the last part they can render.
+	for _, line := range strings.Split(head, "\r\n") {
+		if len(line) > 78 {
+			t.Fatalf("header line over 78 characters: %q", line)
+		}
+	}
 }

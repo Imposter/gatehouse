@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"html/template"
 	"regexp"
+	"strings"
 
 	"github.com/Imposter/gatehouse/internal/mail"
 )
@@ -48,7 +49,9 @@ type mailStyle struct{ Bg, Surface, Text, Muted, Border, Primary, PrimaryText, F
 
 var (
 	hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$`)
-	fontList = regexp.MustCompile(`^[A-Za-z0-9 ,"'-]{1,200}$`)
+	// One family in a font list: a quoted name, or bare words. Quotes must pair, or the CSS
+	// string would run on and swallow the properties after it.
+	fontFamily = regexp.MustCompile(`^("[A-Za-z0-9 -]{1,60}"|'[A-Za-z0-9 -]{1,60}'|[A-Za-z0-9-]{1,60}( [A-Za-z0-9-]{1,60})*)$`)
 )
 
 // mailStyle takes the default theme's colours and fonts. Mail clients ignore stylesheets and
@@ -75,11 +78,24 @@ func (s *Server) mailStyle() mailStyle {
 		}
 	}
 	for key, dst := range map[string]*template.CSS{"font-family": &st.Font, "font-heading": &st.Heading} {
-		if v := tok[key]; fontList.MatchString(v) {
+		if v := tok[key]; validFontList(v) {
 			*dst = template.CSS(v)
 		}
 	}
 	return st
+}
+
+func validFontList(v string) bool {
+	families := strings.Split(v, ",")
+	if len(v) > 200 || len(families) > 10 {
+		return false
+	}
+	for _, f := range families {
+		if !fontFamily.MatchString(strings.TrimSpace(f)) {
+			return false
+		}
+	}
+	return true
 }
 
 // Tables and inline styles, because that is what mail clients render. The template escapes

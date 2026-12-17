@@ -70,3 +70,27 @@ func TestLetterStyleFromTheme(t *testing.T) {
 		t.Fatal("refused colour should fall back to the default")
 	}
 }
+
+func TestLetterFontQuotesMustPair(t *testing.T) {
+	for _, font := range []string{`"x`, `'x`, `"a", "b`, `x"`, `"a'`, `a,,b`, `"a"b"`} {
+		m := composer(map[string]string{"font-family": font}).compose(letter{Subject: "s", Intro: "i"})
+		if !strings.Contains(m.HTML, "font-family:-apple-system") {
+			t.Errorf("font %q was used", font)
+		}
+	}
+	for _, font := range []string{`"Inter", sans-serif`, `'Iowan Old Style', Georgia, serif`, `system-ui`, `Helvetica Neue, Arial`} {
+		if !validFontList(font) {
+			t.Errorf("font %q refused", font)
+		}
+	}
+}
+
+// The visible fallback link reads exactly like the href, for links built from an issuer that
+// config accepts.
+func TestLetterLinkTextMatchesHref(t *testing.T) {
+	link := "https://id.example.com:8443/auth/v1_x~y%20z/ui/reset#token=AbC-_123"
+	m := composer(nil).compose(letter{Subject: "s", Intro: "i", Action: "a", Link: link})
+	if !strings.Contains(m.HTML, `href="`+link+`"`) || !strings.Contains(m.HTML, `>`+link+`</a>`) {
+		t.Fatalf("href and text differ from %q:\n%s", link, m.HTML)
+	}
+}
