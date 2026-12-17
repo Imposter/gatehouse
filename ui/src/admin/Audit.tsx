@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useUI } from "../App";
 import type { AuditEvent } from "./adminApi";
 import { ActionError, Input, link, Panel, Pending, Table, useConsole, useLoad } from "./Console";
+import { PageHeader } from "./components";
 
 const pageSize = 50;
 
@@ -24,7 +25,7 @@ export function Audit() {
   const events = data?.events;
   return (
     <>
-      <h1>{t("admin.nav.audit")}</h1>
+      <PageHeader title={t("admin.nav.audit")} />
       <form className="gh-admin-filter" onSubmit={submit}>
         <Input label={t("admin.audit.event")} value={event} onChange={setEvent} placeholder="login_succeeded" />
         <Input label={t("admin.audit.user")} value={user} onChange={setUser} />
@@ -79,8 +80,7 @@ export function Settings() {
   const { data, err } = useLoad(() => api.settings());
   return (
     <>
-      <h1>{t("admin.nav.settings")}</h1>
-      <p className="gh-muted">{t("admin.settings_body")}</p>
+      <PageHeader title={t("admin.nav.settings")} subtitle={t("admin.settings_body")} />
       {data ? (
         <Panel title={data.realm || t("admin.settings_server")}>
           <pre className="gh-admin-code">{data.yaml}</pre>

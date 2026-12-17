@@ -3,6 +3,8 @@ import { useUI } from "../App";
 import { go } from "../api";
 import type { Attributes, Entity, Invitation } from "./adminApi";
 import { ActionError, Input, link, Panel, Pending, Table, useAction, useConsole, useLoad } from "./Console";
+import { Badge, Button, PageHeader, TypedConfirmDialog } from "./components";
+import { usePage } from "./context";
 
 /** Users: search, and invite. */
 export function Users() {
@@ -17,7 +19,7 @@ export function Users() {
   };
   return (
     <>
-      <h1>{t("admin.nav.users")}</h1>
+      <PageHeader title={t("admin.nav.users")} />
       <form className="gh-admin-filter" onSubmit={submit}>
         <Input label={t("admin.users.search")} value={text} onChange={setText} type="search" />
         <button className="gh-button" type="submit">
@@ -87,6 +89,8 @@ export function UserDetail({ id }: { id: string }) {
   const act = useAction();
   const [link_, setLink] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const title = data ? data.user.name || data.user.email || data.user.id : id;
+  usePage({ title, crumbs: [{ label: t("admin.nav.users"), href: link("users") }, { label: title }] });
   if (!data) return <Pending err={err} />;
   const u = data.user;
   const doit = (f: () => Promise<unknown>, msg?: string) =>
@@ -98,10 +102,7 @@ export function UserDetail({ id }: { id: string }) {
     });
   return (
     <>
-      <p>
-        <a href={link("users")}>{t("admin.back_users")}</a>
-      </p>
-      <h1>{u.name || u.email || u.id}</h1>
+      <PageHeader avatar={u.name || u.email || u.id} title={u.name || u.email || u.id} subtitle={u.name ? u.email : undefined} badges={u.disabled ? <Badge tone="danger">{t("admin.users.disabled")}</Badge> : <Badge tone="success">{t("admin.users.active")}</Badge>} />
       <dl className="gh-admin-facts">
         <dt>{t("admin.col.email")}</dt>
         <dd>
@@ -263,7 +264,7 @@ function Access({ id }: { id: string }) {
       {a.groups.length === 0 ? (
         <p className="gh-muted">{t("admin.none")}</p>
       ) : (
-        <ul className="gh-admin-chips">
+        <ul className="gh-admin-taglist">
           {a.groups.map((g) => (
             <li key={g}>
               <a href={link("groups", g)}>{g}</a>
@@ -396,22 +397,22 @@ function UserAttributes({ id }: { id: string }) {
 function DeleteUser({ id, email }: { id: string; email: string }) {
   const { t } = useUI();
   const { api } = useConsole();
-  const [confirm, setConfirm] = useState("");
-  const { busy, err, run } = useAction();
+  const [open, setOpen] = useState(false);
   return (
-    <Panel title={t("admin.users.delete")}>
-      <p className="gh-muted">{t("admin.users.delete_body", { email })}</p>
-      <div className="gh-admin-filter">
-        <Input label={t("admin.users.delete_confirm")} value={confirm} onChange={setConfirm} />
-        <button
-          className="gh-button gh-button-danger"
-          disabled={busy || confirm !== email}
-          onClick={() => run(async () => (await api.deleteUser(id), (window.location.hash = link("users"))))}
-        >
-          {t("admin.users.delete")}
-        </button>
-      </div>
-      <ActionError err={err} />
+    <Panel title={t("admin.users.delete")} actions={<Button variant="danger" onClick={() => setOpen(true)}>{t("admin.users.delete")}</Button>}>
+      <p className="gh-admin-muted">{t("admin.users.delete_body", { email })}</p>
+      <TypedConfirmDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={t("admin.users.delete")}
+        body={t("admin.users.delete_body", { email })}
+        expected={email}
+        confirmLabel={t("admin.users.delete")}
+        onConfirm={async () => {
+          await api.deleteUser(id);
+          window.location.hash = link("users");
+        }}
+      />
     </Panel>
   );
 }

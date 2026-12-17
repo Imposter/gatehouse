@@ -1,5 +1,6 @@
 import { useUI } from "../App";
 import { link, Panel, Pending, Table, useConsole, useLoad } from "./Console";
+import { PageHeader } from "./components";
 import { AuditTable } from "./Audit";
 
 /** The dashboard: counts, the outboxes and webhooks, problems, and the latest audit events. */
@@ -21,7 +22,7 @@ export function Dashboard() {
   ];
   return (
     <>
-      <h1>{t("admin.nav.dashboard")}</h1>
+      <PageHeader title={t("admin.nav.dashboard")} />
       <div className="gh-admin-tiles">
         {tiles.map(([label, n, href]) => (
           <div key={label} className="gh-admin-tile">
