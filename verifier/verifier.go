@@ -14,6 +14,10 @@ package verifier
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +35,7 @@ import (
 // Claims are the claims of a Gatehouse access token.
 type Claims struct {
 	Issuer        string           `json:"iss"`
-	Subject       string           `json:"sub"` // Gatehouse's stable user ID
+	Subject       string           `json:"sub"` // Gatehouse's stable user ID; the client_id for a client's own token
 	Audience      jwt.Audience     `json:"aud"`
 	ClientID      string           `json:"client_id"`
 	Scope         string           `json:"scope"`
@@ -40,10 +44,34 @@ type Claims struct {
 	Expiry        *jwt.NumericDate `json:"exp"`
 	ID            string           `json:"jti"`
 	AuthTime      int64            `json:"auth_time"`
-	GrantID       string           `json:"grant_id"`
+	GrantID       string           `json:"grant_id"` // every token issued for a user has one
 	Email         string           `json:"email,omitempty"`
 	EmailVerified bool             `json:"email_verified,omitempty"`
 	Roles         []string         `json:"roles,omitempty"`
+	// Confirmation binds the token to a TLS client certificate (RFC 8705).
+	Confirmation *Confirmation `json:"cnf,omitempty"`
+}
+
+// Confirmation is the cnf claim of a certificate-bound token.
+type Confirmation struct {
+	X5tS256 string `json:"x5t#S256"`
+}
+
+// IsClient reports a token a client got for itself with the client credentials grant: it
+// has no user, and its Subject is the client_id.
+func (c *Claims) IsClient() bool { return c.GrantID == "" && c.Subject == c.ClientID }
+
+// BoundTo reports whether the token may be used with this client certificate: it is not
+// bound to one, or it is bound to this one.
+func (c *Claims) BoundTo(cert *x509.Certificate) bool {
+	if c.Confirmation == nil {
+		return true
+	}
+	if cert == nil {
+		return false
+	}
+	sum := sha256.Sum256(cert.Raw)
+	return subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(c.Confirmation.X5tS256)) == 1
 }
 
 // Scopes returns the granted scopes.
@@ -72,6 +100,14 @@ type Config struct {
 	// Leeway for exp and nbf; default 30s.
 	Leeway     time.Duration
 	HTTPClient *http.Client
+	// AcceptClientTokens accepts tokens that clients get for themselves (the client
+	// credentials grant), which have no user. Off by default, so code that takes Subject
+	// for a user ID never sees a client ID there.
+	AcceptClientTokens bool
+	// ClientCertificate returns the request's TLS client certificate, which tokens bound to
+	// a certificate (RFC 8705) must come with. Default: the certificate of r.TLS. Behind a
+	// TLS proxy, read it from the header the proxy sets.
+	ClientCertificate func(r *http.Request) *x509.Certificate
 }
 
 type Verifier struct {
@@ -199,7 +235,9 @@ func (v *Verifier) fetch(ctx context.Context) (jose.JSONWebKeySet, error) {
 	return set, nil
 }
 
-// Verify checks a raw access token and returns its claims.
+// Verify checks a raw access token and returns its claims. A token bound to a client
+// certificate (Claims.Confirmation) is only good with that certificate: Middleware checks
+// it, and callers of Verify check Claims.BoundTo themselves.
 func (v *Verifier) Verify(ctx context.Context, raw string) (*Claims, error) {
 	// A request that has already gone away gets its error every time, not only when it
 	// loses the race with a key fetch.
@@ -231,6 +269,9 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Claims, error) {
 		return nil, ErrInvalid
 	}
 	if std.Expiry == nil || c.Subject == "" {
+		return nil, ErrInvalid
+	}
+	if c.IsClient() && !v.cfg.AcceptClientTokens {
 		return nil, ErrInvalid
 	}
 	return &c, nil
@@ -282,7 +323,7 @@ func (v *Verifier) Middleware(next http.Handler, requiredScopes ...string) http.
 			return
 		}
 		c, err := v.Verify(r.Context(), raw)
-		if err != nil {
+		if err != nil || !c.BoundTo(v.clientCert(r)) {
 			v.challenge(w, http.StatusUnauthorized, "invalid_token", "")
 			return
 		}
@@ -294,6 +335,16 @@ func (v *Verifier) Middleware(next http.Handler, requiredScopes ...string) http.
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, c)))
 	})
+}
+
+func (v *Verifier) clientCert(r *http.Request) *x509.Certificate {
+	if v.cfg.ClientCertificate != nil {
+		return v.cfg.ClientCertificate(r)
+	}
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		return r.TLS.PeerCertificates[0]
+	}
+	return nil
 }
 
 func (v *Verifier) challenge(w http.ResponseWriter, status int, code, scope string) {

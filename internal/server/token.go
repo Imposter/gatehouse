@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -27,12 +28,21 @@ type AccessClaims struct {
 	NotBefore     int64    `json:"nbf"`
 	Expiry        int64    `json:"exp"`
 	JTI           string   `json:"jti"`
-	AuthTime      int64    `json:"auth_time"`
-	GrantID       string   `json:"grant_id"`
+	AuthTime      int64    `json:"auth_time,omitempty"` // a user's tokens only
+	GrantID       string   `json:"grant_id,omitempty"`  // a user's tokens only
 	Email         string   `json:"email,omitempty"`
 	EmailVerified bool     `json:"email_verified,omitempty"`
 	Roles         []string `json:"roles,omitempty"`
+	Cnf           *cnf     `json:"cnf,omitempty"`
 }
+
+// cnf binds a token to the client's TLS certificate (RFC 8705 §3.1).
+type cnf struct {
+	X5tS256 string `json:"x5t#S256"`
+}
+
+// isClientToken: a client credentials token has no user (and no grant).
+func (c *AccessClaims) isClientToken() bool { return c.GrantID == "" }
 
 type idClaims struct {
 	Issuer        string   `json:"iss"`
@@ -62,48 +72,6 @@ type tokenResponse struct {
 	Scope        string `json:"scope,omitempty"`
 }
 
-// authenticateClient implements client_secret_basic, client_secret_post and none (public
-// clients). The second result is false when it already wrote an error.
-func (s *Server) authenticateClient(w http.ResponseWriter, r *http.Request, form url.Values) (*client, bool) {
-	id, secret, basic := r.BasicAuth()
-	if basic {
-		var err1, err2 error
-		id, err1 = url.QueryUnescape(id)
-		secret, err2 = url.QueryUnescape(secret)
-		if err1 != nil || err2 != nil {
-			basic = false
-		}
-		if fid := form.Get("client_id"); fid != "" && fid != id {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "client_id mismatch")
-			return nil, false
-		}
-	} else {
-		id = form.Get("client_id")
-		secret = form.Get("client_secret")
-	}
-	fail := func() (*client, bool) {
-		if basic {
-			w.Header().Set("WWW-Authenticate", `Basic realm="gatehouse"`)
-		}
-		writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
-		return nil, false
-	}
-	cl, err := s.resolveClient(r.Context(), id)
-	if err != nil {
-		return fail()
-	}
-	if cl.public {
-		if secret != "" {
-			return fail()
-		}
-		return cl, true
-	}
-	if !cl.checkSecret(secret) {
-		return fail()
-	}
-	return cl, true
-}
-
 func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeOAuthError(w, http.StatusMethodNotAllowed, "invalid_request", "POST required")
@@ -120,17 +88,39 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cl, ok := s.authenticateClient(w, r, form)
+	cl, ok := s.authenticateClient(w, r, form, s.cfg.URL("/token"))
 	if !ok {
 		return
 	}
-	switch form.Get("grant_type") {
-	case "authorization_code":
-		s.tokenFromCode(w, r, form, cl)
-	case "refresh_token":
-		s.tokenFromRefresh(w, r, form, cl)
+	gt := form.Get("grant_type")
+	switch gt {
+	case config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds:
 	default:
 		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "")
+		return
+	}
+	if !cl.allowsGrant(gt) {
+		writeOAuthError(w, http.StatusBadRequest, "unauthorized_client", "the client may not use this grant type")
+		return
+	}
+	// Certificate-bound access tokens (RFC 8705 §3): every token request carries the
+	// certificate the tokens are bound to.
+	var bind *cnf
+	if cl.BoundTokens {
+		cert := s.clientCert(r)
+		if cert == nil {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "a client certificate is required")
+			return
+		}
+		bind = &cnf{X5tS256: certThumbprint(cert)}
+	}
+	switch gt {
+	case config.GrantAuthCode:
+		s.tokenFromCode(w, r, form, cl, bind)
+	case config.GrantRefresh:
+		s.tokenFromRefresh(w, r, form, cl, bind)
+	case config.GrantClientCreds:
+		s.tokenFromClientCredentials(w, r, form, cl, bind)
 	}
 }
 
@@ -152,7 +142,7 @@ func pkceS256(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.Values, cl *client) {
+func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.Values, cl *client, bind *cnf) {
 	ctx := r.Context()
 	code, err := s.store.Code(ctx, form.Get("code"))
 	if err != nil || code.ClientID != cl.ID {
@@ -212,10 +202,13 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 		s.store.DCRClientUsed(ctx, cl.ID) // used clients are kept; unused ones are pruned
 	}
 	s.audit(r, store.AuditEvent{Event: "grant_created", ClientID: cl.ID, UserID: user.ID, Resource: grant.Resource, GrantID: grant.ID})
-	s.respondTokens(w, cl, user, grant, grant.Scopes, refresh, code.Nonce, code.SessionHash, code.AMR)
+	if !cl.allowsGrant(config.GrantRefresh) {
+		refresh = "" // (the stored one is useless to a client without the refresh_token grant)
+	}
+	s.respondTokens(w, cl, user, grant, grant.Scopes, refresh, code.Nonce, code.SessionHash, code.AMR, bind)
 }
 
-func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form url.Values, cl *client) {
+func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form url.Values, cl *client, bind *cnf) {
 	ctx := r.Context()
 	token := form.Get("refresh_token")
 	st, err := s.store.RefreshToken(ctx, token)
@@ -277,10 +270,10 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 		s.store.DCRClientUsed(ctx, cl.ID) // still in use: not pruned while its grants refresh
 	}
 	s.audit(r, store.AuditEvent{Event: "token_refreshed", ClientID: cl.ID, UserID: user.ID, Resource: g.Resource, GrantID: g.ID})
-	s.respondTokens(w, cl, user, g, scopes, next, "", "", "")
+	s.respondTokens(w, cl, user, g, scopes, next, "", "", "", bind)
 }
 
-func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User, g *store.Grant, scopes []string, refresh, nonce, sessionHash, amr string) {
+func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User, g *store.Grant, scopes []string, refresh, nonce, sessionHash, amr string, bind *cnf) {
 	now := time.Now().Unix()
 	ttl := int64(s.cfg.Tokens.AccessTTL.D().Seconds())
 	aud := g.Resource
@@ -291,7 +284,7 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 	at := AccessClaims{
 		Issuer: s.cfg.Issuer, Subject: u.ID, Audience: aud, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
 		IssuedAt: now, NotBefore: now, Expiry: now + ttl, JTI: store.NewID(), AuthTime: g.AuthTime, GrantID: g.ID,
-		Roles: roles,
+		Roles: roles, Cnf: bind,
 	}
 	// The email goes to the client and resource only when the email scope was granted
 	// (and shown on the consent screen).
@@ -345,6 +338,15 @@ func (s *Server) profileClaims(c *idClaims, u *store.User, scopes []string, role
 	}
 }
 
+// certBindingHolds: a token bound to a certificate is only good with that certificate.
+func (s *Server) certBindingHolds(r *http.Request, c *AccessClaims) bool {
+	if c.Cnf == nil {
+		return true
+	}
+	cert := s.clientCert(r)
+	return cert != nil && subtle.ConstantTimeCompare([]byte(certThumbprint(cert)), []byte(c.Cnf.X5tS256)) == 1
+}
+
 // verifyAccess validates one of our access tokens (for userinfo and revocation).
 func (s *Server) verifyAccess(token string) (*AccessClaims, error) {
 	var c AccessClaims
@@ -376,6 +378,10 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 	// Only a token issued for the client itself: one meant for a resource server could
 	// otherwise be replayed here by that server.
 	if err != nil || c.Audience != c.ClientID {
+		deny("invalid_token")
+		return
+	}
+	if c.isClientToken() || !s.certBindingHolds(r, c) {
 		deny("invalid_token")
 		return
 	}
@@ -413,7 +419,7 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "")
 		return
 	}
-	cl, ok := s.authenticateClient(w, r, form)
+	cl, ok := s.authenticateClient(w, r, form, s.cfg.URL("/revoke"))
 	if !ok {
 		return
 	}
@@ -428,7 +434,15 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 			grantID, userID = st.Grant.ID, st.Grant.UserID
 		}
 	} else if c, err := s.verifyAccess(token); err == nil && c.ClientID == cl.ID {
-		grantID, userID = c.GrantID, c.Subject
+		if c.isClientToken() {
+			// No grant to revoke: the token itself is remembered as revoked until it expires,
+			// which introspection reports.
+			if fresh, err := s.store.UseJTI(r.Context(), store.JTIRevoked, cl.ID, c.JTI, c.Expiry); err == nil && fresh {
+				s.audit(r, store.AuditEvent{Event: "token_revoked", ClientID: cl.ID, Resource: c.Audience, Detail: map[string]any{"by": "client"}})
+			}
+		} else {
+			grantID, userID = c.GrantID, c.Subject
+		}
 	}
 	if grantID != "" {
 		if changed, _ := s.store.RevokeGrant(r.Context(), grantID, "", "revoked_by_client"); changed {

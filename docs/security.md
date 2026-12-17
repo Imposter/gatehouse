@@ -29,6 +29,23 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
   rules still allow them.
 - Tokens are signed with asymmetric keys only. HS\* and `none` are never used.
 
+## Client authentication
+
+- Clients authenticate with a secret (stored as its SHA-256 hash and compared in constant
+  time), a signed JWT (`private_key_jwt`) or a TLS certificate. `client_secret_jwt`, which
+  signs with the shared secret, is not supported. A request may use one method only, and
+  only the method its client is registered for.
+- Client assertions must be signed with an asymmetric algorithm whose key type matches,
+  have `iss` and `sub` equal to the `client_id`, an `aud` that names this server only, and
+  an `exp` at most 5 minutes away. Each `jti` is accepted once (remembered until `exp`).
+- Keys at a `jwks_uri` are fetched over https with no redirects, a size and time limit, and
+  never from a non-public address. Key sets with private or symmetric keys are refused.
+- Client certificates come only from a trusted proxy's header. `tls_client_auth`
+  certificates must chain to `mtls.ca_file` for client authentication and carry the
+  registered name; self-signed ones must hold a registered key.
+- Only confidential clients may introspect tokens, and see their own. Resource servers see
+  only access tokens issued for them.
+
 ## Browser
 
 - Consent is required unless the client is first party. The consent page, like every

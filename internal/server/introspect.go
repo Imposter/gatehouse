@@ -1,0 +1,235 @@
+package server
+
+import (
+	"context"
+	"crypto/subtle"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/keys"
+	"github.com/Imposter/gatehouse/internal/store"
+)
+
+// tokenFromClientCredentials is the client credentials grant (OAuth 2.1 §4.2): a confidential
+// client gets an access token for itself, for one of the resources it lists. There is no
+// user, so no refresh token, no ID token, and the subject is the client_id.
+func (s *Server) tokenFromClientCredentials(w http.ResponseWriter, r *http.Request, form url.Values, cl *client, bind *cnf) {
+	if cl.Kind != kindConfig || cl.public {
+		writeOAuthError(w, http.StatusBadRequest, "unauthorized_client", "the client may not use this grant type")
+		return
+	}
+	var res *config.Resource
+	switch vals := form["resource"]; {
+	case len(vals) > 1:
+		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "only one resource per request is supported")
+		return
+	case len(vals) == 1:
+		if res = s.cfg.Resource(vals[0]); res == nil || !slices.Contains(cl.Resources, res.URL) {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_target", "unknown resource")
+			return
+		}
+	case len(cl.Resources) == 1:
+		res = s.cfg.Resource(cl.Resources[0])
+	default:
+		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "the resource parameter (RFC 8707) is required")
+		return
+	}
+	if res == nil { // (a resource removed from the config since the client was read)
+		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "unknown resource")
+		return
+	}
+	// The client gets the scopes it is configured with, and only those the resource has.
+	var allowed []string
+	for _, sc := range cl.ExtraScopes {
+		if slices.Contains(res.Scopes, sc) {
+			allowed = append(allowed, sc)
+		}
+	}
+	scopes := allowed
+	if raw := form.Get("scope"); raw != "" {
+		scopes = nil
+		for _, sc := range strings.Fields(raw) {
+			if !slices.Contains(allowed, sc) {
+				writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "scope not available: "+sc)
+				return
+			}
+			if !slices.Contains(scopes, sc) {
+				scopes = append(scopes, sc)
+			}
+		}
+	}
+	now := time.Now().Unix()
+	ttl := int64(s.cfg.Tokens.AccessTTL.D().Seconds())
+	at := AccessClaims{
+		Issuer: s.cfg.Issuer, Subject: cl.ID, Audience: res.URL, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
+		IssuedAt: now, NotBefore: now, Expiry: now + ttl, JTI: store.NewID(), Cnf: bind,
+	}
+	access, err := s.keys.Sign(keys.TypAccess, at, res.SigningAlg)
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
+		return
+	}
+	s.audit(r, store.AuditEvent{Event: "client_token_issued", ClientID: cl.ID, Resource: res.URL, Detail: map[string]any{"scope": at.Scope}})
+	w.Header().Set("Pragma", "no-cache")
+	writeJSON(w, http.StatusOK, tokenResponse{AccessToken: access, TokenType: "Bearer", ExpiresIn: ttl, Scope: at.Scope})
+}
+
+// introspector is who asks the introspection endpoint: a confidential client, or a
+// resource server with introspection credentials.
+type introspector struct {
+	client   *client
+	resource *config.Resource
+}
+
+// handleIntrospect is RFC 7662 token introspection. Callers authenticate: confidential
+// clients see their own tokens, resource servers the access tokens issued for them.
+// Anything else, invalid or not, is {"active": false}.
+func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeOAuthError(w, http.StatusMethodNotAllowed, "invalid_request", "POST required")
+		return
+	}
+	form, err := parseForm(w, r)
+	if err != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "malformed request")
+		return
+	}
+	for k, v := range form {
+		if len(v) > 1 {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "duplicate parameter "+k)
+			return
+		}
+	}
+	caller, ok := s.authenticateIntrospector(w, r, form)
+	if !ok {
+		return
+	}
+	token := form.Get("token")
+	if token == "" {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "token is required")
+		return
+	}
+	resp := s.introspect(r.Context(), caller, token)
+	if resp == nil {
+		resp = map[string]any{"active": false}
+	}
+	w.Header().Set("Pragma", "no-cache")
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// authenticateIntrospector authenticates a resource server by its introspection
+// credentials, or else a confidential client.
+func (s *Server) authenticateIntrospector(w http.ResponseWriter, r *http.Request, form url.Values) (*introspector, bool) {
+	id, secret, basic := r.BasicAuth()
+	if basic {
+		id, _ = url.QueryUnescape(id)
+		secret, _ = url.QueryUnescape(secret)
+	} else if form.Get("client_assertion") == "" {
+		id, secret = form.Get("client_id"), form.Get("client_secret")
+	}
+	if res := s.cfg.IntrospectingResource(id); res != nil {
+		if fid := form.Get("client_id"); (basic && fid != "" && fid != id) || (basic && form.Get("client_secret") != "") || !res.Introspection.Check(secret) {
+			if basic {
+				w.Header().Set("WWW-Authenticate", `Basic realm="gatehouse"`)
+			}
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+			return nil, false
+		}
+		return &introspector{resource: res}, true
+	}
+	cl, ok := s.authenticateClient(w, r, form, s.cfg.URL("/introspect"))
+	if !ok {
+		return nil, false
+	}
+	if cl.public {
+		// Anyone can be a public client: introspection is for those who can prove who they are.
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "introspection needs client authentication")
+		return nil, false
+	}
+	return &introspector{client: cl}, true
+}
+
+// introspect returns the introspection response for an active token the caller may see, or
+// nil.
+func (s *Server) introspect(ctx context.Context, caller *introspector, token string) map[string]any {
+	if st, err := s.store.RefreshToken(ctx, token); err == nil {
+		return s.introspectRefresh(ctx, caller, st)
+	}
+	c, err := s.verifyAccess(token)
+	if err != nil || c.NotBefore > time.Now().Unix()+30 {
+		return nil
+	}
+	switch {
+	case caller.resource != nil && c.Audience == caller.resource.URL:
+	case caller.client != nil && c.ClientID == caller.client.ID:
+	default:
+		return nil
+	}
+	if c.Audience != c.ClientID && s.cfg.Resource(c.Audience) == nil {
+		return nil // a resource no longer configured
+	}
+	if c.isClientToken() {
+		if c.Subject != c.ClientID {
+			return nil
+		}
+		if revoked, err := s.store.JTIRecorded(ctx, store.JTIRevoked, c.ClientID, c.JTI); err != nil || revoked {
+			return nil
+		}
+		cl, err := s.resolveClient(ctx, c.ClientID)
+		if err != nil || !cl.allowsGrant(config.GrantClientCreds) {
+			return nil
+		}
+	} else {
+		g, err := s.store.Grant(ctx, c.GrantID)
+		if err != nil || g.RevokedAt != nil || g.ClientID != c.ClientID || g.UserID != c.Subject {
+			return nil
+		}
+		if u, err := s.store.User(ctx, c.Subject); err != nil || u.Disabled {
+			return nil
+		}
+	}
+	out := map[string]any{
+		"active": true, "token_type": "Bearer", "iss": c.Issuer, "sub": c.Subject, "aud": c.Audience,
+		"client_id": c.ClientID, "scope": c.Scope, "iat": c.IssuedAt, "nbf": c.NotBefore, "exp": c.Expiry, "jti": c.JTI,
+	}
+	if c.GrantID != "" {
+		out["grant_id"], out["auth_time"] = c.GrantID, c.AuthTime
+	}
+	if c.Email != "" {
+		out["email"], out["email_verified"] = c.Email, c.EmailVerified
+	}
+	if len(c.Roles) > 0 {
+		out["roles"] = c.Roles
+	}
+	if c.Cnf != nil {
+		out["cnf"] = c.Cnf
+	}
+	return out
+}
+
+// introspectRefresh: a refresh token is visible to the client it was issued to only.
+func (s *Server) introspectRefresh(ctx context.Context, caller *introspector, st *store.RefreshState) map[string]any {
+	g := st.Grant
+	if caller.client == nil || subtle.ConstantTimeCompare([]byte(g.ClientID), []byte(caller.client.ID)) != 1 {
+		return nil
+	}
+	if st.Used || g.RevokedAt != nil || st.ExpiresAt < time.Now().Unix() {
+		return nil
+	}
+	u, err := s.store.User(ctx, g.UserID)
+	if err != nil || !s.mayUse(caller.client, s.cfg.Resource(g.Resource), u) || (g.Resource != "" && s.cfg.Resource(g.Resource) == nil) {
+		return nil
+	}
+	out := map[string]any{
+		"active": true, "iss": s.cfg.Issuer, "sub": g.UserID, "client_id": g.ClientID, "scope": strings.Join(g.Scopes, " "),
+		"exp": st.ExpiresAt, "auth_time": g.AuthTime, "grant_id": g.ID,
+	}
+	if g.Resource != "" {
+		out["aud"] = g.Resource
+	}
+	return out
+}

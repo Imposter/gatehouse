@@ -156,6 +156,20 @@ var migrations = []*gormigrate.Migration{
 		ID:      "009_realms",
 		Migrate: addRealms,
 	},
+	{
+		// JWT IDs remembered until they expire: client assertions (private_key_jwt) are
+		// used once, and revoked client-credentials access tokens stay revoked.
+		ID: "010_jtis",
+		Migrate: func(tx *gorm.DB) error {
+			type jti010 struct {
+				KeyHash   string `gorm:"column:key_hash;primaryKey"`
+				Realm     string `gorm:"column:realm;not null"`
+				Kind      string `gorm:"column:kind;not null"`
+				ExpiresAt int64  `gorm:"column:expires_at;not null;index:jtis_expires"`
+			}
+			return tx.Table("jtis").AutoMigrate(&jti010{})
+		},
+	},
 }
 
 // addUserReferences is migration 007. The tables are listed here, not taken from the

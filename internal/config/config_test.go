@@ -169,3 +169,63 @@ func TestIssuerCharacters(t *testing.T) {
 		}
 	}
 }
+
+func TestClientAuthConfig(t *testing.T) {
+	const res = "resources: [{url: \"https://api.example.com\", scopes: [api:read], access: {any_user: true}}]\n"
+	const jwk = `{"keys":[{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0","kid":"k1"}]}`
+	ok := map[string]string{
+		"client credentials, secret": res + "clients: [{client_id: w, secret_hash: \"" + HashSecret("s") + "\", grant_types: [client_credentials], resources: [\"https://api.example.com\"]}]\n",
+		"private_key_jwt inline":     res + "clients: [{client_id: w, jwks: " + jwk + ", grant_types: [client_credentials], resources: [\"https://api.example.com\"]}]\n",
+		"private_key_jwt uri":        "clients: [{client_id: w, jwks_uri: \"https://keys.example.com/jwks\", redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"introspection":              "resources: [{url: \"https://api.example.com\", access: {any_user: true}, introspection: {client_id: api, secret_hash: \"" + HashSecret("s") + "\"}}]\n",
+		"mtls":                       "trusted_proxies: [127.0.0.1]\nmtls: {client_cert_header: X-Client-Cert}\nclients: [{client_id: w, token_endpoint_auth_method: self_signed_tls_client_auth, jwks: " + jwk + ", tls_client_certificate_bound_access_tokens: true, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+	}
+	for name, raw := range ok {
+		c, err := Parse([]byte(base+raw), t.TempDir())
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if name == "private_key_jwt inline" && (c.Client("w").AuthMethods()[0] != AuthPrivateKeyJWT || c.Client("w").Public() || c.Client("w").KeySet() == nil) {
+			t.Errorf("%s: %v", name, c.Client("w").AuthMethods())
+		}
+		if name == "introspection" && (c.IntrospectingResource("api") == nil || !c.IntrospectingResource("api").Introspection.Check("s")) {
+			t.Errorf("%s: credentials not found", name)
+		}
+	}
+	// Existing clients keep both secret methods.
+	c, _ := Parse([]byte(base+"clients: [{client_id: a, secret_hash: \""+HashSecret("s")+"\", redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n"), t.TempDir())
+	if m := c.Client("a").AuthMethods(); len(m) != 2 || !c.Client("a").AllowsGrant(GrantRefresh) || c.Client("a").AllowsGrant(GrantClientCreds) {
+		t.Errorf("secret client: %v %v", m, c.Client("a").GrantTypes)
+	}
+
+	bad := map[string]string{
+		"client_secret_jwt":       "clients: [{client_id: w, token_endpoint_auth_method: client_secret_jwt, secret_hash: \"" + HashSecret("s") + "\", redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"cc public":               res + "clients: [{client_id: w, grant_types: [client_credentials], resources: [\"https://api.example.com\"]}]\n",
+		"cc without resources":    "clients: [{client_id: w, secret_hash: \"" + HashSecret("s") + "\", grant_types: [client_credentials]}]\n",
+		"unknown grant":           "clients: [{client_id: w, grant_types: [password], redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"refresh alone":           res + "clients: [{client_id: w, secret_hash: \"" + HashSecret("s") + "\", grant_types: [refresh_token, client_credentials], resources: [\"https://api.example.com\"]}]\n",
+		"cc with redirect":        res + "clients: [{client_id: w, secret_hash: \"" + HashSecret("s") + "\", grant_types: [client_credentials], resources: [\"https://api.example.com\"], redirect_uris: [\"https://a.example.com/cb\"]}]\n",
+		"jwks and secret":         "clients: [{client_id: w, jwks: " + jwk + ", secret_hash: \"" + HashSecret("s") + "\", redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"jwks and jwks_uri":       "clients: [{client_id: w, jwks: " + jwk + ", jwks_uri: \"https://k.example.com/j\", redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"http jwks_uri":           "clients: [{client_id: w, jwks_uri: \"http://k.example.com/j\", redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"private key in jwks":     "clients: [{client_id: w, jwks: {keys: [{kty: EC, crv: P-256, x: f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU, y: x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0, d: jpsQnnGQmL-YBIffH1136cspYG6-0iY7X1fCE9-E9LI}]}, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"symmetric jwks":          "clients: [{client_id: w, jwks: {keys: [{kty: oct, k: AAAA}]}, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"tls without mtls":        "clients: [{client_id: w, tls_client_auth_subject_dn: CN=w, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"tls without ca_file":     "trusted_proxies: [127.0.0.1]\nmtls: {client_cert_header: X-Client-Cert}\nclients: [{client_id: w, tls_client_auth_subject_dn: CN=w, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"mtls without proxies":    "mtls: {client_cert_header: X-Client-Cert}\n",
+		"bound public":            "trusted_proxies: [127.0.0.1]\nmtls: {client_cert_header: X-Client-Cert}\nclients: [{client_id: w, tls_client_certificate_bound_access_tokens: true, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+		"introspection no secret": "resources: [{url: \"https://api.example.com\", access: {any_user: true}, introspection: {client_id: api}}]\n",
+		"introspection client id": "resources: [{url: \"https://api.example.com\", access: {any_user: true}, introspection: {client_id: a, secret_hash: \"" + HashSecret("s") + "\"}}]\nclients: [{client_id: a, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}]\n",
+	}
+	for name, raw := range bad {
+		if _, err := Parse([]byte(base+raw), t.TempDir()); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// mtls is a setting of the whole server.
+	realms := base + "trusted_proxies: [127.0.0.1]\nrealms:\n  - id: a\n    issuer: https://a.example.com\n    mtls: {client_cert_header: X}\n"
+	if _, err := Parse([]byte(realms), t.TempDir()); err == nil {
+		t.Error("mtls in a realm was accepted")
+	}
+}

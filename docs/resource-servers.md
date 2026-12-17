@@ -11,6 +11,7 @@ This applies to any API that accepts Gatehouse access tokens.
 | OpenID discovery | `<issuer>/.well-known/openid-configuration` |
 | OAuth AS metadata (RFC 8414) | `/.well-known/oauth-authorization-server<issuer path>` |
 | JWKS | `<issuer>/jwks.json` |
+| Introspection (RFC 7662) | `<issuer>/introspect` |
 
 For `issuer: https://auth.example.com` these are
 `https://auth.example.com/.well-known/openid-configuration`,
@@ -41,17 +42,38 @@ Every request needs these checks:
 
 | Claim | |
 |---|---|
-| `sub` | The stable Gatehouse user ID. It is not the upstream subject, and it doesn't change when people link or unlink providers. |
+| `sub` | The stable Gatehouse user ID. It is not the upstream subject, and it doesn't change when people link or unlink providers. For a client's own token (client credentials), the `client_id`. |
 | `client_id` | The OAuth client, for example a metadata document URL or `notes`. |
 | `scope` | Granted scopes, space-separated. |
 | `roles` | Role names from `roles`. Omitted when there are none. |
-| `grant_id` | The grant, which is what users and admins revoke. |
+| `grant_id` | The grant, which is what users and admins revoke. Every token issued for a user has one; a client's own token has none. |
 | `email`, `email_verified` | Present only when the `email` scope was granted and the email is verified. Add `email` to a resource's `scopes` if its server needs the address. |
 | `auth_time` | When the user signed in. |
 | `iat`, `nbf`, `exp`, `jti` | `exp` is 10 minutes after `iat` by default. |
+| `cnf` | `{"x5t#S256": ...}` when the token is bound to the client's TLS certificate (RFC 8705). Accept it only on a connection with that certificate: the base64url SHA-256 of its DER. |
 
 Revoking a grant stops refreshes at once. An access token that was already issued stays
 valid until its `exp`, unless the resource server checks with Gatehouse.
+
+**Tokens without a user.** A service client gets tokens for itself with the client
+credentials grant. They have `sub` equal to `client_id`, no `grant_id` and no `auth_time`.
+If your API treats `sub` as a user, refuse them (the `verifier` package does unless
+`AcceptClientTokens` is set).
+
+## Introspection
+
+To check a token with Gatehouse (to see a revocation before `exp`, say), give the resource
+`introspection` credentials in the [config](configuration.md#resources) and call:
+
+```sh
+curl -u notes-api:$SECRET -d token=$ACCESS_TOKEN https://auth.example.com/introspect
+```
+
+The answer is `{"active": true, "sub": ..., "client_id": ..., "scope": ..., "aud": ..., "exp": ..., ...}`
+for a valid access token issued for your resource. It reflects revoked grants, disabled
+users and revoked client tokens at once. Anything else (an invalid token, one for another
+resource, a refresh token) is `{"active": false}`. Introspection costs a request per token, so
+cache answers briefly or use it only where revocation must take effect at once.
 
 ## Protected resource metadata and the 401
 
@@ -87,6 +109,9 @@ v, err := verifier.New(verifier.Config{
 	ResourceName:    "Notes API",
 	ScopesSupported: []string{"notes:read"},
 	// Algorithms: default all ten asymmetric ones; Leeway: default 30s
+	// AcceptClientTokens: accept client-credentials tokens (no user); default false
+	// ClientCertificate: where a certificate-bound token's certificate comes from;
+	//   default the request's TLS peer certificate
 })
 mux.Handle("GET /.well-known/oauth-protected-resource/notes", v.MetadataHandler())
 mux.Handle("/notes/", v.Middleware(notesHandler, "notes:read"))   // required scopes are optional
@@ -97,7 +122,9 @@ claims := verifier.FromContext(r.Context())   // claims.Subject, claims.HasRole(
 
 The package makes every check above. It refetches the JWKS on an unknown `kid` (at most
 every 30 seconds) and serves the metadata document. `Middleware` writes the
-`WWW-Authenticate` challenges. `v.Verify(ctx, raw)` checks a token without the middleware.
+`WWW-Authenticate` challenges, and refuses a certificate-bound token without its certificate.
+`v.Verify(ctx, raw)` checks a token without the middleware (then check `claims.BoundTo(cert)`
+yourself).
 There is a runnable example in
 [`examples/resource-server-go`](../examples/resource-server-go/main.go).
 
