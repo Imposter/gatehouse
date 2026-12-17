@@ -45,7 +45,11 @@ Every request needs these checks:
 | `sub` | The stable Gatehouse user ID. It is not the upstream subject, and it doesn't change when people link or unlink providers. For a client's own token (client credentials), the `client_id`. |
 | `client_id` | The OAuth client, for example a metadata document URL or `notes`. |
 | `scope` | Granted scopes, space-separated. |
-| `roles` | Role names from `roles`. Omitted when there are none. |
+| `roles` | Realm role names from `roles` (by rule, group, assignment or `includes`). Omitted when there are none. |
+| `resource_access` | The audience's own [roles](configuration.md#client-and-resource-roles): `{"<your resource URL>": {"roles": [...]}}`. Only your resource's roles are there; omitted when the user has none. |
+| `groups` | The user's [groups](configuration.md#groups), when the client takes the `groups` scope and it was granted: names, or `/parent/child` paths. |
+| `org_id`, `org_slug`, `org_name`, `org_roles` | The [organization](organizations.md) the sign-in is for, and the user's roles in it (the base role first). Absent when the sign-in isn't for one. Check `org_id` for tenant isolation: it is stable; slugs and names can change. |
+| other claims | Claims your resource's (or the client's, without a resource) [claim mappers](configuration.md#claim-mappers) add. They never replace the claims above. |
 | `grant_id` | The grant, which is what users and admins revoke. Every token issued for a user has one; a client's own token has none. |
 | `email`, `email_verified` | Present only when the `email` scope was granted and the email is verified. Add `email` to a resource's `scopes` if its server needs the address. |
 | `auth_time` | When the user signed in. |

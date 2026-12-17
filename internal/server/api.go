@@ -153,8 +153,11 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 				SignupDomains:     s.signupDomains(),
 				Forgot:            s.cfg.LocalEnabled() && s.mailer != nil,
 				PasswordMinLength: s.cfg.Local.PasswordMinLength,
+				PasswordPolicy:    policyOf(s.cfg),
 			},
-			Passkeys: s.cfg.PasskeysEnabled(),
+			Passkeys:         s.cfg.PasskeysEnabled(),
+			Captcha:          s.captchaFor(r, ix),
+			SignupAttributes: s.editableAttributes(nil),
 		}
 	case ix.Kind == "device":
 		u, err := s.store.User(r.Context(), ix.UserID)
@@ -168,6 +171,23 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Stage = "device"
 		out.approvalStage = &approvalStage{User: toAPIUser(u), Scopes: ix.Params.Scopes, Resource: resource}
+	case ix.Kind == "authorize" && ix.Params.PickOrg:
+		u, err := s.store.User(r.Context(), ix.UserID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
+			return
+		}
+		orgs, err := s.store.UserOrgs(r.Context(), u.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+			return
+		}
+		out.Stage = "organization"
+		out.approvalStage = &approvalStage{User: toAPIUser(u), Scopes: ix.Params.Scopes}
+		out.orgStage = &orgStage{Organizations: []apiOrg{}}
+		for _, o := range orgs {
+			out.orgStage.Organizations = append(out.orgStage.Organizations, toAPIOrg(o.Org))
+		}
 	case ix.Kind == "authorize":
 		u, err := s.store.User(r.Context(), ix.UserID)
 		if err != nil {
@@ -177,6 +197,12 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 		redirect, _ := url.Parse(ix.Params.RedirectURI)
 		out.Stage = "consent"
 		out.approvalStage = &approvalStage{User: toAPIUser(u), Scopes: ix.Params.Scopes, Resource: resource}
+		if ix.Params.OrgID != "" {
+			if o, err := s.store.Org(r.Context(), ix.Params.OrgID); err == nil {
+				ao := toAPIOrg(o)
+				out.approvalStage.Organization = &ao
+			}
+		}
 		out.consentStage = &consentStage{RedirectHost: redirect.Hostname(), Loopback: isLoopbackRedirect(ix.Params.RedirectURI)}
 	default:
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
@@ -188,7 +214,7 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 // apiInteractionState is what the UI shows for an interaction. The members of each stage
 // are in the embedded struct for it, present only at that stage.
 type apiInteractionState struct {
-	Stage  string     `json:"stage"` // login, mfa, consent, device, or logout
+	Stage  string     `json:"stage"` // login, mfa, consent, device, organization or logout
 	Theme  string     `json:"theme"`
 	Client *apiClient `json:"client,omitempty"`
 	CSRF   string     `json:"csrf"`
@@ -196,6 +222,7 @@ type apiInteractionState struct {
 	*mfaStage
 	*approvalStage // consent and device
 	*consentStage
+	*orgStage
 }
 
 type loginStage struct {
@@ -203,6 +230,9 @@ type loginStage struct {
 	Reauth    bool          `json:"reauth"`
 	Local     apiLocal      `json:"local"`
 	Passkeys  bool          `json:"passkeys"`
+	Captcha   *apiCaptcha   `json:"captcha,omitempty"`
+	// SignupAttributes are the attributes the sign-up form asks for.
+	SignupAttributes []apiAttribute `json:"signup_attributes"`
 }
 
 // apiLocal describes local (password) accounts at the login page.
@@ -212,6 +242,8 @@ type apiLocal struct {
 	SignupDomains     []string `json:"signup_domains"`
 	Forgot            bool     `json:"forgot"`
 	PasswordMinLength int      `json:"password_min_length"`
+	// PasswordPolicy is what a new password must meet, for the hints at sign-up.
+	PasswordPolicy passwordPolicy `json:"password_policy"`
 }
 
 type mfaStage struct {
@@ -222,6 +254,8 @@ type approvalStage struct {
 	User     apiUser      `json:"user"`
 	Scopes   []string     `json:"scopes"`
 	Resource *apiResource `json:"resource,omitempty"`
+	// Organization is the organization the sign-in is for.
+	Organization *apiOrg `json:"organization,omitempty"`
 }
 
 type consentStage struct {
@@ -245,7 +279,7 @@ func (s *Server) apiConsent(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	if ix.Kind != "authorize" || ix.UserID == "" {
+	if ix.Kind != "authorize" || ix.UserID == "" || ix.Params.PickOrg {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
@@ -329,7 +363,7 @@ func (s *Server) handleEndSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	browser := s.browserID(w, r)
-	id, _, err := s.store.CreateInteraction(r.Context(), "logout", store.AuthParams{ClientID: clientID, RedirectURI: postLogout, State: state}, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, _, err := s.store.CreateInteraction(r.Context(), "logout", store.AuthParams{ClientID: clientID, RedirectURI: postLogout, State: state, UILocales: cleanUILocales(form.Get("ui_locales"))}, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
 	if err != nil {
 		s.errorPage(w, r, "server_error")
 		return
@@ -423,13 +457,21 @@ func (s *Server) apiAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, apiAccountPage{
 		User:     toAPIUser(user),
-		Roles:    s.rolesFor(user),
+		Roles:    s.rolesFor(r.Context(), user),
 		Sessions: outSessions,
 		Apps:     apps,
 		CSRF:     sess.CSRF,
 		Theme:    s.cfg.UI.Theme,
-		Profile:  apiProfile{Name: user.Name, Email: user.Email, EmailVerified: user.EmailVerified},
+		Profile:  apiProfile{Name: user.Name, Email: user.Email, EmailVerified: user.EmailVerified, Locale: user.Locale, Locales: s.offeredLocales()},
 		Security: s.accountSecurity(r, sess, user),
+		Attributes: func() []apiAttribute {
+			values, err := s.UserAttributes(r.Context(), user.ID)
+			if err != nil {
+				values = Attributes{}
+			}
+			return s.editableAttributes(values)
+		}(),
+		Organizations: s.cfg.Organizations.Enabled,
 	})
 }
 
@@ -443,6 +485,10 @@ type apiAccountPage struct {
 	Theme    string       `json:"theme"`
 	Profile  apiProfile   `json:"profile"`
 	Security apiSecurity  `json:"security"`
+	// Attributes are the attributes the user edits, with their values.
+	Attributes []apiAttribute `json:"attributes"`
+	// Organizations: the realm has organizations (GET /api/v1/account/organizations).
+	Organizations bool `json:"organizations"`
 }
 
 // apiProfile is the profile the user edits (unlike apiUser, the email verification too).
@@ -450,6 +496,9 @@ type apiProfile struct {
 	Name          string `json:"name"`
 	Email         string `json:"email"`
 	EmailVerified bool   `json:"email_verified"`
+	// Locale is the user's chosen language ("": the browser's); Locales are those offered.
+	Locale  string   `json:"locale"`
+	Locales []string `json:"locales"`
 }
 
 func (s *Server) apiAccountRevokeGrant(w http.ResponseWriter, r *http.Request) {
@@ -515,13 +564,15 @@ func (s *Server) apiAccountLogout(w http.ResponseWriter, r *http.Request) {
 
 // apiConfig is what every UI page needs before anything else.
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, apiUIConfig{Issuer: s.cfg.Issuer, Theme: s.cfg.UI.Theme, AccountURL: s.cfg.URL("/account")})
+	writeJSON(w, http.StatusOK, apiUIConfig{Issuer: s.cfg.Issuer, Theme: s.cfg.UI.Theme, AccountURL: s.cfg.URL("/account"), Captcha: s.captchaFor(r, nil)})
 }
 
 type apiUIConfig struct {
 	Issuer     string `json:"issuer"`
 	Theme      string `json:"theme"`
 	AccountURL string `json:"account_url"`
+	// Captcha is for the pages outside an interaction (reset requests, device codes).
+	Captcha *apiCaptcha `json:"captcha,omitempty"`
 }
 
 func (s *Server) signupDomains() []string {

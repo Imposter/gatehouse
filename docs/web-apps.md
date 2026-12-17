@@ -24,8 +24,11 @@ A server-side web app uses Gatehouse as a normal OpenID Connect provider.
    roles in the ID token.
 3. The ID token's `aud` is the `client_id`, and `sub` is the Gatehouse user ID. The ID token
    carries `email` and `email_verified` with the `email` scope, `name` and `picture` with
-   `profile`, and `roles` with `roles`. It also carries `amr`, `auth_time`, `sid` and
-   `at_hash`.
+   `profile`, and `roles` (and the client's own roles in `resource_access`) with `roles`.
+   With the client's settings it can also carry `groups` (the `groups` scope),
+   [mapped claims](configuration.md#claim-mappers) and the
+   [organization](organizations.md) (`org_id`, `org_slug`, `org_name`, `org_roles`). It
+   also carries `amr`, `auth_time`, `sid` and `at_hash`.
 4. **Userinfo**: `GET <issuer>/userinfo` with `Authorization: Bearer <access token>`. The
    token needs the `openid` scope.
 5. **Logout** (RP-initiated): send the browser to `<issuer>/logout` with `id_token_hint`,

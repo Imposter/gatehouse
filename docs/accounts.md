@@ -49,7 +49,15 @@ passkeys.
 - **Without SMTP**, admins hand out links. `gatehouse users reset-link ID` (or
   `POST /admin/api/v1/users/{id}/reset-link`) returns a one-time set-password link.
 
-Lockout, rate limits and email limits are described in [Security](security.md).
+- **Passwords** must meet the [password policy](configuration.md#passwords): long enough,
+  not common, not built from the account's email or name and, if the breach check is on,
+  not known from data breaches. The pages that set a password show the policy.
+- **Locked accounts** ([`lockout`](configuration.md#account-lockout), off by default): after
+  too many wrong passwords and codes the owner gets an email; password sign-in waits until
+  the lock ends, the owner resets the password, or an admin runs
+  `gatehouse users unlock ID`.
+
+Lockout, captchas, rate limits and email limits are described in [Security](security.md).
 
 Put `--config` before positional arguments
 (`gatehouse users invite --config gatehouse.yaml a@example.com Alice`), or set
@@ -65,11 +73,21 @@ Put `--config` before positional arguments
   followed by a second step.
 - **Upstream** sign-ins rely on the provider's own MFA.
 
+## Upstream identities
+
+A provider sign-in is identified by the upstream ID and the provider's account ID (`sub`
+for OpenID Connect, the mapped `claims.sub` for a plain OAuth 2.0 provider such as GitHub's
+numeric user ID), never by email. A new provider identity makes a new account: an email
+address shared with an existing account doesn't link them; people add a provider to their
+account from the account page. Only a verified provider email is stored (see
+[Upstreams](configuration.md#upstreams)).
+
 ## The account page
 
 The account page (`<issuer>/account`) lets people manage:
 
-- Their profile name.
+- Their profile name, and their language for the pages and emails
+  ([Localization](localization.md)). The `profile` scope shares it with apps as `locale`.
 - Their email. With SMTP, a change takes effect once the new address is confirmed, and the
   old address gets a notice. Without SMTP, it changes at once but stays unverified.
 - Their password: set, change (needs the current one) or remove.
@@ -79,6 +97,10 @@ The account page (`<issuer>/account`) lets people manage:
   in can't be removed. Provider accounts are **never merged automatically by email**.
   Signing in with a new provider creates a new user, unless it was linked from the account
   page.
+- Their [custom attributes](configuration.md#custom-user-attributes) marked
+  `user_editable` (sign-up asks for those marked `required_at_signup`).
+- Their [organizations](organizations.md): invitations to accept or decline, leaving one,
+  and for owners and admins its members and invitations.
 - Their sessions, including signing out other devices.
 - Connected apps, which are grants and can be revoked.
 - Account deletion, by typing `delete` or their email, when `allow_delete` is on.

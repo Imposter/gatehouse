@@ -218,6 +218,10 @@ type env struct {
 	// hooks receives back-channel notifications: at {hooks} in the test's YAML, and as the
 	// transport of metadata-document and registered clients' ones.
 	hooks *hookServer
+	// pwned is the fake breached-password API (passwords.breach_check).
+	pwned *fakePwned
+	// captcha is the fake captcha provider's siteverify endpoint.
+	captcha *fakeCaptcha
 }
 
 const (
@@ -231,7 +235,7 @@ type envOpt func(cfg *string)
 
 func newEnv(t *testing.T, extraYAML ...string) *env {
 	t.Helper()
-	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), jwks: &cimdDocs{hits: map[string]int{}, docs: map[string]string{}}, webCSec: "web-secret-value", hooks: newHookServer(t)}
+	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), jwks: &cimdDocs{hits: map[string]int{}, docs: map[string]string{}}, webCSec: "web-secret-value", hooks: newHookServer(t), pwned: newFakePwned(t), captcha: newFakeCaptcha(t)}
 	for i, x := range extraYAML {
 		extraYAML[i] = strings.ReplaceAll(x, "{hooks}", e.hooks.srv.URL)
 	}
@@ -251,6 +255,7 @@ upstreams:
     client_id: upstream-client
     client_secret: upstream-secret
     scopes: [openid, email, profile]
+#upstreams+
 resources:
   - url: %s
     name: Example MCP
@@ -274,24 +279,32 @@ resources:
     access: {domains: [example.com]}
 %sroles:
   admin: {emails: [alice@example.com]}
+#roles+
 admin:
   token_hash: %s
 rate_limits: {authorize: 1000, token: 1000, api: 1000, register: 1000, login: 1000}
 signing: {algorithms: [ES256, RS256, EdDSA]}
 cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 `, e.issuer, dir, e.idp.srv.URL, resourceURL, otherRes, "%s", config.HashSecret(e.webCSec), webRedirect, resourceURL, "%s", config.HashSecret(adminToken))
-	// Entries starting "resources+:" or "clients+:" add to those lists.
-	var moreResources, moreClients string
+	// Entries starting "upstreams+:", "resources+:" or "clients+:" add to those lists, and
+	// "roles+:" to the roles.
+	var moreUpstreams, moreResources, moreClients, moreRoles string
 	var rest []string
 	for _, x := range extraYAML {
-		if r, ok := strings.CutPrefix(x, "resources+:\n"); ok {
+		if u, ok := strings.CutPrefix(x, "upstreams+:\n"); ok {
+			moreUpstreams += u
+		} else if r, ok := strings.CutPrefix(x, "resources+:\n"); ok {
 			moreResources += r
 		} else if c, ok := strings.CutPrefix(x, "clients+:\n"); ok {
 			moreClients += c
+		} else if r, ok := strings.CutPrefix(x, "roles+:\n"); ok {
+			moreRoles += r
 		} else {
 			rest = append(rest, x)
 		}
 	}
+	yaml = strings.Replace(yaml, "#upstreams+\n", moreUpstreams, 1)
+	yaml = strings.Replace(yaml, "#roles+\n", moreRoles, 1)
 	yaml = strings.Replace(yaml, "%s", moreResources, 1)
 	yaml = strings.Replace(yaml, "%s", moreClients, 1)
 	extraYAML = rest
@@ -323,11 +336,11 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	}
 	e.keys = ks
 	ui := fstest.MapFS{
-		"index.html":      {Data: []byte("<!doctype html><title>ui</title>")},
+		"index.html":      {Data: []byte(`<!doctype html><html lang="en"><title>ui</title><noscript>This page needs JavaScript.</noscript></html>`)},
 		"assets/app-1.js": {Data: []byte("console.log(1)")},
 	}
 	e.mail = &fakeMailer{}
-	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, UI: ui, Logger: slog.New(slog.DiscardHandler)}
+	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", UI: ui, Logger: slog.New(slog.DiscardHandler)}
 	if e.cfg.SMTP.Enabled() {
 		opts.Mailer = e.mail
 	}
@@ -526,14 +539,16 @@ type interactionView struct {
 	Reauth       bool           `json:"reauth"`
 	Passkeys     bool           `json:"passkeys"`
 	Local        *localSettings `json:"local"`
+	Captcha      *apiCaptcha    `json:"captcha"`
 }
 
 type localSettings struct {
-	Enabled           bool     `json:"enabled"`
-	Signup            bool     `json:"signup"`
-	SignupDomains     []string `json:"signup_domains"`
-	Forgot            bool     `json:"forgot"`
-	PasswordMinLength int      `json:"password_min_length"`
+	Enabled           bool           `json:"enabled"`
+	Signup            bool           `json:"signup"`
+	SignupDomains     []string       `json:"signup_domains"`
+	Forgot            bool           `json:"forgot"`
+	PasswordMinLength int            `json:"password_min_length"`
+	PasswordPolicy    passwordPolicy `json:"password_policy"`
 }
 
 // interaction loads the interaction the browser is at.

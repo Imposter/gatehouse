@@ -19,6 +19,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/cimd"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/i18n"
 	"github.com/Imposter/gatehouse/internal/jwks"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/mail"
@@ -51,6 +52,10 @@ type Options struct {
 	// BackchannelTransport delivers logout tokens to metadata-document and registered
 	// clients. nil: the address-guarded transport. (Configured clients' go directly.)
 	BackchannelTransport http.RoundTripper
+	// BreachCheckURL replaces the Have I Been Pwned range API (the hash prefix is appended).
+	BreachCheckURL string
+	// CaptchaVerifyURL replaces the captcha provider's siteverify endpoint.
+	CaptchaVerifyURL string
 }
 
 type Server struct {
@@ -78,6 +83,14 @@ type Server struct {
 	// worker's wake-up.
 	bcConfigured, bcOther *http.Client
 	deliveries            deliveryWorker
+	// The breach check's API and client (passwords.breach_check).
+	pwnedURL  string
+	pwnedHTTP *http.Client
+	captcha   *captchaVerifier // nil without captcha
+	failures  failureCounts    // for captcha after_failures mode, without Redis
+	// The realm's offered languages, for matching (i18n.go).
+	matcher     *i18n.Matcher
+	matcherOnce sync.Once
 }
 
 func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Server, error) {
@@ -94,6 +107,13 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	}
 	if s.upHTTP == nil {
 		s.upHTTP = &http.Client{Timeout: 10 * time.Second}
+	}
+	s.pwnedURL, s.pwnedHTTP = opts.BreachCheckURL, &http.Client{}
+	if s.pwnedURL == "" {
+		s.pwnedURL = defaultPwnedURL
+	}
+	if cfg.Captcha.Enabled() {
+		s.captcha = newCaptchaVerifier(&cfg.Captcha, opts.CaptchaVerifyURL)
 	}
 	s.cimd = cimd.New(&cfg.CIMD, st, opts.CIMDTransport)
 	s.jwks = jwks.New(opts.JWKSTransport)
@@ -251,6 +271,17 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	api("GET "+p+"/api/v1/account/ciba", s.apiAccountCIBA)
 	api("POST "+p+"/api/v1/account/ciba/{id}", s.apiAccountCIBADecision)
 	api("GET "+p+"/api/v1/config", s.apiConfig)
+	api("POST "+p+"/api/v1/locale", s.apiSetLocale)
+	api("POST "+p+"/api/v1/interactions/{id}/organization", s.apiChooseOrg)
+	api("PATCH "+p+"/api/v1/account/attributes", s.apiUpdateAttributes)
+	api("GET "+p+"/api/v1/account/organizations", s.apiAccountOrgs)
+	api("POST "+p+"/api/v1/account/invitations/{id}/accept", s.apiAcceptInvite)
+	api("DELETE "+p+"/api/v1/account/invitations/{id}", s.apiDeclineInvite)
+	api("GET "+p+"/api/v1/account/organizations/{org}", s.apiOrgMembers)
+	api("POST "+p+"/api/v1/account/organizations/{org}/invitations", s.apiOrgInvite)
+	api("DELETE "+p+"/api/v1/account/organizations/{org}/invitations/{id}", s.apiOrgRevokeInvite)
+	api("PUT "+p+"/api/v1/account/organizations/{org}/members/{user}", s.apiOrgSetMember)
+	api("DELETE "+p+"/api/v1/account/organizations/{org}/members/{user}", s.apiOrgRemoveMember)
 
 	// Signing in inside an interaction.
 	handle("GET "+p+"/resume", s.limit("authorize", http.HandlerFunc(s.handleResume)))
@@ -289,6 +320,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	handleFunc("GET "+p+"/theme/{name}/assets/{file}", s.handleThemeAsset)
 
 	handleFunc("GET "+p+"/ui/assets/{file...}", s.handleUIAsset)
+	handleFunc("GET "+p+"/ui/locales/{file}", s.handleCatalog)
 	handleFunc("GET "+p+"/ui/{page}", s.handleUIPage)
 	handleFunc("GET "+p+"/ui/{$}", s.handleUIPage)
 
@@ -301,10 +333,32 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("POST "+p+"/admin/api/v1/users/{id}/reset-mfa", s.adminResetMFA)
 		admin("POST "+p+"/admin/api/v1/users/{id}/disable", s.adminSetDisabled(true))
 		admin("POST "+p+"/admin/api/v1/users/{id}/enable", s.adminSetDisabled(false))
+		admin("POST "+p+"/admin/api/v1/users/{id}/unlock", s.adminUnlock)
 		admin("GET "+p+"/admin/api/v1/grants", s.adminGrants)
 		admin("POST "+p+"/admin/api/v1/grants/{id}/revoke", s.adminRevokeGrant)
 		admin("GET "+p+"/admin/api/v1/audit", s.adminAudit)
 		admin("GET "+p+"/admin/api/v1/clients", s.adminClients)
+		admin("GET "+p+"/admin/api/v1/groups", s.adminGroups)
+		admin("POST "+p+"/admin/api/v1/groups", s.adminCreateGroup)
+		admin("GET "+p+"/admin/api/v1/groups/{name}", s.adminGetGroup)
+		admin("PATCH "+p+"/admin/api/v1/groups/{name}", s.adminUpdateGroup)
+		admin("DELETE "+p+"/admin/api/v1/groups/{name}", s.adminDeleteGroup)
+		admin("POST "+p+"/admin/api/v1/groups/{name}/members", s.adminAddGroupMember)
+		admin("DELETE "+p+"/admin/api/v1/groups/{name}/members/{user}", s.adminRemoveGroupMember)
+		admin("GET "+p+"/admin/api/v1/users/{id}/access", s.adminUserAuthz)
+		admin("POST "+p+"/admin/api/v1/users/{id}/roles", s.adminAssignRole)
+		admin("DELETE "+p+"/admin/api/v1/users/{id}/roles/{role}", s.adminUnassignRole)
+		admin("GET "+p+"/admin/api/v1/users/{id}/attributes", s.adminUserAttributes)
+		admin("PATCH "+p+"/admin/api/v1/users/{id}/attributes", s.adminSetAttributes)
+		admin("GET "+p+"/admin/api/v1/organizations", s.adminOrgs)
+		admin("POST "+p+"/admin/api/v1/organizations", s.adminCreateOrg)
+		admin("GET "+p+"/admin/api/v1/organizations/{org}", s.adminGetOrg)
+		admin("PATCH "+p+"/admin/api/v1/organizations/{org}", s.adminUpdateOrg)
+		admin("DELETE "+p+"/admin/api/v1/organizations/{org}", s.adminDeleteOrg)
+		admin("PUT "+p+"/admin/api/v1/organizations/{org}/members/{user}", s.adminSetOrgMember)
+		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/members/{user}", s.adminRemoveOrgMember)
+		admin("POST "+p+"/admin/api/v1/organizations/{org}/invitations", s.adminInviteToOrg)
+		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/invitations/{id}", s.adminRevokeOrgInvite)
 	}
 	handleFunc("GET "+p+"/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, healthOK)
@@ -504,7 +558,14 @@ func (s *Server) uiURL(page string, q url.Values) string {
 // errorPage sends the browser to the UI's error page. The code is one of a fixed set the
 // UI knows how to explain; nothing from the request is reflected.
 func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, code string) {
-	http.Redirect(w, r, s.uiURL("error", url.Values{"code": {code}}), http.StatusSeeOther)
+	q := url.Values{"code": {code}}
+	// An app's ui_locales holds for the error page about its request too.
+	if r.Form != nil {
+		if l := cleanUILocales(r.Form.Get("ui_locales")); l != "" {
+			q.Set("ui_locales", l)
+		}
+	}
+	http.Redirect(w, r, s.uiURL("error", q), http.StatusSeeOther)
 }
 
 func (s *Server) Prune(ctx context.Context) error {

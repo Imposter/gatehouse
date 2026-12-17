@@ -1,3 +1,5 @@
+import type { CaptchaSettings } from "./captcha";
+
 // The JSON API Gatehouse serves for its UI. Every request is same-origin; state-changing
 // ones carry the CSRF token from the matching GET in the X-CSRF-Token header.
 
@@ -28,6 +30,8 @@ async function request<T>(method: string, path: string, csrf?: string, body?: un
   // X-Gatehouse marks requests from this UI; a cross-site form can't send it.
   const headers: Record<string, string> = { Accept: "application/json", "X-Gatehouse": "1" };
   if (csrf) headers["X-CSRF-Token"] = csrf;
+  // The page's language, for any email this call sends.
+  if (document.documentElement.lang) headers["X-Gatehouse-Locale"] = document.documentElement.lang;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(basePath + path, {
     method,
@@ -55,6 +59,7 @@ export const api = {
   post: <T>(path: string, csrf: string, body?: unknown) => request<T>("POST", path, csrf, body ?? {}),
   del: <T>(path: string, csrf: string, body?: unknown) => request<T>("DELETE", path, csrf, body),
   patch: <T>(path: string, csrf: string, body: unknown) => request<T>("PATCH", path, csrf, body),
+  put: <T>(path: string, csrf: string, body: unknown) => request<T>("PUT", path, csrf, body),
   /** Unauthenticated endpoints (forgot, reset, verify). */
   public: <T>(path: string, body: unknown) => request<T>("POST", path, undefined, body),
 };
@@ -82,17 +87,44 @@ export interface User {
   picture?: string;
   upstream: string;
 }
+/** What a new password must meet (NIST SP 800-63B: length, and no common or breached ones). */
+export interface PasswordPolicy {
+  min_length: number;
+  max_length: number;
+  require_classes?: number;
+  breach_check?: boolean;
+}
 export interface LocalOptions {
   enabled: boolean;
   signup: boolean;
   signup_domains?: string[];
   forgot: boolean;
   password_min_length: number;
+  password_policy: PasswordPolicy;
 }
+export interface Org {
+  id: string;
+  slug: string;
+  name: string;
+}
+/** A custom user attribute the user edits: on the account page with its value. */
+export interface AttributeField {
+  name: string;
+  type: "string" | "bool" | "int" | "string_list";
+  label: string;
+  description?: string;
+  /** Required at sign-up. */
+  required?: boolean;
+  max_length: number;
+  max_items?: number;
+  value?: AttributeValue;
+}
+export type AttributeValue = string | number | boolean | string[] | null;
 export interface Interaction {
-  stage: "login" | "consent" | "logout" | "mfa" | "device";
+  stage: "login" | "consent" | "logout" | "mfa" | "device" | "organization";
   local?: LocalOptions;
   passkeys?: boolean;
+  captcha?: CaptchaSettings;
   reauth?: boolean;
   methods?: string[];
   theme: string;
@@ -104,6 +136,12 @@ export interface Interaction {
   redirect_host?: string;
   loopback?: boolean;
   csrf?: string;
+  /** The sign-up form's attributes. */
+  signup_attributes?: AttributeField[];
+  /** The organization picker's choices. */
+  organizations?: Org[];
+  /** The organization a sign-in is for, on the consent page. */
+  organization?: Org;
 }
 export interface Session {
   id: string;
@@ -148,9 +186,10 @@ export interface Security {
   amr: string[];
   features: { password: boolean; passkeys: boolean; link: boolean; delete: boolean; email: boolean };
   password_min_length: number;
+  password_policy: PasswordPolicy;
 }
 export interface Account {
-  profile: { name: string; email: string; email_verified: boolean };
+  profile: { name: string; email: string; email_verified: boolean; locale: string; locales: string[] };
   security: Security;
   user: User;
   roles: string[];
@@ -158,6 +197,39 @@ export interface Account {
   apps: App[];
   csrf: string;
   theme: string;
+  attributes: AttributeField[];
+  /** The realm has organizations: the account page shows the organization panel. */
+  organizations: boolean;
+}
+export interface OrgMembership {
+  organization: Org;
+  role: string;
+  roles: string[];
+  /** The user is an owner or admin of it. */
+  manage: boolean;
+}
+export interface OrgInvite {
+  id: string;
+  organization: Org;
+  email: string;
+  role: string;
+  roles: string[];
+  expires_at: number;
+}
+export interface AccountOrgs {
+  memberships: OrgMembership[];
+  invitations: OrgInvite[];
+  custom_roles: string[];
+}
+export interface OrgMember {
+  user: User;
+  role: string;
+  roles: string[];
+}
+export interface OrgPanel {
+  organization: Org;
+  members: OrgMember[];
+  invitations: OrgInvite[];
 }
 /** A sign-in request (CIBA) waiting for the user, on the account page. */
 export interface CIBARequest {
@@ -174,6 +246,13 @@ export interface CIBARequest {
 export interface CIBARequests {
   requests: CIBARequest[];
   reauth_url: string;
+}
+/** GET /api/v1/config: what pages outside an interaction need. */
+export interface UIConfig {
+  issuer: string;
+  theme: string;
+  account_url: string;
+  captcha?: CaptchaSettings;
 }
 export interface Redirect {
   redirect: string;

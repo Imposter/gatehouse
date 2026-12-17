@@ -9,7 +9,10 @@ import (
 
 // The UI's pages. All are one level below /ui/ so the app can use relative asset URLs
 // whatever the issuer's path is.
-var uiPages = []string{"login", "signup", "forgot", "reset", "verify", "consent", "account", "logout", "logged-out", "error", "device"}
+var uiPages = []string{"login", "signup", "forgot", "reset", "verify", "consent", "account", "logout", "logged-out", "error", "device", "organization"}
+
+// captchaPages are the UI pages that may render a captcha widget.
+var captchaPages = []string{"login", "signup", "forgot", "device"}
 
 func osDirFS(dir string) fs.FS { return os.DirFS(dir) }
 
@@ -30,7 +33,11 @@ func (s *Server) handleUIPage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Write(b)
+	if s.captcha != nil && slices.Contains(captchaPages, page) {
+		// Only the pages that may show the widget allow the provider's origins.
+		w.Header().Set("Content-Security-Policy", captchaCSP(&s.cfg.Captcha))
+	}
+	w.Write(s.localizePage(w, r, b))
 }
 
 func (s *Server) handleUIAsset(w http.ResponseWriter, r *http.Request) {
