@@ -403,9 +403,13 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrConflict) {
 		if s.mailer != nil {
 			// Don't reveal that the address has an account: tell its owner instead.
-			s.sendMail(r, mailUnsolicited, email, "You already have an account",
-				"Someone (hopefully you) tried to create an account with this address, but you already have one.\n\n"+
-					"Sign in, or reset your password here:\n"+s.cfg.URL("/ui/forgot")+"\n\nIf this wasn't you, you can ignore this email.")
+			s.sendMail(r, mailUnsolicited, email, letter{
+				Subject: "You already have an account",
+				Intro:   "Someone (hopefully you) tried to create an account with this address, but you already have one. Sign in, or reset your password here.",
+				Action:  "Reset your password",
+				Link:    s.cfg.URL("/ui/forgot"),
+				Note:    "If this wasn't you, you can ignore this email.",
+			})
 			writeJSON(w, http.StatusOK, map[string]any{"stage": "check_email"})
 			return
 		}

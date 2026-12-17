@@ -40,7 +40,14 @@ function apply(t: Theme) {
     link.dataset.ghTheme = "";
     head.appendChild(link);
   }
-  link.href = t.stylesheet;
+  // Colour transitions wait until the theme has painted, so a load doesn't animate from the
+  // fallback colours to the theme's.
+  const root = document.documentElement;
+  if (link.getAttribute("href") !== t.stylesheet) {
+    delete root.dataset.ghReady;
+    link.onload = () => requestAnimationFrame(() => requestAnimationFrame(() => (root.dataset.ghReady = "")));
+    link.href = t.stylesheet;
+  }
   if (t.favicon) {
     let icon = head.querySelector<HTMLLinkElement>("link[rel=icon]");
     if (!icon) {

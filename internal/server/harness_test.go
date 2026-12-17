@@ -28,6 +28,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
@@ -515,17 +516,17 @@ func (b *browser) fullLogin(a *authReq) map[string]any {
 
 // ---- captured email -----------------------------------------------------------------------
 
-type sentMail struct{ To, Subject, Body string }
+type sentMail struct{ To, Subject, Body, HTML string }
 
 type fakeMailer struct {
 	mu   sync.Mutex
 	sent []sentMail
 }
 
-func (m *fakeMailer) Send(_ context.Context, to, subject, body string) error {
+func (m *fakeMailer) Send(_ context.Context, to string, msg mail.Message) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sent = append(m.sent, sentMail{to, subject, body})
+	m.sent = append(m.sent, sentMail{to, msg.Subject, msg.Text, msg.HTML})
 	return nil
 }
 

@@ -100,3 +100,13 @@ export function Form({
     </form>
   );
 }
+
+/** A key, for passkey buttons. Decorative: the button's text says what it does. */
+export function KeyIcon() {
+  return (
+    <svg className="gh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="15" r="4" />
+      <path d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2" />
+    </svg>
+  );
+}

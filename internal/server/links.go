@@ -92,11 +92,11 @@ func (s *Server) link(page, token string) string { return s.cfg.URL("/ui/" + pag
 //
 // Hourly allowances per recipient and class, and per source network (see mailClass), keep
 // Gatehouse from being used to flood an inbox. Extra mail is dropped, logged and audited.
-func (s *Server) sendMail(r *http.Request, class mailClass, to, subject, body string) {
+func (s *Server) sendMail(r *http.Request, class mailClass, to string, l letter) {
 	if s.mailer == nil || !s.reserveMail(r, class, to, "") {
 		return
 	}
-	s.deliverMail(to, subject, body)
+	s.deliverMail(to, l)
 }
 
 // reserveMail counts one message to `to` against its limits, if they allow it, and says
@@ -122,13 +122,12 @@ func (s *Server) reserveMail(r *http.Request, class mailClass, to, userID string
 }
 
 // deliverMail sends a message already counted by reserveMail, in the background.
-func (s *Server) deliverMail(to, subject, body string) {
-	name := s.cfg.Passkeys.RPName
-	body += "\n\n-- \n" + name + " · " + s.cfg.Issuer + "\n"
+func (s *Server) deliverMail(to string, l letter) {
+	msg := s.compose(l)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		if err := s.mailer.Send(ctx, to, subject+" – "+name, body); err != nil {
+		if err := s.mailer.Send(ctx, to, msg); err != nil {
 			s.log.Error("sending email failed", "err", err)
 		}
 	}()
@@ -142,9 +141,13 @@ func (s *Server) sendVerification(r *http.Request, u *store.User, email string) 
 	if err != nil {
 		return
 	}
-	s.deliverMail(email, "Confirm your email address",
-		"Confirm this address to finish setting up your account:\n\n"+s.link("verify", tok)+
-			"\n\nThe link works once and expires in "+human(s.cfg.Local.LinkTTL.D())+". If you didn't sign up, ignore this email.")
+	s.deliverMail(email, letter{
+		Subject: "Confirm your email address",
+		Intro:   "Confirm this address to finish setting up your account.",
+		Action:  "Confirm email address",
+		Link:    s.link("verify", tok),
+		Note:    "The link works once and expires in " + human(s.cfg.Local.LinkTTL.D()) + ". If you didn't sign up, ignore this email.",
+	})
 }
 
 func human(d time.Duration) string {
@@ -199,9 +202,13 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		tok, err := s.store.CreateEmailToken(r.Context(), login.User.ID, "reset", login.User.Email, ttl)
 		if err == nil {
 			s.audit(r, store.AuditEvent{Event: "password_reset_requested", UserID: login.User.ID})
-			s.deliverMail(login.User.Email, "Reset your password",
-				"Choose a new password here:\n\n"+s.link("reset", tok)+
-					"\n\nThe link works once and expires in "+human(ttl)+". If you didn't ask for this, ignore this email; your password hasn't changed.")
+			s.deliverMail(login.User.Email, letter{
+				Subject: "Reset your password",
+				Intro:   "Someone asked to reset the password for your account. Choose a new one here.",
+				Action:  "Choose a new password",
+				Link:    s.link("reset", tok),
+				Note:    "The link works once and expires in " + human(ttl) + ". If you didn't ask for this, ignore this email; your password hasn't changed.",
+			})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"email": true})
@@ -304,7 +311,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 			s.store.RemoveOtherSignIns(ctx, u.ID)
 			msg += " Passkeys, authenticator apps and linked sign-ins added before your address was confirmed were removed."
 		}
-		s.sendMail(r, mailChange, u.Email, "Your password was changed", msg+" If this wasn't you, contact your administrator.")
+		s.sendMail(r, mailChange, u.Email, letter{Subject: "Your password was changed", Intro: msg + " If this wasn't you, contact your administrator."})
 	}
 	s.audit(r, store.AuditEvent{Event: "password_set", UserID: u.ID, Detail: map[string]any{"via": t.Kind}})
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/account")})
@@ -357,8 +364,10 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if old != "" {
-			s.sendMail(r, mailChange, old, "Your email address was changed",
-				"Your account's email address was changed to "+t.Email+". If this wasn't you, contact your administrator.")
+			s.sendMail(r, mailChange, old, letter{
+				Subject: "Your email address was changed",
+				Intro:   "Your account's email address was changed to " + t.Email + ". If this wasn't you, contact your administrator.",
+			})
 		}
 	}
 	s.store.TakeChallenge(ctx, confirmKey(store.Hash(body.Token)), "confirm_link")
@@ -487,9 +496,13 @@ func (s *Server) Invite(ctx context.Context, email, name string) (*store.User, s
 	link := s.link("reset", tok)
 	s.store.Audit(ctx, &store.AuditEvent{Event: "user_invited", UserID: u.ID})
 	if s.mailer != nil {
-		err := s.mailer.Send(ctx, email, "You're invited – "+s.cfg.Passkeys.RPName,
-			"An account has been created for you. Choose a password to start using it:\n\n"+link+
-				"\n\nThe link works once and expires in "+human(s.cfg.Local.InviteTTL.D())+".")
+		err := s.mailer.Send(ctx, email, s.compose(letter{
+			Subject: "You're invited",
+			Intro:   "An account has been created for you. Choose a password to start using it.",
+			Action:  "Choose a password",
+			Link:    link,
+			Note:    "The link works once and expires in " + human(s.cfg.Local.InviteTTL.D()) + ".",
+		}))
 		return u, link, err == nil, nil
 	}
 	return u, link, false, nil

@@ -24,6 +24,11 @@ names:
   **dark_tokens** override them under `prefers-color-scheme: dark`. The built-in
   [`default` theme](../internal/server/themes/default/theme.json) lists every token the UI uses
   (`color-primary`, `color-bg`, `radius`, `card-width`, `logo-height`, `font-family`, ...).
+  Headings use `font-heading`, a serif by default. The palette also has `color-bg-accent`
+  (the soft glow at the top of the page), `color-surface-sunken` (panels and lists),
+  `color-input`, `color-border-strong` (inputs and buttons), `color-primary-hover` and
+  `color-focus` (the focus ring). A theme that sets only `color-primary` still looks right,
+  because the rest fall back to the default theme's values.
   Token values can't contain `; { } < > \`, newlines or `url(`.
 - **strings** override UI text by key. The default text and its keys are in
   [`ui/src/strings.ts`](../ui/src/strings.ts). Some strings take placeholders such as
@@ -35,6 +40,14 @@ names:
   otherwise. Tokens and strings merge, and the extra CSS accumulates.
 - Theme folder names use lowercase letters, digits, `-` and `_`. Unknown keys in
   `theme.json` are an error, and so is an extends loop.
+
+## Emails
+
+Account emails (confirm your address, reset your password, invitations and security
+notices) go out as plain text with an HTML version. The HTML uses the `ui.theme` theme's
+`color-*` and font tokens. Mail clients ignore stylesheets, so the values are written into
+the email itself, and only plain hex colours (`#1f5c4a`) and font lists are used. Any other
+value falls back to the default. The email header shows the name from `passkeys.rp_name`.
 
 ## Choosing a theme
 
