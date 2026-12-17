@@ -94,10 +94,4 @@ a.gh-admin-ops-stat:hover { border-color: var(--gh-color-border-strong); }
   .gh-admin-ops-filters > :first-child, .gh-admin-ops-filters-buttons { grid-column: 1 / -1; }
   .gh-admin-ops-settings { grid-template-columns: minmax(0, 1fr); }
   .gh-admin-ops-settings > .gh-admin-sectionnav { position: static; }
-  /* DataTable's phone cards set display on every cell; hideOnPhone has to win over that. */
-  .gh-admin .gh-admin-table .gh-admin-phone-hide { display: none; }
 }
-
-/* A flush panel without a heading (a table alone) starts at its top edge. Belongs with the
-   Panel component in admin.css; here to keep this change to the Operations files. */
-.gh-admin .gh-admin-panel-flush > .gh-admin-panel-body:first-child { padding-top: 0; }

@@ -225,6 +225,7 @@ textarea.gh-admin-code { min-height: 10rem; resize: vertical; white-space: pre; 
 .gh-admin-panel-body > .gh-admin-tablewrap { margin-inline: -1rem; width: auto; }
 .gh-admin-panel-body > .gh-admin-tablewrap:last-child { margin-bottom: -1rem; }
 .gh-admin-panel-flush > .gh-admin-panel-body > .gh-admin-tablewrap { margin: 0; }
+.gh-admin .gh-admin-panel-flush > .gh-admin-panel-body:first-child { padding-top: 0; }
 
 .gh-admin-facts { display: grid; gap: 0.5rem 1.5rem; margin: 0; }
 .gh-admin-facts-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -464,6 +465,8 @@ textarea.gh-admin-code { min-height: 10rem; resize: vertical; white-space: pre; 
   .gh-admin { grid-template-columns: minmax(0, 1fr); }
   .gh-admin .gh-admin-phone-only { display: inline-flex; }
   .gh-admin-phone-hide { display: none; }
+  /* DataTable's phone cards set display on every cell; hideOnPhone has to win over that. */
+  .gh-admin .gh-admin-table .gh-admin-phone-hide { display: none; }
   .gh-admin-sidebar-drawer {
     position: fixed;
     inset-block: 0;
