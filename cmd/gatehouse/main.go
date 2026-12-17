@@ -266,27 +266,54 @@ func configFirst(args []string) []string {
 // parseArgs parses flags wherever they appear among the arguments, not only before the
 // first one, so "users invite EMAIL NAME --config FILE" applies --config instead of making it
 // part of the name. A misspelled flag is an error wherever it is, so it never ends up in
-// stored data. Everything after "--" is an argument, even if it starts with "-". Afterwards
-// fs.Args() holds the arguments.
+// stored data. Everything after "--" is an argument, even if it starts with "-". An
+// argument shaped like a Gatehouse ID (22 base64url characters) is an argument too, unless
+// it names a defined flag: IDs made before Gatehouse stopped generating them could start
+// with "-". Afterwards fs.Args() holds the arguments.
 func parseArgs(fs *flag.FlagSet, args []string) error {
 	var pos []string
 	for len(args) > 0 {
-		if err := fs.Parse(args); err != nil {
+		a := args[0]
+		if a == "--" {
+			pos = append(pos, args[1:]...)
+			break
+		}
+		name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		f := fs.Lookup(name)
+		if !strings.HasPrefix(a, "-") || a == "-" || (f == nil && looksLikeID(a)) {
+			pos, args = append(pos, a), args[1:]
+			continue
+		}
+		// A flag. It takes the next argument as its value unless it is a boolean or has
+		// "=value"; an undefined one is left to fs.Parse to report.
+		n := 1
+		if f != nil && !hasValue && len(args) > 1 {
+			if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+				n = 2
+			}
+		}
+		if err := fs.Parse(args[:n]); err != nil {
+			if f == nil {
+				return fmt.Errorf("%w (to pass an argument that starts with \"-\", put it after \"--\")", err)
+			}
 			return err
 		}
-		used := len(args) - len(fs.Args())
-		if used > 0 && args[used-1] == "--" {
-			pos = append(pos, fs.Args()...)
-			break
-		}
-		rest := fs.Args()
-		if len(rest) == 0 {
-			break
-		}
-		pos = append(pos, rest[0])
-		args = rest[1:]
+		args = args[n:]
 	}
 	return fs.Parse(append([]string{"--"}, pos...))
+}
+
+// looksLikeID reports whether a is shaped like store.NewID's output: 22 base64url characters.
+func looksLikeID(a string) bool {
+	if len(a) != 22 {
+		return false
+	}
+	for _, c := range a {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func loadConfig(args []string) (*config.Config, error) {
