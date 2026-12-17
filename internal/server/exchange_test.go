@@ -51,75 +51,72 @@ func exchangeForm(subject, subjectType string, extra url.Values) url.Values {
 func TestTokenExchange(t *testing.T) {
 	e := newEnv(t, exchangeYAML()...)
 	b := e.browser()
-	user := b.fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid email mcp:tools", resource: resourceURL})
-	userAT := user["access_token"].(string)
-	uc := claims(t, userAT)
+	user := b.loginTokens(&authReq{clientID: "web", redirect: webRedirect, scope: "openid email mcp:tools", resource: resourceURL})
+	userAT := user.AccessToken
+	uc := atClaims(t, userAT)
 	actorTok := func(id, secret string) string {
 		t.Helper()
-		st, tok := e.token(url.Values{"grant_type": {"client_credentials"}}, id, secret)
+		st, tok := e.requestToken(url.Values{"grant_type": {"client_credentials"}}, id, secret)
 		if st != 200 {
 			t.Fatalf("client credentials for %s: %d %v", id, st, tok)
 		}
-		return tok["access_token"].(string)
+		return tok.AccessToken
 	}
 	gwActor := actorTok("gateway", gatewaySecret)
 
 	// Delegation: the gateway acts for the user at billing.
 	form := exchangeForm(userAT, tokenTypeAccess, url.Values{"actor_token": {gwActor}, "actor_token_type": {tokenTypeAccess}, "resource": {billingURL}})
-	st, tok := e.token(form, "gateway", gatewaySecret)
+	st, tok := e.requestToken(form, "gateway", gatewaySecret)
 	if st != 200 {
 		t.Fatalf("exchange: %d %v", st, tok)
 	}
-	if tok["issued_token_type"] != tokenTypeAccess || tok["token_type"] != "Bearer" || tok["refresh_token"] != nil || tok["id_token"] != nil {
-		t.Errorf("response: %v", tok)
+	if tok.IssuedTokenType != tokenTypeAccess || tok.TokenType != "Bearer" || tok.RefreshToken != "" || tok.IDToken != "" {
+		t.Errorf("response: %+v", tok)
 	}
-	if tok["scope"] != "billing:read email" {
-		t.Errorf("scope: %v", tok["scope"])
+	if tok.Scope != "billing:read email" {
+		t.Errorf("scope: %v", tok.Scope)
 	}
-	xAT := tok["access_token"].(string)
-	xc := claims(t, xAT)
-	act, _ := xc["act"].(map[string]any)
-	if xc["sub"] != uc["sub"] || xc["aud"] != billingURL || xc["client_id"] != "gateway" || xc["grant_id"] != uc["grant_id"] ||
-		act["sub"] != "gateway" || act["act"] != nil || xc["email"] != "alice@example.com" || xc["exp"].(float64) > uc["exp"].(float64) {
-		t.Errorf("claims: %v", xc)
+	xAT := tok.AccessToken
+	xc := atClaims(t, xAT)
+	if xc.Subject != uc.Subject || xc.Audience != billingURL || xc.ClientID != "gateway" || xc.GrantID != uc.GrantID ||
+		xc.Act == nil || xc.Act.Subject != "gateway" || xc.Act.Act != nil || xc.Email != "alice@example.com" || xc.Expiry > uc.Expiry {
+		t.Errorf("claims: %+v", xc)
 	}
 	// The resource sees it, with its actor.
-	st, out := e.post("/introspect", url.Values{"token": {xAT}}, "billing-api", billingSecret, nil)
-	if st != 200 || out["active"] != true || out["act"] == nil || out["client_id"] != "gateway" {
-		t.Errorf("introspect: %d %v", st, out)
+	st, in := e.introspect(xAT, "billing-api", billingSecret)
+	if st != 200 || !in.Active || in.Act == nil || in.ClientID != "gateway" {
+		t.Errorf("introspect: %d %+v", st, in)
 	}
 	if evs, _ := e.store.AuditEvents(e.ctx(), "token_exchanged", 5); len(evs) != 1 || evs[0].Detail["actor"] != "gateway" || evs[0].Detail["from_client"] != "web" {
 		t.Errorf("audit: %v", evs)
 	}
 
 	// Delegation of delegation keeps the chain: chain acts for the user, after the gateway.
-	st, tok = e.token(exchangeForm(xAT, tokenTypeAccess, url.Values{"actor_token": {actorTok("chain", chainSecret)}, "actor_token_type": {tokenTypeAccess}}), "chain", chainSecret)
+	st, tok = e.requestToken(exchangeForm(xAT, tokenTypeAccess, url.Values{"actor_token": {actorTok("chain", chainSecret)}, "actor_token_type": {tokenTypeAccess}}), "chain", chainSecret)
 	if st != 200 {
 		t.Fatalf("chained exchange: %d %v", st, tok)
 	}
-	cc := claims(t, tok["access_token"].(string))
-	act, _ = cc["act"].(map[string]any)
-	inner, _ := act["act"].(map[string]any)
-	if act["sub"] != "chain" || inner["sub"] != "gateway" || cc["sub"] != uc["sub"] || cc["scope"] != "billing:read email" {
-		t.Errorf("chained claims: %v", cc)
+	cc := atClaims(t, tok.AccessToken)
+	if cc.Act == nil || cc.Act.Subject != "chain" || cc.Act.Act == nil || cc.Act.Act.Subject != "gateway" || cc.Subject != uc.Subject || cc.Scope != "billing:read email" {
+		t.Errorf("chained claims: %+v", cc)
 	}
 	// chain may exchange the gateway's tokens, not web's.
-	if st, out := e.token(exchangeForm(userAT, tokenTypeAccess, url.Values{"actor_token": {actorTok("chain", chainSecret)}, "actor_token_type": {tokenTypeAccess}}), "chain", chainSecret); st != 400 || out["error"] != "invalid_request" {
+	if st, out := e.requestToken(exchangeForm(userAT, tokenTypeAccess, url.Values{"actor_token": {actorTok("chain", chainSecret)}, "actor_token_type": {tokenTypeAccess}}), "chain", chainSecret); st != 400 || out.Error != "invalid_request" {
 		t.Errorf("chain exchanging web's token: %d %v", st, out)
 	}
 
 	// Impersonation, where allowed: no act.
-	st, tok = e.token(exchangeForm(userAT, tokenTypeAccess, url.Values{"audience": {billingURL}}), "imp", impSecret)
-	if st != 200 || claims(t, tok["access_token"].(string))["act"] != nil {
+	st, tok = e.requestToken(exchangeForm(userAT, tokenTypeAccess, url.Values{"audience": {billingURL}}), "imp", impSecret)
+	if st != 200 || atClaims(t, tok.AccessToken).Act != nil {
 		t.Errorf("impersonation: %d %v", st, tok)
 	}
 	// An ID token as the subject.
-	st, tok = e.token(exchangeForm(user["id_token"].(string), tokenTypeID, url.Values{"resource": {billingURL}}), "imp", impSecret)
-	if st != 200 || claims(t, tok["access_token"].(string))["grant_id"] != uc["grant_id"] {
+	st, tok = e.requestToken(exchangeForm(user.IDToken, tokenTypeID, url.Values{"resource": {billingURL}}), "imp", impSecret)
+	if st != 200 || atClaims(t, tok.AccessToken).GrantID != uc.GrantID {
 		t.Errorf("id token subject: %d %v", st, tok)
 	}
 
-	spa := e.browser().fullLogin(&authReq{clientID: "spa", redirect: "https://spa.example.com/cb", scope: "mcp:tools", resource: resourceURL})
+	spa := e.browser().loginTokens(&authReq{clientID: "spa", redirect: "https://spa.example.com/cb", scope: "mcp:tools", resource: resourceURL})
 	withActor := url.Values{"actor_token": {gwActor}, "actor_token_type": {tokenTypeAccess}}
 	for name, tc := range map[string]struct {
 		form       url.Values
@@ -127,10 +124,10 @@ func TestTokenExchange(t *testing.T) {
 		err        string
 	}{
 		"no actor, no impersonation": {exchangeForm(userAT, tokenTypeAccess, nil), "gateway", gatewaySecret, "invalid_request"},
-		"from a client not listed":   {exchangeForm(spa["access_token"].(string), tokenTypeAccess, withActor), "gateway", gatewaySecret, "invalid_request"},
+		"from a client not listed":   {exchangeForm(spa.AccessToken, tokenTypeAccess, withActor), "gateway", gatewaySecret, "invalid_request"},
 		"a client's own token":       {exchangeForm(gwActor, tokenTypeAccess, withActor), "gateway", gatewaySecret, "invalid_request"},
 		"garbage":                    {exchangeForm("garbage", tokenTypeAccess, withActor), "gateway", gatewaySecret, "invalid_request"},
-		"refresh token as subject":   {exchangeForm(user["refresh_token"].(string), tokenTypeAccess, withActor), "gateway", gatewaySecret, "invalid_request"},
+		"refresh token as subject":   {exchangeForm(user.RefreshToken, tokenTypeAccess, withActor), "gateway", gatewaySecret, "invalid_request"},
 		"wrong subject type":         {exchangeForm(userAT, tokenTypeID, withActor), "gateway", gatewaySecret, "invalid_request"},
 		"unknown subject type":       {exchangeForm(userAT, "urn:ietf:params:oauth:token-type:saml2", withActor), "gateway", gatewaySecret, "invalid_request"},
 		"no subject":                 {url.Values{"grant_type": {config.GrantTokenExchange}}, "gateway", gatewaySecret, "invalid_request"},
@@ -143,34 +140,34 @@ func TestTokenExchange(t *testing.T) {
 		"actor type without token":   {exchangeForm(userAT, tokenTypeAccess, url.Values{"actor_token_type": {tokenTypeAccess}}), "imp", impSecret, "invalid_request"},
 		"client without the grant":   {exchangeForm(userAT, tokenTypeAccess, nil), "web", e.webCSec, "unauthorized_client"},
 	} {
-		if st, out := e.token(tc.form, tc.user, tc.pass); st != 400 || out["error"] != tc.err {
+		if st, out := e.requestToken(tc.form, tc.user, tc.pass); st != 400 || out.Error != tc.err {
 			t.Errorf("%s: %d %v", name, st, out)
 		}
 	}
-	if st, out := e.token(exchangeForm(userAT, tokenTypeAccess, url.Values{"client_id": {"spa"}}), "", ""); st != 400 || out["error"] != "unauthorized_client" {
+	if st, out := e.requestToken(exchangeForm(userAT, tokenTypeAccess, url.Values{"client_id": {"spa"}}), "", ""); st != 400 || out.Error != "unauthorized_client" {
 		t.Errorf("public client: %d %v", st, out)
 	}
 
 	// Revoking the exchanged token ends it, not the user's grant with web.
-	if st, _ := e.post("/revoke", url.Values{"token": {xAT}}, "gateway", gatewaySecret, nil); st != 200 {
+	if st, _ := e.postForm("/revoke", url.Values{"token": {xAT}}, "gateway", gatewaySecret, nil); st != 200 {
 		t.Fatalf("revoke: %d", st)
 	}
-	if _, out := e.post("/introspect", url.Values{"token": {xAT}}, "billing-api", billingSecret, nil); out["active"] != false {
-		t.Errorf("revoked exchanged token is active: %v", out)
+	if st, in := e.introspect(xAT, "billing-api", billingSecret); st != 200 || in.Active {
+		t.Errorf("revoked exchanged token is active: %d %+v", st, in)
 	}
-	if _, out := e.post("/introspect", url.Values{"token": {userAT}}, "web", e.webCSec, nil); out["active"] != true {
-		t.Errorf("revoking the exchanged token ended the user's: %v", out)
+	if _, in := e.introspect(userAT, "web", e.webCSec); !in.Active {
+		t.Errorf("revoking the exchanged token ended the user's: %+v", in)
 	}
 	// Revoking the user's grant ends every token exchanged from it.
-	st, tok = e.token(form, "gateway", gatewaySecret)
+	st, tok = e.requestToken(form, "gateway", gatewaySecret)
 	if st != 200 {
 		t.Fatalf("exchange again: %d %v", st, tok)
 	}
-	e.store.RevokeGrant(e.ctx(), uc["grant_id"].(string), "", "test")
-	if _, out := e.post("/introspect", url.Values{"token": {tok["access_token"].(string)}}, "billing-api", billingSecret, nil); out["active"] != false {
-		t.Errorf("token from a revoked grant is active: %v", out)
+	e.store.RevokeGrant(e.ctx(), uc.GrantID, "", "test")
+	if st, in := e.introspect(tok.AccessToken, "billing-api", billingSecret); st != 200 || in.Active {
+		t.Errorf("token from a revoked grant is active: %d %+v", st, in)
 	}
-	if st, out := e.token(form, "gateway", gatewaySecret); st != 400 || out["error"] != "invalid_request" {
+	if st, out := e.requestToken(form, "gateway", gatewaySecret); st != 400 || out.Error != "invalid_request" {
 		t.Errorf("exchanging a revoked grant's token: %d %v", st, out)
 	}
 }
@@ -179,8 +176,8 @@ func TestTokenExchangeUserPolicy(t *testing.T) {
 	// The target resource's access rule applies to the user.
 	e := newEnv(t, exchangeYAML()...)
 	e.idp.setUser(fakeUser{Sub: "carol", Email: "carol@elsewhere.org", Name: "Carol", Verified: true})
-	user := e.browser().fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid"})
-	if st, out := e.token(exchangeForm(user["access_token"].(string), tokenTypeAccess, url.Values{"resource": {resourceURL}}), "imp", impSecret); st != 400 || out["error"] != "invalid_grant" {
+	user := e.browser().loginTokens(&authReq{clientID: "web", redirect: webRedirect, scope: "openid"})
+	if st, out := e.requestToken(exchangeForm(user.AccessToken, tokenTypeAccess, url.Values{"resource": {resourceURL}}), "imp", impSecret); st != 400 || out.Error != "invalid_grant" {
 		t.Errorf("user the resource refuses: %d %v", st, out)
 	}
 	if evs, _ := e.store.AuditEvents(e.ctx(), "token_exchange_denied", 5); len(evs) != 1 {
