@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/go-jose/go-jose/v4/jwt"
 )
 
 // Review 2, N6: a request that goes away while it is the one fetching the JWKS doesn't
@@ -24,7 +26,7 @@ func TestCancelledRequestDoesNotPoisonFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().Unix()
-	good := is.sign(t, 0, "at+jwt", map[string]any{"iss": is.srv.URL, "aud": aud, "sub": "u1", "iat": now, "exp": now + 600})
+	good := is.sign(t, 0, "at+jwt", tokenClaims{Claims: jwt.Claims{Issuer: is.srv.URL, Audience: jwt.Audience{aud}, Subject: "u1", IssuedAt: at(now), Expiry: at(now + 600)}})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	if _, err := v.Verify(ctx, good); err == nil {

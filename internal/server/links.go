@@ -180,7 +180,7 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.mailer == nil || !s.cfg.LocalEnabled() {
-		writeJSON(w, http.StatusOK, map[string]any{"email": false})
+		writeJSON(w, http.StatusOK, apiEmailSent{Email: false})
 		return
 	}
 	// The answer is the same whether or not the address has an account.
@@ -201,7 +201,24 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"email": true})
+	writeJSON(w, http.StatusOK, apiEmailSent{Email: true})
+}
+
+// apiEmailSent answers a password reset request: whether an email may have been sent
+// (whether or not the address has an account).
+type apiEmailSent struct {
+	Email bool `json:"email"`
+}
+
+// apiLinkInfo is what a link from an email is for. Account and Name, when set, are present
+// even if empty.
+type apiLinkInfo struct {
+	Kind              string  `json:"kind"`
+	Email             string  `json:"email"`
+	PasswordMinLength int     `json:"password_min_length"`
+	Confirm           string  `json:"confirm,omitempty"` // session, password or login: what confirming takes
+	Account           *string `json:"account,omitempty"`
+	Name              *string `json:"name,omitempty"`
 }
 
 // apiInspectLink says what a link is for, without using it.
@@ -220,22 +237,23 @@ func (s *Server) apiInspectLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	out := map[string]any{"kind": t.Kind, "email": t.Email, "password_min_length": s.cfg.Local.PasswordMinLength}
+	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg.Local.PasswordMinLength}
 	if t.Kind == "verify" || t.Kind == "email_change" {
 		// What confirming takes: the signed-in session of the account that asked, or its
 		// password; otherwise the user signs in first.
-		out["confirm"] = s.confirmMode(r, t.UserID, t.Kind, store.Hash(body.Token))
-		if out["confirm"] == "session" {
+		out.Confirm = s.confirmMode(r, t.UserID, t.Kind, store.Hash(body.Token))
+		if out.Confirm == "session" {
 			// Name the account the address goes to, so a session someone else put in this
 			// browser can't pass for the reader's own.
 			if u, err := s.store.User(r.Context(), t.UserID); err == nil {
-				out["account"] = s.accountLabel(r.Context(), u)
+				label := s.accountLabel(r.Context(), u)
+				out.Account = &label
 			}
 		}
 	}
 	if t.Kind == "invite" {
 		if u, err := s.store.User(r.Context(), t.UserID); err == nil {
-			out["name"] = u.Name
+			out.Name = &u.Name
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -304,7 +322,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		s.sendMail(r, mailChange, u.Email, letter{Subject: "Your password was changed", Intro: msg + " If this wasn't you, contact your administrator."})
 	}
 	s.audit(r, store.AuditEvent{Event: "password_set", UserID: u.ID, Detail: map[string]any{"via": t.Kind}})
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/account")})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg.URL("/account")})
 }
 
 func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
@@ -362,7 +380,7 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	s.store.TakeChallenge(ctx, confirmKey(store.Hash(body.Token)), "confirm_link")
 	s.audit(r, store.AuditEvent{Event: "email_verified", UserID: u.ID, Detail: map[string]any{"kind": t.Kind}})
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.cfg.URL("/account")})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg.URL("/account")})
 }
 
 // confirmMode says how the user who asked for an email link must confirm it here:
@@ -421,7 +439,7 @@ func (s *Server) apiVerifyByLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.loginURL(id)})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.loginURL(id)})
 }
 
 // confirmKey names the record of a sign-in started from an email link (by its token hash).

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
@@ -105,22 +104,6 @@ realms:
       - {client_id: web, secret_hash: "{web_hash}", redirect_uris: ["https://app.example.com/callback"], access: {any_user: true}, first_party: true}
 `
 
-func getJSON(t *testing.T, u, bearer string) (int, map[string]any) {
-	t.Helper()
-	req, _ := http.NewRequest("GET", u, nil)
-	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	var out map[string]any
-	json.NewDecoder(res.Body).Decode(&out)
-	return res.StatusCode, out
-}
-
 // Two realms on one host: each its own issuer, keys, users and sessions, and nothing one
 // issues works at the other.
 func TestRealmsAreSeparate(t *testing.T) {
@@ -128,13 +111,13 @@ func TestRealmsAreSeparate(t *testing.T) {
 	def, acme := envs["default"], envs["acme"]
 
 	for _, e := range []*env{def, acme} {
-		st, disc := getJSON(t, e.issuer+"/.well-known/openid-configuration", "")
-		if st != 200 || disc["issuer"] != e.issuer || disc["token_endpoint"] != e.issuer+"/token" {
+		st, disc := fetchJSON(t, e.issuer+"/.well-known/openid-configuration", "")
+		if st != 200 || as[metadata](disc).Issuer != e.issuer || as[metadata](disc).TokenEndpoint != e.issuer+"/token" {
 			t.Fatalf("discovery for %s: %d %v", e.issuer, st, disc)
 		}
 	}
 	// RFC 8414's well-known URL for an issuer with a path.
-	if st, disc := getJSON(t, def.issuer+"/.well-known/oauth-authorization-server/realms/acme", ""); st != 200 || disc["issuer"] != acme.issuer {
+	if st, disc := fetchJSON(t, def.issuer+"/.well-known/oauth-authorization-server/realms/acme", ""); st != 200 || as[metadata](disc).Issuer != acme.issuer {
 		t.Errorf("RFC 8414 discovery for acme: %d %v", st, disc)
 	}
 	if def.keys.KID() == acme.keys.KID() {
@@ -143,16 +126,16 @@ func TestRealmsAreSeparate(t *testing.T) {
 
 	// The same person signs in to each realm, and gets an account in each.
 	b := def.browser()
-	defTok := b.fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid email"})
+	defTok := b.loginTokens(&authReq{clientID: "web", redirect: webRedirect, scope: "openid email"})
 	ab := *b
 	ab.e = acme // the same browser (cookie jar), at acme
 	logins := def.idp.logins
-	acmeTok := ab.fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid email"})
+	acmeTok := ab.loginTokens(&authReq{clientID: "web", redirect: webRedirect, scope: "openid email"})
 	if def.idp.logins != logins+1 {
 		t.Error("the default realm's session signed the browser in to acme")
 	}
-	dc, ac := claims(t, defTok["id_token"].(string)), claims(t, acmeTok["id_token"].(string))
-	if dc["iss"] != def.issuer || ac["iss"] != acme.issuer || dc["sub"] == ac["sub"] {
+	dc, ac := idtClaims(t, defTok.IDToken), idtClaims(t, acmeTok.IDToken)
+	if dc.Issuer != def.issuer || ac.Issuer != acme.issuer || dc.Subject == ac.Subject {
 		t.Fatalf("id tokens: %v / %v", dc, ac)
 	}
 	// Each realm's session has a cookie of its own name.
@@ -166,29 +149,31 @@ func TestRealmsAreSeparate(t *testing.T) {
 	}
 
 	// Tokens of one realm are worth nothing at the other.
-	if st, out := acme.refresh("web", defTok["refresh_token"].(string), ""); st != 400 || out["error"] != "invalid_grant" {
+	if st, out := acme.refreshTokens("web", defTok.RefreshToken, ""); st != 400 || out.Error != "invalid_grant" {
 		t.Errorf("default's refresh token at acme: %d %v", st, out)
 	}
-	if st, _ := getJSON(t, acme.issuer+"/userinfo", defTok["access_token"].(string)); st != 401 {
+	if st, _ := fetchJSON(t, acme.issuer+"/userinfo", defTok.AccessToken); st != 401 {
 		t.Errorf("default's access token at acme's userinfo: %d", st)
 	}
-	if st, _ := getJSON(t, acme.issuer+"/userinfo", acmeTok["access_token"].(string)); st != 200 {
+	if st, _ := fetchJSON(t, acme.issuer+"/userinfo", acmeTok.AccessToken); st != 200 {
 		t.Errorf("acme's own access token: %d", st)
 	}
 	a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid"}
 	code := def.codeFrom(b.follow(def.authorizeURL(a)), a)
-	if st, out := acme.exchange(a, code); st != 400 || out["error"] != "invalid_grant" {
+	if st, out := acme.redeemCode(a, code); st != 400 || out.Error != "invalid_grant" {
 		t.Errorf("default's code at acme: %d %v", st, out)
 	}
-	if st, _ := def.exchange(a, code); st != 200 {
+	if st, _ := def.redeemCode(a, code); st != 200 {
 		t.Errorf("the code at its own realm after the attempt: %d", st)
 	}
 
 	// Admin: the realm's own token works there only; the server-wide one everywhere.
 	users := func(e *env, token string) (int, int) {
-		st, out := getJSON(t, e.issuer+"/admin/api/v1/users", token)
-		list, _ := out["users"].([]any)
-		return st, len(list)
+		st, out := fetchJSON(t, e.issuer+"/admin/api/v1/users", token)
+		if st != 200 {
+			return st, 0
+		}
+		return st, len(as[struct{ Users []store.User }](out).Users)
 	}
 	if st, n := users(acme, acmeAdminToken); st != 200 || n != 1 {
 		t.Errorf("acme's admin at acme: %d, %d users", st, n)
@@ -203,7 +188,7 @@ func TestRealmsAreSeparate(t *testing.T) {
 		t.Errorf("the server's admin at acme: %d, %d users", st, n)
 	}
 	// An ID from another realm is not found.
-	acmeUser := ac["sub"].(string)
+	acmeUser := ac.Subject
 	req, _ := http.NewRequest("DELETE", def.issuer+"/admin/api/v1/users/"+acmeUser, nil)
 	req.Header.Set("Authorization", "Bearer "+adminToken)
 	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != 404 {
@@ -212,7 +197,7 @@ func TestRealmsAreSeparate(t *testing.T) {
 	if _, err := acme.store.User(acme.ctx(), acmeUser); err != nil {
 		t.Errorf("acme's user is gone: %v", err)
 	}
-	if st, _ := getJSON(t, def.issuer+"/healthz", ""); st != 200 {
+	if st, _ := fetchJSON(t, def.issuer+"/healthz", ""); st != 200 {
 		t.Errorf("healthz: %d", st)
 	}
 }
@@ -231,20 +216,20 @@ realms:
 `)
 	one, two := envs["one"], envs["two"]
 	for _, e := range []*env{one, two} {
-		if st, disc := getJSON(t, e.issuer+"/.well-known/openid-configuration", ""); st != 200 || disc["issuer"] != e.issuer {
+		if st, disc := fetchJSON(t, e.issuer+"/.well-known/openid-configuration", ""); st != 200 || as[metadata](disc).Issuer != e.issuer {
 			t.Errorf("discovery for %s: %d %v", e.issuer, st, disc)
 		}
 	}
 	// two's routes are not served on one's host, nor one's on two's.
 	base := strings.TrimSuffix(one.issuer, "/one")
-	if st, _ := getJSON(t, base+"/.well-known/openid-configuration", ""); st != 404 {
+	if st, _ := fetchJSON(t, base+"/.well-known/openid-configuration", ""); st != 404 {
 		t.Errorf("two's discovery on one's host: %d", st)
 	}
-	if st, _ := getJSON(t, two.issuer+"/one/.well-known/openid-configuration", ""); st != 404 {
+	if st, _ := fetchJSON(t, two.issuer+"/one/.well-known/openid-configuration", ""); st != 404 {
 		t.Errorf("one's discovery on two's host: %d", st)
 	}
 	for _, h := range []string{base, two.issuer, "http://" + strings.TrimPrefix(two.issuer, "http://127.0.0.1")} {
-		if st, _ := getJSON(t, h+"/healthz", ""); st != 200 {
+		if st, _ := fetchJSON(t, h+"/healthz", ""); st != 200 {
 			t.Errorf("healthz at %s: %d", h, st)
 		}
 	}

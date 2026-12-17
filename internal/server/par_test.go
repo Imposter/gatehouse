@@ -59,8 +59,8 @@ func TestPushedAuthorizationRequests(t *testing.T) {
 	authz := e.issuer + "/authorize?" + url.Values{"client_id": {"web"}, "request_uri": {out.RequestURI}, "scope": {"openid admin:all"}, "state": {"other"}}.Encode()
 	b := e.browser()
 	code := e.codeFrom(b.follow(authz), a)
-	st, tok := e.exchange(a, code)
-	if st != 200 || claims(t, tok["id_token"].(string))["nonce"] != "n-1" || tok["scope"] != "openid email" {
+	st, tok := e.redeemCode(a, code)
+	if st != 200 || idtClaims(t, tok.IDToken).Nonce != "n-1" || tok.Scope != "openid email" {
 		t.Fatalf("token: %d %v", st, tok)
 	}
 	// A request_uri works once.
@@ -160,8 +160,8 @@ func TestPARRequired(t *testing.T) {
 	if _, out := g.push(g.pushForm(&authReq{clientID: "web", redirect: webRedirect}), nil); out.ExpiresIn != 30 {
 		t.Errorf("expires_in %d", out.ExpiresIn)
 	}
-	_, disc := getJSON(t, g.issuer+"/.well-known/openid-configuration", "")
-	if disc["require_pushed_authorization_requests"] != true || disc["pushed_authorization_request_endpoint"] != g.issuer+"/par" {
+	_, disc := fetchJSON(t, g.issuer+"/.well-known/openid-configuration", "")
+	if doc := as[metadata](disc); !doc.RequirePAR || doc.PAREndpoint != g.issuer+"/par" {
 		t.Errorf("discovery: %v", disc)
 	}
 }
@@ -247,7 +247,7 @@ func TestRequestObjects(t *testing.T) {
 	// Only the request object's parameters count.
 	code := e.codeFrom(b.follow(authz(k.requestObject(t, e, a, func(c *requestClaims) { c.MaxAge = 3600 }), url.Values{"scope": {"openid email"}, "state": {"outer"}})), a)
 	st, tok, _ := e.call("POST", "/token", merge(codeForm(a, code), assertionForm(k.assertion(t, jarClient, e.issuer, nil))), "", "", nil)
-	if st != 200 || claims(t, tok.IDToken)["nonce"] != "n-jar" || claims(t, tok.AccessToken)["scope"] != "openid" {
+	if st != 200 || idtClaims(t, tok.IDToken).Nonce != "n-jar" || atClaims(t, tok.AccessToken).Scope != "openid" {
 		t.Fatalf("token: %d %+v", st, tok)
 	}
 	// The client must sign its requests.
@@ -305,8 +305,9 @@ func TestRequestObjects(t *testing.T) {
 		t.Errorf("push an unsigned request of a client that must sign: %d %+v", st, out)
 	}
 
-	_, disc := getJSON(t, e.issuer+"/.well-known/openid-configuration", "")
-	if disc["request_parameter_supported"] != true || disc["request_uri_parameter_supported"] != false || disc["request_object_signing_alg_values_supported"] == nil {
+	_, disc := fetchJSON(t, e.issuer+"/.well-known/openid-configuration", "")
+	if doc := as[metadata](disc); !doc.RequestParameterSupported || doc.RequestURIParameterSupported == nil || *doc.RequestURIParameterSupported ||
+		len(doc.RequestObjectSigningAlgValuesSupported) == 0 {
 		t.Errorf("discovery: %v", disc)
 	}
 }
@@ -332,7 +333,7 @@ func TestJARM(t *testing.T) {
 		if c.Issuer != e.issuer || c.Audience != "web" || c.State != a.state || c.Code == "" || c.Expiry < now || c.Expiry > now+300 {
 			t.Errorf("%s: claims %+v", mode, c)
 		}
-		if st, _ := e.exchange(a, c.Code); st != 200 {
+		if st, _ := e.redeemCode(a, c.Code); st != 200 {
 			t.Errorf("%s: code from the response: %d", mode, st)
 		}
 	}
@@ -352,9 +353,9 @@ func TestJARM(t *testing.T) {
 	if got, _ := b.pageOrError(e.authorizeURL(&authReq{clientID: "web", redirect: webRedirect, extra: url.Values{"response_mode": {"form_post"}}})); got != "invalid_request" {
 		t.Errorf("form_post: %s", got)
 	}
-	_, disc := getJSON(t, e.issuer+"/.well-known/openid-configuration", "")
-	if toStrings(disc["response_modes_supported"])[1] != "query.jwt" || disc["authorization_signing_alg_values_supported"] == nil ||
-		disc["authorization_response_iss_parameter_supported"] != true || disc["dpop_signing_alg_values_supported"] == nil {
+	_, disc := fetchJSON(t, e.issuer+"/.well-known/openid-configuration", "")
+	if doc := as[metadata](disc); len(doc.ResponseModesSupported) < 2 || doc.ResponseModesSupported[1] != "query.jwt" ||
+		len(doc.AuthorizationSigningAlgValuesSupported) == 0 || !doc.AuthorizationResponseISSParameterSupported || len(doc.DPoPSigningAlgValuesSupported) == 0 {
 		t.Errorf("discovery: %v", disc)
 	}
 }

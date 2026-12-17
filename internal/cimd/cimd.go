@@ -323,67 +323,134 @@ func (f *Fetcher) fetch(ctx context.Context, clientID string) ([]byte, time.Dura
 	return raw, ttl, nil
 }
 
+// published is a client ID metadata document as its client publishes it: the members
+// Gatehouse reads, each with whether it is present and whether it has the JSON type it
+// should, so validation can refuse a member that is there at all (client_secret), or there
+// with the wrong type, as well as one that is missing.
+type published struct {
+	ClientID                member[string]
+	ClientName              member[string]
+	ClientURI               member[string]
+	LogoURI                 member[string]
+	RedirectURIs            member[[]string]
+	GrantTypes              member[[]string]
+	ResponseTypes           member[[]string]
+	TokenEndpointAuthMethod member[string]
+	IDTokenAlg              member[string]
+	JWKS                    member[json.RawMessage]
+	JWKSURI                 member[string]
+	ClientSecret            member[json.RawMessage]
+	ClientSecretExpiresAt   member[json.RawMessage]
+}
+
+// member is one member of a JSON object.
+type member[T any] struct {
+	present bool // even if null
+	valid   bool // present, not null, and of type T
+	value   T    // its value if valid, else T's zero value
+	raw     json.RawMessage
+}
+
+func (m *member[T]) decode(raw json.RawMessage) {
+	m.present, m.raw = true, raw
+	if string(raw) == "null" {
+		return
+	}
+	var v T
+	if json.Unmarshal(raw, &v) == nil {
+		m.value, m.valid = v, true
+	}
+}
+
+// isArray reports a member that is a JSON array (whatever its elements).
+func (m *member[T]) isArray() bool { return len(m.raw) > 0 && m.raw[0] == '[' }
+
+func (d *published) UnmarshalJSON(raw []byte) error {
+	// The members by their exact names: decoding into the struct directly would match them
+	// case-insensitively, and so read "Redirect_URIs" as redirect_uris.
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
+		return err
+	}
+	fields := map[string]interface{ decode(json.RawMessage) }{
+		"client_id":                    &d.ClientID,
+		"client_name":                  &d.ClientName,
+		"client_uri":                   &d.ClientURI,
+		"logo_uri":                     &d.LogoURI,
+		"redirect_uris":                &d.RedirectURIs,
+		"grant_types":                  &d.GrantTypes,
+		"response_types":               &d.ResponseTypes,
+		"token_endpoint_auth_method":   &d.TokenEndpointAuthMethod,
+		"id_token_signed_response_alg": &d.IDTokenAlg,
+		"jwks":                         &d.JWKS,
+		"jwks_uri":                     &d.JWKSURI,
+		"client_secret":                &d.ClientSecret,
+		"client_secret_expires_at":     &d.ClientSecretExpiresAt,
+	}
+	for name, v := range members {
+		if f, ok := fields[name]; ok {
+			f.decode(v)
+		}
+	}
+	return nil
+}
+
 func (f *Fetcher) validate(clientID, host string, raw []byte) (*Document, error) {
-	var doc map[string]any
+	var doc published
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, refuse("metadata document is not a JSON object")
 	}
-	str := func(k string) (string, bool) { s, ok := doc[k].(string); return s, ok }
-	if id, _ := str("client_id"); id != clientID {
+	if doc.ClientID.value != clientID {
 		return nil, refuse("metadata document client_id does not match its URL")
 	}
-	name, _ := str("client_name")
+	name := doc.ClientName.value
 	if strings.TrimSpace(name) == "" {
 		return nil, refuse("metadata document has no client_name")
 	}
-	for _, k := range []string{"client_secret", "client_secret_expires_at"} {
-		if _, ok := doc[k]; ok {
-			return nil, refuse("metadata document must not contain %s", k)
-		}
+	if doc.ClientSecret.present {
+		return nil, refuse("metadata document must not contain client_secret")
+	}
+	if doc.ClientSecretExpiresAt.present {
+		return nil, refuse("metadata document must not contain client_secret_expires_at")
 	}
 	out := &Document{ClientID: clientID, ClientName: name, Host: host, AuthMethod: "none"}
-	if m, ok := doc["token_endpoint_auth_method"]; ok && m != "none" {
-		if m != "private_key_jwt" {
+	if m := doc.TokenEndpointAuthMethod; m.present && !(m.valid && m.value == "none") {
+		if !m.valid || m.value != "private_key_jwt" {
 			return nil, refuse("token_endpoint_auth_method must be none or private_key_jwt")
 		}
-		if err := documentKeys(doc, host, out); err != nil {
+		if err := documentKeys(&doc, host, out); err != nil {
 			return nil, err
 		}
 	}
-	if gt, ok := doc["grant_types"]; ok {
-		list, ok := gt.([]any)
-		if !ok || !slices.Contains(list, any("authorization_code")) {
+	if gt := doc.GrantTypes; gt.present {
+		if !gt.valid || !slices.Contains(gt.value, "authorization_code") {
 			return nil, refuse("grant_types must include authorization_code")
 		}
-		for _, g := range list {
+		for _, g := range gt.value {
 			if g != "authorization_code" && g != "refresh_token" {
 				return nil, refuse("unsupported grant type %v", g)
 			}
 		}
 	}
-	if rt, ok := doc["response_types"]; ok {
-		list, ok := rt.([]any)
-		if !ok || len(list) != 1 || list[0] != "code" {
-			return nil, refuse("response_types must be [\"code\"]")
-		}
+	if rt := doc.ResponseTypes; rt.present && !slices.Equal(rt.value, []string{"code"}) {
+		return nil, refuse("response_types must be [\"code\"]")
 	}
-	list, ok := doc["redirect_uris"].([]any)
-	if !ok || len(list) == 0 {
+	ru := doc.RedirectURIs
+	if ru.present && !ru.valid && ru.isArray() && string(ru.raw) != "[]" {
+		return nil, refuse("redirect_uris must be strings")
+	}
+	if len(ru.value) == 0 {
 		return nil, refuse("metadata document has no redirect_uris")
 	}
-	if v, ok := doc["id_token_signed_response_alg"]; ok {
-		alg, _ := v.(string)
+	if a := doc.IDTokenAlg; a.present {
+		alg := a.value
 		if alg == "" || strings.HasPrefix(alg, "HS") || strings.EqualFold(alg, "none") {
 			return nil, refuse("id_token_signed_response_alg must be an asymmetric algorithm")
 		}
 		out.IDTokenAlg = alg
 	}
 	allowed := append([]string{host}, f.cfg.RedirectHosts...)
-	for _, item := range list {
-		s, ok := item.(string)
-		if !ok {
-			return nil, refuse("redirect_uris must be strings")
-		}
+	for _, s := range ru.value {
 		u, err := url.Parse(s)
 		if err != nil || u.Fragment != "" || strings.Contains(s, "#") {
 			return nil, refuse("invalid redirect URI")
@@ -399,10 +466,10 @@ func (f *Fetcher) validate(clientID, host string, raw []byte) (*Document, error)
 		}
 		out.RedirectURIs = append(out.RedirectURIs, s)
 	}
-	if v, ok := str("client_uri"); ok && strings.HasPrefix(v, "https://") {
+	if v := doc.ClientURI.value; strings.HasPrefix(v, "https://") {
 		out.ClientURI = v
 	}
-	if v, ok := str("logo_uri"); ok && strings.HasPrefix(v, "https://") {
+	if v := doc.LogoURI.value; strings.HasPrefix(v, "https://") {
 		out.LogoURI = v
 	}
 	return out, nil
@@ -410,25 +477,19 @@ func (f *Fetcher) validate(clientID, host string, raw []byte) (*Document, error)
 
 // documentKeys reads the keys of a private_key_jwt client: an inline jwks, or a jwks_uri on
 // the client_id's own host (which is allowlisted), over https on the default port.
-func documentKeys(doc map[string]any, host string, out *Document) error {
+func documentKeys(doc *published, host string, out *Document) error {
 	out.AuthMethod = "private_key_jwt"
-	rawKeys, hasKeys := doc["jwks"]
-	uri, hasURI := doc["jwks_uri"]
 	switch {
-	case hasKeys == hasURI:
+	case doc.JWKS.present == doc.JWKSURI.present:
 		return refuse("a private_key_jwt client needs jwks or jwks_uri (one of them)")
-	case hasKeys:
-		raw, err := json.Marshal(rawKeys)
-		if err != nil {
-			return refuse("invalid jwks")
-		}
-		set, err := keys.ParseClientJWKS(raw)
+	case doc.JWKS.present:
+		set, err := keys.ParseClientJWKS(doc.JWKS.raw)
 		if err != nil {
 			return refuse("jwks: %s", err.Error())
 		}
 		out.JWKS = set
 	default:
-		s, _ := uri.(string)
+		s := doc.JWKSURI.value
 		u, err := url.Parse(s)
 		if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || strings.Contains(s, "#") ||
 			(u.Port() != "" && u.Port() != "443") || !strings.EqualFold(u.Hostname(), host) {

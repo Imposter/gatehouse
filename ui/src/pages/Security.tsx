@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useUI } from "../App";
-import { api, ApiError, go, type Account } from "../api";
-import { passkeyCreate, passkeysSupported } from "../passkey";
+import { api, ApiError, go, type Account, type TotpSetup } from "../api";
+import { passkeyCreate, passkeysSupported, type PasskeyCreation } from "../passkey";
 import { Alert, errorCode, Field, Form } from "../ui";
 
 /** Profile, password, two-step verification, passkeys, linked sign-ins and account deletion. */
@@ -174,7 +174,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
 export function TwoStep({ data, reload }: { data: Account; reload: Reload }) {
   const { t } = useUI();
   const sec = data.security;
-  const [setup, setSetup] = useState<{ secret: string; uri: string; qr?: string }>();
+  const [setup, setSetup] = useState<TotpSetup & { qr?: string }>();
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[]>();
   const a = useAction(reload);
@@ -225,7 +225,7 @@ export function TwoStep({ data, reload }: { data: Account; reload: Reload }) {
               <button
                 className="gh-button gh-button-small gh-button-primary"
                 disabled={a.busy}
-                onClick={() => a.run(async () => setSetup(await api.post("/api/v1/account/totp", data.csrf)))}
+                onClick={() => a.run(async () => setSetup(await api.post<TotpSetup>("/api/v1/account/totp", data.csrf)))}
               >
                 {t("account.totp_setup")}
               </button>
@@ -296,7 +296,7 @@ export function Passkeys({ data, reload }: { data: Account; reload: Reload }) {
           onSubmit={(e) => {
             e.preventDefault();
             a.run(async () => {
-              const opts = await api.post<any>("/api/v1/account/passkeys/begin", data.csrf);
+              const opts = await api.post<PasskeyCreation>("/api/v1/account/passkeys/begin", data.csrf);
               const credential = await passkeyCreate(opts);
               const r = await api.post<{ recovery_codes?: string[] }>("/api/v1/account/passkeys/finish", data.csrf, { name, credential });
               setName("");

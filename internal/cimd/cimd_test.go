@@ -100,6 +100,14 @@ func TestFetchAndValidate(t *testing.T) {
 		{"foreign redirect", resp(200, "application/json", strings.Replace(good, "https://claude.com/cb", "https://evil.example.com/cb", 1)), false},
 		{"implicit", resp(200, "application/json", strings.Replace(good, `"client_name"`, `"response_types":["token"],"client_name"`, 1)), false},
 		{"no name", resp(200, "application/json", strings.Replace(good, `"client_name":"Claude",`, "", 1)), false},
+		{"null secret", resp(200, "application/json", strings.Replace(good, `"client_name"`, `"client_secret_expires_at":null,"client_name"`, 1)), false},
+		{"name not a string", resp(200, "application/json", strings.Replace(good, `"client_name":"Claude"`, `"client_name":["Claude"]`, 1)), false},
+		{"redirect not a string", resp(200, "application/json", strings.Replace(good, `"https://claude.com/cb"`, `{"uri":"https://claude.com/cb"}`, 1)), false},
+		{"grant types not a list", resp(200, "application/json", strings.Replace(good, `"client_name"`, `"grant_types":"authorization_code","client_name"`, 1)), false},
+		{"null auth method", resp(200, "application/json", strings.Replace(good, `"client_name"`, `"token_endpoint_auth_method":null,"client_name"`, 1)), false},
+		{"names match exactly", resp(200, "application/json", strings.Replace(good, `"redirect_uris"`, `"Redirect_URIs"`, 1)), false},
+		{"other names ignored", resp(200, "application/json", strings.Replace(good, `"client_name"`, `"Client_Secret":"s","client_name"`, 1)), true},
+		{"not an object", resp(200, "application/json", `["https://claude.ai/meta"]`), false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
