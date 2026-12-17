@@ -1,183 +1,179 @@
-// Package metrics holds Gatehouse's Prometheus metrics. A nil *Metrics records nothing, so
-// the server calls it whether or not metrics are configured.
+// Package metrics holds Gatehouse's metrics, as OpenTelemetry instruments. Where they go
+// (a Prometheus endpoint, an OTLP collector) is the meter provider's business
+// (internal/telemetry). A nil *Metrics records nothing, so the server calls it whether or
+// not metrics are configured.
 //
-// Labels are bounded by construction: routes are mux patterns (not paths), statuses and
-// methods come from the server itself, client labels are configured client IDs (every
+// Attributes are bounded by construction: routes are mux patterns (not paths), statuses and
+// methods come from the server itself, client attributes are configured client IDs (every
 // other client is "dynamic"), and sign-in methods are a fixed set or configured provider
-// IDs. No label ever holds a user identifier, an address or anything from a request.
+// IDs. No attribute ever holds a user identifier, an address or anything from a request.
 package metrics
 
 import (
+	"context"
 	"net/http"
-	"strconv"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/collectors"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
-const namespace = "gatehouse"
+// Scope is the instrumentation scope of Gatehouse's metrics and spans.
+const Scope = "github.com/Imposter/gatehouse"
 
-// Metrics is one server's metrics, in a registry of its own.
+// Metrics is one server's instruments.
 type Metrics struct {
-	reg *prometheus.Registry
+	meter metric.Meter
 
-	httpRequests *prometheus.CounterVec
-	httpDuration *prometheus.HistogramVec
-	tokens       *prometheus.CounterVec
-	signIns      *prometheus.CounterVec
-	mfa          *prometheus.CounterVec
-	enrollments  *prometheus.CounterVec
-	rateLimited  *prometheus.CounterVec
-	captcha      *prometheus.CounterVec
-	deliveries   *prometheus.CounterVec
-	stepUps      *prometheus.CounterVec
-	terms        *prometheus.CounterVec
+	httpDuration metric.Float64Histogram
+	tokens       metric.Int64Counter
+	signIns      metric.Int64Counter
+	mfa          metric.Int64Counter
+	enrollments  metric.Int64Counter
+	rateLimited  metric.Int64Counter
+	captcha      metric.Int64Counter
+	deliveries   metric.Int64Counter
+	stepUps      metric.Int64Counter
+	terms        metric.Int64Counter
 }
 
-// New makes the metrics, with the Go runtime and process collectors and build info.
-func New(version string) *Metrics {
-	reg := prometheus.NewRegistry()
-	m := &Metrics{reg: reg}
-	f := func(c prometheus.Collector) { reg.MustRegister(c) }
-	f(collectors.NewGoCollector())
-	f(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	f(collectors.NewBuildInfoCollector())
-	build := prometheus.NewGauge(prometheus.GaugeOpts{Namespace: namespace, Name: "build_info",
-		Help: "Always 1; the version label is Gatehouse's version.", ConstLabels: prometheus.Labels{"version": version}})
-	build.Set(1)
-	f(build)
-
-	m.httpRequests = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "http_requests_total",
-		Help: "HTTP requests, by route pattern, method and status."}, []string{"route", "method", "status"})
-	m.httpDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{Namespace: namespace, Name: "http_request_duration_seconds",
-		Help:    "HTTP request latency, by route pattern and method.",
-		Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10}}, []string{"route", "method"})
-	m.tokens = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "token_requests_total",
-		Help: "Token endpoint requests, by realm, grant type, client (configured clients by ID, others \"dynamic\") and result (issued or error)."},
-		[]string{"realm", "grant_type", "client", "result"})
-	m.signIns = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "sign_ins_total",
-		Help: "Sign-ins, by realm, method (local, passkey, email, a provider ID, ...) and result (success, failure, denied)."},
-		[]string{"realm", "method", "result"})
-	m.mfa = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "mfa_verifications_total",
-		Help: "Second-factor checks at sign-in, by realm, method (totp, sms, email, passkey, recovery) and result (success, failure)."},
-		[]string{"realm", "method", "result"})
-	m.enrollments = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "mfa_enrollments_total",
-		Help: "Second factors and passkeys added, by realm and method."}, []string{"realm", "method"})
-	m.rateLimited = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "rate_limited_total",
-		Help: "Requests refused by a rate limit, by realm and limit."}, []string{"realm", "limit"})
-	m.captcha = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "captcha_verifications_total",
-		Help: "Captcha checks, by realm, flow and result (passed, failed, missing, unavailable)."}, []string{"realm", "flow", "result"})
-	m.deliveries = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "outbox_deliveries_total",
-		Help: "Delivery attempts from the outboxes, by realm, queue (mail, backchannel, webhook) and result (delivered, retry, failed)."},
-		[]string{"realm", "queue", "result"})
-	m.stepUps = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "step_ups_total",
-		Help: "Sessions sent to sign in again for a stronger authentication level (step-up), by realm."}, []string{"realm"})
-	m.terms = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "terms_accepted_total",
-		Help: "Terms of service accepted, by realm."}, []string{"realm"})
-	for _, c := range []prometheus.Collector{m.httpRequests, m.httpDuration, m.tokens, m.signIns, m.mfa, m.enrollments, m.rateLimited, m.captcha, m.deliveries, m.stepUps, m.terms} {
-		f(c)
+// New makes the instruments from mp, and a build_info gauge for version. nil mp: nil.
+func New(mp metric.MeterProvider, version string) (*Metrics, error) {
+	if mp == nil {
+		return nil, nil
 	}
-	return m
-}
-
-// Register adds a collector (queue depths, database pool, Redis).
-func (m *Metrics) Register(c prometheus.Collector) {
-	if m != nil {
-		m.reg.MustRegister(c)
+	m := &Metrics{meter: mp.Meter(Scope, metric.WithInstrumentationVersion(version))}
+	var err error
+	counter := func(dst *metric.Int64Counter, name, desc, unit string) {
+		if err == nil {
+			*dst, err = m.meter.Int64Counter(name, metric.WithDescription(desc), metric.WithUnit(unit))
+		}
 	}
+	// The OpenTelemetry HTTP server metric (semantic conventions), in seconds.
+	m.httpDuration, err = m.meter.Float64Histogram("http.server.request.duration",
+		metric.WithDescription("Duration of HTTP server requests."), metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10))
+	counter(&m.tokens, "gatehouse.token_requests", "Token endpoint requests from authenticated clients, by realm, grant type, client (configured clients by ID, others \"dynamic\") and result (issued or error).", "{request}")
+	counter(&m.signIns, "gatehouse.sign_ins", "Sign-ins, by realm, method (local, passkey, email, a provider ID, ...) and result (success, failure, denied).", "{sign_in}")
+	counter(&m.mfa, "gatehouse.mfa_verifications", "Second-factor checks at sign-in, by realm, method (totp, sms, email, passkey, recovery) and result (success, failure).", "{check}")
+	counter(&m.enrollments, "gatehouse.mfa_enrollments", "Second factors and passkeys added, by realm and method.", "{factor}")
+	counter(&m.rateLimited, "gatehouse.rate_limited", "Requests refused by a rate limit, by realm and limit.", "{request}")
+	counter(&m.captcha, "gatehouse.captcha_verifications", "Captcha checks, by realm, flow and result (passed, failed, missing, unavailable).", "{check}")
+	counter(&m.deliveries, "gatehouse.outbox_deliveries", "Delivery attempts from the outboxes, by realm, queue (mail, backchannel, webhook) and result (delivered, retry, failed).", "{attempt}")
+	counter(&m.stepUps, "gatehouse.step_ups", "Sessions sent to sign in again for a stronger authentication level (step-up), by realm.", "{step_up}")
+	counter(&m.terms, "gatehouse.terms_accepted", "Terms of service accepted, by realm.", "{acceptance}")
+	if err != nil {
+		return nil, err
+	}
+	build, err := m.meter.Int64ObservableGauge("gatehouse.build_info", metric.WithDescription("Always 1; the version attribute is Gatehouse's version."))
+	if err != nil {
+		return nil, err
+	}
+	attrs := metric.WithAttributes(attribute.String("version", version))
+	_, err = m.meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
+		o.ObserveInt64(build, 1, attrs)
+		return nil
+	}, build)
+	return m, err
 }
 
-// Handler serves the metrics in the Prometheus text format.
-func (m *Metrics) Handler() http.Handler {
-	return promhttp.HandlerFor(m.reg, promhttp.HandlerOpts{Registry: m.reg})
+// Meter is the meter, for instruments observed at collection (queues, the database pool).
+// nil for nil Metrics.
+func (m *Metrics) Meter() metric.Meter {
+	if m == nil {
+		return nil
+	}
+	return m.meter
 }
 
-// Gatherer is the registry, for tests.
-func (m *Metrics) Gatherer() prometheus.Gatherer { return m.reg }
+func add(c metric.Int64Counter, kv ...attribute.KeyValue) {
+	c.Add(context.Background(), 1, metric.WithAttributes(kv...))
+}
+
+func realmAttr(realm string) attribute.KeyValue { return attribute.String("realm", realm) }
 
 // HTTP records a request: route is the mux pattern it matched, without its method ("" for
-// none).
-func (m *Metrics) HTTP(route, method string, status int, d time.Duration) {
+// none: the attribute is then left out, as the semantic conventions say).
+func (m *Metrics) HTTP(ctx context.Context, route, method string, status int, d time.Duration) {
 	if m == nil {
 		return
 	}
-	if route == "" {
-		route = "unmatched"
+	kv := []attribute.KeyValue{attribute.String("http.request.method", KnownMethod(method)), attribute.Int("http.response.status_code", status)}
+	if route != "" {
+		kv = append(kv, attribute.String("http.route", route))
 	}
-	method = knownMethod(method)
-	m.httpRequests.WithLabelValues(route, method, strconv.Itoa(status)).Inc()
-	m.httpDuration.WithLabelValues(route, method).Observe(d.Seconds())
+	m.httpDuration.Record(ctx, d.Seconds(), metric.WithAttributes(kv...))
 }
 
 // Token records a token request's outcome.
 func (m *Metrics) Token(realm, grantType, client, result string) {
 	if m != nil {
-		m.tokens.WithLabelValues(realm, grantType, client, result).Inc()
+		add(m.tokens, realmAttr(realm), attribute.String("grant_type", grantType), attribute.String("client", client), attribute.String("result", result))
 	}
 }
 
 // SignIn records a sign-in's outcome.
 func (m *Metrics) SignIn(realm, method, result string) {
 	if m != nil {
-		m.signIns.WithLabelValues(realm, method, result).Inc()
+		add(m.signIns, realmAttr(realm), attribute.String("method", method), attribute.String("result", result))
 	}
 }
 
 // MFA records a second-factor check.
 func (m *Metrics) MFA(realm, method, result string) {
 	if m != nil {
-		m.mfa.WithLabelValues(realm, method, result).Inc()
+		add(m.mfa, realmAttr(realm), attribute.String("method", method), attribute.String("result", result))
 	}
 }
 
 // Enrolled records a second factor or passkey added.
 func (m *Metrics) Enrolled(realm, method string) {
 	if m != nil {
-		m.enrollments.WithLabelValues(realm, method).Inc()
+		add(m.enrollments, realmAttr(realm), attribute.String("method", method))
 	}
 }
 
 // RateLimited records a request a limit refused.
 func (m *Metrics) RateLimited(realm, limit string) {
 	if m != nil {
-		m.rateLimited.WithLabelValues(realm, limit).Inc()
+		add(m.rateLimited, realmAttr(realm), attribute.String("limit", limit))
 	}
 }
 
 // Captcha records a captcha check.
 func (m *Metrics) Captcha(realm, flow, result string) {
 	if m != nil {
-		m.captcha.WithLabelValues(realm, flow, result).Inc()
+		add(m.captcha, realmAttr(realm), attribute.String("flow", flow), attribute.String("result", result))
 	}
 }
 
 // Delivery records a delivery attempt from an outbox.
 func (m *Metrics) Delivery(realm, queue, result string) {
 	if m != nil {
-		m.deliveries.WithLabelValues(realm, queue, result).Inc()
+		add(m.deliveries, realmAttr(realm), attribute.String("queue", queue), attribute.String("result", result))
 	}
 }
 
 // StepUp records a session stepped up.
 func (m *Metrics) StepUp(realm string) {
 	if m != nil {
-		m.stepUps.WithLabelValues(realm).Inc()
+		add(m.stepUps, realmAttr(realm))
 	}
 }
 
 // TermsAccepted records terms of service accepted.
 func (m *Metrics) TermsAccepted(realm string) {
 	if m != nil {
-		m.terms.WithLabelValues(realm).Inc()
+		add(m.terms, realmAttr(realm))
 	}
 }
 
-func knownMethod(m string) string {
+// KnownMethod is an HTTP method, or "_OTHER" for one outside the usual set (as the semantic
+// conventions say), so that methods can't add series.
+func KnownMethod(m string) string {
 	switch m {
 	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
 		return m
 	}
-	return "other"
+	return "_OTHER"
 }

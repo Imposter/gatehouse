@@ -176,28 +176,3 @@ func (c *Config) finishWebhooks(baseDir string) error {
 	}
 	return nil
 }
-
-// ---- metrics and tracing (server-wide) ---------------------------------------------------
-
-// Metrics serves Prometheus metrics (and /healthz, /readyz) on a listener of its own, off
-// the public port. Off unless listen is set.
-type Metrics struct {
-	// Listen is the metrics listener's address, e.g. 127.0.0.1:9090.
-	Listen string `yaml:"listen"`
-}
-
-// Enabled says whether metrics are served.
-func (m *Metrics) Enabled() bool { return m.Listen != "" }
-
-func (c *Config) finishMetrics() error {
-	if !c.Metrics.Enabled() {
-		return nil
-	}
-	if c.Metrics.Listen == c.Listen {
-		return errors.New("metrics.listen must differ from listen: metrics are served on a listener of their own")
-	}
-	if !strings.Contains(c.Metrics.Listen, ":") {
-		return errors.New("metrics.listen must be host:port (e.g. 127.0.0.1:9090)")
-	}
-	return nil
-}

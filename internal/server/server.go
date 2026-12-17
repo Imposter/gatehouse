@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Imposter/gatehouse/internal/cimd"
 	"github.com/Imposter/gatehouse/internal/config"
@@ -25,6 +26,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/telemetry"
 	"github.com/Imposter/gatehouse/internal/webhooks"
 )
 
@@ -64,6 +66,9 @@ type Options struct {
 	WebhookTransport http.RoundTripper
 	// Metrics records the server's metrics. nil: none.
 	Metrics *metrics.Metrics
+	// TracerProvider records spans: outbound HTTP and Redis here, requests in Instrument.
+	// nil: no tracing (nothing is instrumented).
+	TracerProvider trace.TracerProvider
 }
 
 type Server struct {
@@ -122,23 +127,42 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	if r := webhooks.NewRouter(cfg); r != nil {
 		s.store = st.WithEvents(r)
 	}
-	s.webhookHTTP = newWebhookClient(opts.WebhookTransport)
+	// Outbound requests get client spans when tracing is on (telemetry.Transport); without
+	// it, the clients are as they are.
+	tp := opts.TracerProvider
+	s.webhookHTTP = telemetry.Client(newWebhookClient(opts.WebhookTransport), tp, "webhook")
 	if s.log == nil {
 		s.log = slog.Default()
 	}
 	if s.upHTTP == nil {
 		s.upHTTP = &http.Client{Timeout: 10 * time.Second}
 	}
-	s.pwnedURL, s.pwnedHTTP = opts.BreachCheckURL, &http.Client{}
+	s.upHTTP = telemetry.Client(s.upHTTP, tp, "upstream")
+	s.pwnedURL, s.pwnedHTTP = opts.BreachCheckURL, telemetry.Client(&http.Client{}, tp, "breach_check")
 	if s.pwnedURL == "" {
 		s.pwnedURL = defaultPwnedURL
 	}
 	if cfg.Captcha.Enabled() {
 		s.captcha = newCaptchaVerifier(&cfg.Captcha, opts.CaptchaVerifyURL)
+		s.captcha.http = telemetry.Client(s.captcha.http, tp, "captcha")
 	}
-	s.cimd = cimd.New(&cfg.CIMD, st, opts.CIMDTransport)
-	s.jwks = jwks.New(opts.JWKSTransport)
-	s.bcConfigured, s.bcOther = newDeliveryClients(opts.BackchannelTransport)
+	cimdRT, jwksRT, bcRT := opts.CIMDTransport, opts.JWKSTransport, opts.BackchannelTransport
+	if tp != nil {
+		if cimdRT == nil {
+			cimdRT = cimd.GuardedTransport(cfg.CIMD.Timeout.D())
+		}
+		if jwksRT == nil {
+			jwksRT = jwks.GuardedTransport()
+		}
+		if bcRT == nil {
+			bcRT = cimd.GuardedTransport(deliveryTimeout)
+		}
+		cimdRT, jwksRT, bcRT = telemetry.Transport(cimdRT, tp, "client_metadata"), telemetry.Transport(jwksRT, tp, "jwks"), telemetry.Transport(bcRT, tp, "backchannel")
+	}
+	s.cimd = cimd.New(&cfg.CIMD, st, cimdRT)
+	s.jwks = jwks.New(jwksRT)
+	s.bcConfigured, s.bcOther = newDeliveryClients(bcRT)
+	s.bcConfigured = telemetry.Client(s.bcConfigured, tp, "backchannel")
 	s.ui = opts.UI
 	if cfg.UI.Dir != "" {
 		s.ui = osDirFS(cfg.UI.Dir)
@@ -165,7 +189,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	}
 	s.mailQuota = &mailQuota{}
 	s.smsQuota = newSMSQuota()
-	s.sms = newSMSProvider(&cfg.SMS, opts.SMSBaseURL)
+	s.sms = newSMSProvider(&cfg.SMS, opts.SMSBaseURL, tp)
 	s.mailer = opts.Mailer
 	if s.mailer == nil && cfg.SMTP.Enabled() {
 		s.mailer = mail.NewSMTP(&cfg.SMTP)
@@ -194,7 +218,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		}
 	}
 	if cfg.Redis.Enabled() {
-		if s.shared, err = newShared(&cfg.Redis, s.box.subkey("redis-keys")); err != nil {
+		if s.shared, err = newShared(&cfg.Redis, s.box.subkey("redis-keys"), tp); err != nil {
 			return nil, err
 		}
 		// Not fatal: until Redis answers, each instance counts on its own.

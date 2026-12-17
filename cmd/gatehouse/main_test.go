@@ -15,6 +15,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/telemetry"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -346,14 +347,29 @@ func TestMetricsListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	m := metrics.New("v1.2.3")
-	h, err := newHandler(cfg, st, slog.New(slog.DiscardHandler), m)
+	tel, err := telemetry.Setup(context.Background(), cfg, "v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tel.Shutdown(context.Background())
+	m, err := metrics.New(tel.Meters, "v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHandler(cfg, st, slog.New(slog.DiscardHandler), m, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer h.Close()
-	mux := metricsMux(h, m)
-	for path, want := range map[string]string{"/metrics": `gatehouse_build_info{version="v1.2.3"} 1`, "/healthz": `"ok"`, "/readyz": `"migrations":"ok"`} {
+	mux := metricsMux(h, tel.Prometheus)
+	for _, c := range []struct{ path, want string }{
+		{"/metrics", `gatehouse_build_info{version="v1.2.3"} 1`},
+		{"/metrics", `target_info{service_name="gatehouse",service_version="v1.2.3"`},
+		{"/metrics", "go_goroutine_count"}, // the runtime instrumentation
+		{"/healthz", `"ok"`},
+		{"/readyz", `"migrations":"ok"`},
+	} {
+		path, want := c.path, c.want
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		if rec.Code != 200 || !strings.Contains(rec.Body.String(), want) {

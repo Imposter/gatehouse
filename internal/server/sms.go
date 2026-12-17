@@ -16,8 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/telemetry"
 )
 
 // One-time codes by text message (the sms section): a second factor, and the check that a
@@ -36,10 +39,10 @@ type smsProvider interface {
 	check(ctx context.Context, phone, code string) (bool, error)
 }
 
-func newSMSProvider(c *config.SMS, baseURL string) smsProvider {
-	client := &http.Client{Timeout: c.Timeout.D() + time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+func newSMSProvider(c *config.SMS, baseURL string, tp trace.TracerProvider) smsProvider {
+	client := telemetry.Client(&http.Client{Timeout: c.Timeout.D() + time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
-	}}
+	}}, tp, "sms")
 	api, verify := "https://api.twilio.com", "https://verify.twilio.com"
 	if baseURL != "" {
 		api, verify = baseURL, baseURL

@@ -44,11 +44,14 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/server"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/telemetry"
 	"github.com/Imposter/gatehouse/internal/webhooks"
 	"github.com/Imposter/gatehouse/ui"
 )
@@ -63,12 +66,12 @@ func main() {
 }
 
 // newServer builds the server of one realm, over the realm's part of the store.
-func newServer(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics) (*server.Server, *keys.Set, error) {
+func newServer(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics, tp trace.TracerProvider) (*server.Server, *keys.Set, error) {
 	ks, err := keys.Load(cfg.Signing.KeysDir, cfg.Signing.Algs(), cfg.Signing.DefaultAlg(), cfg.Signing.Previous())
 	if err != nil {
 		return nil, nil, fmt.Errorf("realm %s: %w", cfg.RealmID(), err)
 	}
-	srv, err := server.New(cfg, st.Realm(cfg.RealmID()), ks, server.Options{UI: ui.FS(), Logger: log, Metrics: m})
+	srv, err := server.New(cfg, st.Realm(cfg.RealmID()), ks, server.Options{UI: ui.FS(), Logger: log, Metrics: m, TracerProvider: tp})
 	if err != nil {
 		return nil, nil, fmt.Errorf("realm %s: %w", cfg.RealmID(), err)
 	}
@@ -85,26 +88,32 @@ type handler interface {
 	Close() error
 }
 
-func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics) (handler, error) {
+func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics, tp trace.TracerProvider) (handler, error) {
 	realms := cfg.Realms()
 	if len(realms) == 1 {
-		srv, ks, err := newServer(realms[0], st, log, m)
-		if err == nil {
-			log.Info("realm", "realm", realms[0].RealmID(), "issuer", realms[0].Issuer, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
-			server.RegisterMetrics(m, srv)
+		srv, ks, err := newServer(realms[0], st, log, m, tp)
+		if err != nil {
+			return nil, err
 		}
-		return srv, err
+		log.Info("realm", "realm", realms[0].RealmID(), "issuer", realms[0].Issuer, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
+		if err := server.RegisterMetrics(m, srv); err != nil {
+			srv.Close()
+			return nil, err
+		}
+		return srv, nil
 	}
 	var servers []*server.Server
 	for _, rc := range realms {
-		srv, ks, err := newServer(rc, st, log.With("realm", rc.RealmID()), m)
+		srv, ks, err := newServer(rc, st, log.With("realm", rc.RealmID()), m, tp)
 		if err != nil {
 			return nil, err
 		}
 		log.Info("realm", "realm", rc.RealmID(), "issuer", rc.Issuer, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
 		servers = append(servers, srv)
 	}
-	server.RegisterMetrics(m, servers...)
+	if err := server.RegisterMetrics(m, servers...); err != nil {
+		return nil, err
+	}
 	return server.NewRouter(servers...)
 }
 
@@ -310,18 +319,35 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
-	var m *metrics.Metrics
-	if cfg.Metrics.Enabled() {
-		m = metrics.New(version)
+	tel, err := telemetry.Setup(context.Background(), cfg, version)
+	if err != nil {
+		return err
 	}
-	srv, err := newHandler(cfg, st, log, m)
+	defer func() {
+		ctx, cancel := telemetry.ShutdownTimeout()
+		defer cancel()
+		if err := tel.Shutdown(ctx); err != nil {
+			log.Warn("telemetry shutdown", "err", err)
+		}
+	}()
+	if tel.Tracer != nil {
+		// Database spans; the SQL text (placeholders only) only with traces.db_statements.
+		if err := st.DB().Use(telemetry.GormTracing{Tracer: tel.Tracer, Statements: cfg.Telemetry.Traces.DBStatements}); err != nil {
+			return err
+		}
+	}
+	m, err := metrics.New(tel.Meters, version)
+	if err != nil {
+		return err
+	}
+	srv, err := newHandler(cfg, st, log, m, tel.Tracer)
 	if err != nil {
 		return err
 	}
 	defer srv.Close()
 	hs := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           server.Instrument(srv, m),
+		Handler:           server.Instrument(srv, m, tel.Tracer),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -358,8 +384,8 @@ func serve(args []string) error {
 	// Metrics, and the health and readiness checks, on a listener of their own (off the
 	// public port; keep it private).
 	var ms *http.Server
-	if m != nil {
-		ms = &http.Server{Addr: cfg.Metrics.Listen, Handler: metricsMux(srv, m), ReadHeaderTimeout: 10 * time.Second,
+	if tel.Prometheus != nil {
+		ms = &http.Server{Addr: cfg.Metrics.Listen, Handler: metricsMux(srv, tel.Prometheus), ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10}
 		go func() { errc <- ms.ListenAndServe() }()
 		log.Info("metrics listening", "addr", cfg.Metrics.Listen)
@@ -424,7 +450,7 @@ func withServer(args []string, fn func(*store.Store, *server.Server, *flag.FlagS
 	}
 	var srv *server.Server
 	if needServer {
-		if srv, _, err = newServer(cfg, root, slog.New(slog.DiscardHandler), nil); err != nil {
+		if srv, _, err = newServer(cfg, root, slog.New(slog.DiscardHandler), nil, nil); err != nil {
 			return err
 		}
 		defer srv.Close()
@@ -974,9 +1000,9 @@ func audit(args []string) error {
 }
 
 // metricsMux serves /metrics, /healthz and /readyz on the metrics listener.
-func metricsMux(h handler, m *metrics.Metrics) http.Handler {
+func metricsMux(h handler, prom http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", m.Handler())
+	mux.Handle("GET /metrics", prom)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintln(w, `{"status":"ok"}`)
