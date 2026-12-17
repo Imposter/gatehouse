@@ -54,7 +54,7 @@ func newWebhookClient(rt http.RoundTripper) *http.Client {
 // RunWebhooks delivers queued webhook messages until ctx is done, then finishes the ones it
 // is delivering and returns.
 func (s *Server) RunWebhooks(ctx context.Context) {
-	if len(s.cfg.Webhooks) == 0 {
+	if len(s.cfg().Webhooks) == 0 {
 		return
 	}
 	for {
@@ -89,7 +89,7 @@ func (s *Server) webhookRound(ctx context.Context) (int, error) {
 
 func (s *Server) deliverWebhook(ctx context.Context, d *store.WebhookDelivery) {
 	realm := s.Realm()
-	h := s.cfg.Webhook(d.WebhookID)
+	h := s.cfg().Webhook(d.WebhookID)
 	settle := func(delivered bool, r store.WebhookResult) {
 		if _, err := s.store.FinishWebhookDelivery(ctx, d, delivered, r); err != nil {
 			s.dbWarn("webhook delivery not recorded (it may be sent again)", err)
@@ -171,7 +171,7 @@ type WebhookInfo struct {
 // last week's were given up.
 func (s *Server) Webhooks(ctx context.Context) ([]WebhookInfo, error) {
 	out := []WebhookInfo{}
-	for _, h := range s.cfg.Webhooks {
+	for _, h := range s.cfg().Webhooks {
 		info := WebhookInfo{ID: h.ID, URL: h.URL, Events: h.Events, IncludePII: h.IncludePII}
 		var err error
 		if info.Pending, err = s.store.CountWebhookDeliveries(ctx, h.ID, store.WebhookPending); err != nil {
@@ -191,7 +191,7 @@ var ErrNoWebhook = errors.New("no such webhook")
 // RedeliverWebhook sends a delivery again (with its message ID, so receivers that have it
 // drop it), retried for the webhook's retry_for.
 func (s *Server) RedeliverWebhook(ctx context.Context, webhookID string, id int64) error {
-	h := s.cfg.Webhook(webhookID)
+	h := s.cfg().Webhook(webhookID)
 	if h == nil {
 		return ErrNoWebhook
 	}
@@ -204,7 +204,7 @@ func (s *Server) RedeliverWebhook(ctx context.Context, webhookID string, id int6
 
 // TestWebhook queues a webhook.test message, and returns its message ID.
 func (s *Server) TestWebhook(ctx context.Context, webhookID string) (string, error) {
-	h := s.cfg.Webhook(webhookID)
+	h := s.cfg().Webhook(webhookID)
 	if h == nil {
 		return "", ErrNoWebhook
 	}
@@ -229,7 +229,7 @@ func (s *Server) adminWebhooks(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminWebhookDeliveries(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if s.cfg.Webhook(id) == nil {
+	if s.cfg().Webhook(id) == nil {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}

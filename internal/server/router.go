@@ -32,9 +32,9 @@ func NewRouter(realms ...*Server) (r *Router, err error) {
 	hosts := map[string]bool{}
 	atRoot := false
 	for _, s := range realms {
-		u, _ := url.Parse(s.cfg.Issuer)
+		u, _ := url.Parse(s.cfg().Issuer)
 		hosts[u.Hostname()] = true
-		atRoot = atRoot || s.cfg.IssuerPath() == ""
+		atRoot = atRoot || s.cfg().IssuerPath() == ""
 	}
 	byHost := len(hosts) > 1
 	r = &Router{realms: realms, mux: http.NewServeMux()}
@@ -50,7 +50,7 @@ func NewRouter(realms ...*Server) (r *Router, err error) {
 		s.shared = realms[0].shared
 	}
 	for _, s := range realms {
-		r.hsts = r.hsts || strings.HasPrefix(s.cfg.Issuer, "https://")
+		r.hsts = r.hsts || strings.HasPrefix(s.cfg().Issuer, "https://")
 	}
 	defer func() {
 		// ServeMux panics on patterns that collide.
@@ -61,7 +61,7 @@ func NewRouter(realms ...*Server) (r *Router, err error) {
 	for _, s := range realms {
 		host := ""
 		if byHost {
-			u, _ := url.Parse(s.cfg.Issuer)
+			u, _ := url.Parse(s.cfg().Issuer)
 			host = u.Hostname()
 		}
 		s.routes(r.mux, host)

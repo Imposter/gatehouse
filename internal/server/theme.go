@@ -322,7 +322,7 @@ func (s *Server) handleThemeJSON(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			return ""
 		}
-		return s.cfg.URL("/theme/" + t.id + "/assets/" + name)
+		return s.cfg().URL("/theme/" + t.id + "/assets/" + name)
 	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	w.Header().Set("Content-Type", "application/json")
@@ -332,7 +332,7 @@ func (s *Server) handleThemeJSON(w http.ResponseWriter, r *http.Request) {
 		Logo:       asset(t.file.Logo),
 		LogoDark:   asset(t.file.LogoDark),
 		Favicon:    asset(t.file.Favicon),
-		Stylesheet: s.cfg.URL("/theme/" + t.id + "/theme.css"),
+		Stylesheet: s.cfg().URL("/theme/" + t.id + "/theme.css"),
 		Strings:    t.file.Strings.All,
 		Locales:    t.file.Strings.ByLocale,
 	})

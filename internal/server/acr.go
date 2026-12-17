@@ -40,7 +40,7 @@ type acrRequest struct {
 // malformed; values that aren't configured levels are dropped (an essential request that
 // names none of them fails at sign-in).
 func (s *Server) parseACR(p *store.AuthParams, acrValues, claims string) string {
-	if !s.cfg.ACREnabled() {
+	if !s.cfg().ACREnabled() {
 		return "" // not advertised: ignored, as before
 	}
 	values := strings.Fields(acrValues)
@@ -71,7 +71,7 @@ func (s *Server) parseACR(p *store.AuthParams, acrValues, claims string) string 
 		}
 	}
 	for _, v := range values {
-		if s.cfg.ACRIndex(v) < 0 && !p.ACREssential {
+		if s.cfg().ACRIndex(v) < 0 && !p.ACREssential {
 			continue
 		}
 		if len(p.ACRValues) < 10 && !slices.Contains(p.ACRValues, v) {
@@ -84,7 +84,7 @@ func (s *Server) parseACR(p *store.AuthParams, acrValues, claims string) string 
 // requiredACR is the strongest level the client and the resource require, or "".
 func (s *Server) requiredACR(cl *client, resource string) string {
 	need := cl.RequireACR
-	if res := s.cfg.Resource(resource); res != nil && s.cfg.ACRIndex(res.RequireACR) > s.cfg.ACRIndex(need) {
+	if res := s.cfg().Resource(resource); res != nil && s.cfg().ACRIndex(res.RequireACR) > s.cfg().ACRIndex(need) {
 		need = res.RequireACR
 	}
 	return need
@@ -94,16 +94,16 @@ func (s *Server) requiredACR(cl *client, resource string) string {
 // already does or nothing is asked; essential when failing to reach it ends the request.
 // Of the values asked for, the first one the user reached or can reach is the target.
 func (s *Server) acrTarget(ctx context.Context, p *store.AuthParams, cl *client, u *store.User, amr string) (target string, essential bool) {
-	if !s.cfg.ACREnabled() {
+	if !s.cfg().ACREnabled() {
 		return "", false
 	}
-	if need := s.requiredACR(cl, p.Resource); need != "" && !s.cfg.ACRReached(need, amr) {
+	if need := s.requiredACR(cl, p.Resource); need != "" && !s.cfg().ACRReached(need, amr) {
 		return need, true
 	}
 	// In order of preference: the first level the sign-in reached, or can reach with a
 	// second step, decides.
 	for _, v := range p.ACRValues {
-		if s.cfg.ACRReached(v, amr) {
+		if s.cfg().ACRReached(v, amr) {
 			return "", false
 		}
 		if len(s.stepUpFactors(ctx, u, amr, v)) > 0 {
@@ -121,7 +121,7 @@ func (s *Server) stepUpFactors(ctx context.Context, u *store.User, amr, acr stri
 	methods, _ := s.secondFactors(ctx, u)
 	var out []string
 	for _, m := range methods {
-		if s.cfg.ACRReached(acr, joinAMR(amr, factorAMR(m))) {
+		if s.cfg().ACRReached(acr, joinAMR(amr, factorAMR(m))) {
 			out = append(out, m)
 		}
 	}
@@ -176,7 +176,7 @@ func (s *Server) proceedACR(w http.ResponseWriter, r *http.Request, ix *store.In
 	// second step is left. Finishing it makes a new session, which the request then uses.
 	np := *p
 	np.StepUp = &store.StepUp{ACR: target, Method: sess.Upstream}
-	nid, nix, err := s.store.CreateInteraction(ctx, ix.Kind, np, ix.BrowserHash, s.cfg.Tokens.InteractionTTL.D())
+	nid, nix, err := s.store.CreateInteraction(ctx, ix.Kind, np, ix.BrowserHash, s.cfg().Tokens.InteractionTTL.D())
 	if err != nil {
 		s.errorPage(w, r, "server_error")
 		return false
@@ -198,22 +198,22 @@ func (s *Server) enrolmentReaches(ctx context.Context, u *store.User, amr, acr s
 		return false
 	}
 	var could []string
-	if _, err := s.store.PasswordHash(ctx, u.ID); err == nil && s.cfg.LocalEnabled() {
+	if _, err := s.store.PasswordHash(ctx, u.ID); err == nil && s.cfg().LocalEnabled() {
 		could = append(could, factorTOTP)
 	}
-	if s.cfg.PasskeysEnabled() {
+	if s.cfg().PasskeysEnabled() {
 		could = append(could, factorPasskey)
 	}
-	if s.cfg.SMSSecondFactor() {
+	if s.cfg().SMSSecondFactor() {
 		could = append(could, factorSMS)
 	}
-	return slices.ContainsFunc(could, func(m string) bool { return s.cfg.ACRReached(acr, joinAMR(amr, factorAMR(m))) })
+	return slices.ContainsFunc(could, func(m string) bool { return s.cfg().ACRReached(acr, joinAMR(amr, factorAMR(m))) })
 }
 
 // acrEnrolment reports whether the interaction's request needs a level only a second factor
 // u has yet to set up can reach: then configure_mfa is asked for (for this request only).
 func (s *Server) acrEnrolment(ctx context.Context, ix *store.Interaction, u *store.User, amr string) bool {
-	if !s.cfg.ACREnabled() {
+	if !s.cfg().ACREnabled() {
 		return false
 	}
 	cl, err := s.resolveClient(ctx, ix.Params.ClientID)
@@ -226,8 +226,8 @@ func (s *Server) acrEnrolment(ctx context.Context, ix *store.Interaction, u *sto
 
 // acrOf is the level a sign-in with this amr reached, for tokens ("" without levels).
 func (s *Server) acrOf(amr string) string {
-	if !s.cfg.ACREnabled() {
+	if !s.cfg().ACREnabled() {
 		return ""
 	}
-	return s.cfg.ACRFor(amr)
+	return s.cfg().ACRFor(amr)
 }

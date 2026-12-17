@@ -126,7 +126,9 @@ func (q *mailQuota) allow(keys []string, limits []int) bool {
 	return ok
 }
 
-func (s *Server) link(page, token string) string { return s.cfg.URL("/ui/" + page + "#token=" + token) }
+func (s *Server) link(page, token string) string {
+	return s.cfg().URL("/ui/" + page + "#token=" + token)
+}
 
 // sendMail sends in the background: a slow mail server must not slow sign-up down, or let
 // response timing reveal whether an address has an account.
@@ -166,7 +168,7 @@ func (s *Server) sendVerification(r *http.Request, u *store.User, email string) 
 	if s.mailer == nil || email == "" || !s.reserveMail(r, mailRequested, email, u.ID) {
 		return
 	}
-	tok, err := s.store.CreateEmailToken(r.Context(), u.ID, "verify", email, s.cfg.Local.LinkTTL.D())
+	tok, err := s.store.CreateEmailToken(r.Context(), u.ID, "verify", email, s.cfg().Local.LinkTTL.D())
 	if err != nil {
 		return
 	}
@@ -177,8 +179,8 @@ func (s *Server) sendVerification(r *http.Request, u *store.User, email string) 
 		Intro:    m.T("mail.verify.intro"),
 		Action:   m.T("mail.verify.action"),
 		Link:     s.link("verify", tok),
-		Note:     m.T("mail.verify.note", "duration", m.duration(s.cfg.Local.LinkTTL.D())),
-		ValidFor: s.cfg.Local.LinkTTL.D(),
+		Note:     m.T("mail.verify.note", "duration", m.duration(s.cfg().Local.LinkTTL.D())),
+		ValidFor: s.cfg().Local.LinkTTL.D(),
 	})
 }
 
@@ -211,7 +213,7 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	if s.mailer == nil || !s.cfg.LocalEnabled() {
+	if s.mailer == nil || !s.cfg().LocalEnabled() {
 		writeJSON(w, http.StatusOK, apiEmailSent{Email: false})
 		return
 	}
@@ -224,7 +226,7 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 	// A request the mail limits refuse makes no link, so it can't replace a working one.
 	if login, err := s.store.PasswordLogin(r.Context(), body.Email); err == nil && !login.User.Disabled &&
 		s.reserveMail(r, mailReset, login.User.Email, login.User.ID) {
-		ttl := s.cfg.Local.ResetTTL.D()
+		ttl := s.cfg().Local.ResetTTL.D()
 		tok, err := s.store.CreateEmailToken(r.Context(), login.User.ID, "reset", login.User.Email, ttl)
 		if err == nil {
 			s.audit(r, store.AuditEvent{Event: "password_reset_requested", UserID: login.User.ID})
@@ -277,7 +279,7 @@ func (s *Server) apiInspectLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg.Local.PasswordMinLength, PasswordPolicy: policyOf(s.cfg)}
+	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg().Local.PasswordMinLength, PasswordPolicy: policyOf(s.cfg())}
 	if t.Kind == "verify" || t.Kind == "email_change" {
 		// What confirming takes: the signed-in session of the account that asked, or its
 		// password; otherwise the user signs in first.
@@ -369,7 +371,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		s.sendMail(r, mailChange, u.Email, letter{text: m, Subject: m.T("mail.password_reset.subject"), Intro: intro})
 	}
 	s.audit(r, store.AuditEvent{Event: "password_set", UserID: u.ID, Detail: map[string]any{"via": t.Kind}})
-	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg.URL("/account")})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg().URL("/account")})
 }
 
 func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
@@ -429,7 +431,7 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	s.store.TakeChallenge(ctx, confirmKey(store.Hash(body.Token)), "confirm_link")
 	s.audit(r, store.AuditEvent{Event: "email_verified", UserID: u.ID, Detail: map[string]any{"kind": t.Kind}})
-	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg.URL("/account")})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg().URL("/account")})
 }
 
 // confirmMode says how the user who asked for an email link must confirm it here:
@@ -448,7 +450,7 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 // the page names the account so the reader can see who signed in before confirming.
 func (s *Server) confirmMode(r *http.Request, userID, kind, tokenHash string) string {
 	_, pwErr := s.store.PasswordHash(r.Context(), userID)
-	hasPassword := pwErr == nil && s.cfg.LocalEnabled()
+	hasPassword := pwErr == nil && s.cfg().LocalEnabled()
 	if sess, u := s.currentSession(r); u != nil && u.ID == userID {
 		if kind == "email_change" {
 			return "session"
@@ -483,7 +485,7 @@ func (s *Server) apiVerifyByLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	browser := s.browserID(w, r)
 	p := store.AuthParams{ReturnTo: "account", Prompt: "login", ConfirmEmail: store.Hash(body.Token)}
-	id, _, err := s.store.CreateInteraction(r.Context(), "account", p, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, _, err := s.store.CreateInteraction(r.Context(), "account", p, store.Hash(browser), s.cfg().Tokens.InteractionTTL.D())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
@@ -529,7 +531,7 @@ func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kin
 		s.store.AttemptSucceeded(r.Context(), u.ID)
 		return true
 	}
-	writeJSON(w, http.StatusUnauthorized, apiError{Error: "login_required", LoginURL: s.cfg.URL("/account")})
+	writeJSON(w, http.StatusUnauthorized, apiError{Error: "login_required", LoginURL: s.cfg().URL("/account")})
 	return false
 }
 
@@ -547,7 +549,7 @@ func (s *Server) Invite(ctx context.Context, email, name string) (*store.User, s
 	if err != nil {
 		return nil, "", false, err
 	}
-	tok, err := s.store.CreateEmailToken(ctx, u.ID, "invite", email, s.cfg.Local.InviteTTL.D())
+	tok, err := s.store.CreateEmailToken(ctx, u.ID, "invite", email, s.cfg().Local.InviteTTL.D())
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -561,8 +563,8 @@ func (s *Server) Invite(ctx context.Context, email, name string) (*store.User, s
 			Intro:    m.T("mail.invite.intro"),
 			Action:   m.T("mail.invite.action"),
 			Link:     link,
-			Note:     m.T("mail.invite.note", "duration", m.duration(s.cfg.Local.InviteTTL.D())),
-			ValidFor: s.cfg.Local.InviteTTL.D(),
+			Note:     m.T("mail.invite.note", "duration", m.duration(s.cfg().Local.InviteTTL.D())),
+			ValidFor: s.cfg().Local.InviteTTL.D(),
 		})
 		if err != nil {
 			s.log.Error("queueing email failed", "err", err)
@@ -582,7 +584,7 @@ func (s *Server) ResetLink(ctx context.Context, userID string) (string, error) {
 	if u.Email == "" {
 		return "", errors.New("the user has no email address to sign in with")
 	}
-	tok, err := s.store.CreateEmailToken(ctx, u.ID, "reset", u.Email, s.cfg.Local.LinkTTL.D())
+	tok, err := s.store.CreateEmailToken(ctx, u.ID, "reset", u.Email, s.cfg().Local.LinkTTL.D())
 	if err != nil {
 		return "", err
 	}
@@ -613,7 +615,7 @@ func (s *Server) accountLabel(ctx context.Context, u *store.User) string {
 	var parts []string
 	for _, id := range ids {
 		name := id.Upstream
-		for _, up := range s.cfg.Upstreams {
+		for _, up := range s.cfg().Upstreams {
 			if up.ID == id.Upstream && up.Name != "" {
 				name = up.Name
 			}

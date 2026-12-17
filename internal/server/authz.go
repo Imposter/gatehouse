@@ -34,7 +34,7 @@ type groupNode struct {
 // group of the same name (the admin API refuses to make one, but the config may add one later).
 func (s *Server) groupTree(ctx context.Context) (map[string]*groupNode, []*store.Group, error) {
 	tree := map[string]*groupNode{}
-	for _, g := range s.cfg.Groups {
+	for _, g := range s.cfg().Groups {
 		tree[g.Name] = &groupNode{name: g.Name, parent: g.Parent, configured: true}
 	}
 	dbGroups, err := s.store.Groups(ctx)
@@ -104,7 +104,7 @@ func (s *Server) principalOf(ctx context.Context, u *store.User) *principal {
 	}
 	// A configured group's members are the users its rule matches (a rule that can't name
 	// groups, so this needs nothing else about the user's groups).
-	for _, g := range s.cfg.Groups {
+	for _, g := range s.cfg().Groups {
 		if g.Members != nil && g.Members.Allows(&p.sub) {
 			direct = append(direct, g.Name)
 		}
@@ -143,7 +143,7 @@ func (p *principal) assignedTo(target string) []string {
 
 // realmRoles are the realm roles the user has.
 func (s *Server) realmRoles(p *principal) []string {
-	return s.cfg.RolesFor(&p.sub, p.assignedTo(""))
+	return s.cfg().RolesFor(&p.sub, p.assignedTo(""))
 }
 
 // audienceRoles are the roles of a token's audience the user has: the resource's, or the
@@ -202,7 +202,7 @@ type orgClaims struct {
 // orgFor returns the organization a grant is for, while the user is still a member: nil
 // otherwise.
 func (s *Server) orgFor(ctx context.Context, orgID, userID string) *orgClaims {
-	if orgID == "" || !s.cfg.Organizations.Enabled {
+	if orgID == "" || !s.cfg().Organizations.Enabled {
 		return nil
 	}
 	o, err := s.store.Org(ctx, orgID)
@@ -345,16 +345,16 @@ func (s *Server) claimsSupported() []string {
 			}
 		}
 	}
-	if slices.Contains(s.cfg.AllScopes(), "groups") {
+	if slices.Contains(s.cfg().AllScopes(), "groups") {
 		add("groups")
 	}
-	if s.cfg.Organizations.Enabled {
+	if s.cfg().Organizations.Enabled {
 		add("org_id", "org_slug", "org_name", "org_roles")
 	}
-	if s.cfg.ACREnabled() {
+	if s.cfg().ACREnabled() {
 		add("acr", "amr")
 	}
-	for _, cl := range s.cfg.Clients {
+	for _, cl := range s.cfg().Clients {
 		for _, m := range cl.Claims {
 			add(m.Claim)
 		}

@@ -87,7 +87,7 @@ func (s *Server) handleBackchannelAuthorize(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	cl, ok := s.authenticateClient(w, r, form, s.cfg.URL("/bc-authorize"))
+	cl, ok := s.authenticateClient(w, r, form, s.cfg().URL("/bc-authorize"))
 	if !ok {
 		return
 	}
@@ -126,7 +126,7 @@ func (s *Server) handleBackchannelAuthorize(w http.ResponseWriter, r *http.Reque
 		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "only one resource per request is supported")
 		return
 	case len(p.Resource) == 1:
-		if res = s.cfg.Resource(p.Resource[0]); res == nil || !cl.mayUseResource(res) {
+		if res = s.cfg().Resource(p.Resource[0]); res == nil || !cl.mayUseResource(res) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_target", "unknown resource")
 			return
 		}
@@ -160,7 +160,7 @@ func (s *Server) handleBackchannelAuthorize(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	ttl := s.cfg.Tokens.CIBARequestTTL.D()
+	ttl := s.cfg().Tokens.CIBARequestTTL.D()
 	if p.RequestedExpiry != "" {
 		n, err := strconv.ParseInt(p.RequestedExpiry, 10, 64)
 		if err != nil || n <= 0 {
@@ -172,7 +172,7 @@ func (s *Server) handleBackchannelAuthorize(w http.ResponseWriter, r *http.Reque
 	var user *store.User
 	if p.IDTokenHint != "" {
 		var c idClaims
-		if err := s.keys.Verify(p.IDTokenHint, keys.TypID, &c); err != nil || c.Issuer != s.cfg.Issuer || c.Audience != cl.ID || c.Subject == "" {
+		if err := s.keys.Verify(p.IDTokenHint, keys.TypID, &c); err != nil || c.Issuer != s.cfg().Issuer || c.Audience != cl.ID || c.Subject == "" {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "id_token_hint is not an ID token Gatehouse gave this client")
 			return
 		}
@@ -294,8 +294,8 @@ func (s *Server) notifyCIBA(r *http.Request, cl *client, u *store.User, binding 
 		Subject: m.T("mail.ciba.subject", "client", cl.DisplayName()),
 		Intro:   intro,
 		Action:  m.T("mail.ciba.action"),
-		Link:    s.cfg.URL("/account") + "#sign-in-requests",
-		Note:    m.T("mail.ciba.note", "duration", m.duration(s.cfg.Tokens.CIBARequestTTL.D())),
+		Link:    s.cfg().URL("/account") + "#sign-in-requests",
+		Note:    m.T("mail.ciba.note", "duration", m.duration(s.cfg().Tokens.CIBARequestTTL.D())),
 	})
 }
 
@@ -337,7 +337,7 @@ func (s *Server) cibaRequestObject(ctx context.Context, cl *client, raw string) 
 	if c.Issuer != cl.ID {
 		return none, errors.New("iss must be the client_id")
 	}
-	if len(c.Audience) == 0 || !slices.Contains([]string(c.Audience), s.cfg.Issuer) {
+	if len(c.Audience) == 0 || !slices.Contains([]string(c.Audience), s.cfg().Issuer) {
 		return none, errors.New("aud must be the issuer")
 	}
 	if c.Expiry == nil || c.IssuedAt == nil || c.NotBefore == nil || c.ID == "" {
@@ -391,7 +391,7 @@ func (s *Server) tokenFromCIBA(w http.ResponseWriter, r *http.Request, form url.
 		return
 	}
 	user, err := s.store.User(ctx, c.UserID)
-	if err != nil || !s.mayUse(cl, s.cfg.Resource(c.Resource), user) || (c.Resource != "" && s.cfg.Resource(c.Resource) == nil) {
+	if err != nil || !s.mayUse(cl, s.cfg().Resource(c.Resource), user) || (c.Resource != "" && s.cfg().Resource(c.Resource) == nil) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "access is not allowed")
 		return
 	}
@@ -400,7 +400,7 @@ func (s *Server) tokenFromCIBA(w http.ResponseWriter, r *http.Request, form url.
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the sign-in that approved this request has ended")
 		return
 	}
-	grant, refresh, err := s.store.RedeemCIBA(ctx, c, refreshBinding(cl, bind), s.cfg.Tokens.RefreshAbsolute.D(), s.cfg.Tokens.RefreshSliding.D())
+	grant, refresh, err := s.store.RedeemCIBA(ctx, c, refreshBinding(cl, bind), s.cfg().Tokens.RefreshAbsolute.D(), s.cfg().Tokens.RefreshSliding.D())
 	if errors.Is(err, store.ErrNotFound) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid auth_req_id")
 		return
@@ -462,7 +462,7 @@ func (s *Server) apiAccountCIBA(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	out := apiCIBAList{Requests: []apiCIBARequest{}, ReauthURL: s.cfg.URL("/account?reauth=1")}
+	out := apiCIBAList{Requests: []apiCIBARequest{}, ReauthURL: s.cfg().URL("/account?reauth=1")}
 	for _, c := range pending {
 		cl, err := s.resolveClient(r.Context(), c.ClientID)
 		if err != nil || !cl.allowsGrant(config.GrantCIBA) {
@@ -472,7 +472,7 @@ func (s *Server) apiAccountCIBA(w http.ResponseWriter, r *http.Request) {
 			ID: c.IDHash, Client: apiClient{ID: cl.ID, Name: cl.DisplayName(), Kind: string(cl.Kind), FirstParty: cl.FirstParty},
 			BindingMessage: c.BindingMessage, Scopes: c.Scopes, CreatedAt: c.CreatedAt, ExpiresAt: c.ExpiresAt, Needs: s.cibaNeeds(cl, sess),
 		}
-		if res := s.cfg.Resource(c.Resource); res != nil {
+		if res := s.cfg().Resource(c.Resource); res != nil {
 			item.Resource = &apiResource{URL: res.URL, Name: res.DisplayName()}
 		}
 		out.Requests = append(out.Requests, item)
@@ -484,7 +484,7 @@ func (s *Server) apiAccountCIBA(w http.ResponseWriter, r *http.Request) {
 // requests, and pings a ping mode client.
 func (s *Server) apiAccountCIBADecision(w http.ResponseWriter, r *http.Request) {
 	sess, user, ok := s.accountChange(w, r, false)
-	if !ok {
+	if !ok || s.impersonating(w, sess) { // nobody approves for the user
 		return
 	}
 	var body apiDecision
@@ -512,16 +512,16 @@ func (s *Server) apiAccountCIBADecision(w http.ResponseWriter, r *http.Request) 
 	}
 	approve := body.Decision == "allow"
 	if approve {
-		if !s.mayUse(cl, s.cfg.Resource(c.Resource), user) {
+		if !s.mayUse(cl, s.cfg().Resource(c.Resource), user) {
 			writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
 			return
 		}
 		switch s.cibaNeeds(cl, sess) {
 		case "mfa":
-			writeJSON(w, http.StatusUnauthorized, apiError{Error: "mfa_required", LoginURL: s.cfg.URL("/account?reauth=1")})
+			writeJSON(w, http.StatusUnauthorized, apiError{Error: "mfa_required", LoginURL: s.cfg().URL("/account?reauth=1")})
 			return
 		case "reauth":
-			writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg.URL("/account?reauth=1")})
+			writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg().URL("/account?reauth=1")})
 			return
 		}
 	}

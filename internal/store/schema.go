@@ -488,6 +488,41 @@ var migrations = []*gormigrate.Migration{
 			return tx.Table("webhook_deliveries").Migrator().CreateTable(&webhook026{})
 		},
 	},
+	{
+		// Runtime-managed clients, resources and roles, and the version each change bumps.
+		ID: "027_config_entities",
+		Migrate: func(tx *gorm.DB) error {
+			type entity027 struct {
+				Realm      string `gorm:"column:realm;primaryKey"`
+				Kind       string `gorm:"column:kind;primaryKey"`
+				Name       string `gorm:"column:name;primaryKey"`
+				Spec       string `gorm:"column:spec;not null;type:text"`
+				SecretHash string `gorm:"column:secret_hash;not null;default:''"`
+				CreatedAt  int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+				UpdatedAt  int64  `gorm:"column:updated_at;not null;autoUpdateTime:false"`
+				CreatedBy  string `gorm:"column:created_by;not null;default:''"`
+				UpdatedBy  string `gorm:"column:updated_by;not null;default:''"`
+			}
+			type version027 struct {
+				Realm   string `gorm:"column:realm;primaryKey"`
+				Version int64  `gorm:"column:version;not null"`
+			}
+			if err := tx.Table("config_entities").Migrator().CreateTable(&entity027{}); err != nil {
+				return err
+			}
+			return tx.Table("config_versions").Migrator().CreateTable(&version027{})
+		},
+	},
+	{
+		// The console user impersonating a session's user.
+		ID: "028_session_impersonator",
+		Migrate: func(tx *gorm.DB) error {
+			if tx.Migrator().HasColumn("sessions", "impersonator_id") {
+				return nil
+			}
+			return tx.Exec(`ALTER TABLE sessions ADD COLUMN impersonator_id TEXT NOT NULL DEFAULT ''`).Error
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references

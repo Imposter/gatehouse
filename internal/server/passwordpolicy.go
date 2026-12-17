@@ -72,7 +72,7 @@ func normPassword(pw string) string {
 
 // checkNewPassword returns why a new password is refused, or "" when it is acceptable.
 func (s *Server) checkNewPassword(ctx context.Context, pw string, who passwordOwner) string {
-	p := &s.cfg.Passwords
+	p := &s.cfg().Passwords
 	n := utf8.RuneCountInString(pw)
 	if !utf8.ValidString(pw) || n < p.MinLength || n > p.MaxLength {
 		return pwTooShort
@@ -155,7 +155,7 @@ func (s *Server) contextWords(who passwordOwner) []string {
 			}
 		}
 	}
-	p := &s.cfg.Passwords
+	p := &s.cfg().Passwords
 	add(p.DenyWords...)
 	if p.UseContextWords() {
 		split := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
@@ -168,8 +168,8 @@ func (s *Server) contextWords(who passwordOwner) []string {
 		}
 		add(who.Name)
 		add(strings.FieldsFunc(who.Name, split)...)
-		add(s.cfg.RealmID(), "gatehouse")
-		if host := s.cfg.Issuer; host != "" {
+		add(s.cfg().RealmID(), "gatehouse")
+		if host := s.cfg().Issuer; host != "" {
 			h := strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
 			h, _, _ = strings.Cut(h, "/")
 			add(strings.FieldsFunc(h, split)...)
@@ -193,7 +193,7 @@ var errPwned = errors.New("unexpected answer from the breach API")
 // Only the first five hex digits of its SHA-1 are sent; the answer lists every suffix with
 // that prefix (padded with fake ones, which have a count of 0), and the match is made here.
 func (s *Server) breached(ctx context.Context, pw string) (bool, error) {
-	bc := &s.cfg.Passwords.BreachCheck
+	bc := &s.cfg().Passwords.BreachCheck
 	sum := sha1.Sum([]byte(pw))
 	h := strings.ToUpper(hex.EncodeToString(sum[:]))
 	prefix, suffix := h[:5], h[5:]

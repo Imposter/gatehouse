@@ -101,7 +101,7 @@ sign-in through each organization's own provider.
 
 ### 📦 Small to run
 **One static binary** or a distroless image for amd64 and arm64. **SQLite** by default,
-**PostgreSQL** for several instances. **Realms** serve several tenants from one server. A CLI and an admin API manage users, grants and the **audit log**. **Webhooks** push every audited event (signed, retried, Standard Webhooks), with **OpenTelemetry** metrics (Prometheus `/metrics` or OTLP), **traces** and `/readyz` for operations.
+**PostgreSQL** for several instances. **Realms** serve several tenants from one server. A CLI, an admin API and an **admin console** (at `/admin`, with viewer, operator and admin levels) manage users, groups, organizations, grants and the **audit log**; clients, resources and roles can also be added at runtime, without a restart, and support staff can **sign in as a user** (off by default, time-limited, audited, and the user is told). **Webhooks** push every audited event (signed, retried, Standard Webhooks), with **OpenTelemetry** metrics (Prometheus `/metrics` or OTLP), **traces** and `/readyz` for operations.
 
 </td>
 </tr>
@@ -207,6 +207,7 @@ gatehouse users disable ID | enable ID | delete ID
 gatehouse grants list [--user ID] [--client ID] [--all]
 gatehouse grants revoke ID
 gatehouse audit [--event NAME] [--limit N] [--json]
+gatehouse clients list | show ID | create FILE | update ID FILE | delete ID | rotate-secret ID
 gatehouse version
 ```
 
@@ -251,7 +252,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 | [Localization](docs/localization.md) | Languages, how a page's is chosen, emails, per-language theme text, adding a language |
 | [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, introspection, protected resource metadata |
 | [Web apps](docs/web-apps.md) | Connecting an app with any OpenID Connect library, client authentication, services, logout, revocation |
-| [Administration](docs/admin.md) | The CLI and the admin API: users, groups, roles, attributes, organizations, webhooks |
+| [Administration](docs/admin.md) | The CLI, the admin API and the admin console: users, groups, roles, attributes, organizations, webhooks, runtime clients and resources, impersonation |
 | [Observability](docs/observability.md) | Webhooks (events, signatures, retries, verifying them), metrics (Prometheus, OTLP), tracing and what it never records, health and readiness |
 | [Development](docs/development.md) | Tests, the UI dev server, migrations, CI and images |
 

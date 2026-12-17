@@ -147,7 +147,7 @@ func captchaKeys(r *http.Request, email string) []string {
 // checkCaptcha answers false (and the request) when the flow needs a captcha and token
 // isn't a good one. keys are the flow's failure keys, for after_failures mode.
 func (s *Server) checkCaptcha(w http.ResponseWriter, r *http.Request, flow, token, binding string, keys []string) bool {
-	cp := &s.cfg.Captcha
+	cp := &s.cfg().Captcha
 	if s.captcha == nil || !cp.Guards(flow) {
 		return true
 	}
@@ -188,14 +188,14 @@ func (s *Server) checkCaptcha(w http.ResponseWriter, r *http.Request, flow, toke
 // captchaFailure counts a failure (or, for sign-up and reset requests, a request) of the
 // flow against each key, when the flow is guarded after failures.
 func (s *Server) captchaFailure(ctx context.Context, flow string, keys []string) {
-	cp := &s.cfg.Captcha
+	cp := &s.cfg().Captcha
 	if s.captcha == nil || !cp.Guards(flow) || !cp.AfterFailures() {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
 	w := cp.FailureWindow.D()
 	for _, k := range keys {
-		k = s.cfg.RealmID() + "\x00" + k // realms count apart
+		k = s.cfg().RealmID() + "\x00" + k // realms count apart
 		if s.shared != nil && s.shared.up() {
 			err := s.shared.countFailure(ctx, flow, k, w)
 			if err == nil {
@@ -209,10 +209,10 @@ func (s *Server) captchaFailure(ctx context.Context, flow string, keys []string)
 
 // captchaDue reports whether any key has had the flow's failure count within the window.
 func (s *Server) captchaDue(ctx context.Context, flow string, keys []string) bool {
-	cp := &s.cfg.Captcha
+	cp := &s.cfg().Captcha
 	w := cp.FailureWindow.D()
 	for _, k := range keys {
-		k = s.cfg.RealmID() + "\x00" + k
+		k = s.cfg().RealmID() + "\x00" + k
 		if s.shared != nil && s.shared.up() {
 			n, err := s.shared.failureCount(ctx, flow, k, w)
 			if err == nil {
@@ -296,7 +296,7 @@ type apiCaptcha struct {
 
 // captchaFor is the UI's captcha settings for this request, or nil without captcha.
 func (s *Server) captchaFor(r *http.Request, ix *store.Interaction) *apiCaptcha {
-	cp := &s.cfg.Captcha
+	cp := &s.cfg().Captcha
 	if s.captcha == nil {
 		return nil
 	}
