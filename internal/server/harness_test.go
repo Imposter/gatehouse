@@ -222,6 +222,8 @@ type env struct {
 	pwned *fakePwned
 	// captcha is the fake captcha provider's siteverify endpoint.
 	captcha *fakeCaptcha
+	// sms is the fake text message provider (Twilio's APIs, and a webhook at {sms}/hook).
+	sms *fakeSMS
 }
 
 const (
@@ -235,9 +237,9 @@ type envOpt func(cfg *string)
 
 func newEnv(t *testing.T, extraYAML ...string) *env {
 	t.Helper()
-	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), jwks: &cimdDocs{hits: map[string]int{}, docs: map[string]string{}}, webCSec: "web-secret-value", hooks: newHookServer(t), pwned: newFakePwned(t), captcha: newFakeCaptcha(t)}
+	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), jwks: &cimdDocs{hits: map[string]int{}, docs: map[string]string{}}, webCSec: "web-secret-value", hooks: newHookServer(t), pwned: newFakePwned(t), captcha: newFakeCaptcha(t), sms: newFakeSMS(t)}
 	for i, x := range extraYAML {
-		extraYAML[i] = strings.ReplaceAll(x, "{hooks}", e.hooks.srv.URL)
+		extraYAML[i] = strings.ReplaceAll(strings.ReplaceAll(x, "{hooks}", e.hooks.srv.URL), "{sms}", e.sms.srv.URL)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -340,7 +342,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 		"assets/app-1.js": {Data: []byte("console.log(1)")},
 	}
 	e.mail = &fakeMailer{}
-	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", UI: ui, Logger: slog.New(slog.DiscardHandler)}
+	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", SMSBaseURL: e.sms.srv.URL, UI: ui, Logger: slog.New(slog.DiscardHandler)}
 	if e.cfg.SMTP.Enabled() {
 		opts.Mailer = e.mail
 	}

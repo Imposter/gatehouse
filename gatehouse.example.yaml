@@ -87,6 +87,18 @@ local:
   #   enabled: true                      # browser that asked, otherwise the code is needed
   #   ttl: 15m
 
+# Codes by text message, as a second factor (off by default; NIST calls SMS restricted).
+# sms:
+#   provider: twilio                     # twilio_verify | twilio | webhook
+#   allowed_prefixes: ["+1"]             # required: where messages may go (toll fraud)
+#   # blocked_prefixes: ["+1900"]
+#   # limits: {per_number_per_hour: 3, per_number_per_day: 10, per_account_per_day: 10, per_network_per_hour: 10, daily_cap: 500}
+#   twilio:
+#     account_sid: ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#     auth_token_file: /run/secrets/twilio
+#     from: "+14155550199"               # or messaging_service_sid; verify_service_sid for twilio_verify
+#   # webhook: {url: https://sms.internal/send, secret_file: /run/secrets/sms-webhook}
+
 # The policy for new passwords (NIST SP 800-63B rev. 4): length, not common, not built from
 # the account's email or name, optionally not known from breaches. No composition rules.
 # passwords:

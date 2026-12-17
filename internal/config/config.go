@@ -423,6 +423,7 @@ type Config struct {
 	Passwords      Passwords     `yaml:"passwords"`
 	Lockout        Lockout       `yaml:"lockout"`
 	Captcha        Captcha       `yaml:"captcha"`
+	SMS            SMS           `yaml:"sms"`
 	I18n           I18n          `yaml:"i18n"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
@@ -670,6 +671,12 @@ func (c *Config) finish(baseDir string) error {
 		return err
 	}
 	if err := c.finishCaptcha(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishSMS(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishSMS(baseDir); err != nil {
 		return err
 	}
 	if err := c.finishI18n(); err != nil {

@@ -180,6 +180,8 @@ export interface Identity {
 export interface Security {
   has_password: boolean;
   totp: boolean;
+  phone?: string;
+  phone_verified: boolean;
   recovery_codes_left: number;
   passkeys: Passkey[];
   identities: Identity[];
@@ -187,7 +189,7 @@ export interface Security {
   recent_auth: boolean;
   reauth_url: string;
   amr: string[];
-  features: { password: boolean; passkeys: boolean; link: boolean; delete: boolean; email: boolean };
+  features: { password: boolean; passkeys: boolean; link: boolean; delete: boolean; email: boolean; phone: boolean; sms: boolean };
   password_min_length: number;
   password_policy: PasswordPolicy;
 }

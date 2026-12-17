@@ -73,6 +73,9 @@ Put `--config` before positional arguments
   followed by a second step.
 - **Email codes and links** (`local.email_code`, `local.magic_link`) sign in without a
   password. An account with TOTP or a passkey still takes the second step after them.
+- **Text messages** (`sms`, off by default): a phone number confirmed on the account page
+  becomes a second factor. It is weaker than TOTP or a passkey; see
+  [Security](security.md#text-messages).
 - **Upstream** sign-ins rely on the provider's own MFA.
 
 ## Upstream identities
@@ -94,6 +97,7 @@ The account page (`<issuer>/account`) lets people manage:
   old address gets a notice. Without SMTP, it changes at once but stays unverified.
 - Their password: set, change (needs the current one) or remove.
 - TOTP and recovery codes.
+- Their phone number, when `sms` is configured: added once the texted code is typed back.
 - Passkeys.
 - Linked sign-ins. People can link another provider and unlink one. The last way to sign
   in can't be removed. Provider accounts are **never merged automatically by email**.
@@ -128,3 +132,4 @@ ID tokens carry RFC 8176 method references:
 | emailed link | `email` |
 | emailed code + TOTP | `otp email mfa` |
 | password + emailed code (second factor) | `pwd otp email mfa` |
+| password + text message code | `pwd sms mfa` |

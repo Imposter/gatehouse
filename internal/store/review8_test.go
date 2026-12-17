@@ -102,6 +102,12 @@ func r8OldStore(t *testing.T) (database string, users []*User) {
 			t.Fatal(err)
 		}
 	}
+	// And migration 023's phone number.
+	for _, col := range []string{`phone TEXT NOT NULL DEFAULT ''`, `phone_verified BOOLEAN NOT NULL DEFAULT false`} {
+		if err := old.db.Exec(`ALTER TABLE users ADD COLUMN ` + col).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
 		u, _ := r7Seed(t, old)

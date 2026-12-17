@@ -39,6 +39,10 @@ type User struct {
 	ProfileLocked bool `gorm:"column:profile_locked;not null;default:false" json:"-"`
 	// Locale is the user's chosen language for pages and email (a BCP 47 tag), or "".
 	Locale string `gorm:"column:locale;not null;default:''" json:"locale,omitempty"`
+	// Phone is an E.164 number ("+14155550100") or "". Only a verified one receives
+	// sign-in codes.
+	Phone         string `gorm:"column:phone;not null;default:''" json:"phone,omitempty"`
+	PhoneVerified bool   `gorm:"column:phone_verified;not null;default:false" json:"phone_verified,omitempty"`
 }
 
 func (User) TableName() string { return "users" }

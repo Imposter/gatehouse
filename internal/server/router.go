@@ -38,12 +38,12 @@ func NewRouter(realms ...*Server) (r *Router, err error) {
 	}
 	byHost := len(hosts) > 1
 	r = &Router{realms: realms, mux: http.NewServeMux()}
-	// Rate limits and email quotas are the server's, not each realm's: someone who can reach
+	// Rate limits and email and text message quotas are the server's, not each realm's: someone who can reach
 	// several realms gets no more requests, and an address no more mail, than with one. The
 	// router's routes are registered below, after this, so they count against these.
 	// So are the counts in Redis (redis is a server-wide setting): one client for all.
 	for _, s := range realms[1:] {
-		s.limits, s.mailQuota = realms[0].limits, realms[0].mailQuota
+		s.limits, s.mailQuota, s.smsQuota = realms[0].limits, realms[0].mailQuota, realms[0].smsQuota
 		if s.shared != nil {
 			s.shared.close()
 		}

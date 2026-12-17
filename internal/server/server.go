@@ -56,6 +56,8 @@ type Options struct {
 	BreachCheckURL string
 	// CaptchaVerifyURL replaces the captcha provider's siteverify endpoint.
 	CaptchaVerifyURL string
+	// SMSBaseURL replaces https://api.twilio.com and https://verify.twilio.com (for tests).
+	SMSBaseURL string
 }
 
 type Server struct {
@@ -74,6 +76,8 @@ type Server struct {
 	mux        *http.ServeMux
 	mailer     mail.Sender
 	mailQuota  *mailQuota
+	smsQuota   *smsQuota
+	sms        smsProvider
 	mailWorker mailWorker
 	notices    onceEvery
 	shared     *shared // Redis, when configured (one client for every realm)
@@ -143,6 +147,8 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		}
 	}
 	s.mailQuota = &mailQuota{}
+	s.smsQuota = newSMSQuota()
+	s.sms = newSMSProvider(&cfg.SMS, opts.SMSBaseURL)
 	s.mailer = opts.Mailer
 	if s.mailer == nil && cfg.SMTP.Enabled() {
 		s.mailer = mail.NewSMTP(&cfg.SMTP)
@@ -311,6 +317,9 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	api("POST "+p+"/api/v1/account/totp", s.apiTOTPSetup)
 	auth("POST "+p+"/api/v1/account/totp/confirm", s.apiTOTPConfirm)
 	api("DELETE "+p+"/api/v1/account/totp", s.apiTOTPRemove)
+	auth("POST "+p+"/api/v1/account/phone", s.apiPhoneStart)
+	auth("POST "+p+"/api/v1/account/phone/verify", s.apiPhoneVerify)
+	api("DELETE "+p+"/api/v1/account/phone", s.apiPhoneRemove)
 	api("POST "+p+"/api/v1/account/recovery-codes", s.apiRecoveryCodes)
 	api("POST "+p+"/api/v1/account/passkeys/begin", s.apiPasskeyRegisterBegin)
 	api("POST "+p+"/api/v1/account/passkeys/finish", s.apiPasskeyRegisterFinish)

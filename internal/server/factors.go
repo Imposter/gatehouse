@@ -99,6 +99,17 @@ func (s *Server) mfaMethods(ctx context.Context, userID string) []string {
 	return m
 }
 
+// hasEnrolledFactor reports whether the user still has a factor of their own (see
+// secondFactors): without one, recovery codes have nothing to recover.
+func (s *Server) hasEnrolledFactor(ctx context.Context, userID string) bool {
+	u, err := s.store.User(ctx, userID)
+	if err != nil {
+		return false
+	}
+	_, enrolled := s.secondFactors(ctx, u)
+	return enrolled
+}
+
 // ---- one-time codes ------------------------------------------------------------------------
 
 // maxCodeAttempts is how many guesses one sent code allows.
