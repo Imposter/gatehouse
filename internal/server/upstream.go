@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -18,7 +19,8 @@ import (
 type upstreamClient struct {
 	cfg      *config.Upstream
 	oauth    *oauth2.Config
-	verifier *oidc.IDTokenVerifier
+	verifier *oidc.IDTokenVerifier // nil for a plain OAuth 2.0 upstream
+	http     *http.Client
 }
 
 // upstream returns a ready client for an upstream IdP, discovering it on first use.
@@ -32,6 +34,11 @@ func (s *Server) upstream(ctx context.Context, id string) (*upstreamClient, erro
 	uc := s.cfg.Upstream(id)
 	if uc == nil {
 		return nil, errors.New("unknown upstream")
+	}
+	if uc.IsOAuth2() {
+		u := s.oauth2Upstream(uc)
+		s.upstreams[id] = u
+		return u, nil
 	}
 	ctx = oidc.ClientContext(ctx, s.upHTTP)
 	provider, err := oidc.NewProvider(ctx, uc.Issuer)
@@ -48,6 +55,7 @@ func (s *Server) upstream(ctx context.Context, id string) (*upstreamClient, erro
 			Scopes:       uc.Scopes,
 		},
 		verifier: provider.Verifier(&oidc.Config{ClientID: uc.ClientID}),
+		http:     s.upHTTP,
 	}
 	s.upstreams[id] = u
 	return u, nil
@@ -76,7 +84,19 @@ func (s *Server) handleUpstreamLogin(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, "server_error")
 		return
 	}
-	opts := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
+	var opts []oauth2.AuthCodeOption
+	if up.cfg.UsePKCE() {
+		opts = append(opts, oauth2.S256ChallengeOption(verifier))
+	}
+	if up.cfg.IsOAuth2() {
+		// No ID token, so no nonce, and no prompt or max_age: they are OpenID Connect
+		// parameters a plain OAuth 2.0 provider doesn't define. (So such a sign-in never
+		// confirms an email link: see handleUpstreamCallback.)
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, up.oauth.AuthCodeURL(state, opts...), http.StatusSeeOther)
+		return
+	}
+	opts = append(opts, oidc.Nonce(nonce))
 	// A fresh sign-in asked of Gatehouse (prompt=login: re-authentication, a sign-in to
 	// confirm an email link) is asked of the provider too, so a provider session already in
 	// the browser can't stand in for the person in front of it.
@@ -145,40 +165,33 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 		s.errorPage(w, r, "upstream_unavailable")
 		return
 	}
-	ctx := oidc.ClientContext(r.Context(), s.upHTTP)
-	tok, err := up.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(ix.UpstreamVerifier))
+	ctx := oidc.ClientContext(r.Context(), up.http)
+	var exchange []oauth2.AuthCodeOption
+	if up.cfg.UsePKCE() {
+		exchange = append(exchange, oauth2.VerifierOption(ix.UpstreamVerifier))
+	}
+	tok, err := up.oauth.Exchange(ctx, q.Get("code"), exchange...)
 	if err != nil {
 		s.log.Warn("upstream code exchange failed", "upstream", up.cfg.ID, "err", err)
 		s.errorPage(w, r, "login_failed")
 		return
 	}
-	raw, _ := tok.Extra("id_token").(string)
-	idt, err := up.verifier.Verify(ctx, raw)
-	if err != nil || idt.Nonce != ix.UpstreamNonce || ix.UpstreamNonce == "" {
-		s.log.Warn("upstream id token rejected", "upstream", up.cfg.ID, "err", err)
-		s.errorPage(w, r, "login_failed")
+	var profile *store.Profile
+	if up.cfg.IsOAuth2() {
+		profile, err = s.oauth2Profile(ctx, up, tok)
+		if err != nil {
+			s.log.Warn("upstream user info rejected", "upstream", up.cfg.ID, "err", err)
+			s.errorPage(w, r, "login_failed")
+			return
+		}
+		if ix.Params.ConfirmEmail != "" {
+			// A plain OAuth 2.0 provider can't be asked for a fresh sign-in or say when it
+			// signed the person in, so it confirms no email link.
+			s.log.Warn("oauth2 upstream sign-in can't be fresh; email link not confirmed by it", "upstream", up.cfg.ID)
+			ix.Params.ConfirmEmail = ""
+		}
+	} else if profile = s.oidcProfile(ctx, w, r, up, tok, ix); profile == nil {
 		return
-	}
-	var claims upstreamClaims
-	if err := idt.Claims(&claims); err != nil || claims.Subject == "" {
-		s.errorPage(w, r, "login_failed")
-		return
-	}
-	if ix.Params.ConfirmEmail != "" && time.Since(time.Unix(claims.AuthTime, 0)) > freshSignIn {
-		// The provider didn't sign the person in afresh (or won't say when it did), so a
-		// provider session someone else left in this browser could be answering. The
-		// sign-in goes ahead, but confirms nothing: the page asks for a sign-in again.
-		s.log.Warn("upstream sign-in not fresh; email link not confirmed by it", "upstream", up.cfg.ID)
-		ix.Params.ConfirmEmail = ""
-	}
-	verified := claims.verified()
-	email := strings.ToLower(claims.Email)
-	if !verified {
-		email = "" // only verified addresses are ever used or shown
-	}
-	profile := &store.Profile{
-		Upstream: up.cfg.ID, Subject: claims.Subject, Email: email, EmailVerified: verified && email != "",
-		Name: claims.Name, Picture: claims.Picture,
 	}
 	if ix.Kind == "link" {
 		s.finishLink(w, r, ix, profile)
@@ -208,6 +221,47 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// oidcProfile verifies an OpenID Connect upstream's ID token and returns who signed in. On
+// failure it writes the error page and returns nil.
+func (s *Server) oidcProfile(ctx context.Context, w http.ResponseWriter, r *http.Request, up *upstreamClient, tok *oauth2.Token, ix *store.Interaction) *store.Profile {
+	raw, _ := tok.Extra("id_token").(string)
+	idt, err := up.verifier.Verify(ctx, raw)
+	if err != nil || idt.Nonce != ix.UpstreamNonce || ix.UpstreamNonce == "" {
+		s.log.Warn("upstream id token rejected", "upstream", up.cfg.ID, "err", err)
+		s.errorPage(w, r, "login_failed")
+		return nil
+	}
+	var claims upstreamClaims
+	if err := idt.Claims(&claims); err != nil || claims.Subject == "" {
+		s.errorPage(w, r, "login_failed")
+		return nil
+	}
+	if ix.Params.ConfirmEmail != "" && time.Since(time.Unix(claims.AuthTime, 0)) > freshSignIn {
+		// The provider didn't sign the person in afresh (or won't say when it did), so a
+		// provider session someone else left in this browser could be answering. The
+		// sign-in goes ahead, but confirms nothing: the page asks for a sign-in again.
+		s.log.Warn("upstream sign-in not fresh; email link not confirmed by it", "upstream", up.cfg.ID)
+		ix.Params.ConfirmEmail = ""
+	}
+	verified := claims.verified()
+	email := strings.ToLower(claims.Email)
+	if !verified {
+		email = "" // only verified addresses are ever used or shown
+	}
+	p := &store.Profile{
+		Upstream: up.cfg.ID, Subject: claims.Subject, Email: email, EmailVerified: verified && email != "",
+		Name: claims.Name, Picture: claims.Picture,
+	}
+	// The claims claim mappers use, kept with the sign-in.
+	if keep := s.cfg.KeptUpstreamClaims(); len(keep) > 0 {
+		var raw json.RawMessage
+		if idt.Claims(&raw) == nil {
+			p.Claims = store.KeepClaims(raw, keep)
+		}
+	}
+	return p
 }
 
 // handleAccountEntry is the account page's front door: sign in first if needed.

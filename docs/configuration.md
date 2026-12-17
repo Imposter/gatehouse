@@ -157,7 +157,88 @@ At the provider, register the redirect URI **`<issuer>/callback/<id>`**, for exa
 
 Only a verified upstream email is stored. An unverified one is dropped. If you configure
 exactly one upstream and turn off both local accounts and passkeys, sign-in goes straight
-to that provider. Otherwise the login page lists every way to sign in.
+to that provider. Otherwise the login page lists every way to sign in. Each provider's
+button carries `data-provider="<id>"`, so a theme's CSS can give it an icon.
+
+### Plain OAuth 2.0 providers and presets
+
+Providers that don't speak OpenID Connect (GitHub, Discord, Facebook, X) are
+`type: oauth2`: there is no discovery and no ID token, so Gatehouse calls the provider's
+user info API with the access token and reads the profile from the fields you map. A
+`preset` fills in a well-known provider, so most configurations are just this:
+
+```yaml
+upstreams:
+  - id: github
+    preset: github             # github | gitlab | discord | facebook | x
+    client_id: ${GITHUB_CLIENT_ID}
+    client_secret: ${GITHUB_CLIENT_SECRET}
+```
+
+| Preset | Type | Account ID (`sub`) | Email |
+|---|---|---|---|
+| `github` | oauth2 | the numeric user `id` | from `/user/emails`: the primary address, only if verified |
+| `gitlab` | oidc | the ID token's `sub` | the ID token's, if verified. `issuer` defaults to `https://gitlab.com`; set it for a self-hosted GitLab |
+| `discord` | oauth2 | the user `id` (snowflake) | `email`, if `verified` is true |
+| `facebook` | oauth2 | the app-scoped `id` | none: the Graph API doesn't say if it is verified (see `trust_email`) |
+| `x` | oauth2 | `data.id` | none: X doesn't share it by default |
+
+Anything a preset sets can be overridden, for example the endpoints of GitHub Enterprise
+Server (`https://ghe.example.com/login/oauth/authorize`, `.../api/v3/user`, and so on). A
+provider without a preset is configured in full:
+
+```yaml
+upstreams:
+  - id: example
+    name: Example
+    type: oauth2
+    client_id: ${EXAMPLE_CLIENT_ID}
+    client_secret: ${EXAMPLE_CLIENT_SECRET}
+    authorization_endpoint: https://example.com/oauth/authorize
+    token_endpoint: https://example.com/oauth/token
+    userinfo_endpoint: https://api.example.com/me       # GET, with the access token as a Bearer token
+    # emails_endpoint: https://api.example.com/me/emails  # a GitHub-style [{email, primary, verified}] list
+    scopes: [profile, email]
+    token_endpoint_auth_method: client_secret_basic     # the default | client_secret_post | none (public client)
+    pkce: true                                          # the default: S256
+    claims:                                             # user info fields; dotted paths reach nested objects
+      sub: id                                           # required: the stable account ID
+      email: email
+      email_verified: email_verified                    # a boolean (or "true") field
+      name: name
+      picture: avatar.url
+      preferred_username: login                         # also the name when name is empty
+    # trust_email: false
+```
+
+- **`claims.sub` must be the provider's stable account ID**, a number or opaque string that
+  is never reassigned. Never an email or a username: those change hands, and the next owner
+  would sign in to the old owner's Gatehouse account. A path ending in `email`, or the same
+  as `email` or `preferred_username`, is refused. A numeric ID is kept exactly as its
+  digits; an ID that is missing, empty, fractional or not a string or number fails the
+  sign-in.
+- **Email.** The email is used only if the provider says it is verified: through
+  `claims.email_verified`, or, with `emails_endpoint`, only the primary address marked
+  verified (the profile's own `email` field is then ignored). Without either, the email is
+  dropped, unless you set `trust_email: true`, which counts the mapped address as verified.
+  Only set it for a provider that only ever returns addresses it has confirmed: an
+  unverified address taken as verified lets whoever controls it at the provider claim that
+  address here.
+- The endpoints must be https (http only for `localhost`), and a redirect away from https
+  is refused. State and PKCE protect the flow as with OIDC providers; there is no nonce,
+  since there is no ID token. A user info response over 1 MiB is refused. A picture that
+  isn't an https URL is dropped.
+- Plain OAuth 2.0 has no `prompt` or `max_age`, so Gatehouse can't ask such a provider for
+  a fresh sign-in: re-authentication there can be answered by the provider session already
+  in the browser, and a sign-in through one never confirms an email link.
+- `type: oidc` (the default) is for OpenID Connect providers, discovered from `issuer`; the
+  `type: oauth2` settings are refused on it. Google, GitLab and Microsoft are OpenID Connect
+  providers (for Microsoft, a tenant's issuer,
+  `https://login.microsoftonline.com/<tenant id>/v2.0`; personal accounts are the tenant
+  `9188040d-6c67-4c5b-b112-36a304b66dad`).
+- **Sign in with Apple** isn't supported: it returns the email and name only with
+  `response_mode=form_post`, a cross-site POST that can't carry Gatehouse's browser cookie,
+  and its client secret is a JWT you would have to re-sign every six months.
 
 ## Local accounts
 
@@ -182,9 +263,130 @@ local:
 - `require_verified_email` refuses password sign-in until the address is verified, and it
   needs `smtp`. Without SMTP, an address from open sign-up stays unverified, so it matches no
   `emails` or `domains` access rule.
-- Password policy follows NIST 800-63B: a minimum length, at most 512 bytes, no composition
-  rules, not the email or its local part, not one repeated character, not a short list of
-  common passwords.
+- `password_min_length` is the older name of `passwords.min_length` (below); set one. The
+  password policy is under `passwords`.
+- `max_failed_logins` and `lockout` are the per-network throttle (see
+  [Security](security.md#lockout)). The account-wide lockout is the separate
+  [`lockout`](#account-lockout) section.
+
+## Passwords
+
+The policy for every new password: sign-up, a change, a reset and an invitation. It follows
+[NIST SP 800-63B rev. 4](https://pages.nist.gov/800-63-4/sp800-63b.html) §3.1.1.2: length
+matters, composition rules don't, and passwords that are common, expected or known from
+breaches are refused.
+
+```yaml
+passwords:
+  min_length: 10               # default: local.password_min_length (10); at least 8
+  max_length: 512              # default 512 characters; between 64 and 4096
+  require_classes: 0           # default 0; 1-4: how many of lowercase, capitals, digits and
+                               # symbols to mix (NIST advises against it)
+  common_list: true            # default true: refuse the bundled list of common passwords
+  context_words: true          # default true: refuse passwords built from the account's
+                               # email, name, the realm, the issuer's host or "gatehouse"
+  deny_words: [acme, rocketship] # more words, compared like the context words
+  breach_check:
+    enabled: false             # default false: ask Have I Been Pwned
+    min_count: 1               # refuse a password seen in at least this many breaches
+    fail_open: true            # default true: accept the password if the API can't be reached
+    timeout: 3s                # default 3s
+```
+
+- Lengths count characters (Unicode code points), so a passphrase in any script works. Every
+  character is allowed, spaces and emoji included. Passwords are compared Unicode-normalised
+  (NFKC) and lowercased, and hashed as typed.
+- **Common passwords**: the bundled list holds the 10,000 most frequent passwords of at least
+  8 characters (from the zxcvbn frequency list, MIT licence), stored compressed in the
+  binary. A password is refused if it is on the list, also with digits and symbols around it
+  (`Baseball2024!` is `baseball`), or if it is one character repeated.
+- **Context words**: a word of at least four letters from the account's email address (and
+  its parts), its name, the realm ID, the issuer's host name and `deny_words` may appear, but
+  what's left once they're taken out must still be `min_length` long. So
+  `rosalind-example` is refused for `rosalind@example.com`, but
+  `rosalind loves the mountains` is fine.
+- **Breach check** (opt-in) uses the
+  [range API](https://haveibeenpwned.com/API/v3#PwnedPasswords): only the first five hex
+  digits of the password's SHA-1 leave the server (k-anonymity), with `Add-Padding: true`
+  so the response's size doesn't narrow it down either. The match is made locally. If the
+  API can't be reached within `timeout`, `fail_open: true` accepts the password (and logs a
+  warning), `false` refuses it with `breach_check_unavailable`, which the UI shows as "try
+  again in a moment". The server needs outbound access to `api.pwnedpasswords.com`.
+- A refused password gets one of `weak_password` (length), `password_classes`,
+  `common_password`, `context_password` or `breached_password`, each explained in the UI. The
+  sign-up, reset and account pages show the policy next to the field.
+- Existing passwords keep working when the policy changes: it applies when one is set.
+
+## Account lockout
+
+```yaml
+lockout:
+  max_failures: 0              # default 0: off. At least 3 when set
+  window: 15m                  # count failures this long from the first; default 15m
+  duration: 15m                # lock this long; default 15m, at most 24h
+  notify_user: true            # default true: email the owner when the account locks
+```
+
+After `max_failures` wrong passwords and second-factor codes together within `window`, from
+anywhere, password and code sign-in for the account is locked for `duration`. Passkeys and
+linked providers still work. A locked account answers exactly like a wrong password, so the
+lock doesn't reveal that the account exists. Failures are counted in the database, so every
+instance sees the same lock. The owner's reset link ends the lock early; so do
+`gatehouse users unlock ID` and `POST /admin/api/v1/users/{id}/unlock`. Every lock is audited
+(`account_locked_out`, and `account_unlocked`).
+
+A lockout lets anyone who knows an address lock its owner out, again and again: that's why
+it is off by default and always temporary. The per-network throttle (`local.max_failed_logins`)
+already stops guessing without that risk, and a [captcha](#captcha) with
+`mode: after_failures` slows automated guessing without locking anyone out. Prefer those;
+use `lockout` where a policy demands one. See [Security](security.md#lockout).
+
+## Captcha
+
+```yaml
+captcha:
+  provider: turnstile          # turnstile (Cloudflare) | recaptcha_v2 | recaptcha_v3 (Google)
+  site_key: 0x4AAAAAAA...      # public: the browser renders the widget with it
+  secret_key: ${CAPTCHA_SECRET} # or secret_file; never sent to the browser
+  on: [signup, password_login, password_forgot, device_code] # default: all four
+  mode: always                 # always (default) | after_failures
+  failures: 3                  # after_failures: failures before a captcha is asked for
+  failure_window: 1h           # ... counted over this window; default 1h
+  min_score: 0.5               # recaptcha_v3 only: lowest score accepted; default 0.5
+  invisible: false             # recaptcha_v2 only: the invisible widget instead of the checkbox
+  recaptcha_net: false         # reCAPTCHA through www.recaptcha.net instead of www.google.com
+  hostnames: [auth.example.com] # where the captcha must have been solved; default: the issuer's host
+  timeout: 5s                  # the verification call; default 5s
+```
+
+- **Flows** (`on`): `signup`, `password_login`, `password_forgot` (reset requests) and
+  `device_code` (entering a device's code).
+- **`mode: after_failures`** asks for a captcha only once a network (an IPv4 address or IPv6
+  /64) has had `failures` failures within `failure_window`: wrong passwords (also counted per
+  email address, whether or not it has an account, so needing a captcha reveals nothing) and
+  wrong device codes; for sign-ups and reset requests every request counts. The counts are in
+  [Redis](#redis) when configured, so several instances count together. The UI shows the
+  widget as soon as the server answers `captcha_required`.
+- **Verification** is done by Gatehouse with the provider's siteverify API, with the secret
+  key: the answer must be successful, solved on one of `hostnames`, not older than 10
+  minutes, and for Turnstile and reCAPTCHA v3 for the flow's action. A Turnstile token is
+  also bound to the sign-in it was solved for (`cdata`), and v3 needs `min_score`. Each token
+  is accepted once (remembered in Redis when configured). Verification fails closed: without
+  a token the answer is `403 captcha_required`, a bad one `403 captcha_failed`, and a
+  provider that can't be reached `503 captcha_unavailable`.
+- **The page**: the provider's script loads only on the pages that may show a widget (sign-in,
+  sign-up, forgot password, device code), and only when one is needed. Those pages' CSP adds
+  exactly the provider's origins to `script-src`, `frame-src` and `connect-src`
+  (`https://challenges.cloudflare.com` for Turnstile;
+  `https://www.google.com/recaptcha/` or `https://www.recaptcha.net/recaptcha/`,
+  `https://www.gstatic.com/recaptcha/` and `https://recaptcha.google.com/recaptcha/` for
+  reCAPTCHA). Everything else stays as strict as on every other page, with no inline code:
+  the widget is rendered through the provider's JavaScript API. It follows the browser's
+  light or dark setting.
+- With [realms](#realms), a realm can set its own `captcha` (or override parts of the
+  top-level one).
+- The server needs outbound access to the provider's siteverify endpoint
+  (`challenges.cloudflare.com`, or `www.google.com` / `www.recaptcha.net`).
 
 ## Passkeys
 
@@ -256,23 +458,182 @@ See [Signing algorithms](signing.md).
 
 ## Roles and access rules
 
-An access rule (`roles.<name>`, `resources[].access`, `clients[].access`) matches a user if
-any of its parts match:
+An access rule (`roles.<name>`, `resources[].access`, `clients[].access`, `groups[].members`)
+matches a user if any of its parts match:
 
 | Part | Matches |
 |---|---|
 | `emails: [a@example.com]` | the user's email, only if it is verified |
 | `domains: [example.com]` | the domain of a **verified** email (subdomains don't match) |
 | `subjects: [...]` | a Gatehouse user ID, or `<upstream id>:<sub>` for a provider sign-in the user currently has linked (for example `google:1098...`). A bare provider `sub` is refused at startup. |
+| `groups: [eng]` | members of a [group](#groups), including members of its subgroups (not in `groups[].members`) |
 | `any_user: true` | everyone who can sign in |
 
 ```yaml
 roles:
-  admin: {emails: [you@example.com]}       # access tokens get "roles": ["admin"]
+  admin: {emails: [you@example.com], includes: [editor]}   # admins are editors too
+  editor: {groups: [eng], includes: [viewer]}
+  viewer: {domains: [example.com]}
+  auditor: {}                       # no rule: granted only by assignment
 ```
 
 Roles go into every access token as `roles`, and into ID tokens and userinfo when the
 `roles` scope is granted. Disabled users can't sign in, get tokens or refresh them.
+
+A user has a role when its rule matches them, when it is assigned to them (`gatehouse users
+grant-role`, or the [admin API](admin.md#groups-roles-and-attributes)), or when a role they
+have `includes` it. Composite roles nest; a cycle (`a` includes `b` includes `a`) or an
+unknown role in `includes` is refused at startup. Role names are letters, digits and `_ . : -`.
+
+### Client and resource roles
+
+A client or a resource may have roles of its own, with the same rules, `includes` and
+assignments:
+
+```yaml
+clients:
+  - client_id: notes
+    # ...
+    roles:
+      editor: {groups: [writers]}
+      reader: {}
+resources:
+  - url: https://api.example.com/notes
+    # ...
+    roles:
+      operator: {groups: [ops]}
+```
+
+They appear only in tokens for that audience, in `resource_access` (the shape Keycloak
+uses):
+
+```json
+"roles": ["admin", "viewer"],
+"resource_access": {"https://api.example.com/notes": {"roles": ["operator"]}}
+```
+
+An access token for a resource carries the resource's roles; one without a resource (its
+`aud` is the client ID) carries the client's. ID tokens and userinfo carry the client's
+roles with the `roles` scope. Realm roles stay in `roles`.
+
+### Groups
+
+Groups collect users so rules and roles can name them. They come from the config, or are
+kept in the database and managed with the [admin API](admin.md#groups-roles-and-attributes)
+and `gatehouse groups`:
+
+```yaml
+groups:
+  - name: staff
+    description: Everyone at Example
+    members: {domains: [example.com]}   # a rule: who is in it (no groups: here)
+  - name: contractors
+    parent: staff                        # optional; members of contractors are in staff too
+    members: {emails: [pat@partner.example]}
+```
+
+- Names are unique in a realm, configured or not: `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`.
+- A group has at most one parent. A configured group's parent is a configured group, a
+  database group's a database group. Cycles are refused, and groups nest at most 8 deep.
+- A user is in a group when they are a member (by its `members` rule, or added in the
+  database), and then in all of its ancestors too.
+- A database group with children can't be deleted; a configured group's members can't be
+  edited at run time.
+
+A client that wants the groups in its tokens sets `groups_claim` and asks for the `groups`
+scope:
+
+```yaml
+clients:
+  - client_id: notes
+    groups_claim: names     # names: every group the user is in, inherited ones too, sorted
+                            # paths: the groups the user is a member of, as /parent/child
+```
+
+The claim is `groups`, in the ID token, the access token and userinfo. Other clients can't
+ask for the scope.
+
+## Custom user attributes
+
+Attributes are typed values per user, defined in the config:
+
+```yaml
+attributes:
+  - name: department            # lowercase letters, digits and _
+    label: Department           # what the account page and sign-up form show; default the name
+    description: As in the staff directory
+    type: string                # string (default), bool, int or string_list
+    user_editable: true         # users change it on the account page
+    required_at_signup: true    # the sign-up form asks for it (needs user_editable)
+    pattern: "[a-z]+"           # strings and list items must match in full (RE2 syntax)
+    max_length: 64              # per string or item; default 256, at most 4096
+  - name: cost_center
+    type: int                   # set by admins only (admin API, `gatehouse users set-attribute`)
+  - name: projects
+    type: string_list
+    max_items: 10               # default 20, at most 100
+```
+
+Values are checked against the definition wherever they are set: strings are trimmed and
+may not hold control characters, lists drop empty and repeated items, and an empty value
+removes the attribute. Attributes reach tokens only through [claim mappers](#claim-mappers).
+An attribute removed from the config keeps its stored values but is no longer shown or
+issued.
+
+## Claim mappers
+
+A client (or a resource) adds claims to its tokens with `claims`:
+
+```yaml
+clients:
+  - client_id: notes
+    # ...
+    scopes: [hr]
+    claims:
+      - {claim: department, attribute: department}           # a user attribute
+      - {claim: teams, groups: paths}                        # groups: names or paths
+      - {claim: hd, upstream_claim: hd, upstream: google}    # a claim the provider sent
+      - {claim: tier, value: gold, tokens: [access_token]}   # a constant
+      - {claim: cost_center, attribute: cost_center, scope: hr}   # only with the hr scope
+resources:
+  - url: https://api.example.com/notes
+    claims:
+      - {claim: department, attribute: department}           # in its access tokens
+```
+
+- Each mapper sets exactly one of `attribute`, `groups`, `upstream_claim` or `value` (a
+  string, number, boolean or list of strings).
+- `tokens` picks where the claim goes: `id_token`, `access_token`, `userinfo`. A client's
+  mappers default to all three; a resource's claims go in its access tokens only. An access
+  token for a resource carries the resource's mapped claims, not the client's.
+- `scope` adds the claim only when that scope is granted. List the scope in the client's
+  `scopes` (or the resource's) so it can be requested.
+- A claim with no value (an attribute the user doesn't have) is left out.
+- `upstream_claim` reads the claims of the user's latest sign-in through `upstream` (or any
+  upstream when it's left out): the ID token's claims, or the userinfo document of a plain
+  OAuth 2.0 provider. Only the claims some mapper names are kept, with the linked sign-in.
+- Claims Gatehouse sets itself can't be mapped: `iss sub aud exp iat nbf jti cnf act
+  may_act client_id scope azp nonce at_hash c_hash s_hash auth_time sid amr acr typ
+  grant_id events email email_verified name picture locale roles groups resource_access
+  org_id org_name org_slug org_roles _claim_names _claim_sources` (in any letter case).
+
+Mapped claims are not in introspection responses.
+
+## Organizations
+
+```yaml
+organizations:
+  enabled: true
+  roles: [billing, support]        # custom organization roles, besides owner, admin and member
+clients:
+  - client_id: dashboard
+    # ...
+    organization: required         # or optional
+```
+
+Organizations are business customers in a realm: each has members with organization
+roles, invitations, email domains and optionally a provider its members sign in with. See
+[Organizations](organizations.md).
 
 ## Resources
 
@@ -321,6 +682,10 @@ clients:
     resources: [https://api.example.com/notes]   # resources it may request; empty = any
     signing_alg: EdDSA                # its ID tokens, and its access tokens when no resource is requested
     theme: notes
+    roles: {editor: {groups: [writers]}}   # its own roles: see Client and resource roles
+    groups_claim: names               # the groups scope: see Groups
+    claims: [{claim: department, attribute: department}]   # see Claim mappers
+    organization: optional            # see Organizations
 ```
 
 - Redirect URIs must be https, http on a loopback address, or a reverse-domain custom
@@ -760,6 +1125,21 @@ A refresh token is issued with every authorization code exchange, to clients wit
 | `ui.theme` | `default` | The default theme. |
 | `ui.themes_dir` | none | Your theme folders. |
 | `ui.dir` | none | Serve your own UI build instead of the embedded one. |
+
+## Localization
+
+The pages and emails are in one of the offered languages: the app's `ui_locales`, the
+user's saved choice, the language picker's cookie, `Accept-Language`, then the default. See
+[Localization](localization.md).
+
+| Key | Default | |
+|---|---|---|
+| `i18n.default_locale` | `en` | The language when nothing else matches. Must be one of `i18n.locales`. |
+| `i18n.locales` | every shipped language | The languages offered: `en`, `de`, `es`, `fr`, `pt-BR`, `ja`, `zh-Hans`, `ar`. Discovery lists them as `ui_locales_supported`. |
+| `i18n.picker` | `true` | A language picker under the sign-in pages (when more than one language is offered). |
+
+Tags are matched case-insensitively and stored in canonical form (`pt-br` is `pt-BR`). Each
+realm may set its own.
 
 ## Rate limits
 

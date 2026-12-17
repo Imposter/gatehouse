@@ -63,7 +63,8 @@ func r8Dump(t *testing.T, db *gorm.DB) map[string][]string {
 }
 
 // tablesAddedAfter009 are the tables migrations after 009 create.
-var tablesAddedAfter009 = []string{"jtis", "mail_outbox", "device_codes", "rp_sessions", "backchannel_outbox", "ciba_requests"}
+var tablesAddedAfter009 = []string{"jtis", "mail_outbox", "device_codes", "rp_sessions", "backchannel_outbox", "ciba_requests",
+	"user_groups", "group_members", "user_roles", "user_attributes", "organizations", "org_members", "org_invites"}
 
 // r8OldStore opens a database with the 04582cb schema (no references to users) without
 
@@ -87,6 +88,17 @@ func r8OldStore(t *testing.T) (database string, users []*User) {
 	// And migration 013's DPoP columns.
 	for _, tbl := range []string{"auth_codes", "grants"} {
 		if err := old.db.Exec(`ALTER TABLE ` + tbl + ` ADD COLUMN dpop_jkt TEXT NOT NULL DEFAULT ''`).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// And migration 017's user locale.
+	if err := old.db.Exec(`ALTER TABLE users ADD COLUMN locale TEXT NOT NULL DEFAULT ''`).Error; err != nil {
+		t.Fatal(err)
+	}
+	// And migrations 020 and 021's columns.
+	for _, q := range []string{`ALTER TABLE auth_codes ADD COLUMN org_id TEXT NOT NULL DEFAULT ''`, `ALTER TABLE grants ADD COLUMN org_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE identities ADD COLUMN claims TEXT NOT NULL DEFAULT ''`} {
+		if err := old.db.Exec(q).Error; err != nil {
 			t.Fatal(err)
 		}
 	}

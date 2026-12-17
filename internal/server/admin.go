@@ -106,6 +106,22 @@ func (s *Server) adminResetMFA(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// adminUnlock ends an account's lockout and clears its guess counters.
+func (s *Server) adminUnlock(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	err := s.store.UnlockAccount(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+		return
+	}
+	s.audit(r, store.AuditEvent{Event: "account_unlocked", UserID: id, Detail: map[string]any{"by": "admin"}})
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	defer s.deliveries.poke()

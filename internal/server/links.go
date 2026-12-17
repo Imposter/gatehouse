@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -129,26 +130,16 @@ func (s *Server) sendVerification(r *http.Request, u *store.User, email string) 
 	if err != nil {
 		return
 	}
+	m := s.mailText(r, u)
 	s.deliverMail(email, letter{
-		Subject:  "Confirm your email address",
-		Intro:    "Confirm this address to finish setting up your account.",
-		Action:   "Confirm email address",
+		text:     m,
+		Subject:  m.T("mail.verify.subject"),
+		Intro:    m.T("mail.verify.intro"),
+		Action:   m.T("mail.verify.action"),
 		Link:     s.link("verify", tok),
-		Note:     "The link works once and expires in " + human(s.cfg.Local.LinkTTL.D()) + ". If you didn't sign up, ignore this email.",
+		Note:     m.T("mail.verify.note", "duration", m.duration(s.cfg.Local.LinkTTL.D())),
 		ValidFor: s.cfg.Local.LinkTTL.D(),
 	})
-}
-
-func human(d time.Duration) string {
-	switch {
-	case d >= 48*time.Hour:
-		return fmt.Sprintf("%d days", int(d.Hours()/24))
-	case d >= 2*time.Hour:
-		return fmt.Sprintf("%d hours", int(d.Hours()))
-	case d >= time.Hour:
-		return "an hour"
-	}
-	return d.String()
 }
 
 // publicPOST guards the unauthenticated JSON endpoints (forgot, reset, verify): same-origin
@@ -174,7 +165,8 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Email string `json:"email"`
+		Email   string `json:"email"`
+		Captcha string `json:"captcha"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
@@ -183,6 +175,11 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, apiEmailSent{Email: false})
 		return
 	}
+	keys := captchaKeys(r, "")
+	if !s.checkCaptcha(w, r, config.CaptchaPasswordForgot, body.Captcha, "", keys) {
+		return
+	}
+	s.captchaFailure(r.Context(), config.CaptchaPasswordForgot, keys) // every request counts
 	// The answer is the same whether or not the address has an account.
 	// A request the mail limits refuse makes no link, so it can't replace a working one.
 	if login, err := s.store.PasswordLogin(r.Context(), body.Email); err == nil && !login.User.Disabled &&
@@ -191,12 +188,14 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		tok, err := s.store.CreateEmailToken(r.Context(), login.User.ID, "reset", login.User.Email, ttl)
 		if err == nil {
 			s.audit(r, store.AuditEvent{Event: "password_reset_requested", UserID: login.User.ID})
+			m := s.mailText(r, login.User)
 			s.deliverMail(login.User.Email, letter{
-				Subject:  "Reset your password",
-				Intro:    "Someone asked to reset the password for your account. Choose a new one here.",
-				Action:   "Choose a new password",
+				text:     m,
+				Subject:  m.T("mail.reset.subject"),
+				Intro:    m.T("mail.reset.intro"),
+				Action:   m.T("mail.reset.action"),
 				Link:     s.link("reset", tok),
-				Note:     "The link works once and expires in " + human(ttl) + ". If you didn't ask for this, ignore this email; your password hasn't changed.",
+				Note:     m.T("mail.reset.note", "duration", m.duration(ttl)),
 				ValidFor: ttl,
 			})
 		}
@@ -213,12 +212,13 @@ type apiEmailSent struct {
 // apiLinkInfo is what a link from an email is for. Account and Name, when set, are present
 // even if empty.
 type apiLinkInfo struct {
-	Kind              string  `json:"kind"`
-	Email             string  `json:"email"`
-	PasswordMinLength int     `json:"password_min_length"`
-	Confirm           string  `json:"confirm,omitempty"` // session, password or login: what confirming takes
-	Account           *string `json:"account,omitempty"`
-	Name              *string `json:"name,omitempty"`
+	Kind              string         `json:"kind"`
+	Email             string         `json:"email"`
+	PasswordMinLength int            `json:"password_min_length"`
+	PasswordPolicy    passwordPolicy `json:"password_policy"`
+	Confirm           string         `json:"confirm,omitempty"` // session, password or login: what confirming takes
+	Account           *string        `json:"account,omitempty"`
+	Name              *string        `json:"name,omitempty"`
 }
 
 // apiInspectLink says what a link is for, without using it.
@@ -237,7 +237,7 @@ func (s *Server) apiInspectLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg.Local.PasswordMinLength}
+	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg.Local.PasswordMinLength, PasswordPolicy: policyOf(s.cfg)}
 	if t.Kind == "verify" || t.Kind == "email_change" {
 		// What confirming takes: the signed-in session of the account that asked, or its
 		// password; otherwise the user signs in first.
@@ -279,8 +279,12 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	if err := s.checkPasswordPolicy(body.Password, peek.Email); err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "weak_password"})
+	who := passwordOwner{Email: peek.Email, Name: strings.TrimSpace(body.Name)}
+	if u, err := s.store.User(ctx, peek.UserID); err == nil && who.Name == "" {
+		who.Name = u.Name
+	}
+	if code := s.checkNewPassword(ctx, body.Password, who); code != "" {
+		refusePassword(w, code)
 		return
 	}
 	hash, err := hashPassword(ctx, body.Password) // before the link is spent
@@ -313,14 +317,15 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		s.store.RevokeOtherSessions(ctx, u.ID, "")
 		s.store.RevokeUserGrants(ctx, u.ID, "password_reset")
 		s.deliveries.poke()
-		msg := "The password for your account was just reset, and every device and app was signed out."
+		m := s.mailText(r, u)
+		intro := m.T("mail.password_reset.intro")
 		if !wasVerified {
 			// The reset is the first proof that this person owns the address: anything set
 			// up before it (passkeys, an authenticator, linked providers) may be someone else's.
 			s.store.RemoveOtherSignIns(ctx, u.ID)
-			msg += " Passkeys, authenticator apps and linked sign-ins added before your address was confirmed were removed."
+			intro = m.T("mail.password_reset.intro_unverified")
 		}
-		s.sendMail(r, mailChange, u.Email, letter{Subject: "Your password was changed", Intro: msg + " If this wasn't you, contact your administrator."})
+		s.sendMail(r, mailChange, u.Email, letter{text: m, Subject: m.T("mail.password_reset.subject"), Intro: intro})
 	}
 	s.audit(r, store.AuditEvent{Event: "password_set", UserID: u.ID, Detail: map[string]any{"via": t.Kind}})
 	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg.URL("/account")})
@@ -373,9 +378,11 @@ func (s *Server) apiVerifyEmail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if old != "" {
+			m := s.mailText(r, u)
 			s.sendMail(r, mailChange, old, letter{
-				Subject: "Your email address was changed",
-				Intro:   "Your account's email address was changed to " + t.Email + ". If this wasn't you, contact your administrator.",
+				text:    m,
+				Subject: m.T("mail.email_changed.subject"),
+				Intro:   m.T("mail.email_changed.intro", "email", t.Email),
 			})
 		}
 	}
@@ -506,12 +513,14 @@ func (s *Server) Invite(ctx context.Context, email, name string) (*store.User, s
 	link := s.link("reset", tok)
 	s.store.Audit(ctx, &store.AuditEvent{Event: "user_invited", UserID: u.ID})
 	if s.mailer != nil {
+		m := s.mailText(nil, u) // the realm's default language: nobody has chosen one yet
 		err := s.queueMail(ctx, email, letter{
-			Subject:  "You're invited",
-			Intro:    "An account has been created for you. Choose a password to start using it.",
-			Action:   "Choose a password",
+			text:     m,
+			Subject:  m.T("mail.invite.subject"),
+			Intro:    m.T("mail.invite.intro"),
+			Action:   m.T("mail.invite.action"),
 			Link:     link,
-			Note:     "The link works once and expires in " + human(s.cfg.Local.InviteTTL.D()) + ".",
+			Note:     m.T("mail.invite.note", "duration", m.duration(s.cfg.Local.InviteTTL.D())),
 			ValidFor: s.cfg.Local.InviteTTL.D(),
 		})
 		if err != nil {

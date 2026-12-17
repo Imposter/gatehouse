@@ -164,6 +164,69 @@ func (s *Store) AttemptSucceeded(ctx context.Context, userID string) error {
 	})
 }
 
+// ---- account lockout ----------------------------------------------------------------------
+
+// lockoutRow is the login_throttle row of the account lockout (lockout.max_failures): its
+// failed_count counts wrong passwords and codes in the window; locked_until is the window's
+// end while counting, and the lock's end once the account is locked (alerted set).
+const lockoutRow = "lockout"
+
+// LockedOut returns when the account's lockout ends, or 0 when it isn't locked.
+func (s *Store) LockedOut(ctx context.Context, userID string) (int64, error) {
+	var r loginThrottle
+	err := s.q(ctx).Take(&r, "user_id = ? AND source = ?", userID, lockoutRow).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if r.Alerted && r.LockedUntil > now() {
+		return r.LockedUntil, nil
+	}
+	return 0, nil
+}
+
+// RecordLockoutFailure counts a wrong password or code toward the lockout. The window starts
+// at the first failure; the failure that makes max within it locks the account for lock,
+// and lockedUntil (otherwise 0) says so, once. Failures while locked aren't counted: they
+// were refused before being checked.
+func (s *Store) RecordLockoutFailure(ctx context.Context, userID string, max int, window, lock time.Duration) (lockedUntil int64, err error) {
+	err = s.txAccount(ctx, userID, func(tx *gorm.DB) error {
+		lockedUntil = 0
+		t := now()
+		var r loginThrottle
+		err := tx.Take(&r, "user_id = ? AND source = ?", userID, lockoutRow).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		r.UserID, r.Source = userID, lockoutRow
+		switch {
+		case r.Alerted && r.LockedUntil > t:
+			return nil // locked already
+		case r.Alerted || r.LockedUntil <= t:
+			r.FailedCount, r.LockedUntil, r.Alerted = 0, t+int64(window.Seconds()), false // a new window
+		}
+		r.FailedCount++
+		if r.FailedCount >= max {
+			r.FailedCount, r.LockedUntil, r.Alerted = 0, t+int64(lock.Seconds()), true
+			lockedUntil = r.LockedUntil
+		}
+		r.UpdatedAt = t
+		return saveThrottle(tx, &r, "failed_count", "locked_until", "updated_at", "alerted")
+	})
+	return lockedUntil, err
+}
+
+// UnlockAccount ends the account's lockout and clears every guess counter (the per-network
+// pauses too), for an admin. ErrNotFound when the realm has no such user.
+func (s *Store) UnlockAccount(ctx context.Context, userID string) error {
+	if _, err := s.User(ctx, userID); err != nil {
+		return err
+	}
+	return s.AttemptSucceeded(ctx, userID)
+}
+
 // SignedInFrom records a completed sign-in from source: its own guess counters are cleared
 // and the network becomes known (the account keeps its maxKnownSources most recent). The
 // guesses this sign-in itself reserved (a right password, a right code) are taken back from

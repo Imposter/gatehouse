@@ -7,7 +7,10 @@ export interface Theme {
   logo_dark: string;
   favicon: string;
   stylesheet: string;
+  /** Message overrides in every language. */
   strings: Record<string, string>;
+  /** Message overrides for one language each, by locale. */
+  locale_strings?: Record<string, Record<string, string>>;
 }
 
 const loaded = new Map<string, Promise<Theme>>();

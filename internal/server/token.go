@@ -6,6 +6,7 @@ import (
 	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -34,8 +35,24 @@ type AccessClaims struct {
 	Email         string   `json:"email,omitempty"`
 	EmailVerified bool     `json:"email_verified,omitempty"`
 	Roles         []string `json:"roles,omitempty"`
-	Cnf           *cnf     `json:"cnf,omitempty"`
-	Act           *actor   `json:"act,omitempty"` // token exchange: who acts for the subject
+	// ResourceAccess holds the roles of the token's audience (a resource, or the client).
+	ResourceAccess resourceAccess `json:"resource_access,omitempty"`
+	Groups         []string       `json:"groups,omitempty"`
+	// The organization the sign-in is for.
+	OrgID    string   `json:"org_id,omitempty"`
+	OrgSlug  string   `json:"org_slug,omitempty"`
+	OrgName  string   `json:"org_name,omitempty"`
+	OrgRoles []string `json:"org_roles,omitempty"`
+	Cnf      *cnf     `json:"cnf,omitempty"`
+	Act      *actor   `json:"act,omitempty"` // token exchange: who acts for the subject
+	// Extra are claims claim mappers add (signed with the rest; not read back).
+	Extra extraClaims `json:"-"`
+}
+
+func (c AccessClaims) MarshalJSON() ([]byte, error) {
+	type plain AccessClaims
+	b, err := json.Marshal(plain(c))
+	return withExtra(b, err, c.Extra)
 }
 
 // actor is the act claim of RFC 8693 §4.1: the party acting for the token's subject, and
@@ -95,7 +112,22 @@ type idClaims struct {
 	EmailVerified *bool    `json:"email_verified,omitempty"`
 	Name          string   `json:"name,omitempty"`
 	Picture       string   `json:"picture,omitempty"`
+	Locale        string   `json:"locale,omitempty"`
 	Roles         []string `json:"roles,omitempty"`
+	// The authorization claims, as in access tokens (the client's own roles).
+	ResourceAccess resourceAccess `json:"resource_access,omitempty"`
+	Groups         []string       `json:"groups,omitempty"`
+	OrgID          string         `json:"org_id,omitempty"`
+	OrgSlug        string         `json:"org_slug,omitempty"`
+	OrgName        string         `json:"org_name,omitempty"`
+	OrgRoles       []string       `json:"org_roles,omitempty"`
+	Extra          extraClaims    `json:"-"`
+}
+
+func (c idClaims) MarshalJSON() ([]byte, error) {
+	type plain idClaims
+	b, err := json.Marshal(plain(c))
+	return withExtra(b, err, c.Extra)
 }
 
 type tokenResponse struct {
@@ -334,6 +366,14 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "access is no longer allowed")
 		return
 	}
+	// A grant for an organization lasts while the user is a member.
+	if g.OrgID != "" && s.orgFor(ctx, g.OrgID, user.ID) == nil {
+		s.store.RevokeGrant(ctx, g.ID, "", "policy")
+		s.deliveries.poke()
+		s.audit(r, store.AuditEvent{Event: "refresh_denied", ClientID: cl.ID, UserID: g.UserID, GrantID: g.ID, Detail: map[string]any{"reason": "organization"}})
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "access is no longer allowed")
+		return
+	}
 	next, err := s.store.RotateRefresh(ctx, token, g, s.cfg.Tokens.RefreshSliding.D())
 	if errors.Is(err, store.ErrReused) {
 		reuse()
@@ -368,19 +408,22 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 	if aud == "" {
 		aud = cl.ID
 	}
-	roles := s.rolesFor(u)
+	ctx := context.Background()
+	p := s.principalOf(ctx, u)
+	res := s.cfg.Resource(g.Resource)
 	at := AccessClaims{
 		Issuer: s.cfg.Issuer, Subject: u.ID, Audience: aud, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
 		IssuedAt: now, NotBefore: now, Expiry: now + ttl, JTI: store.NewID(), AuthTime: g.AuthTime, GrantID: g.ID,
-		Roles: roles, Cnf: bind,
+		Cnf: bind,
 	}
+	s.fillAccess(ctx, &at, p, cl, res, scopes, g.OrgID)
 	// The email goes to the client and resource only when the email scope was granted
 	// (and shown on the consent screen).
 	if u.EmailVerified && slices.Contains(scopes, "email") {
 		at.Email, at.EmailVerified = u.Email, true
 	}
 	accessAlg := cl.SigningAlg
-	if res := s.cfg.Resource(g.Resource); res != nil {
+	if res != nil {
 		accessAlg = res.SigningAlg
 	}
 	access, err := s.keys.Sign(keys.TypAccess, at, accessAlg)
@@ -403,7 +446,7 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 			idc.SessionID = store.SID(sessionHash)
 		}
 		idc.AMR = strings.Fields(amr)
-		s.profileClaims(&idc, u, scopes, roles)
+		s.profileClaims(ctx, &idc, p, cl, scopes, g.OrgID, config.TokenID)
 		if resp.IDToken, err = s.keys.Sign(keys.TypID, idc, idAlg); err != nil {
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 			return
@@ -413,17 +456,29 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) profileClaims(c *idClaims, u *store.User, scopes []string, roles []string) {
+// profileClaims adds the claims the scopes ask for to an ID token or user info response
+// (kind): the profile, the roles (the realm's and the client's own), groups, the
+// organization and mapped claims.
+func (s *Server) profileClaims(ctx context.Context, c *idClaims, p *principal, cl *client, scopes []string, orgID, kind string) {
+	u := p.user
 	if slices.Contains(scopes, "email") && u.Email != "" {
 		v := u.EmailVerified
 		c.Email, c.EmailVerified = u.Email, &v
 	}
 	if slices.Contains(scopes, "profile") {
-		c.Name, c.Picture = u.Name, u.Picture
+		c.Name, c.Picture, c.Locale = u.Name, u.Picture, u.Locale
 	}
 	if slices.Contains(scopes, "roles") {
-		c.Roles = roles
+		c.Roles = s.realmRoles(p)
+		c.ResourceAccess = newResourceAccess(s.audienceRoles(p, cl, nil))
 	}
+	if f := cl.groupsFormat(); f != "" && slices.Contains(scopes, "groups") {
+		c.Groups = groupsClaim(p, f)
+	}
+	if o := s.orgFor(ctx, orgID, u.ID); o != nil {
+		c.OrgID, c.OrgSlug, c.OrgName, c.OrgRoles = o.ID, o.Slug, o.Name, o.Roles
+	}
+	c.Extra = s.mappedClaims(ctx, p, cl.mappers(), scopes, kind)
 }
 
 // certBindingHolds: a token bound to a certificate is only good with that certificate.
@@ -520,22 +575,43 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 		deny("invalid_token")
 		return
 	}
+	cl, err := s.resolveClient(r.Context(), c.ClientID)
+	if err != nil {
+		deny("invalid_token")
+		return
+	}
 	var out idClaims
-	s.profileClaims(&out, u, scopes, s.rolesFor(u))
+	s.profileClaims(r.Context(), &out, s.principalOf(r.Context(), u), cl, scopes, g.OrgID, config.TokenUserinfo)
 	writeJSON(w, http.StatusOK, userinfo{
-		Subject: u.ID, Email: out.Email, EmailVerified: out.EmailVerified, Name: out.Name, Picture: out.Picture, Roles: out.Roles,
+		Subject: u.ID, Email: out.Email, EmailVerified: out.EmailVerified, Name: out.Name, Picture: out.Picture, Locale: out.Locale, Roles: out.Roles,
+		ResourceAccess: out.ResourceAccess, Groups: out.Groups, OrgID: out.OrgID, OrgSlug: out.OrgSlug, OrgName: out.OrgName, OrgRoles: out.OrgRoles,
+		Extra: out.Extra,
 	})
 }
 
-// userinfo is the UserInfo response (OpenID Connect Core §5.3.2). Every member is always
-// present: those the scopes don't cover as empty strings or null.
+// userinfo is the UserInfo response (OpenID Connect Core §5.3.2). Every standard member is
+// always present: those the scopes don't cover as empty strings or null.
 type userinfo struct {
-	Subject       string   `json:"sub"`
-	Email         string   `json:"email"`
-	EmailVerified *bool    `json:"email_verified"`
-	Name          string   `json:"name"`
-	Picture       string   `json:"picture"`
-	Roles         []string `json:"roles"`
+	Subject        string         `json:"sub"`
+	Email          string         `json:"email"`
+	EmailVerified  *bool          `json:"email_verified"`
+	Name           string         `json:"name"`
+	Picture        string         `json:"picture"`
+	Locale         string         `json:"locale"`
+	Roles          []string       `json:"roles"`
+	ResourceAccess resourceAccess `json:"resource_access,omitempty"`
+	Groups         []string       `json:"groups,omitempty"`
+	OrgID          string         `json:"org_id,omitempty"`
+	OrgSlug        string         `json:"org_slug,omitempty"`
+	OrgName        string         `json:"org_name,omitempty"`
+	OrgRoles       []string       `json:"org_roles,omitempty"`
+	Extra          extraClaims    `json:"-"`
+}
+
+func (u userinfo) MarshalJSON() ([]byte, error) {
+	type plain userinfo
+	b, err := json.Marshal(plain(u))
+	return withExtra(b, err, u.Extra)
 }
 
 // handleRevoke is RFC 7009. Unknown tokens and other clients' tokens are ignored (200).

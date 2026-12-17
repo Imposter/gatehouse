@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -179,11 +180,22 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Captcha  string `json:"captcha"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
 	ctx := r.Context()
+	// An address at an organization's domain signs in through the organization's provider
+	// (home realm discovery): the browser is sent there, and no password is checked.
+	if to := s.homeRealm(ctx, body.Email, r.PathValue("id")); to != "" {
+		writeJSON(w, http.StatusOK, apiRedirect{Redirect: to})
+		return
+	}
+	keys := captchaKeys(r, body.Email)
+	if !s.checkCaptcha(w, r, config.CaptchaPasswordLogin, body.Captcha, captchaBinding(ix), keys) {
+		return
+	}
 	// The hash slot comes first, so a request turned away for lack of one has counted
 	// nothing, and is given back right after the hash. A paused account answers exactly
 	// like a wrong password (and costs the same), so the answer doesn't reveal which
@@ -215,6 +227,7 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.audit(r, ev)
+		s.captchaFailure(ctx, config.CaptchaPasswordLogin, keys)
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 		return
 	}
@@ -385,10 +398,29 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Name     string `json:"name"`
 		Password string `json:"password"`
+		Captcha  string `json:"captcha"`
+		// Attributes are values of the attributes the form asks for.
+		Attributes Attributes `json:"attributes"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
+	if to := s.homeRealm(r.Context(), body.Email, r.PathValue("id")); to != "" {
+		writeJSON(w, http.StatusOK, apiRedirect{Redirect: to})
+		return
+	}
+	attrs, aerr := s.signupAttributes(body.Attributes)
+	if aerr != nil {
+		writeDirectoryError(w, aerr)
+		return
+	}
+	// Every sign-up counts toward a captcha in after_failures mode: each makes an account
+	// and sends an email.
+	keys := captchaKeys(r, "")
+	if !s.checkCaptcha(w, r, config.CaptchaSignup, body.Captcha, captchaBinding(ix), keys) {
+		return
+	}
+	s.captchaFailure(r.Context(), config.CaptchaSignup, keys)
 	email := strings.ToLower(strings.TrimSpace(body.Email))
 	name := strings.TrimSpace(body.Name)
 	if !validEmail(email) || len(name) > 128 {
@@ -403,8 +435,8 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: code})
 		return
 	}
-	if err := s.checkPasswordPolicy(body.Password, email); err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "weak_password"})
+	if code := s.checkNewPassword(r.Context(), body.Password, passwordOwner{Email: email, Name: name}); code != "" {
+		refusePassword(w, code)
 		return
 	}
 	ctx := r.Context()
@@ -417,12 +449,16 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrConflict) {
 		if s.mailer != nil {
 			// Don't reveal that the address has an account: tell its owner instead.
+			// The page's language, not the account's: looking the account up would make this
+			// path slower than the one for a new address.
+			m := s.mailText(r, nil)
 			s.sendMail(r, mailUnsolicited, email, letter{
-				Subject: "You already have an account",
-				Intro:   "Someone (hopefully you) tried to create an account with this address, but you already have one. Sign in, or reset your password here.",
-				Action:  "Reset your password",
+				text:    m,
+				Subject: m.T("mail.account_exists.subject"),
+				Intro:   m.T("mail.account_exists.intro"),
+				Action:  m.T("mail.account_exists.action"),
 				Link:    s.cfg.URL("/ui/forgot"),
-				Note:    "If this wasn't you, you can ignore this email.",
+				Note:    m.T("mail.account_exists.note"),
 			})
 			writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email"})
 			return
@@ -438,6 +474,13 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		s.store.DeleteUser(ctx, u.ID)
 		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
 		return
+	}
+	if len(attrs) > 0 {
+		if err := s.store.SetUserAttributes(ctx, u.ID, attrs, nil); err != nil {
+			s.store.DeleteUser(ctx, u.ID)
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+			return
+		}
 	}
 	s.audit(r, store.AuditEvent{Event: "signup", ClientID: ix.Params.ClientID, UserID: u.ID})
 	if s.mailer != nil {
