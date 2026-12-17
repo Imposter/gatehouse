@@ -552,6 +552,11 @@ func TestSecurityHeadersAndUI(t *testing.T) {
 	if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
 		t.Errorf("asset %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
 	}
+	// The bundled font: served from 'self' (the CSP's font-src) as a font.
+	res, _ = http.Get(e.issuer + "/ui/assets/inter-1.woff2")
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "font/woff2" {
+		t.Errorf("font %d %q", res.StatusCode, res.Header.Get("Content-Type"))
+	}
 }
 
 func TestThemes(t *testing.T) {

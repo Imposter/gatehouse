@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -437,5 +438,43 @@ func TestBuiltPageHasLanguageMarkers(t *testing.T) {
 		if !strings.Contains(string(b), marker) {
 			t.Errorf("ui/dist/index.html lacks %s", marker)
 		}
+	}
+}
+
+// The built UI is self-contained: its stylesheets load fonts (Inter) and images from its own
+// assets only, since the CSP allows 'self' and nothing else.
+func TestBuiltUIIsSelfContained(t *testing.T) {
+	fsys := ui.FS()
+	sheets, _ := fs.Glob(fsys, "assets/*.css")
+	if len(sheets) == 0 {
+		t.Fatal("no stylesheet in ui/dist/assets")
+	}
+	urlRe := regexp.MustCompile(`url\(\s*['"]?([^'")]+)['"]?\s*\)`)
+	fonts := 0
+	for _, name := range sheets {
+		b, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range urlRe.FindAllStringSubmatch(string(b), -1) {
+			ref := m[1]
+			if strings.HasPrefix(ref, "data:") {
+				continue
+			}
+			if strings.Contains(ref, "//") {
+				t.Errorf("%s loads %s from elsewhere", name, ref)
+				continue
+			}
+			target := path.Join(path.Dir(name), ref)
+			if _, err := fs.Stat(fsys, target); err != nil {
+				t.Errorf("%s refers to %s, which isn't in ui/dist", name, ref)
+			}
+			if strings.HasSuffix(ref, ".woff2") {
+				fonts++
+			}
+		}
+	}
+	if fonts == 0 {
+		t.Error("the bundled stylesheet loads no woff2 font")
 	}
 }

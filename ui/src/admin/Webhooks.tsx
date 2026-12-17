@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useUI } from "../App";
 import { ActionError, link, Panel, Pending, Table, useAction, useConsole, useLoad } from "./Console";
+import { PageHeader } from "./components";
 
 /** Webhooks: each endpoint, its deliveries, and sending them again. */
 export function Webhooks({ id: open }: { id?: string }) {
@@ -9,7 +10,7 @@ export function Webhooks({ id: open }: { id?: string }) {
   const { data, err } = useLoad(() => api.webhooks());
   return (
     <>
-      <h1>{t("admin.nav.webhooks")}</h1>
+      <PageHeader title={t("admin.nav.webhooks")} />
       {!data ? (
         <Pending err={err} />
       ) : (
