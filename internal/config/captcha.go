@@ -23,10 +23,11 @@ const (
 	CaptchaPasswordLogin  = "password_login"
 	CaptchaPasswordForgot = "password_forgot"
 	CaptchaDeviceCode     = "device_code"
+	CaptchaEmailCode      = "email_code" // asking for a sign-in code or link by email
 )
 
 // CaptchaFlows lists every flow a captcha can guard.
-var CaptchaFlows = []string{CaptchaSignup, CaptchaPasswordLogin, CaptchaPasswordForgot, CaptchaDeviceCode}
+var CaptchaFlows = []string{CaptchaSignup, CaptchaPasswordLogin, CaptchaPasswordForgot, CaptchaDeviceCode, CaptchaEmailCode}
 
 // Captcha asks people to pass a captcha before sign-up, password sign-in, a password reset
 // request or entering a device code. Off unless provider is set. Verification is done by
@@ -40,7 +41,8 @@ type Captcha struct {
 	// SecretKey (or SecretFile, a file holding it) is for verifying answers.
 	SecretKey  string `yaml:"secret_key"`
 	SecretFile string `yaml:"secret_file"`
-	// On lists the flows to guard: signup, password_login, password_forgot, device_code.
+	// On lists the flows to guard: signup, password_login, password_forgot, device_code,
+	// email_code.
 	// Default: all of them.
 	On []string `yaml:"on"`
 	// Mode: always (every request of a guarded flow needs a captcha; the default) or

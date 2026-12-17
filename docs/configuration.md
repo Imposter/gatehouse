@@ -254,6 +254,14 @@ local:
   link_ttl: 24h                # verify, email-change and admin reset links; default 24h
   reset_ttl: 1h                # forgot-password links; default 1h
   invite_ttl: 168h             # invite links; default 7 days
+  email_code:                  # passwordless sign-in with an emailed code; needs smtp
+    enabled: false             # default false
+    ttl: 10m                   # default 10m, 1m to 1h
+    length: 6                  # digits, 6 to 8; default 6
+    second_factor: false       # also offer an emailed code as a second step; default false
+  magic_link:                  # adds a sign-in link to the same email; needs smtp
+    enabled: false             # default false
+    ttl: 15m                   # default 15m, 1m to 1h
 ```
 
 - `invite`: only admins create accounts, with the CLI or the admin API.
@@ -268,6 +276,20 @@ local:
 - `max_failed_logins` and `lockout` are the per-network throttle (see
   [Security](security.md#lockout)). The account-wide lockout is the separate
   [`lockout`](#account-lockout) section.
+- `email_code` adds "Email me a code" to the sign-in page. Someone enters an address and
+  gets a code that signs them in to that one sign-in, in that browser. The answer is the
+  same whether or not the address has an account, and nothing is sent to an address
+  without a confirmed account. A code works once and allows 5 guesses; guesses count
+  toward the [lockout](#account-lockout) and the per-network throttle like passwords. The
+  method is in `amr` as `otp email`. An account with TOTP or a passkey still has to use it
+  after the code.
+- `magic_link` puts a link in the same email. The link only signs in from the browser that
+  asked for it; opened anywhere else (another device, a mail scanner, someone the email
+  was forwarded to) it signs nobody in and says to type the code instead. `amr` is `email`.
+  See [Security](security.md#sign-in-by-email).
+- `email_code.second_factor` offers an emailed code as the second step next to TOTP,
+  passkeys and SMS. It is weaker (see [Security](security.md#sign-in-by-email)), and it is
+  never asked for on its own: an account with no other factor has no second step.
 
 ## Passwords
 
@@ -348,7 +370,7 @@ captcha:
   provider: turnstile          # turnstile (Cloudflare) | recaptcha_v2 | recaptcha_v3 (Google)
   site_key: 0x4AAAAAAA...      # public: the browser renders the widget with it
   secret_key: ${CAPTCHA_SECRET} # or secret_file; never sent to the browser
-  on: [signup, password_login, password_forgot, device_code] # default: all four
+  on: [signup, password_login, password_forgot, device_code, email_code] # default: all five
   mode: always                 # always (default) | after_failures
   failures: 3                  # after_failures: failures before a captcha is asked for
   failure_window: 1h           # ... counted over this window; default 1h

@@ -446,5 +446,5 @@ var models = []any{
 	&passkeyRow{}, &emailToken{}, &challenge{}, &loginThrottle{}, &loginSource{},
 	&usedJTI{}, &mailOutbox{}, &DeviceCode{}, &rpSession{}, &outboxRow{}, &CIBARequest{},
 	&Group{}, &groupMember{}, &RoleAssignment{}, &UserAttribute{},
-	&Organization{}, &OrgMember{}, &OrgInvite{},
+	&Organization{}, &OrgMember{}, &OrgInvite{}, &LoginCode{},
 }

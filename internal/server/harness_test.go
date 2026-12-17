@@ -549,6 +549,8 @@ type localSettings struct {
 	Forgot            bool           `json:"forgot"`
 	PasswordMinLength int            `json:"password_min_length"`
 	PasswordPolicy    passwordPolicy `json:"password_policy"`
+	EmailCode         bool           `json:"email_code"`
+	MagicLink         bool           `json:"magic_link"`
 }
 
 // interaction loads the interaction the browser is at.

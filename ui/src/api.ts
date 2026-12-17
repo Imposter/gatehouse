@@ -101,6 +101,9 @@ export interface LocalOptions {
   forgot: boolean;
   password_min_length: number;
   password_policy: PasswordPolicy;
+  /** Sign-in with a code sent by email; magic_link: the email has a sign-in link too. */
+  email_code?: boolean;
+  magic_link?: boolean;
 }
 export interface Org {
   id: string;
@@ -276,7 +279,9 @@ export interface TotpSetup {
 
 export interface LoginStep {
   redirect?: string;
-  stage?: "mfa" | "check_email";
+  stage?: "mfa" | "check_email" | "email_code" | "other_browser";
   methods?: string[];
   reason?: string;
+  /** email_code: the email has a sign-in link too. */
+  link?: boolean;
 }
