@@ -65,6 +65,15 @@ Put `--config` before positional arguments
   followed by a second step.
 - **Upstream** sign-ins rely on the provider's own MFA.
 
+## Upstream identities
+
+A provider sign-in is identified by the upstream ID and the provider's account ID (`sub`
+for OpenID Connect, the mapped `claims.sub` for a plain OAuth 2.0 provider such as GitHub's
+numeric user ID), never by email. A new provider identity makes a new account: an email
+address shared with an existing account doesn't link them; people add a provider to their
+account from the account page. Only a verified provider email is stored (see
+[Upstreams](configuration.md#upstreams)).
+
 ## The account page
 
 The account page (`<issuer>/account`) lets people manage:
