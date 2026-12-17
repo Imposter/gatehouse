@@ -152,19 +152,28 @@ func (s *Store) DecideDevice(ctx context.Context, deviceHash string, d DeviceDec
 // after the last one is too fast: the interval grows by 5 seconds (RFC 8628 §3.5) and
 // slowDown is true.
 func (s *Store) PollDevice(ctx context.Context, deviceHash string) (slowDown bool, err error) {
+	return s.poll(ctx, "device_codes", "device_hash", deviceHash)
+}
+
+// poll records a poll of a request the user approves elsewhere (a device authorization, a
+// CIBA request): table's row whose keyCol is key, with last_polled_at and interval_seconds.
+func (s *Store) poll(ctx context.Context, table, keyCol, key string) (slowDown bool, err error) {
 	err = s.tx(ctx, func(tx *gorm.DB) error {
 		slowDown = false
-		var d DeviceCode
-		if err := tx.Take(&d, "device_hash = ? AND realm = ?", deviceHash, s.realm).Error; err != nil {
+		var row struct {
+			LastPolledAt int64 `gorm:"column:last_polled_at"`
+			Interval     int64 `gorm:"column:interval_seconds"`
+		}
+		if err := tx.Table(table).Select("last_polled_at, interval_seconds").Where(keyCol+" = ? AND realm = ?", key, s.realm).Take(&row).Error; err != nil {
 			return notFound(err)
 		}
 		t := now()
 		set := map[string]any{"last_polled_at": t}
-		if d.LastPolledAt != 0 && t-d.LastPolledAt < d.Interval {
+		if row.LastPolledAt != 0 && t-row.LastPolledAt < row.Interval {
 			slowDown = true
-			set["interval_seconds"] = min(d.Interval+5, 60)
+			set["interval_seconds"] = min(row.Interval+5, 60)
 		}
-		return tx.Model(&DeviceCode{}).Where("device_hash = ?", deviceHash).Updates(set).Error
+		return tx.Table(table).Where(keyCol+" = ? AND realm = ?", key, s.realm).Updates(set).Error
 	})
 	return slowDown, err
 }
@@ -172,12 +181,24 @@ func (s *Store) PollDevice(ctx context.Context, deviceHash string) (slowDown boo
 // RedeemDevice atomically marks an approved device authorization used and creates the
 // grant and first refresh token. It returns ErrNotFound if it was already used.
 func (s *Store) RedeemDevice(ctx context.Context, d *DeviceCode, dpopJKT string, absolute, sliding time.Duration) (*Grant, string, error) {
+	g := s.newGrant(d.ClientID, d.UserID, d.Resource, d.Scopes, d.AuthTime, dpopJKT, absolute)
+	refresh, err := s.redeemApproved(ctx, "device_codes", "device_hash", d.DeviceHash, g, sliding)
+	return g, refresh, err
+}
+
+func (s *Store) newGrant(clientID, userID, resource string, scopes []string, authTime int64, dpopJKT string, absolute time.Duration) *Grant {
 	t := now()
-	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: d.ClientID, UserID: d.UserID, Resource: d.Resource, Scopes: d.Scopes, AuthTime: d.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT}
+	return &Grant{ID: NewID(), Realm: s.realm, ClientID: clientID, UserID: userID, Resource: resource, Scopes: scopes, AuthTime: authTime,
+		CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT}
+}
+
+// redeemApproved marks table's approved, unused row whose keyCol is key used, and creates
+// grant g and its first refresh token. It returns ErrNotFound if the row was already used.
+func (s *Store) redeemApproved(ctx context.Context, table, keyCol, key string, g *Grant, sliding time.Duration) (string, error) {
 	refresh := NewSecret()
 	err := s.tx(ctx, func(tx *gorm.DB) error {
-		res := tx.Model(&DeviceCode{}).Where("device_hash = ? AND realm = ? AND status = ? AND used_at IS NULL", d.DeviceHash, s.realm, DeviceApproved).
-			Updates(map[string]any{"used_at": t, "grant_id": g.ID})
+		res := tx.Table(table).Where(keyCol+" = ? AND realm = ? AND status = ? AND used_at IS NULL", key, s.realm, DeviceApproved).
+			Updates(map[string]any{"used_at": now(), "grant_id": g.ID})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -189,5 +210,5 @@ func (s *Store) RedeemDevice(ctx context.Context, d *DeviceCode, dpopJKT string,
 		}
 		return insertRefresh(tx, refresh, g, sliding)
 	})
-	return g, refresh, err
+	return refresh, err
 }

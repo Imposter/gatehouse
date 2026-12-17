@@ -52,7 +52,7 @@ var realmIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 // issuer is under another realm's on the same host can't start with one of them, or its
 // routes and the other realm's would be the same.
 var ReservedSegments = []string{".well-known", "jwks.json", "authorize", "token", "revoke", "userinfo", "logout",
-	"register", "login", "callback", "account", "resume", "api", "theme", "ui", "admin", "healthz", "introspect", "device_authorization", "device", "par"}
+	"register", "login", "callback", "account", "resume", "api", "theme", "ui", "admin", "healthz", "introspect", "device_authorization", "device", "par", "bc-authorize"}
 
 // RealmID is the realm this configuration is for.
 func (c *Config) RealmID() string { return c.realmID }

@@ -121,6 +121,16 @@ func (rt *Router) RunMail(ctx context.Context) {
 	wg.Wait()
 }
 
+// RunDeliveries runs every realm's notification worker (Server.RunDeliveries) until ctx is
+// done and they have finished.
+func (rt *Router) RunDeliveries(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, s := range rt.realms {
+		wg.Go(func() { s.RunDeliveries(ctx) })
+	}
+	wg.Wait()
+}
+
 // Close releases what the realms share (the Redis client).
 func (rt *Router) Close() error { return rt.realms[0].Close() }
 

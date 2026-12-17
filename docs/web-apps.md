@@ -31,7 +31,10 @@ A server-side web app uses Gatehouse as a normal OpenID Connect provider.
 5. **Logout** (RP-initiated): send the browser to `<issuer>/logout` with `id_token_hint`,
    `post_logout_redirect_uri` (which must be listed in `post_logout_redirect_uris`) and
    optionally `state`. With a valid hint for the current session, Gatehouse signs out at once
-   and redirects. Otherwise the user confirms on a logout page.
+   and redirects. Otherwise the user confirms on a logout page. With a
+   `backchannel_logout_uri`, the client is also told server to server, by a logout token
+   naming the session's `sid`, whenever the session ends, wherever that happens
+   ([back-channel logout](configuration.md#back-channel-logout)).
 6. **Revocation** (RFC 7009): `POST <issuer>/revoke` with the client's credentials. Revoking
    a refresh or access token revokes its whole grant.
 7. **Introspection** (RFC 7662): `POST <issuer>/introspect` with the client's credentials and

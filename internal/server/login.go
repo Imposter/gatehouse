@@ -28,12 +28,22 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		return "", errLoginRefused
 	}
 	// A new sign-in always gets a new session (no fixation); the old one ends.
-	if old := s.cookieValue(r, cookieSession); old != "" {
-		s.store.RevokeSession(ctx, store.Hash(old), "")
-	}
 	sid, sess, err := s.store.CreateSession(ctx, user.ID, method, amr, r.UserAgent(), ipFrom(ctx), s.cfg.Tokens.SessionMax.D())
 	if err != nil {
 		return "", err
+	}
+	if old := s.cookieValue(r, cookieSession); old != "" {
+		oldHash := store.Hash(old)
+		// The same user signing in again (to confirm it's them, say) stays signed in to the
+		// clients the old session signed them in to: those move to the new session. Anyone
+		// else's clients are sent a back-channel logout.
+		if prev, err := s.store.SessionByHash(ctx, oldHash); err == nil && prev.UserID == user.ID {
+			if err := s.store.MoveRPSessions(ctx, oldHash, sess.IDHash); err != nil {
+				s.dbWarn("clients of the replaced session not moved", err)
+			}
+		}
+		s.store.RevokeSession(ctx, oldHash, "")
+		s.deliveries.poke()
 	}
 	s.setCookie(w, cookieSession, sid, s.cfg.Tokens.SessionMax.D())
 	// This network is now known: guesses from elsewhere can't pause the account for it.

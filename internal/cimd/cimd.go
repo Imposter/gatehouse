@@ -55,6 +55,10 @@ type Document struct {
 	JWKS       *jose.JSONWebKeySet `json:"-"`
 	JWKSURI    string              `json:"-"`
 	Host       string              `json:"-"`
+	// BackchannelLogoutURI receives the client's logout tokens: https, on the client_id's
+	// host (OpenID Connect Back-Channel Logout 1.0 §2.2).
+	BackchannelLogoutURI             string `json:"-"`
+	BackchannelLogoutSessionRequired bool   `json:"-"`
 }
 
 // Cache stores fetched documents (the database, in production).
@@ -328,19 +332,21 @@ func (f *Fetcher) fetch(ctx context.Context, clientID string) ([]byte, time.Dura
 // should, so validation can refuse a member that is there at all (client_secret), or there
 // with the wrong type, as well as one that is missing.
 type published struct {
-	ClientID                member[string]
-	ClientName              member[string]
-	ClientURI               member[string]
-	LogoURI                 member[string]
-	RedirectURIs            member[[]string]
-	GrantTypes              member[[]string]
-	ResponseTypes           member[[]string]
-	TokenEndpointAuthMethod member[string]
-	IDTokenAlg              member[string]
-	JWKS                    member[json.RawMessage]
-	JWKSURI                 member[string]
-	ClientSecret            member[json.RawMessage]
-	ClientSecretExpiresAt   member[json.RawMessage]
+	ClientID                         member[string]
+	ClientName                       member[string]
+	ClientURI                        member[string]
+	LogoURI                          member[string]
+	RedirectURIs                     member[[]string]
+	GrantTypes                       member[[]string]
+	ResponseTypes                    member[[]string]
+	TokenEndpointAuthMethod          member[string]
+	IDTokenAlg                       member[string]
+	JWKS                             member[json.RawMessage]
+	JWKSURI                          member[string]
+	ClientSecret                     member[json.RawMessage]
+	ClientSecretExpiresAt            member[json.RawMessage]
+	BackchannelLogoutURI             member[string]
+	BackchannelLogoutSessionRequired member[bool]
 }
 
 // member is one member of a JSON object.
@@ -373,19 +379,21 @@ func (d *published) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	fields := map[string]interface{ decode(json.RawMessage) }{
-		"client_id":                    &d.ClientID,
-		"client_name":                  &d.ClientName,
-		"client_uri":                   &d.ClientURI,
-		"logo_uri":                     &d.LogoURI,
-		"redirect_uris":                &d.RedirectURIs,
-		"grant_types":                  &d.GrantTypes,
-		"response_types":               &d.ResponseTypes,
-		"token_endpoint_auth_method":   &d.TokenEndpointAuthMethod,
-		"id_token_signed_response_alg": &d.IDTokenAlg,
-		"jwks":                         &d.JWKS,
-		"jwks_uri":                     &d.JWKSURI,
-		"client_secret":                &d.ClientSecret,
-		"client_secret_expires_at":     &d.ClientSecretExpiresAt,
+		"client_id":                           &d.ClientID,
+		"client_name":                         &d.ClientName,
+		"client_uri":                          &d.ClientURI,
+		"logo_uri":                            &d.LogoURI,
+		"redirect_uris":                       &d.RedirectURIs,
+		"grant_types":                         &d.GrantTypes,
+		"response_types":                      &d.ResponseTypes,
+		"token_endpoint_auth_method":          &d.TokenEndpointAuthMethod,
+		"id_token_signed_response_alg":        &d.IDTokenAlg,
+		"jwks":                                &d.JWKS,
+		"jwks_uri":                            &d.JWKSURI,
+		"client_secret":                       &d.ClientSecret,
+		"client_secret_expires_at":            &d.ClientSecretExpiresAt,
+		"backchannel_logout_uri":              &d.BackchannelLogoutURI,
+		"backchannel_logout_session_required": &d.BackchannelLogoutSessionRequired,
 	}
 	for name, v := range members {
 		if f, ok := fields[name]; ok {
@@ -465,6 +473,21 @@ func (f *Fetcher) validate(clientID, host string, raw []byte) (*Document, error)
 			return nil, refuse("redirect URI host %q is not allowed for this client", u.Hostname())
 		}
 		out.RedirectURIs = append(out.RedirectURIs, s)
+	}
+	if m := doc.BackchannelLogoutURI; m.present {
+		v := m.value
+		u, err := url.Parse(v)
+		if !m.valid || err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || strings.Contains(v, "#") ||
+			(u.Port() != "" && u.Port() != "443") || !strings.EqualFold(u.Hostname(), host) {
+			return nil, refuse("backchannel_logout_uri must be an https URL on the client_id's host")
+		}
+		out.BackchannelLogoutURI = v
+	}
+	if m := doc.BackchannelLogoutSessionRequired; m.present {
+		if !m.valid {
+			return nil, refuse("backchannel_logout_session_required must be a boolean")
+		}
+		out.BackchannelLogoutSessionRequired = m.value
 	}
 	if v := doc.ClientURI.value; strings.HasPrefix(v, "https://") {
 		out.ClientURI = v

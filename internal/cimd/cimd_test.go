@@ -180,3 +180,33 @@ func TestGuardedTransportRefusesLoopback(t *testing.T) {
 		t.Errorf("connected to loopback: %v", err)
 	}
 }
+
+// A document may name a back-channel logout URI (OpenID Connect Back-Channel Logout 1.0)
+// on the client_id's own host only.
+func TestBackchannelLogoutURI(t *testing.T) {
+	with := func(extra string) string { return strings.Replace(good, `"client_name"`, extra+`,"client_name"`, 1) }
+	for name, c := range map[string]struct {
+		doc string
+		ok  bool
+	}{
+		"own host":       {with(`"backchannel_logout_uri":"https://claude.ai/logout","backchannel_logout_session_required":true`), true},
+		"other host":     {with(`"backchannel_logout_uri":"https://claude.com/logout"`), false},
+		"http":           {with(`"backchannel_logout_uri":"http://claude.ai/logout"`), false},
+		"port":           {with(`"backchannel_logout_uri":"https://claude.ai:8443/logout"`), false},
+		"not a string":   {with(`"backchannel_logout_uri":1`), false},
+		"not a boolean":  {with(`"backchannel_logout_session_required":"yes"`), false},
+		"userinfo":       {with(`"backchannel_logout_uri":"https://u@claude.ai/logout"`), false},
+		"without logout": {good, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := New(cimdConfig(t), &memCache{m: map[string][]byte{}}, rt(func(*http.Request) *http.Response { return resp(200, "application/json", c.doc) }))
+			doc, err := f.Get(context.Background(), "https://claude.ai/meta")
+			if c.ok != (err == nil) {
+				t.Fatalf("ok %v, err %v", c.ok, err)
+			}
+			if name == "own host" && (doc.BackchannelLogoutURI != "https://claude.ai/logout" || !doc.BackchannelLogoutSessionRequired) {
+				t.Errorf("document %+v", doc)
+			}
+		})
+	}
+}

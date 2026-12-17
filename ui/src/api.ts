@@ -159,6 +159,22 @@ export interface Account {
   csrf: string;
   theme: string;
 }
+/** A sign-in request (CIBA) waiting for the user, on the account page. */
+export interface CIBARequest {
+  id: string;
+  client: Client;
+  binding_message?: string;
+  scopes: string[];
+  resource?: Resource;
+  created_at: number;
+  expires_at: number;
+  /** What approving needs that this sign-in lacks. */
+  needs?: "reauth" | "mfa";
+}
+export interface CIBARequests {
+  requests: CIBARequest[];
+  reauth_url: string;
+}
 export interface Redirect {
   redirect: string;
 }

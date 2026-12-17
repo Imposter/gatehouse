@@ -49,8 +49,15 @@ type client struct {
 	RequirePAR             bool                  // authorization requests only through PAR (RFC 9126)
 	RequireSigned          bool                  // authorization requests only as signed request objects (RFC 9101)
 	DPoPBound              bool                  // every token request must carry a DPoP proof (RFC 9449)
-	public                 bool
-	checkSecret            func(string) bool
+	// Back-channel logout (OpenID Connect Back-Channel Logout 1.0): where its logout tokens
+	// go, and whether each must name a session.
+	BackchannelLogoutURI             string
+	BackchannelLogoutSessionRequired bool
+	// CIBA: poll or ping, the ping endpoint, and what the approving sign-in must be.
+	CIBAMode, CIBANotifyURI  string
+	CIBARecentLogin, CIBAMFA bool
+	public                   bool
+	checkSecret              func(string) bool
 }
 
 func (c *client) allowsGrant(gt string) bool { return slices.Contains(c.GrantTypes, gt) }
@@ -74,6 +81,9 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			GrantTypes: c.GrantTypes, AuthMethods: c.AuthMethods(), JWKS: c.KeySet(), JWKSURI: c.JWKSURI,
 			BoundTokens: c.CertificateBoundTokens, Exchange: c.TokenExchange,
 			RequirePAR: c.RequirePAR, RequireSigned: c.RequireSignedRequestObject, DPoPBound: c.DPoPBoundAccessTokens,
+			BackchannelLogoutURI: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
+			CIBAMode: c.BackchannelTokenDeliveryMode, CIBANotifyURI: c.BackchannelClientNotificationEndpoint,
+			CIBARecentLogin: c.CIBARequireRecentLogin, CIBAMFA: c.CIBARequireMFA,
 			public: c.Public(), checkSecret: c.CheckSecret,
 		}
 		cl.TLSKind, cl.TLSValue = c.TLSIdentity()
@@ -90,7 +100,8 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			return nil, errUnknownClient
 		}
 		return &client{ID: id, Name: doc.ClientName, Kind: kindCIMD, Host: doc.Host, RedirectURIs: doc.RedirectURIs, Theme: s.cfg.CIMD.Theme, SigningAlg: doc.IDTokenAlg,
-			GrantTypes: defaultGrants, AuthMethods: []string{doc.AuthMethod}, JWKS: doc.JWKS, JWKSURI: doc.JWKSURI, public: doc.AuthMethod == config.AuthNone}, nil
+			GrantTypes: defaultGrants, AuthMethods: []string{doc.AuthMethod}, JWKS: doc.JWKS, JWKSURI: doc.JWKSURI, public: doc.AuthMethod == config.AuthNone,
+			BackchannelLogoutURI: doc.BackchannelLogoutURI, BackchannelLogoutSessionRequired: doc.BackchannelLogoutSessionRequired}, nil
 	}
 	if s.cfg.DCR.Enabled {
 		d, err := s.store.DCRClient(ctx, id)
@@ -118,6 +129,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 		return &client{
 			ID: id, Name: meta.ClientName, Kind: kindDCR, RedirectURIs: meta.RedirectURIs,
 			SigningAlg: meta.IDTokenAlg, GrantTypes: defaultGrants, AuthMethods: methods, JWKS: set,
+			BackchannelLogoutURI: meta.BackchannelLogoutURI, BackchannelLogoutSessionRequired: meta.BackchannelLogoutSessionRequired,
 			public: meta.TokenEndpointAuthMethod == config.AuthNone && secretHash == "",
 			checkSecret: func(sec string) bool {
 				return secretHash != "" && subtle.ConstantTimeCompare([]byte(store.Hash(sec)), []byte(secretHash)) == 1
