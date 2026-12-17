@@ -96,9 +96,9 @@ func r8OldStore(t *testing.T) (database string, users []*User) {
 	if err := old.db.Exec(`ALTER TABLE users ADD COLUMN locale TEXT NOT NULL DEFAULT ''`).Error; err != nil {
 		t.Fatal(err)
 	}
-	// And migrations 020 and 021's columns.
+	// And migrations 020, 021 and 025's columns.
 	for _, q := range []string{`ALTER TABLE auth_codes ADD COLUMN org_id TEXT NOT NULL DEFAULT ''`, `ALTER TABLE grants ADD COLUMN org_id TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE identities ADD COLUMN claims TEXT NOT NULL DEFAULT ''`} {
+		`ALTER TABLE identities ADD COLUMN claims TEXT NOT NULL DEFAULT ''`, `ALTER TABLE grants ADD COLUMN amr TEXT NOT NULL DEFAULT ''`} {
 		if err := old.db.Exec(q).Error; err != nil {
 			t.Fatal(err)
 		}

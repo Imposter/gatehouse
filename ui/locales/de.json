@@ -277,6 +277,8 @@
   "error.actions_pending": "Schließe zuerst die Schritte oben ab.",
   "error.terms_required": "Akzeptiere die Nutzungsbedingungen, um fortzufahren.",
   "error.terms_changed": "Die Bedingungen haben sich geändert. Lade die Seite neu, um die neue Version zu lesen.",
+  "mfa.step_up": "Diese App verlangt eine stärkere Anmeldung. Bestätige mit einem zweiten Schritt, dass du es bist.",
+  "error.unmet_authentication_requirements": "Diese App braucht eine stärkere Anmeldung, als dein Konto bieten kann.",
   "mail.footer_link": "Falls die Schaltfläche nicht funktioniert, fügen Sie diesen Link in Ihren Browser ein:",
   "mail.duration.days#one": "{n} Tag",
   "mail.duration.days#other": "{n} Tagen",

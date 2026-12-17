@@ -275,6 +275,8 @@
   "error.actions_pending": "先に上の手順を完了してください。",
   "error.terms_required": "続行するには利用規約に同意してください。",
   "error.terms_changed": "規約が変更されました。新しいバージョンを読むにはページを再読み込みしてください。",
+  "mfa.step_up": "このアプリはより強力なサインインを求めています。2 つ目の手順で本人であることを確認してください。",
+  "error.unmet_authentication_requirements": "このアプリには、お使いのアカウントでは提供できない、より強力なサインインが必要です。",
   "mail.footer_link": "ボタンが使えない場合は、このリンクをブラウザーに貼り付けてください：",
   "mail.duration.days#other": "{n} 日",
   "mail.duration.hours#other": "{n} 時間",

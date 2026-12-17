@@ -58,7 +58,9 @@ services: **client credentials**, **`private_key_jwt`**, **mTLS** client auth an
 (**RFC 8705**), **introspection** (**RFC 7662**) and **token exchange** (**RFC 8693**). For
 TVs and CLIs: **device authorization** (**RFC 8628**); for call centers and tills: **CIBA**
 (poll and ping), approved on the account page. **Back-channel logout**. Hardening: **PAR** (**RFC 9126**),
-signed request objects (**RFC 9101**), **JARM** and **DPoP** (**RFC 9449**).
+signed request objects (**RFC 9101**), **JARM** and **DPoP** (**RFC 9449**). **ACR levels**
+with `acr_values`, essential `acr` claims and **step-up** (**RFC 9470** helpers in the Go
+verifier).
 
 </td>
 </tr>

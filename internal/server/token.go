@@ -31,6 +31,7 @@ type AccessClaims struct {
 	Expiry        int64    `json:"exp"`
 	JTI           string   `json:"jti"`
 	AuthTime      int64    `json:"auth_time,omitempty"` // a user's tokens only
+	ACR           string   `json:"acr,omitempty"`       // the level the sign-in reached (acr.levels)
 	GrantID       string   `json:"grant_id,omitempty"`  // a user's tokens only
 	Email         string   `json:"email,omitempty"`
 	EmailVerified bool     `json:"email_verified,omitempty"`
@@ -104,6 +105,7 @@ type idClaims struct {
 	IssuedAt      int64    `json:"iat"`
 	Expiry        int64    `json:"exp"`
 	AuthTime      int64    `json:"auth_time"`
+	ACR           string   `json:"acr,omitempty"`
 	Nonce         string   `json:"nonce,omitempty"`
 	SessionID     string   `json:"sid,omitempty"`
 	AMR           []string `json:"amr,omitempty"`
@@ -414,7 +416,7 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 	at := AccessClaims{
 		Issuer: s.cfg.Issuer, Subject: u.ID, Audience: aud, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
 		IssuedAt: now, NotBefore: now, Expiry: now + ttl, JTI: store.NewID(), AuthTime: g.AuthTime, GrantID: g.ID,
-		Cnf: bind,
+		ACR: s.acrOf(g.AMR), Cnf: bind,
 	}
 	s.fillAccess(ctx, &at, p, cl, res, scopes, g.OrgID)
 	// The email goes to the client and resource only when the email scope was granted
@@ -440,7 +442,7 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 		idc := idClaims{
 			Issuer: s.cfg.Issuer, Subject: u.ID, Audience: cl.ID, AuthorizedBy: cl.ID, IssuedAt: now,
 			Expiry: now + int64(s.cfg.Tokens.IDTokenTTL.D().Seconds()), AuthTime: g.AuthTime, Nonce: nonce,
-			AccessHash: halfHash(idAlg, access),
+			ACR: at.ACR, AccessHash: halfHash(idAlg, access),
 		}
 		if sessionHash != "" {
 			idc.SessionID = store.SID(sessionHash)

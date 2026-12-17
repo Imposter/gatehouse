@@ -130,6 +130,8 @@ export interface Interaction {
   captcha?: CaptchaSettings;
   reauth?: boolean;
   methods?: string[];
+  /** The user is signed in; the app asks for a stronger sign-in (a second step). */
+  step_up?: boolean;
   theme: string;
   client?: Client;
   providers?: Provider[];

@@ -419,6 +419,16 @@ var migrations = []*gormigrate.Migration{
 			return nil
 		},
 	},
+	{
+		// How the user signed in for a grant, for its tokens' acr.
+		ID: "025_grant_amr",
+		Migrate: func(tx *gorm.DB) error {
+			if tx.Migrator().HasColumn("grants", "amr") {
+				return nil
+			}
+			return tx.Exec(`ALTER TABLE grants ADD COLUMN amr TEXT NOT NULL DEFAULT ''`).Error
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references

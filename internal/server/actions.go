@@ -99,6 +99,19 @@ func (s *Server) missingAttributes(ctx context.Context, u *store.User) bool {
 	return false
 }
 
+// interactionActions are the user's pending actions for this sign-in: theirs, and a second
+// factor to set up when the request needs an acr level only one can reach.
+func (s *Server) interactionActions(ctx context.Context, ix *store.Interaction, u *store.User, sess *store.Session) []string {
+	actions := s.pendingActions(ctx, u)
+	if !slices.Contains(actions, config.ActionConfigureMFA) && sess != nil && s.acrEnrolment(ctx, ix, u, sess.AMR) {
+		actions = append(actions, config.ActionConfigureMFA)
+		slices.SortStableFunc(actions, func(a, b string) int {
+			return slices.Index(config.RequiredActions, a) - slices.Index(config.RequiredActions, b)
+		})
+	}
+	return actions
+}
+
 // needsRecentSignIn: the actions whose account changes need a recent sign-in.
 func needsRecentSignIn(actions []string) bool {
 	return slices.Contains(actions, config.ActionConfigureTOTP) || slices.Contains(actions, config.ActionConfigureMFA)
@@ -108,7 +121,7 @@ func needsRecentSignIn(actions []string) bool {
 // reports whether the sign-in may go on.
 func (s *Server) proceedActions(w http.ResponseWriter, r *http.Request, interactionID string, ix *store.Interaction, u *store.User, sess *store.Session) bool {
 	ctx := r.Context()
-	actions := s.pendingActions(ctx, u)
+	actions := s.interactionActions(ctx, ix, u, sess)
 	if len(actions) == 0 {
 		return true
 	}
@@ -169,7 +182,8 @@ func (s *Server) apiGetActions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out := apiActions{Actions: s.pendingActions(r.Context(), u), CSRF: ix.CSRF}
+	sess, _ := s.currentSession(r)
+	out := apiActions{Actions: s.interactionActions(r.Context(), ix, u, sess), CSRF: ix.CSRF}
 	if out.Actions == nil {
 		out.Actions = []string{}
 	}
@@ -205,11 +219,12 @@ func (s *Server) apiAcceptTerms(w http.ResponseWriter, r *http.Request) {
 
 // apiActionsContinue goes back to the sign-in once every action is done.
 func (s *Server) apiActionsContinue(w http.ResponseWriter, r *http.Request) {
-	_, u, ok := s.actionsInteraction(w, r, true)
+	ix, u, ok := s.actionsInteraction(w, r, true)
 	if !ok {
 		return
 	}
-	if left := s.pendingActions(r.Context(), u); len(left) > 0 {
+	sess, _ := s.currentSession(r)
+	if left := s.interactionActions(r.Context(), ix, u, sess); len(left) > 0 {
 		writeJSON(w, http.StatusConflict, apiActionsPending{Error: "actions_pending", Actions: left})
 		return
 	}

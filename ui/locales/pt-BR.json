@@ -277,6 +277,8 @@
   "error.actions_pending": "Conclua primeiro as etapas acima.",
   "error.terms_required": "Aceite os termos de serviço para continuar.",
   "error.terms_changed": "Os termos mudaram. Recarregue a página para ler a nova versão.",
+  "mfa.step_up": "Este aplicativo pede um acesso mais seguro. Confirme que é você com uma segunda etapa.",
+  "error.unmet_authentication_requirements": "Este aplicativo precisa de um acesso mais seguro do que sua conta pode oferecer.",
   "mail.footer_link": "Se o botão não funcionar, cole este link no seu navegador:",
   "mail.duration.days#one": "{n} dia",
   "mail.duration.days#other": "{n} dias",

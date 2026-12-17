@@ -277,6 +277,8 @@
   "error.actions_pending": "Finish the steps above first.",
   "error.terms_required": "Accept the terms of service to continue.",
   "error.terms_changed": "The terms changed. Reload the page to read the new version.",
+  "mfa.step_up": "This app asks for a stronger sign-in. Confirm it's you with a second step.",
+  "error.unmet_authentication_requirements": "This app needs a stronger sign-in than your account can provide.",
   "mail.footer_link": "If the button doesn't work, paste this link into your browser:",
   "mail.duration.days#one": "{n} day",
   "mail.duration.days#other": "{n} days",

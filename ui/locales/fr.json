@@ -277,6 +277,8 @@
   "error.actions_pending": "Terminez d'abord les étapes ci-dessus.",
   "error.terms_required": "Acceptez les conditions d'utilisation pour continuer.",
   "error.terms_changed": "Les conditions ont changé. Rechargez la page pour lire la nouvelle version.",
+  "mfa.step_up": "Cette application demande une connexion plus forte. Confirmez votre identité avec une deuxième étape.",
+  "error.unmet_authentication_requirements": "Cette application exige une connexion plus forte que celle que votre compte peut fournir.",
   "mail.footer_link": "Si le bouton ne fonctionne pas, collez ce lien dans votre navigateur :",
   "mail.duration.days#one": "{n} jour",
   "mail.duration.days#other": "{n} jours",

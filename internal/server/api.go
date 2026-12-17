@@ -141,7 +141,13 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 		out.Stage = "logout"
 	case ix.UserID == "" && ix.PendingUserID != "":
 		out.Stage = "mfa"
-		out.mfaStage = &mfaStage{Methods: s.mfaMethods(r.Context(), ix.PendingUserID)}
+		out.mfaStage = &mfaStage{}
+		if u, err := s.store.User(r.Context(), ix.PendingUserID); err == nil {
+			out.mfaStage.Methods = s.offeredFactors(r.Context(), ix, u)
+			if ix.Params.StepUp != nil {
+				out.mfaStage.StepUp = true
+			}
+		}
 	case ix.UserID == "":
 		out.Stage = "login"
 		out.loginStage = &loginStage{
@@ -254,6 +260,8 @@ type apiLocal struct {
 
 type mfaStage struct {
 	Methods []string `json:"methods"`
+	// StepUp: the user is signed in, and the app asks for a stronger sign-in.
+	StepUp bool `json:"step_up,omitempty"`
 }
 
 type approvalStage struct {

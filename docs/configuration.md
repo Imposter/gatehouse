@@ -440,6 +440,48 @@ terms:
 - With `terms.required`, users accept the current `version` once, at their next sign-in.
   The page links to `url`. Each realm can have its own.
 
+## ACR levels and step-up
+
+Authentication context classes (OpenID Connect `acr`) are off unless levels are listed.
+
+```yaml
+acr:
+  levels:                      # weakest first
+    - {value: "urn:example:acr:basic"}            # any sign-in
+    - {value: "urn:example:acr:mfa", amr: [mfa]}  # a second factor (or a passkey)
+    - {value: "urn:example:acr:hwk", amr: [hwk]}  # a passkey
+clients:
+  - client_id: payments
+    require_acr: "urn:example:acr:mfa"   # every sign-in to this client
+resources:
+  - url: https://api.example.com/payments
+    require_acr: "urn:example:acr:mfa"   # every sign-in for tokens for it
+```
+
+- A level is reached when the sign-in's `amr` has every method in its `amr` list, or a
+  stronger level is reached. Tokens (ID and access, refreshed ones too) carry the strongest
+  level reached as `acr`. Discovery lists `acr_values_supported`, says
+  `claims_parameter_supported: true`, and adds `acr` to `claims_supported`.
+- Apps ask with `acr_values` (voluntary, in order of preference) or the `claims` parameter
+  (`{"id_token": {"acr": {"essential": true, "values": [...]}}}`; only `acr` is read), also
+  inside [request objects](#authorization-request-hardening). The first level asked for
+  that the session reached, or can reach with a second step, is used. A voluntary request
+  out of reach goes on with what the sign-in reached; an essential one, or `require_acr`,
+  fails with `unmet_authentication_requirements`.
+- **Step-up.** When the session is short of the level and the user has a factor that
+  reaches it, the sign-in page asks for that second step only, not the password again. The
+  new session has the combined `amr` and a new `auth_time`. With `prompt=none` the app gets
+  `interaction_required`. When only a factor the user hasn't set up yet would reach a level
+  that must be reached, they set one up first (the `configure_mfa`
+  [required action](accounts.md#required-actions)).
+- `max_age` works as before: an older session signs in again.
+- There is no "remember this device" to skip the second step. It would be a long-lived
+  bearer cookie that stands in for a factor, so a copied cookie would pass for MFA, and
+  `amr` and `acr` would claim a second factor the sign-in didn't use. Use longer sessions
+  (`tokens.session_max_ttl`) instead.
+- Resource servers check `acr` and `auth_time` and answer RFC 9470's
+  `insufficient_user_authentication`; the Go [`verifier`](resource-servers.md#step-up) does both.
+
 ## SMS
 
 Codes by text message: a second factor, and the check that a number people add on the
@@ -1040,9 +1082,10 @@ asymmetric algorithm; `typ` `oauth-authz-req+jwt`, `JWT` or none). `iss` is the 
 `aud` is the issuer, `exp` is at most 10 minutes away (and `nbf`, if set, at most 10 minutes
 ago), and a `jti`, if set, is accepted once. The claims are the authorization request's
 parameters (`response_type`, `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`,
-`code_challenge_method`, `prompt`, `max_age`, `resource`, `response_mode`, `dpop_jkt`), and
-only they count: parameters outside the request object are ignored, except `client_id`, which
-must match. Encrypted request objects and the `claims` parameter are not supported.
+`code_challenge_method`, `prompt`, `max_age`, `resource`, `response_mode`, `dpop_jkt`,
+`acr_values`, and `claims` with [acr levels](#acr-levels-and-step-up)), and only they count:
+parameters outside the request object are ignored, except `client_id`, which must match.
+Encrypted request objects are not supported, nor `claims` without acr levels.
 `request_uri` takes only URNs from the PAR endpoint; Gatehouse never fetches a request object
 from a URL (discovery says `request_uri_parameter_supported: false`).
 

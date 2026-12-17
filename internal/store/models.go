@@ -139,6 +139,9 @@ type Grant struct {
 	// OrgID is the organization the grant is for, or "": its tokens name it while the user
 	// is a member.
 	OrgID string `gorm:"column:org_id;not null;default:''" json:"org_id,omitempty"`
+	// AMR is how the user signed in for the grant (the session's amr), which its tokens'
+	// acr is worked out from, refreshed ones too.
+	AMR string `gorm:"column:amr;not null;default:''" json:"amr,omitempty"`
 	OwnedByUser
 }
 

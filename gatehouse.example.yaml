@@ -95,6 +95,14 @@ local:
 #   url: https://example.com/terms
 #   required: true
 
+# Levels of assurance (acr): tokens say which one the sign-in reached; apps ask for one with
+# acr_values, and clients or resources can require one (require_acr). A short session is
+# stepped up with a second factor.
+# acr:
+#   levels:
+#     - {value: "urn:example:acr:basic"}
+#     - {value: "urn:example:acr:mfa", amr: [mfa]}
+
 # Codes by text message, as a second factor (off by default; NIST calls SMS restricted).
 # sms:
 #   provider: twilio                     # twilio_verify | twilio | webhook

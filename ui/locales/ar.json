@@ -285,6 +285,8 @@
   "error.actions_pending": "أكمل الخطوات أعلاه أولًا.",
   "error.terms_required": "وافق على شروط الخدمة للمتابعة.",
   "error.terms_changed": "تغيّرت الشروط. أعد تحميل الصفحة لقراءة الإصدار الجديد.",
+  "mfa.step_up": "يطلب هذا التطبيق تسجيل دخول أقوى. أكّد هويتك بخطوة ثانية.",
+  "error.unmet_authentication_requirements": "يحتاج هذا التطبيق إلى تسجيل دخول أقوى مما يمكن أن يوفره حسابك.",
   "mail.footer_link": "إذا لم يعمل الزر، فالصق هذا الرابط في متصفحك:",
   "mail.duration.days#zero": "{n} يوم",
   "mail.duration.days#one": "يوم واحد",
