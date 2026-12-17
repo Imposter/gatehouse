@@ -76,6 +76,11 @@ func (s *Server) adminInvite(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminResetLink(w http.ResponseWriter, r *http.Request) {
 	link, err := s.ResetLink(r.Context(), r.PathValue("id"))
+	var re *ErrRefused
+	if errors.As(err, &re) {
+		writeDirectoryError(w, err)
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return

@@ -477,7 +477,7 @@ func (CIBARequest) TableName() string { return "ciba_requests" }
 // userTables are the tables whose rows belong to a user (user_id references users (id)).
 var userTables = []string{"sessions", "grants", "consents", "identities", "passwords", "totp",
 	"recovery_codes", "passkeys", "email_tokens", "login_throttle", "login_sources",
-	"group_members", "user_roles", "user_attributes", "org_members"}
+	"group_members", "user_roles", "user_attributes", "org_members", "directory_disabled", "scim_users"}
 
 // models is every table, in an order that creates referenced tables first.
 var models = []any{
@@ -487,4 +487,5 @@ var models = []any{
 	&usedJTI{}, &mailOutbox{}, &DeviceCode{}, &rpSession{}, &outboxRow{}, &CIBARequest{},
 	&Group{}, &groupMember{}, &RoleAssignment{}, &UserAttribute{},
 	&Organization{}, &OrgMember{}, &OrgInvite{}, &LoginCode{}, &webhookDelivery{}, &ConfigEntity{}, &configVersion{},
+	&directoryJob{}, &directoryDisabled{}, &SCIMUser{}, &SCIMGroup{},
 }

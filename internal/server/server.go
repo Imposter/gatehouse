@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	ldap "github.com/go-ldap/ldap/v3"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"go.opentelemetry.io/otel/trace"
 
@@ -118,6 +119,11 @@ type Server struct {
 	webhookHTTP   *http.Client
 	webhookWorker deliveryWorker
 	metrics       *metrics.Metrics
+	// LDAP directories' connections (ldap.go), made on first use; ldapDial replaces how
+	// they connect (tests).
+	ldapMu   sync.Mutex
+	ldapDirs map[string]*directory
+	ldapDial func(*directory) (*ldap.Conn, error)
 }
 
 // cfg is the realm's configuration in use. A request that reads it more than once may see
@@ -474,6 +480,8 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("GET "+p+"/admin/api/v1/webhooks/{id}/deliveries", needView, s.adminWebhookDeliveries)
 		admin("POST "+p+"/admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver", needOperate, s.adminRedeliverWebhook)
 		admin("POST "+p+"/admin/api/v1/webhooks/{id}/test", needOperate, s.adminTestWebhook)
+		admin("GET "+p+"/admin/api/v1/directories", needView, s.adminDirectories)
+		admin("POST "+p+"/admin/api/v1/directories/{id}/sync", needOperate, s.adminSyncDirectory)
 	}
 	if s.cfg().Console() != nil {
 		api("GET "+p+"/admin/api/v1/console/session", s.adminConsoleSession)

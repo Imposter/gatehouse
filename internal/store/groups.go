@@ -212,6 +212,9 @@ func (s *Store) DeleteGroup(ctx context.Context, name string) error {
 			}
 			return err
 		}
+		if err := deleteSCIMGroup(tx, g.ID); err != nil {
+			return err
+		}
 		if err := tx.Where("group_id = ?", g.ID).Delete(&groupMember{}).Error; err != nil {
 			return err
 		}

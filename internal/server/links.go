@@ -344,6 +344,10 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
+	if s.directoryBacked(ctx, u.ID) {
+		writeJSON(w, http.StatusConflict, apiError{Error: "directory_account"}) // the directory owns the password
+		return
+	}
 	if err := s.store.SetPassword(ctx, u.ID, hash); err != nil {
 		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
 		return
@@ -583,6 +587,9 @@ func (s *Server) ResetLink(ctx context.Context, userID string) (string, error) {
 	}
 	if u.Email == "" {
 		return "", errors.New("the user has no email address to sign in with")
+	}
+	if s.directoryBacked(ctx, u.ID) {
+		return "", refused(http.StatusConflict, "directory_account", "the user signs in with a directory (ldap) password, which the directory resets")
 	}
 	tok, err := s.store.CreateEmailToken(ctx, u.ID, "reset", u.Email, s.cfg().Local.LinkTTL.D())
 	if err != nil {

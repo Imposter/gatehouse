@@ -317,6 +317,8 @@ type RateLimits struct {
 	Register  int `yaml:"register"`
 	// Login covers password, second-factor, sign-up and email-link calls. Default 20.
 	Login int `yaml:"login"`
+	// SCIM covers the provisioning API (per address, like the rest). Default 600.
+	SCIM int `yaml:"scim"`
 }
 
 type Admin struct {
@@ -444,6 +446,10 @@ type Config struct {
 	Webhooks       []*Webhook    `yaml:"webhooks"`
 	Metrics        Metrics       `yaml:"metrics"`
 	Telemetry      Telemetry     `yaml:"telemetry"`
+	// LDAP are directories people sign in to with the password form (directory.go).
+	LDAP []*LDAP `yaml:"ldap"`
+	// SCIM is the provisioning service at /scim/v2 (directory.go).
+	SCIM SCIM `yaml:"scim"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
 
@@ -674,6 +680,7 @@ func (c *Config) finish(baseDir string) error {
 	def(&c.RateLimits.API, 120)
 	def(&c.RateLimits.Register, 10)
 	def(&c.RateLimits.Login, 20)
+	def(&c.RateLimits.SCIM, 600)
 
 	if err := c.finishSigning(baseDir); err != nil {
 		return err
@@ -738,8 +745,8 @@ func (c *Config) finish(baseDir string) error {
 		return err
 	}
 
-	if len(c.Upstreams) == 0 && !c.LocalEnabled() && !c.PasskeysEnabled() {
-		return errors.New("configure an upstream identity provider, or enable local (password) accounts")
+	if len(c.Upstreams) == 0 && !c.LocalEnabled() && !c.PasskeysEnabled() && len(c.LDAP) == 0 {
+		return errors.New("configure an upstream identity provider or a directory (ldap), or enable local (password) accounts")
 	}
 	c.upstreams = map[string]*Upstream{}
 	for _, up := range c.Upstreams {
@@ -788,6 +795,12 @@ func (c *Config) finish(baseDir string) error {
 		return err
 	}
 	if err := c.finishACR(); err != nil {
+		return err
+	}
+	if err := c.finishLDAP(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishSCIM(baseDir); err != nil {
 		return err
 	}
 

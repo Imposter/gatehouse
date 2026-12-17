@@ -35,6 +35,9 @@ type Metrics struct {
 	deliveries   metric.Int64Counter
 	stepUps      metric.Int64Counter
 	terms        metric.Int64Counter
+	directory    metric.Int64Counter
+	dirChanges   metric.Int64Counter
+	scim         metric.Int64Counter
 }
 
 // New makes the instruments from mp, and a build_info gauge for version. nil mp: nil.
@@ -62,6 +65,9 @@ func New(mp metric.MeterProvider, version string) (*Metrics, error) {
 	counter(&m.deliveries, "gatehouse.outbox_deliveries", "Delivery attempts from the outboxes, by realm, queue (mail, backchannel, webhook) and result (delivered, retry, failed).", "{attempt}")
 	counter(&m.stepUps, "gatehouse.step_ups", "Sessions sent to sign in again for a stronger authentication level (step-up), by realm.", "{step_up}")
 	counter(&m.terms, "gatehouse.terms_accepted", "Terms of service accepted, by realm.", "{acceptance}")
+	counter(&m.directory, "gatehouse.directory_operations", "LDAP directory operations, by realm, directory (a configured ID), operation (search, bind, sync) and result (found, not_found, success, failure, error).", "{operation}")
+	counter(&m.dirChanges, "gatehouse.directory_changes", "Changes the LDAP directories made to accounts, by realm, directory and change (disabled, enabled, group_added, group_removed).", "{change}")
+	counter(&m.scim, "gatehouse.scim_requests", "SCIM provisioning requests, by realm, client (a configured SCIM client ID, or \"none\"), resource (Users, Groups, other), method and status.", "{request}")
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +171,28 @@ func (m *Metrics) StepUp(realm string) {
 func (m *Metrics) TermsAccepted(realm string) {
 	if m != nil {
 		add(m.terms, realmAttr(realm))
+	}
+}
+
+// Directory records an LDAP directory operation.
+func (m *Metrics) Directory(realm, directory, operation, result string) {
+	if m != nil {
+		add(m.directory, realmAttr(realm), attribute.String("directory", directory), attribute.String("operation", operation), attribute.String("result", result))
+	}
+}
+
+// DirectoryChange records a change a directory made to an account.
+func (m *Metrics) DirectoryChange(realm, directory, change string) {
+	if m != nil {
+		add(m.dirChanges, realmAttr(realm), attribute.String("directory", directory), attribute.String("change", change))
+	}
+}
+
+// SCIM records a SCIM request.
+func (m *Metrics) SCIM(realm, client, resource, method string, status int) {
+	if m != nil {
+		add(m.scim, realmAttr(realm), attribute.String("client", client), attribute.String("resource", resource),
+			attribute.String("method", KnownMethod(method)), attribute.Int("status", status))
 	}
 }
 

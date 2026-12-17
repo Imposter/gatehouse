@@ -350,6 +350,12 @@ func (s *Store) SetInteractionPending(ctx context.Context, idHash, userID, amr s
 	return s.updateInteraction(ctx, idHash, map[string]any{"pending_user_id": userID, "pending_amr": amr})
 }
 
+// SetInteractionDirectory records the directory (LDAP provider) whose password signed the
+// interaction's user in, for the session once the second step is done.
+func (s *Store) SetInteractionDirectory(ctx context.Context, idHash, provider string) error {
+	return s.updateInteraction(ctx, idHash, map[string]any{"upstream_id": provider})
+}
+
 // CompleteInteraction marks an interaction finished; it returns false if it already was.
 func (s *Store) CompleteInteraction(ctx context.Context, idHash string) (bool, error) {
 	res := s.q(ctx).Model(&Interaction{}).Where("id_hash = ? AND realm = ? AND completed_at IS NULL", idHash, s.realm).Update("completed_at", now())
