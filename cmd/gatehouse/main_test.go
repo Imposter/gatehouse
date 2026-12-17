@@ -101,6 +101,7 @@ func TestConfigFlagAnywhere(t *testing.T) {
 		{"--config", cfgPath, "users", "reset-link", id},
 		{"users", "--config", cfgPath, "reset-link", id},
 		{"users", "reset-link", "--config=" + cfgPath, id},
+		{"users", "unlock", id, "--config", cfgPath},
 		{"audit", "--limit", "5", "--config", cfgPath},
 		{"--config", cfgPath, "check-config"},
 		{"check-config", "--config", cfgPath},
@@ -113,6 +114,7 @@ func TestConfigFlagAnywhere(t *testing.T) {
 	for _, args := range [][]string{
 		{"users", "invite", "x@example.com", "X", "--confg", cfgPath}, // misspelled flag
 		{"users", "reset-link", id, "extra", "--config", cfgPath},     // too many arguments
+		{"users", "unlock", "no-such-user", "--config", cfgPath},      // unknown user
 		{"check-config", "stray", "--config", cfgPath},                // argument nobody reads
 		{"keygen", "ES256", "--config"},                               // a flag is not a file name
 	} {

@@ -1,7 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { ApiError } from "./api";
+import { ApiError, type PasswordPolicy } from "./api";
 import { useUI } from "./App";
 import { passkeyErrorCode } from "./passkeyError";
+import type { Strings } from "./strings";
 
 /** Shared form pieces. All styling is class-based (the CSP forbids inline styles). */
 
@@ -31,6 +32,7 @@ export function Field(props: {
   autoFocus?: boolean;
   inputMode?: "numeric" | "text" | "email";
   minLength?: number;
+  maxLength?: number;
   required?: boolean;
 }) {
   const id = "f-" + props.label.replace(/\W+/g, "-").toLowerCase();
@@ -47,6 +49,7 @@ export function Field(props: {
         autoFocus={props.autoFocus}
         inputMode={props.inputMode}
         minLength={props.minLength}
+        maxLength={props.maxLength}
         required={props.required ?? true}
         aria-describedby={props.hint ? id + "-hint" : undefined}
       />
@@ -99,6 +102,14 @@ export function Form({
       </div>
     </form>
   );
+}
+
+/** The hint under a new-password field: what the policy asks for, in plain words. */
+export function passwordHint(t: Strings, p: PasswordPolicy): string {
+  const parts = [t("password.hint", { n: String(p.min_length) })];
+  if (p.require_classes) parts.push(t("password.hint_classes", { n: String(p.require_classes) }));
+  parts.push(t(p.breach_check ? "password.hint_breach" : "password.hint_common"));
+  return parts.join(" ");
 }
 
 /** A key, for passkey buttons. Decorative: the button's text says what it does. */

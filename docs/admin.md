@@ -16,6 +16,7 @@ gatehouse users list [QUERY]
 gatehouse users invite EMAIL [NAME]
 gatehouse users reset-link ID      one-time set-password link
 gatehouse users reset-mfa ID       remove TOTP, recovery codes and passkeys
+gatehouse users unlock ID          end a lockout and clear the account's guess counters
 gatehouse users disable ID | enable ID | delete ID
 gatehouse grants list [--user ID] [--client ID] [--all]
 gatehouse grants revoke ID
@@ -48,6 +49,7 @@ log. It takes the realm's `admin` token or the top-level one.
 | `POST /admin/api/v1/users/{id}/reset-mfa` | Remove second factors and passkeys. |
 | `POST /admin/api/v1/users/{id}/disable` | Disable a user. Their refreshes then fail. |
 | `POST /admin/api/v1/users/{id}/enable` | Enable a user. |
+| `POST /admin/api/v1/users/{id}/unlock` | End the account's [lockout](configuration.md#account-lockout) and clear its guess counters (the per-network pauses too). `204`, or `404` for an unknown user. |
 | `GET /admin/api/v1/grants?user_id=&client_id=&all=true` | List grants. |
 | `POST /admin/api/v1/grants/{id}/revoke` | Revoke a grant. |
 | `GET /admin/api/v1/audit?event=&limit=` | Audit events: newest first, up to 1000, default 100. |

@@ -51,6 +51,10 @@ type Options struct {
 	// BackchannelTransport delivers logout tokens to metadata-document and registered
 	// clients. nil: the address-guarded transport. (Configured clients' go directly.)
 	BackchannelTransport http.RoundTripper
+	// BreachCheckURL replaces the Have I Been Pwned range API (the hash prefix is appended).
+	BreachCheckURL string
+	// CaptchaVerifyURL replaces the captcha provider's siteverify endpoint.
+	CaptchaVerifyURL string
 }
 
 type Server struct {
@@ -78,6 +82,11 @@ type Server struct {
 	// worker's wake-up.
 	bcConfigured, bcOther *http.Client
 	deliveries            deliveryWorker
+	// The breach check's API and client (passwords.breach_check).
+	pwnedURL  string
+	pwnedHTTP *http.Client
+	captcha   *captchaVerifier // nil without captcha
+	failures  failureCounts    // for captcha after_failures mode, without Redis
 }
 
 func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Server, error) {
@@ -94,6 +103,13 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	}
 	if s.upHTTP == nil {
 		s.upHTTP = &http.Client{Timeout: 10 * time.Second}
+	}
+	s.pwnedURL, s.pwnedHTTP = opts.BreachCheckURL, &http.Client{}
+	if s.pwnedURL == "" {
+		s.pwnedURL = defaultPwnedURL
+	}
+	if cfg.Captcha.Enabled() {
+		s.captcha = newCaptchaVerifier(&cfg.Captcha, opts.CaptchaVerifyURL)
 	}
 	s.cimd = cimd.New(&cfg.CIMD, st, opts.CIMDTransport)
 	s.jwks = jwks.New(opts.JWKSTransport)
@@ -301,6 +317,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("POST "+p+"/admin/api/v1/users/{id}/reset-mfa", s.adminResetMFA)
 		admin("POST "+p+"/admin/api/v1/users/{id}/disable", s.adminSetDisabled(true))
 		admin("POST "+p+"/admin/api/v1/users/{id}/enable", s.adminSetDisabled(false))
+		admin("POST "+p+"/admin/api/v1/users/{id}/unlock", s.adminUnlock)
 		admin("GET "+p+"/admin/api/v1/grants", s.adminGrants)
 		admin("POST "+p+"/admin/api/v1/grants/{id}/revoke", s.adminRevokeGrant)
 		admin("GET "+p+"/admin/api/v1/audit", s.adminAudit)

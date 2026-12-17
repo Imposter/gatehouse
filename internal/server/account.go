@@ -103,6 +103,7 @@ type apiSecurity struct {
 	AMR               []string         `json:"amr"`
 	Features          accountFeatures  `json:"features"`
 	PasswordMinLength int              `json:"password_min_length"`
+	PasswordPolicy    passwordPolicy   `json:"password_policy"`
 }
 
 // accountFeatures are the account page's optional parts that this deployment offers.
@@ -168,6 +169,7 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 			Email:    s.mailer != nil,
 		},
 		PasswordMinLength: s.cfg.Local.PasswordMinLength,
+		PasswordPolicy:    policyOf(s.cfg),
 	}
 }
 
@@ -298,8 +300,8 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	if err := s.checkPasswordPolicy(body.New, user.Email); err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "weak_password"})
+	if code := s.checkNewPassword(ctx, body.New, passwordOwner{Email: user.Email, Name: user.Name}); code != "" {
+		refusePassword(w, code)
 		return
 	}
 	newHash, err := hashPassword(ctx, body.New)

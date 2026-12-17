@@ -49,7 +49,15 @@ passkeys.
 - **Without SMTP**, admins hand out links. `gatehouse users reset-link ID` (or
   `POST /admin/api/v1/users/{id}/reset-link`) returns a one-time set-password link.
 
-Lockout, rate limits and email limits are described in [Security](security.md).
+- **Passwords** must meet the [password policy](configuration.md#passwords): long enough,
+  not common, not built from the account's email or name and, if the breach check is on,
+  not known from data breaches. The pages that set a password show the policy.
+- **Locked accounts** ([`lockout`](configuration.md#account-lockout), off by default): after
+  too many wrong passwords and codes the owner gets an email; password sign-in waits until
+  the lock ends, the owner resets the password, or an admin runs
+  `gatehouse users unlock ID`.
+
+Lockout, captchas, rate limits and email limits are described in [Security](security.md).
 
 Put `--config` before positional arguments
 (`gatehouse users invite --config gatehouse.yaml a@example.com Alice`), or set

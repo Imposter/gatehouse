@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -147,6 +148,8 @@ func human(d time.Duration) string {
 		return fmt.Sprintf("%d hours", int(d.Hours()))
 	case d >= time.Hour:
 		return "an hour"
+	case d >= 2*time.Minute && d%time.Minute == 0:
+		return fmt.Sprintf("%d minutes", int(d.Minutes()))
 	}
 	return d.String()
 }
@@ -174,7 +177,8 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Email string `json:"email"`
+		Email   string `json:"email"`
+		Captcha string `json:"captcha"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
@@ -183,6 +187,11 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, apiEmailSent{Email: false})
 		return
 	}
+	keys := captchaKeys(r, "")
+	if !s.checkCaptcha(w, r, config.CaptchaPasswordForgot, body.Captcha, "", keys) {
+		return
+	}
+	s.captchaFailure(r.Context(), config.CaptchaPasswordForgot, keys) // every request counts
 	// The answer is the same whether or not the address has an account.
 	// A request the mail limits refuse makes no link, so it can't replace a working one.
 	if login, err := s.store.PasswordLogin(r.Context(), body.Email); err == nil && !login.User.Disabled &&
@@ -213,12 +222,13 @@ type apiEmailSent struct {
 // apiLinkInfo is what a link from an email is for. Account and Name, when set, are present
 // even if empty.
 type apiLinkInfo struct {
-	Kind              string  `json:"kind"`
-	Email             string  `json:"email"`
-	PasswordMinLength int     `json:"password_min_length"`
-	Confirm           string  `json:"confirm,omitempty"` // session, password or login: what confirming takes
-	Account           *string `json:"account,omitempty"`
-	Name              *string `json:"name,omitempty"`
+	Kind              string         `json:"kind"`
+	Email             string         `json:"email"`
+	PasswordMinLength int            `json:"password_min_length"`
+	PasswordPolicy    passwordPolicy `json:"password_policy"`
+	Confirm           string         `json:"confirm,omitempty"` // session, password or login: what confirming takes
+	Account           *string        `json:"account,omitempty"`
+	Name              *string        `json:"name,omitempty"`
 }
 
 // apiInspectLink says what a link is for, without using it.
@@ -237,7 +247,7 @@ func (s *Server) apiInspectLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg.Local.PasswordMinLength}
+	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg.Local.PasswordMinLength, PasswordPolicy: policyOf(s.cfg)}
 	if t.Kind == "verify" || t.Kind == "email_change" {
 		// What confirming takes: the signed-in session of the account that asked, or its
 		// password; otherwise the user signs in first.
@@ -279,8 +289,12 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	if err := s.checkPasswordPolicy(body.Password, peek.Email); err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "weak_password"})
+	who := passwordOwner{Email: peek.Email, Name: strings.TrimSpace(body.Name)}
+	if u, err := s.store.User(ctx, peek.UserID); err == nil && who.Name == "" {
+		who.Name = u.Name
+	}
+	if code := s.checkNewPassword(ctx, body.Password, who); code != "" {
+		refusePassword(w, code)
 		return
 	}
 	hash, err := hashPassword(ctx, body.Password) // before the link is spent

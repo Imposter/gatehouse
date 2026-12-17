@@ -65,7 +65,9 @@ signed request objects (**RFC 9101**), **JARM** and **DPoP** (**RFC 9449**).
 
 ### 🛡 Strict by default
 **PKCE S256 for every client**, exact redirect URIs, **rotating refresh tokens** with reuse
-detection, asymmetric signing only and a **strict CSP** with no inline code.
+detection, asymmetric signing only and a **strict CSP** with no inline code. A NIST-style
+**password policy** with an optional breached-password check, **captchas** (Cloudflare
+Turnstile, Google reCAPTCHA) and an optional account **lockout**.
 
 </td>
 <td width="50%" valign="top">
@@ -188,6 +190,7 @@ gatehouse users list [QUERY]
 gatehouse users invite EMAIL [NAME]
 gatehouse users reset-link ID      one-time set-password link
 gatehouse users reset-mfa ID       remove TOTP, recovery codes and passkeys
+gatehouse users unlock ID          end a lockout
 gatehouse users disable ID | enable ID | delete ID
 gatehouse grants list [--user ID] [--client ID] [--all]
 gatehouse grants revoke ID
@@ -229,7 +232,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 |---|---|
 | [Configuration](docs/configuration.md) | Every key: realms, upstreams, local accounts, passkeys, SMTP, roles, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |
-| [Security](docs/security.md) | Protocol and browser protections, lockout, rate limits, email limits, reporting a vulnerability |
+| [Security](docs/security.md) | Protocol and browser protections, password policy, captchas, lockout, rate limits, email limits, reporting a vulnerability |
 | [Signing keys](docs/signing.md) | The ten algorithms, choosing one per client or resource, key rotation |
 | [Theming](docs/theming.md) | `theme.json`, tokens, strings, logos, CSP rules, replacing the UI |
 | [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, introspection, protected resource metadata |

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useUI } from "../App";
 import { api, ApiError, go, type Account, type TotpSetup } from "../api";
 import { passkeyCreate, passkeysSupported, type PasskeyCreation } from "../passkey";
-import { Alert, errorCode, Field, Form } from "../ui";
+import { Alert, errorCode, Field, Form, passwordHint } from "../ui";
 
 /** Profile, password, two-step verification, passkeys, linked sign-ins and account deletion. */
 
@@ -138,8 +138,9 @@ export function Password({ data, reload }: { data: Account; reload: Reload }) {
           value={next}
           onChange={setNext}
           autoComplete="new-password"
-          minLength={sec.password_min_length}
-          hint={t("password.hint", { n: String(sec.password_min_length) })}
+          minLength={sec.password_policy.min_length}
+          maxLength={sec.password_policy.max_length}
+          hint={passwordHint(t, sec.password_policy)}
         />
       </Form>
       <Alert code={remove.err} />

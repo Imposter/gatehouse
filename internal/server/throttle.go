@@ -50,6 +50,9 @@ func prefixKey(ip string, v4, v6 int) string {
 // guesses spread over many networks. That ceiling pauses password sign-in from networks
 // the owner hasn't signed in from before, and emails the owner when it trips.
 func (s *Server) attempt(r *http.Request, userID, email string) bool {
+	if s.lockedOut(r, userID) {
+		return false
+	}
 	max := s.cfg.Local.MaxFailedLogins
 	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, s.cfg.Local.Lockout.D())
 	if err != nil {
@@ -70,6 +73,9 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 // so the budget is max_failed_logins for the whole account, wherever the guesses come from.
 // When it runs out the owner is told: someone has their password.
 func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
+	if s.lockedOut(r, u.ID) {
+		return false
+	}
 	max := s.cfg.Local.MaxFailedLogins
 	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg.Local.Lockout.D())
 	if err != nil {
@@ -102,6 +108,7 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) {
 	if kind == store.ThrottleCode {
 		alertAt = 2 * s.cfg.Local.MaxFailedLogins
 	}
+	s.countTowardLockout(r, u)
 	alert, err := s.store.RecordFailure(context.WithoutCancel(r.Context()), u.ID, kind, alertAt)
 	if err != nil {
 		s.dbWarn("failed sign-in not recorded", err)
@@ -116,6 +123,54 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) {
 		return
 	}
 	s.sendMail(r, mailSecurity, u.Email, letter{Subject: "Many failed sign-in attempts", Intro: "There were many wrong passwords or codes for your account today. If this wasn't you, someone may be guessing: consider changing your password, and adding a passkey or an authenticator app."})
+}
+
+// lockedOut reports whether the account is locked (lockout.max_failures). A locked account
+// is refused before its password or code is checked, and answers like a wrong password, so
+// the lock doesn't reveal that the account exists. A database error counts as locked: the
+// guess counting fails closed the same way.
+func (s *Server) lockedOut(r *http.Request, userID string) bool {
+	if !s.cfg.Lockout.Enabled() {
+		return false
+	}
+	until, err := s.store.LockedOut(r.Context(), userID)
+	if err != nil {
+		s.dbWarn("account lockout not read", err)
+		return true
+	}
+	return until > 0
+}
+
+// countTowardLockout counts a wrong password or code toward the account's lockout, and
+// when it locks the account, records it and (with notify_user) emails the owner: the lock
+// is temporary, and nobody but an admin or the owner's own reset link lifts it sooner.
+func (s *Server) countTowardLockout(r *http.Request, u *store.User) {
+	l := &s.cfg.Lockout
+	if !l.Enabled() {
+		return
+	}
+	until, err := s.store.RecordLockoutFailure(context.WithoutCancel(r.Context()), u.ID, l.MaxFailures, l.Window.D(), l.Duration.D())
+	if err != nil {
+		s.dbWarn("failure not counted toward the lockout", err)
+		return
+	}
+	if until == 0 {
+		return
+	}
+	s.audit(r, store.AuditEvent{Event: "account_locked_out", UserID: u.ID, Detail: map[string]any{"until": until, "failures": l.MaxFailures}})
+	if !l.Notify() || u.Email == "" || !s.allowNotice(r.Context(), "lockout:"+u.ID, l.Duration.D()) {
+		return
+	}
+	link := ""
+	if s.cfg.LocalEnabled() && s.mailer != nil {
+		link = s.cfg.URL("/ui/forgot")
+	}
+	l2 := letter{Subject: "Your account is locked for now", Intro: "There were too many wrong passwords or codes for your account, so signing in with a password is locked for " +
+		human(l.Duration.D()) + ". Passkeys and linked sign-ins still work. If this wasn't you, someone may be guessing your password: once the lock ends, consider changing it, and adding a passkey or an authenticator app."}
+	if link != "" {
+		l2.Action, l2.Link, l2.Note = "Reset your password", link, "Resetting your password from this email also ends the lock."
+	}
+	s.sendMail(r, mailSecurity, u.Email, l2)
 }
 
 // onceEvery lets an event through at most once per period per key (in memory).

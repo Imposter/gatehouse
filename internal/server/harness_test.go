@@ -218,6 +218,10 @@ type env struct {
 	// hooks receives back-channel notifications: at {hooks} in the test's YAML, and as the
 	// transport of metadata-document and registered clients' ones.
 	hooks *hookServer
+	// pwned is the fake breached-password API (passwords.breach_check).
+	pwned *fakePwned
+	// captcha is the fake captcha provider's siteverify endpoint.
+	captcha *fakeCaptcha
 }
 
 const (
@@ -231,7 +235,7 @@ type envOpt func(cfg *string)
 
 func newEnv(t *testing.T, extraYAML ...string) *env {
 	t.Helper()
-	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), jwks: &cimdDocs{hits: map[string]int{}, docs: map[string]string{}}, webCSec: "web-secret-value", hooks: newHookServer(t)}
+	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), jwks: &cimdDocs{hits: map[string]int{}, docs: map[string]string{}}, webCSec: "web-secret-value", hooks: newHookServer(t), pwned: newFakePwned(t), captcha: newFakeCaptcha(t)}
 	for i, x := range extraYAML {
 		extraYAML[i] = strings.ReplaceAll(x, "{hooks}", e.hooks.srv.URL)
 	}
@@ -331,7 +335,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 		"assets/app-1.js": {Data: []byte("console.log(1)")},
 	}
 	e.mail = &fakeMailer{}
-	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, UI: ui, Logger: slog.New(slog.DiscardHandler)}
+	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", UI: ui, Logger: slog.New(slog.DiscardHandler)}
 	if e.cfg.SMTP.Enabled() {
 		opts.Mailer = e.mail
 	}
@@ -530,14 +534,16 @@ type interactionView struct {
 	Reauth       bool           `json:"reauth"`
 	Passkeys     bool           `json:"passkeys"`
 	Local        *localSettings `json:"local"`
+	Captcha      *apiCaptcha    `json:"captcha"`
 }
 
 type localSettings struct {
-	Enabled           bool     `json:"enabled"`
-	Signup            bool     `json:"signup"`
-	SignupDomains     []string `json:"signup_domains"`
-	Forgot            bool     `json:"forgot"`
-	PasswordMinLength int      `json:"password_min_length"`
+	Enabled           bool           `json:"enabled"`
+	Signup            bool           `json:"signup"`
+	SignupDomains     []string       `json:"signup_domains"`
+	Forgot            bool           `json:"forgot"`
+	PasswordMinLength int            `json:"password_min_length"`
+	PasswordPolicy    passwordPolicy `json:"password_policy"`
 }
 
 // interaction loads the interaction the browser is at.
