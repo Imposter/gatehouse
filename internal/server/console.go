@@ -437,12 +437,17 @@ func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
 		writeDirectoryError(w, err)
 		return
 	}
-	list := []adminClientItem{}
+	counts, err := s.store.CountActiveGrantsByClient(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+		return
+	}
+	list := []adminClientDetail{}
 	for _, e := range ents {
-		list = append(list, s.clientItem(e))
+		list = append(list, adminClientDetail{adminClientItem: s.clientItem(e), ActiveGrants: counts[e.Name]})
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Clients []adminClientItem `json:"clients"`
+		Clients []adminClientDetail `json:"clients"`
 	}{list})
 }
 

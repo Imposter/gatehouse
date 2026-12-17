@@ -194,7 +194,7 @@ are refused too, as are `secret_hash` and `secret_file`: secrets are made by Gat
 
 | Method and path | Level | |
 |---|---|---|
-| `GET /admin/api/v1/clients` | V | Every client: `client_id`, `name`, `public`, `redirect_uris`, `first_party`, and `source`, `spec` (its definition), `has_secret`, `created_at`/`updated_at` and `created_by`/`updated_by` (runtime ones), and `problem` for one left out. |
+| `GET /admin/api/v1/clients` | V | Every client: `client_id`, `name`, `public`, `redirect_uris`, `first_party`, and `source`, `spec` (its definition), `has_secret`, `created_at`/`updated_at` and `created_by`/`updated_by` (runtime ones), `problem` for one left out, and `active_grants` (grants neither revoked nor expired). |
 | `POST /admin/api/v1/clients` | A, fresh | A definition: add a client. `201 {"entity", "secret"}`. |
 | `GET /admin/api/v1/clients/{id}` | V | One client: the list's fields and `active_grants` ([shape](#one-client)). |
 | `PUT /admin/api/v1/clients/{id}` | A, fresh | Replace a runtime client's definition. Its secret is kept. |
@@ -314,8 +314,7 @@ as the page's last user.
 
 #### One client
 
-`GET /admin/api/v1/clients/{id}` (the list's items have the same fields but
-`active_grants`):
+`GET /admin/api/v1/clients/{id}` (the list's items have the same fields):
 
 ```
 {
