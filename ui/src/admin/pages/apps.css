@@ -1,0 +1,60 @@
+/* The Applications pages (clients, resources, roles, SAML): the editor's layout beside its
+   SectionNav, the form grid, the sticky save bar, and a few list cells. Tokens only, as in
+   admin.css; every class is gh-admin-apps-*. */
+
+.gh-admin-apps-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.gh-admin-apps-lock { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--gh-color-muted); }
+
+.gh-admin-apps-note { display: flex; align-items: flex-start; gap: 0.5rem; color: var(--gh-color-muted); font-size: 0.8125rem; }
+.gh-admin-apps-note .gh-admin-icon { margin-top: 0.125rem; }
+
+/* A list cell: the name above its ID. */
+.gh-admin-apps-name { display: flex; flex-direction: column; min-width: 9rem; }
+.gh-admin-apps-name > .gh-admin-mono { color: var(--gh-color-muted); font-weight: 400; font-size: 0.75rem; }
+.gh-admin-apps-grants { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.gh-admin-apps-grants .gh-badge { font-family: var(--gh-font-mono, ui-monospace, monospace); font-size: 0.6875rem; }
+.gh-admin-apps-nowrap { white-space: nowrap; }
+.gh-admin-apps-kind { display: inline-block; min-width: 6rem; }
+.gh-admin-apps-by { color: var(--gh-color-muted); }
+
+/* The editor: the section list beside the form. */
+.gh-admin-apps-editor { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.gh-admin-apps-form { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.gh-admin-apps-form .gh-admin-panel-body { display: flex; flex-direction: column; gap: 1rem; }
+.gh-admin-apps-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.gh-admin-apps-grid > .gh-admin-apps-wide { grid-column: 1 / -1; }
+.gh-admin-apps-toggles { display: flex; flex-direction: column; }
+.gh-admin-apps-toggles > .gh-admin-toggle-row:first-child { border-top: 0; padding-top: 0; }
+.gh-admin-apps-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+
+.gh-admin-apps-savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  background: var(--gh-color-surface);
+  border: 1px solid var(--gh-color-border);
+  border-radius: var(--gh-admin-panel-radius);
+  box-shadow: var(--gh-shadow-panel, none);
+}
+.gh-admin-apps-savebar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.gh-admin-apps-savebar-status { font-size: 0.8125rem; }
+
+.gh-admin-apps-json { min-height: 24rem; }
+
+/* SAML: the identity provider's facts, and options as a tag list. */
+.gh-admin-apps-urls { display: flex; flex-direction: column; gap: 0.125rem; }
+
+@media (max-width: 48rem) {
+  .gh-admin-apps-editor { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .gh-admin-apps-editor > .gh-admin-sectionnav { position: sticky; top: 3.5rem; z-index: 4; background: var(--gh-color-bg); padding-block: 0.25rem; }
+  .gh-admin-apps-grid { grid-template-columns: minmax(0, 1fr); }
+  .gh-admin-apps-savebar { margin-inline: -0.25rem; padding: 0.625rem 0.75rem; }
+  .gh-admin-apps-savebar-row > .gh-admin-grow { display: none; }
+  .gh-admin-apps-savebar-status { flex: 1 0 100%; }
+  .gh-admin-apps-savebar-by { display: none; }
+  .gh-admin-apps-name, .gh-admin-apps-kind { min-width: 0; }
+  }
