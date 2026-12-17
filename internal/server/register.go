@@ -78,11 +78,11 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case u.Scheme == "http" && config.IsLoopbackHost(u.Hostname()):
-			if !*s.cfg.DCR.AllowLoopbackRedirect {
+			if !*s.cfg().DCR.AllowLoopbackRedirect {
 				bad("invalid_redirect_uri", "loopback redirect URIs are not allowed")
 				return
 			}
-		case u.Scheme == "https" && slices.Contains(s.cfg.DCR.RedirectHosts, strings.ToLower(u.Hostname())):
+		case u.Scheme == "https" && slices.Contains(s.cfg().DCR.RedirectHosts, strings.ToLower(u.Hostname())):
 		default:
 			bad("invalid_redirect_uri", "redirect host is not allowed")
 			return
@@ -132,7 +132,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if meta.BackchannelLogoutURI != "" {
 		u, err := url.Parse(meta.BackchannelLogoutURI)
 		if err != nil || u.Scheme != "https" || config.ValidateNotificationURI(meta.BackchannelLogoutURI) != nil ||
-			!slices.Contains(s.cfg.DCR.RedirectHosts, strings.ToLower(u.Hostname())) {
+			!slices.Contains(s.cfg().DCR.RedirectHosts, strings.ToLower(u.Hostname())) {
 			bad("invalid_client_metadata", "backchannel_logout_uri must be an https URL on a host redirect URIs may use")
 			return
 		}
@@ -151,7 +151,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, _ := json.Marshal(meta)
 	// Counted and inserted together; clients never used are pruned after a day.
-	if err := s.store.CreateDCRClientCapped(r.Context(), &store.DCRClient{ClientID: id, SecretHash: secretHash, Metadata: raw}, s.cfg.DCR.MaxClients, sourceKey(ipFrom(r.Context())), prefixKey(ipFrom(r.Context()), 32, 48)); err != nil {
+	if err := s.store.CreateDCRClientCapped(r.Context(), &store.DCRClient{ClientID: id, SecretHash: secretHash, Metadata: raw}, s.cfg().DCR.MaxClients, sourceKey(ipFrom(r.Context())), prefixKey(ipFrom(r.Context()), 32, 48)); err != nil {
 		if errors.Is(err, store.ErrFull) {
 			bad("invalid_client_metadata", "client registration limit reached")
 			return

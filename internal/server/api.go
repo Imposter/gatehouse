@@ -38,7 +38,7 @@ func (s *Server) checkCSRF(r *http.Request, expected string) bool {
 		return false
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
-		iu, _ := url.Parse(s.cfg.Issuer)
+		iu, _ := url.Parse(s.cfg().Issuer)
 		if origin != iu.Scheme+"://"+iu.Host {
 			return false
 		}
@@ -105,9 +105,9 @@ func (s *Server) interaction(w http.ResponseWriter, r *http.Request) (*store.Int
 }
 
 func (s *Server) providers(interactionID string) []apiProvider {
-	out := make([]apiProvider, 0, len(s.cfg.Upstreams))
-	for _, up := range s.cfg.Upstreams {
-		out = append(out, apiProvider{ID: up.ID, Name: up.Name, LoginURL: s.cfg.URL("/login/" + up.ID + "?" + url.Values{"interaction": {interactionID}}.Encode())})
+	out := make([]apiProvider, 0, len(s.cfg().Upstreams))
+	for _, up := range s.cfg().Upstreams {
+		out = append(out, apiProvider{ID: up.ID, Name: up.Name, LoginURL: s.cfg().URL("/login/" + up.ID + "?" + url.Values{"interaction": {interactionID}}.Encode())})
 	}
 	return out
 }
@@ -129,7 +129,7 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Client = &apiClient{ID: cl.ID, Name: cl.DisplayName(), Host: cl.Host, Kind: string(cl.Kind), FirstParty: cl.FirstParty}
 	}
-	res := s.cfg.Resource(ix.Params.Resource)
+	res := s.cfg().Resource(ix.Params.Resource)
 	out.Theme = s.themeFor(cl, res)
 	out.CSRF = ix.CSRF
 	var resource *apiResource
@@ -154,16 +154,16 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 			Providers: s.providers(id),
 			Reauth:    hasPrompt(&ix.Params, "login") && ix.Kind == "account",
 			Local: apiLocal{
-				Enabled:           s.cfg.LocalEnabled(),
-				Signup:            s.cfg.LocalEnabled() && s.cfg.Local.Signup != "invite",
+				Enabled:           s.cfg().LocalEnabled(),
+				Signup:            s.cfg().LocalEnabled() && s.cfg().Local.Signup != "invite",
 				SignupDomains:     s.signupDomains(),
-				Forgot:            s.cfg.LocalEnabled() && s.mailer != nil,
-				PasswordMinLength: s.cfg.Local.PasswordMinLength,
-				PasswordPolicy:    policyOf(s.cfg),
-				EmailCode:         s.cfg.EmailSignIn() && s.mailer != nil,
-				MagicLink:         s.cfg.EmailSignIn() && s.mailer != nil && s.cfg.Local.MagicLink.Enabled,
+				Forgot:            s.cfg().LocalEnabled() && s.mailer != nil,
+				PasswordMinLength: s.cfg().Local.PasswordMinLength,
+				PasswordPolicy:    policyOf(s.cfg()),
+				EmailCode:         s.cfg().EmailSignIn() && s.mailer != nil,
+				MagicLink:         s.cfg().EmailSignIn() && s.mailer != nil && s.cfg().Local.MagicLink.Enabled,
 			},
-			Passkeys:         s.cfg.PasskeysEnabled(),
+			Passkeys:         s.cfg().PasskeysEnabled(),
 			Captcha:          s.captchaFor(r, ix),
 			SignupAttributes: s.editableAttributes(nil),
 		}
@@ -282,6 +282,10 @@ func (s *Server) apiConsent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// An impersonation approves nothing for the user (consent, a device).
+	if sess, _ := s.currentSession(r); s.impersonating(w, sess) {
+		return
+	}
 	if !s.checkCSRF(r, ix.CSRF) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "csrf"})
 		return
@@ -315,7 +319,7 @@ func (s *Server) apiConsent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.clientRedirectURL(p, authErrorParams("access_denied", ""))})
 		return
 	}
-	if !s.mayUse(cl, s.cfg.Resource(p.Resource), u) {
+	if !s.mayUse(cl, s.cfg().Resource(p.Resource), u) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
 		return
 	}
@@ -344,7 +348,7 @@ func (s *Server) handleEndSession(w http.ResponseWriter, r *http.Request) {
 	var hinted *idClaims
 	if hint != "" {
 		var c idClaims
-		if err := s.keys.Verify(hint, keys.TypID, &c); err == nil && c.Issuer == s.cfg.Issuer {
+		if err := s.keys.Verify(hint, keys.TypID, &c); err == nil && c.Issuer == s.cfg().Issuer {
 			hinted = &c
 			if clientID == "" {
 				clientID = c.Audience
@@ -377,7 +381,7 @@ func (s *Server) handleEndSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	browser := s.browserID(w, r)
-	id, _, err := s.store.CreateInteraction(r.Context(), "logout", store.AuthParams{ClientID: clientID, RedirectURI: postLogout, State: state, UILocales: cleanUILocales(form.Get("ui_locales"))}, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, _, err := s.store.CreateInteraction(r.Context(), "logout", store.AuthParams{ClientID: clientID, RedirectURI: postLogout, State: state, UILocales: cleanUILocales(form.Get("ui_locales"))}, store.Hash(browser), s.cfg().Tokens.InteractionTTL.D())
 	if err != nil {
 		s.errorPage(w, r, "server_error")
 		return
@@ -441,7 +445,7 @@ type apiApp struct {
 func (s *Server) accountSession(w http.ResponseWriter, r *http.Request) (*store.Session, *store.User, bool) {
 	sess, user := s.currentSession(r)
 	if sess == nil {
-		writeJSON(w, http.StatusUnauthorized, apiError{Error: "login_required", LoginURL: s.cfg.URL("/account")})
+		writeJSON(w, http.StatusUnauthorized, apiError{Error: "login_required", LoginURL: s.cfg().URL("/account")})
 		return nil, nil, false
 	}
 	return sess, user, true
@@ -464,7 +468,7 @@ func (s *Server) apiAccount(w http.ResponseWriter, r *http.Request) {
 		if cl, err := s.resolveClient(r.Context(), g.ClientID); err == nil {
 			app.Client = apiClient{ID: cl.ID, Name: cl.DisplayName(), Host: cl.Host, Kind: string(cl.Kind), FirstParty: cl.FirstParty}
 		}
-		if res := s.cfg.Resource(g.Resource); res != nil {
+		if res := s.cfg().Resource(g.Resource); res != nil {
 			app.Resource = &apiResource{URL: res.URL, Name: res.DisplayName()}
 		}
 		apps = append(apps, app)
@@ -475,7 +479,7 @@ func (s *Server) apiAccount(w http.ResponseWriter, r *http.Request) {
 		Sessions: outSessions,
 		Apps:     apps,
 		CSRF:     sess.CSRF,
-		Theme:    s.cfg.UI.Theme,
+		Theme:    s.cfg().UI.Theme,
 		Profile:  apiProfile{Name: user.Name, Email: user.Email, EmailVerified: user.EmailVerified, Locale: user.Locale, Locales: s.offeredLocales()},
 		Security: s.accountSecurity(r, sess, user),
 		Attributes: func() []apiAttribute {
@@ -485,7 +489,8 @@ func (s *Server) apiAccount(w http.ResponseWriter, r *http.Request) {
 			}
 			return s.editableAttributes(values)
 		}(),
-		Organizations: s.cfg.Organizations.Enabled,
+		Organizations: s.cfg().Organizations.Enabled,
+		Impersonation: s.impersonationOf(r, sess),
 	})
 }
 
@@ -503,6 +508,9 @@ type apiAccountPage struct {
 	Attributes []apiAttribute `json:"attributes"`
 	// Organizations: the realm has organizations (GET /api/v1/account/organizations).
 	Organizations bool `json:"organizations"`
+	// Impersonation: a console user is signed in as the user (the page hides what they
+	// can't change, and shows a banner).
+	Impersonation *apiImpersonation `json:"impersonation,omitempty"`
 }
 
 // apiProfile is the profile the user edits (unlike apiUser, the email verification too).
@@ -578,7 +586,9 @@ func (s *Server) apiAccountLogout(w http.ResponseWriter, r *http.Request) {
 
 // apiConfig is what every UI page needs before anything else.
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, apiUIConfig{Issuer: s.cfg.Issuer, Theme: s.cfg.UI.Theme, AccountURL: s.cfg.URL("/account"), Captcha: s.captchaFor(r, nil)})
+	sess, _ := s.currentSession(r)
+	writeJSON(w, http.StatusOK, apiUIConfig{Issuer: s.cfg().Issuer, Theme: s.cfg().UI.Theme, AccountURL: s.cfg().URL("/account"), Captcha: s.captchaFor(r, nil),
+		Impersonation: s.impersonationOf(r, sess)})
 }
 
 type apiUIConfig struct {
@@ -587,11 +597,13 @@ type apiUIConfig struct {
 	AccountURL string `json:"account_url"`
 	// Captcha is for the pages outside an interaction (reset requests, device codes).
 	Captcha *apiCaptcha `json:"captcha,omitempty"`
+	// Impersonation: the browser is in an impersonation (the UI shows a banner).
+	Impersonation *apiImpersonation `json:"impersonation,omitempty"`
 }
 
 func (s *Server) signupDomains() []string {
-	if s.cfg.Local.Signup == "domains" {
-		return s.cfg.Local.SignupDomains
+	if s.cfg().Local.Signup == "domains" {
+		return s.cfg().Local.SignupDomains
 	}
 	return nil
 }

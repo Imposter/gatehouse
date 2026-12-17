@@ -65,7 +65,7 @@ func r8Dump(t *testing.T, db *gorm.DB) map[string][]string {
 
 // tablesAddedAfter009 are the tables migrations after 009 create.
 var tablesAddedAfter009 = []string{"jtis", "mail_outbox", "device_codes", "rp_sessions", "backchannel_outbox", "ciba_requests",
-	"user_groups", "group_members", "user_roles", "user_attributes", "organizations", "org_members", "org_invites", "login_codes", "webhook_deliveries"}
+	"user_groups", "group_members", "user_roles", "user_attributes", "organizations", "org_members", "org_invites", "login_codes", "webhook_deliveries", "config_entities", "config_versions"}
 
 // r8OldStore opens a database with the 04582cb schema (no references to users) without
 
@@ -98,7 +98,9 @@ func r8OldStore(t *testing.T) (database string, users []*User) {
 	}
 	// And migrations 020, 021 and 025's columns.
 	for _, q := range []string{`ALTER TABLE auth_codes ADD COLUMN org_id TEXT NOT NULL DEFAULT ''`, `ALTER TABLE grants ADD COLUMN org_id TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE identities ADD COLUMN claims TEXT NOT NULL DEFAULT ''`, `ALTER TABLE grants ADD COLUMN amr TEXT NOT NULL DEFAULT ''`} {
+		`ALTER TABLE identities ADD COLUMN claims TEXT NOT NULL DEFAULT ''`, `ALTER TABLE grants ADD COLUMN amr TEXT NOT NULL DEFAULT ''`,
+		// And the impersonator migration's column.
+		`ALTER TABLE sessions ADD COLUMN impersonator_id TEXT NOT NULL DEFAULT ''`} {
 		if err := old.db.Exec(q).Error; err != nil {
 			t.Fatal(err)
 		}

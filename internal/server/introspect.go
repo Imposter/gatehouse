@@ -28,12 +28,12 @@ func (s *Server) tokenFromClientCredentials(w http.ResponseWriter, r *http.Reque
 		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "only one resource per request is supported")
 		return
 	case len(vals) == 1:
-		if res = s.cfg.Resource(vals[0]); res == nil || !slices.Contains(cl.Resources, res.URL) {
+		if res = s.cfg().Resource(vals[0]); res == nil || !slices.Contains(cl.Resources, res.URL) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_target", "unknown resource")
 			return
 		}
 	case len(cl.Resources) == 1:
-		res = s.cfg.Resource(cl.Resources[0])
+		res = s.cfg().Resource(cl.Resources[0])
 	default:
 		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "the resource parameter (RFC 8707) is required")
 		return
@@ -63,9 +63,9 @@ func (s *Server) tokenFromClientCredentials(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	now := time.Now().Unix()
-	ttl := int64(s.cfg.Tokens.AccessTTL.D().Seconds())
+	ttl := int64(s.cfg().Tokens.AccessTTL.D().Seconds())
 	at := AccessClaims{
-		Issuer: s.cfg.Issuer, Subject: cl.ID, Audience: res.URL, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
+		Issuer: s.cfg().Issuer, Subject: cl.ID, Audience: res.URL, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
 		IssuedAt: now, NotBefore: now, Expiry: now + ttl, JTI: store.NewID(), Cnf: bind,
 	}
 	access, err := s.keys.Sign(keys.TypAccess, at, res.SigningAlg)
@@ -131,7 +131,7 @@ func (s *Server) authenticateIntrospector(w http.ResponseWriter, r *http.Request
 	} else if form.Get("client_assertion") == "" {
 		id, secret = form.Get("client_id"), form.Get("client_secret")
 	}
-	if res := s.cfg.IntrospectingResource(id); res != nil {
+	if res := s.cfg().IntrospectingResource(id); res != nil {
 		if fid := form.Get("client_id"); (basic && fid != "" && fid != id) || (basic && form.Get("client_secret") != "") || !res.Introspection.Check(secret) {
 			if basic {
 				w.Header().Set("WWW-Authenticate", `Basic realm="gatehouse"`)
@@ -141,7 +141,7 @@ func (s *Server) authenticateIntrospector(w http.ResponseWriter, r *http.Request
 		}
 		return &introspector{resource: res}, true
 	}
-	cl, ok := s.authenticateClient(w, r, form, s.cfg.URL("/introspect"))
+	cl, ok := s.authenticateClient(w, r, form, s.cfg().URL("/introspect"))
 	if !ok {
 		return nil, false
 	}
@@ -241,7 +241,7 @@ func (s *Server) accessActive(ctx context.Context, c *AccessClaims) bool {
 	if c.NotBefore > time.Now().Unix()+30 {
 		return false
 	}
-	if c.Audience != c.ClientID && s.cfg.Resource(c.Audience) == nil {
+	if c.Audience != c.ClientID && s.cfg().Resource(c.Audience) == nil {
 		return false // a resource no longer configured
 	}
 	if c.isClientToken() {
@@ -283,11 +283,11 @@ func (s *Server) introspectRefresh(ctx context.Context, caller *introspector, st
 		return nil
 	}
 	u, err := s.store.User(ctx, g.UserID)
-	if err != nil || !s.mayUse(caller.client, s.cfg.Resource(g.Resource), u) || (g.Resource != "" && s.cfg.Resource(g.Resource) == nil) {
+	if err != nil || !s.mayUse(caller.client, s.cfg().Resource(g.Resource), u) || (g.Resource != "" && s.cfg().Resource(g.Resource) == nil) {
 		return nil
 	}
 	return refreshIntrospection{
-		Active: true, Issuer: s.cfg.Issuer, Subject: g.UserID, Audience: g.Resource, ClientID: g.ClientID,
+		Active: true, Issuer: s.cfg().Issuer, Subject: g.UserID, Audience: g.Resource, ClientID: g.ClientID,
 		Scope: strings.Join(g.Scopes, " "), Expiry: st.ExpiresAt, AuthTime: g.AuthTime, GrantID: g.ID,
 	}
 }

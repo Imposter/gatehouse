@@ -142,13 +142,13 @@ func (s *Server) tokenFromExchange(w http.ResponseWriter, r *http.Request, form 
 	}
 
 	now := time.Now().Unix()
-	exp := min(now+int64(s.cfg.Tokens.AccessTTL.D().Seconds()), sub.expiry)
+	exp := min(now+int64(s.cfg().Tokens.AccessTTL.D().Seconds()), sub.expiry)
 	if exp <= now {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "subject_token is not valid")
 		return
 	}
 	at := AccessClaims{
-		Issuer: s.cfg.Issuer, Subject: sub.user.ID, Audience: res.URL, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
+		Issuer: s.cfg().Issuer, Subject: sub.user.ID, Audience: res.URL, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
 		IssuedAt: now, NotBefore: now, Expiry: exp, JTI: store.NewID(), AuthTime: sub.grant.AuthTime, GrantID: sub.grant.ID,
 		Cnf: bind, Act: act,
 	}
@@ -194,7 +194,7 @@ func (s *Server) exchangeTarget(w http.ResponseWriter, form url.Values, pol *con
 		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "the resource or audience parameter is required")
 		return nil, false
 	}
-	res := s.cfg.Resource(target)
+	res := s.cfg().Resource(target)
 	if res == nil || !slices.Contains(pol.Resources, res.URL) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "this client may not get tokens for that resource")
 		return nil, false
@@ -224,7 +224,7 @@ func (s *Server) accessSubject(ctx context.Context, token string) (*exchangeSubj
 // grant it was issued with (the user's live grant with that client, of that sign-in).
 func (s *Server) idTokenSubject(ctx context.Context, token string) (*exchangeSubject, error) {
 	var c idClaims
-	if err := s.keys.Verify(token, keys.TypID, &c); err != nil || c.Issuer != s.cfg.Issuer || c.Expiry < time.Now().Unix() {
+	if err := s.keys.Verify(token, keys.TypID, &c); err != nil || c.Issuer != s.cfg().Issuer || c.Expiry < time.Now().Unix() {
 		return nil, errBadSubject
 	}
 	u, err := s.store.User(ctx, c.Subject)
@@ -237,7 +237,7 @@ func (s *Server) idTokenSubject(ctx context.Context, token string) (*exchangeSub
 	}
 	for _, g := range grants {
 		if g.AuthTime == c.AuthTime {
-			if res := g.Resource; res != "" && s.cfg.Resource(res) == nil {
+			if res := g.Resource; res != "" && s.cfg().Resource(res) == nil {
 				return nil, errBadSubject
 			}
 			return &exchangeSubject{user: u, grant: g, clientID: c.Audience, scopes: g.Scopes, expiry: c.Expiry}, nil

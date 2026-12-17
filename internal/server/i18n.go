@@ -48,7 +48,7 @@ const (
 )
 
 // offeredLocales lists the realm's languages, the default first.
-func (s *Server) offeredLocales() []string { return s.cfg.I18n.Offered() }
+func (s *Server) offeredLocales() []string { return s.cfg().I18n.Offered() }
 
 func (s *Server) localeMatcher() *i18n.Matcher {
 	s.matcherOnce.Do(func() { s.matcher = i18n.NewMatcher(s.offeredLocales()) })
@@ -157,7 +157,7 @@ func (s *Server) localizePage(w http.ResponseWriter, r *http.Request, page []byt
 		` data-gh-locale-source="` + source + `"` +
 		` data-gh-catalog="` + html.EscapeString(s.catalogURL(cat)) + `"`
 	// The picker is no use where ui_locales or the user's own choice decides.
-	if s.cfg.I18n.ShowPicker() && source != localeFromUILocales && source != localeFromUser {
+	if s.cfg().I18n.ShowPicker() && source != localeFromUILocales && source != localeFromUser {
 		attrs += ` data-gh-picker=""`
 	}
 	page = bytes.Replace(page, []byte(`<html lang="en">`), []byte(attrs+">"), 1)
@@ -197,7 +197,7 @@ func uiCatalogOf(c *i18n.Catalog) *builtCatalog {
 // catalogURL is where the UI loads a catalog. The version changes with its content, so the
 // browser may keep it as long as it likes.
 func (s *Server) catalogURL(c *i18n.Catalog) string {
-	return s.cfg.URL("/ui/locales/"+c.Tag+".json") + "?v=" + uiCatalogOf(c).version
+	return s.cfg().URL("/ui/locales/"+c.Tag+".json") + "?v=" + uiCatalogOf(c).version
 }
 
 func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
@@ -251,7 +251,7 @@ type mailText struct {
 
 func (s *Server) mailText(r *http.Request, u *store.User) mailText {
 	cat := s.mailCatalog(r, u)
-	return mailText{cat: cat, o: s.themeOverrides(s.themeByName(s.cfg.UI.Theme), cat.Tag)}
+	return mailText{cat: cat, o: s.themeOverrides(s.themeByName(s.cfg().UI.Theme), cat.Tag)}
 }
 
 func (m mailText) T(id string, vars ...string) string { return m.cat.T(id, m.o, vars...) }

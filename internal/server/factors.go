@@ -69,7 +69,7 @@ func (s *Server) secondFactors(ctx context.Context, u *store.User) (methods []st
 	if _, err := s.store.TOTPSecret(ctx, u.ID); err == nil {
 		methods = append(methods, factorTOTP)
 	}
-	if s.cfg.PasskeysEnabled() {
+	if s.cfg().PasskeysEnabled() {
 		if keys, _ := s.store.Passkeys(ctx, u.ID); len(keys) > 0 {
 			methods = append(methods, factorPasskey)
 		}
@@ -78,7 +78,7 @@ func (s *Server) secondFactors(ctx context.Context, u *store.User) (methods []st
 		methods = append(methods, factorSMS)
 	}
 	enrolled = len(methods) > 0
-	if s.cfg.EmailSecondFactor() && u.Email != "" && u.EmailVerified {
+	if s.cfg().EmailSecondFactor() && u.Email != "" && u.EmailVerified {
 		methods = append(methods, factorEmail)
 	}
 	if enrolled {

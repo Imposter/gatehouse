@@ -64,7 +64,7 @@ func (s *Server) handlePAR(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cl, ok := s.authenticateClient(w, r, form, s.cfg.URL("/par"))
+	cl, ok := s.authenticateClient(w, r, form, s.cfg().URL("/par"))
 	if !ok {
 		return
 	}
@@ -118,7 +118,7 @@ func (s *Server) handlePAR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := store.NewSecret()
-	ttl := s.cfg.PAR.RequestURITTL.D()
+	ttl := s.cfg().PAR.RequestURITTL.D()
 	if err := s.store.PutChallenge(r.Context(), key, "", challengePAR, data, ttl); err != nil {
 		s.log.Error("store pushed request", "err", err)
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
@@ -272,14 +272,14 @@ func (s *Server) requestObject(ctx context.Context, cl *client, raw string) (url
 		return nil, errors.New("aud must be the issuer")
 	}
 	for _, a := range c.Audience {
-		if a != s.cfg.Issuer {
+		if a != s.cfg().Issuer {
 			return nil, errors.New("aud must be the issuer")
 		}
 	}
 	if c.Request != nil || c.RequestURI != nil {
 		return nil, errors.New("request and request_uri can't be inside a request object")
 	}
-	if c.ClaimsReq != nil && !s.cfg.ACREnabled() {
+	if c.ClaimsReq != nil && !s.cfg().ACREnabled() {
 		return nil, errors.New("the claims parameter is not supported")
 	}
 	now := time.Now()
@@ -339,7 +339,7 @@ type jarmClaims struct {
 func (s *Server) jarmResponse(p *store.AuthParams, params url.Values) (string, error) {
 	now := time.Now()
 	c := jarmClaims{
-		Issuer: s.cfg.Issuer, Audience: p.ClientID, IssuedAt: now.Unix(), Expiry: now.Add(jarmLifetime).Unix(),
+		Issuer: s.cfg().Issuer, Audience: p.ClientID, IssuedAt: now.Unix(), Expiry: now.Add(jarmLifetime).Unix(),
 		Code: params.Get("code"), State: p.State, Error: params.Get("error"), ErrorDescription: params.Get("error_description"),
 	}
 	return s.keys.Sign(keys.TypID, c, p.ResponseAlg)

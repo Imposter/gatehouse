@@ -135,6 +135,8 @@ func (s *Server) recordRPSession(ctx context.Context, cl *client, sessionHash, u
 func (s *Server) RunDeliveries(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Go(func() { s.RunWebhooks(ctx) })
+	// (And keeps the runtime configuration current: a background loop like these.)
+	wg.Go(func() { s.RunConfigSync(ctx) })
 	defer wg.Wait()
 	s.runBackchannel(ctx)
 }
@@ -284,7 +286,7 @@ func post(hc *http.Client, req *http.Request) error {
 func (s *Server) logoutRequest(ctx context.Context, cl *client, d *store.Delivery) (*http.Request, error) {
 	now := time.Now()
 	c := logoutClaims{
-		Issuer: s.cfg.Issuer, Subject: d.Subject, Audience: cl.ID, IssuedAt: now.Unix(), Expiry: now.Add(logoutTokenTTL).Unix(),
+		Issuer: s.cfg().Issuer, Subject: d.Subject, Audience: cl.ID, IssuedAt: now.Unix(), Expiry: now.Add(logoutTokenTTL).Unix(),
 		JTI: store.NewID(), SessionID: d.SID,
 	}
 	tok, err := s.keys.Sign(keys.TypLogout, c, s.responseAlg(cl))

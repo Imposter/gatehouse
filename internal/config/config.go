@@ -40,16 +40,19 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 
 func (d Duration) D() time.Duration { return time.Duration(d) }
 
+// MarshalYAML writes a duration the way it is configured (for the console's settings view).
+func (d Duration) MarshalYAML() (any, error) { return time.Duration(d).String(), nil }
+
 // Access says which users may use a client or resource. A user matches if their
 // Gatehouse user ID or upstream subject is in Subjects, their verified email (or its
 // domain) is listed, or they are a member of one of Groups (directly, or through a group
 // nested under it). AnyUser lets every user who can sign in upstream through.
 type Access struct {
-	Emails   []string `yaml:"emails"`
-	Subjects []string `yaml:"subjects"`
-	Domains  []string `yaml:"domains"`
-	Groups   []string `yaml:"groups"`
-	AnyUser  bool     `yaml:"any_user"`
+	Emails   []string `yaml:"emails" json:"emails,omitempty"`
+	Subjects []string `yaml:"subjects" json:"subjects,omitempty"`
+	Domains  []string `yaml:"domains" json:"domains,omitempty"`
+	Groups   []string `yaml:"groups" json:"groups,omitempty"`
+	AnyUser  bool     `yaml:"any_user" json:"any_user,omitempty"`
 }
 
 func (a *Access) empty() bool {
@@ -125,89 +128,89 @@ func (a *Access) normalize() error {
 
 // Client is a pre-registered OAuth/OIDC client (a web app, a CLI, a service).
 type Client struct {
-	ID   string `yaml:"client_id"`
-	Name string `yaml:"name"`
+	ID   string `yaml:"client_id" json:"client_id,omitempty"`
+	Name string `yaml:"name" json:"name,omitempty"`
 	// RequireACR is the acr level every sign-in to the client must reach (acr.levels).
-	RequireACR             string   `yaml:"require_acr"`
-	SecretHash             string   `yaml:"secret_hash"` // "sha256:<hex>", from `gatehouse secret`
-	SecretFile             string   `yaml:"secret_file"` // or the plaintext secret, in a file
-	RedirectURIs           []string `yaml:"redirect_uris"`
-	PostLogoutRedirectURIs []string `yaml:"post_logout_redirect_uris"`
+	RequireACR             string   `yaml:"require_acr" json:"require_acr,omitempty"`
+	SecretHash             string   `yaml:"secret_hash" json:"-"` // "sha256:<hex>", from `gatehouse secret`
+	SecretFile             string   `yaml:"secret_file" json:"-"` // or the plaintext secret, in a file
+	RedirectURIs           []string `yaml:"redirect_uris" json:"redirect_uris,omitempty"`
+	PostLogoutRedirectURIs []string `yaml:"post_logout_redirect_uris" json:"post_logout_redirect_uris,omitempty"`
 	// Scopes the client may request, besides the standard OIDC ones. Defaults to
 	// openid profile email roles offline_access.
-	Scopes []string `yaml:"scopes"`
+	Scopes []string `yaml:"scopes" json:"scopes,omitempty"`
 	// Resources (RFC 8707) the client may request tokens for. Empty: any configured resource.
-	Resources []string `yaml:"resources"`
-	Access    *Access  `yaml:"access"`
+	Resources []string `yaml:"resources" json:"resources,omitempty"`
+	Access    *Access  `yaml:"access" json:"access,omitempty"`
 	// FirstParty clients skip the consent page (and, with the device grant, the device
 	// approval page once the user has entered the code).
-	FirstParty bool   `yaml:"first_party"`
-	Theme      string `yaml:"theme"`
+	FirstParty bool   `yaml:"first_party" json:"first_party,omitempty"`
+	Theme      string `yaml:"theme" json:"theme,omitempty"`
 	// SigningAlg signs this client's ID tokens (and its access tokens when no resource is
 	// requested). Default: signing.default.
-	SigningAlg string `yaml:"signing_alg"`
+	SigningAlg string `yaml:"signing_alg" json:"signing_alg,omitempty"`
 	// GrantTypes the client may use: authorization_code, refresh_token,
 	// client_credentials, urn:ietf:params:oauth:grant-type:token-exchange and
 	// urn:ietf:params:oauth:grant-type:device_code. Default: authorization_code and
 	// refresh_token.
-	GrantTypes []string `yaml:"grant_types"`
+	GrantTypes []string `yaml:"grant_types" json:"grant_types,omitempty"`
 	// TokenExchange is the client's token exchange policy (RFC 8693).
-	TokenExchange *TokenExchange `yaml:"token_exchange"`
+	TokenExchange *TokenExchange `yaml:"token_exchange" json:"token_exchange,omitempty"`
 	// TokenEndpointAuthMethod is how the client authenticates: none, client_secret_basic,
 	// client_secret_post, private_key_jwt, tls_client_auth or self_signed_tls_client_auth.
 	// Default: from what is set (a secret allows client_secret_basic and _post).
-	TokenEndpointAuthMethod string `yaml:"token_endpoint_auth_method"`
+	TokenEndpointAuthMethod string `yaml:"token_endpoint_auth_method" json:"token_endpoint_auth_method,omitempty"`
 	// JWKS (inline) or JWKSURI hold the client's public keys, for private_key_jwt and
 	// self_signed_tls_client_auth.
-	JWKS    any    `yaml:"jwks"`
-	JWKSURI string `yaml:"jwks_uri"`
+	JWKS    any    `yaml:"jwks" json:"jwks,omitempty"`
+	JWKSURI string `yaml:"jwks_uri" json:"jwks_uri,omitempty"`
 	// The certificate identity of a tls_client_auth client (RFC 8705 §2.1.2): exactly one.
-	TLSClientAuthSubjectDN string `yaml:"tls_client_auth_subject_dn"`
-	TLSClientAuthSANDNS    string `yaml:"tls_client_auth_san_dns"`
-	TLSClientAuthSANURI    string `yaml:"tls_client_auth_san_uri"`
-	TLSClientAuthSANIP     string `yaml:"tls_client_auth_san_ip"`
-	TLSClientAuthSANEmail  string `yaml:"tls_client_auth_san_email"`
+	TLSClientAuthSubjectDN string `yaml:"tls_client_auth_subject_dn" json:"tls_client_auth_subject_dn,omitempty"`
+	TLSClientAuthSANDNS    string `yaml:"tls_client_auth_san_dns" json:"tls_client_auth_san_dns,omitempty"`
+	TLSClientAuthSANURI    string `yaml:"tls_client_auth_san_uri" json:"tls_client_auth_san_uri,omitempty"`
+	TLSClientAuthSANIP     string `yaml:"tls_client_auth_san_ip" json:"tls_client_auth_san_ip,omitempty"`
+	TLSClientAuthSANEmail  string `yaml:"tls_client_auth_san_email" json:"tls_client_auth_san_email,omitempty"`
 	// CertificateBoundTokens binds the client's access tokens to its TLS certificate
 	// (RFC 8705 §3, cnf x5t#S256).
-	CertificateBoundTokens bool `yaml:"tls_client_certificate_bound_access_tokens"`
+	CertificateBoundTokens bool `yaml:"tls_client_certificate_bound_access_tokens" json:"tls_client_certificate_bound_access_tokens,omitempty"`
 	// RequirePAR accepts the client's authorization requests only through the pushed
 	// authorization request endpoint (RFC 9126).
-	RequirePAR bool `yaml:"require_pushed_authorization_requests"`
+	RequirePAR bool `yaml:"require_pushed_authorization_requests" json:"require_pushed_authorization_requests,omitempty"`
 	// RequireSignedRequestObject accepts the client's authorization requests only as a
 	// signed request object (RFC 9101). Needs jwks or jwks_uri.
-	RequireSignedRequestObject bool `yaml:"require_signed_request_object"`
+	RequireSignedRequestObject bool `yaml:"require_signed_request_object" json:"require_signed_request_object,omitempty"`
 	// DPoPBoundAccessTokens requires a DPoP proof (RFC 9449) on every token request, so
 	// all its access tokens are bound to the client's DPoP key.
-	DPoPBoundAccessTokens bool `yaml:"dpop_bound_access_tokens"`
+	DPoPBoundAccessTokens bool `yaml:"dpop_bound_access_tokens" json:"dpop_bound_access_tokens,omitempty"`
 	// BackchannelLogoutURI is sent a logout token (OpenID Connect Back-Channel Logout 1.0)
 	// when a session that signed a user in to the client ends. https, or http on loopback.
-	BackchannelLogoutURI string `yaml:"backchannel_logout_uri"`
+	BackchannelLogoutURI string `yaml:"backchannel_logout_uri" json:"backchannel_logout_uri,omitempty"`
 	// BackchannelLogoutSessionRequired: the client needs a sid in every logout token, so it
 	// isn't sent the logouts of a whole user (account disabled or deleted, app disconnected)
 	// that name no session.
-	BackchannelLogoutSessionRequired bool `yaml:"backchannel_logout_session_required"`
+	BackchannelLogoutSessionRequired bool `yaml:"backchannel_logout_session_required" json:"backchannel_logout_session_required,omitempty"`
 	// BackchannelTokenDeliveryMode is how a CIBA client (grant
 	// urn:openid:params:grant-type:ciba) learns the user decided: poll (the default) or ping.
-	BackchannelTokenDeliveryMode string `yaml:"backchannel_token_delivery_mode"`
+	BackchannelTokenDeliveryMode string `yaml:"backchannel_token_delivery_mode" json:"backchannel_token_delivery_mode,omitempty"`
 	// BackchannelClientNotificationEndpoint is where a ping mode client is notified.
-	BackchannelClientNotificationEndpoint string `yaml:"backchannel_client_notification_endpoint"`
+	BackchannelClientNotificationEndpoint string `yaml:"backchannel_client_notification_endpoint" json:"backchannel_client_notification_endpoint,omitempty"`
 	// CIBARequireRecentLogin: the user approves the client's CIBA requests only within
 	// account.reauth_window of signing in, so an unattended signed-in browser can't.
-	CIBARequireRecentLogin bool `yaml:"ciba_require_recent_login"`
+	CIBARequireRecentLogin bool `yaml:"ciba_require_recent_login" json:"ciba_require_recent_login,omitempty"`
 	// CIBARequireMFA: the user approves the client's CIBA requests only from a sign-in with
 	// a second factor (or a passkey).
-	CIBARequireMFA bool `yaml:"ciba_require_mfa"`
+	CIBARequireMFA bool `yaml:"ciba_require_mfa" json:"ciba_require_mfa,omitempty"`
 	// Roles are the client's own roles: they go in its tokens' resource_access claim, under
 	// its client_id (with the roles scope).
-	Roles RoleSet `yaml:"roles"`
+	Roles RoleSet `yaml:"roles" json:"roles,omitempty"`
 	// GroupsClaim lets the client ask for the groups scope, which puts the user's groups in
 	// its tokens: "names" (every group, inherited ones too) or "paths" (/parent/child).
-	GroupsClaim string `yaml:"groups_claim"`
+	GroupsClaim string `yaml:"groups_claim" json:"groups_claim,omitempty"`
 	// Claims add claims to the client's tokens (see ClaimMapper).
-	Claims []*ClaimMapper `yaml:"claims"`
+	Claims []*ClaimMapper `yaml:"claims" json:"claims,omitempty"`
 	// Organization is "required" (every sign-in is for one of the user's organizations) or
 	// "optional" (for one when the request names it, or with the organization scope).
-	Organization string `yaml:"organization"`
+	Organization string `yaml:"organization" json:"organization,omitempty"`
 
 	secretDigest []byte
 	authMethod   string
@@ -216,22 +219,22 @@ type Client struct {
 
 // Resource is a protected API. Its URL becomes the access token's aud.
 type Resource struct {
-	URL    string   `yaml:"url"`
-	Name   string   `yaml:"name"`
-	Scopes []string `yaml:"scopes"`
-	Access *Access  `yaml:"access"`
-	Theme  string   `yaml:"theme"`
+	URL    string   `yaml:"url" json:"url,omitempty"`
+	Name   string   `yaml:"name" json:"name,omitempty"`
+	Scopes []string `yaml:"scopes" json:"scopes,omitempty"`
+	Access *Access  `yaml:"access" json:"access,omitempty"`
+	Theme  string   `yaml:"theme" json:"theme,omitempty"`
 	// RequireACR is the acr level a sign-in must reach for tokens for this resource.
-	RequireACR string `yaml:"require_acr"`
+	RequireACR string `yaml:"require_acr" json:"require_acr,omitempty"`
 	// SigningAlg signs access tokens for this resource. Default: signing.default.
-	SigningAlg string `yaml:"signing_alg"`
+	SigningAlg string `yaml:"signing_alg" json:"signing_alg,omitempty"`
 	// Introspection lets the resource server call the introspection endpoint (RFC 7662).
-	Introspection *Credentials `yaml:"introspection"`
+	Introspection *Credentials `yaml:"introspection" json:"introspection,omitempty"`
 	// Roles are the resource's own roles: they go in its access tokens' resource_access
 	// claim, under its URL (with the roles scope).
-	Roles RoleSet `yaml:"roles"`
+	Roles RoleSet `yaml:"roles" json:"roles,omitempty"`
 	// Claims add claims to the resource's access tokens (see ClaimMapper).
-	Claims []*ClaimMapper `yaml:"claims"`
+	Claims []*ClaimMapper `yaml:"claims" json:"claims,omitempty"`
 }
 
 func (r *Resource) DisplayName() string {
@@ -319,6 +322,12 @@ type RateLimits struct {
 type Admin struct {
 	TokenHash string `yaml:"token_hash"`
 	TokenFile string `yaml:"token_file"`
+	// RuntimeConfig lets clients, resources and realm roles be defined in the database
+	// through the admin API and the CLI. Default true; false keeps the config file the only
+	// source (GitOps).
+	RuntimeConfig *bool `yaml:"runtime_config"`
+	// Console is the admin web console (<issuer>/admin/), for signed-in users.
+	Console *Console `yaml:"console"`
 
 	digest []byte
 }
@@ -450,6 +459,8 @@ type Config struct {
 	// keptUpstreamClaims are the upstream claims claim mappers use.
 	keptUpstreamClaims []string
 	trustedProxies     []*net.IPNet
+	// runtime names the entities of a snapshot made by WithRuntime.
+	runtime runtimeNames
 }
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
@@ -743,83 +754,25 @@ func (c *Config) finish(baseDir string) error {
 
 	c.resources = map[string]*Resource{}
 	for _, r := range c.Resources {
-		u, err := CanonicalURL(r.URL)
-		if err != nil {
-			return fmt.Errorf("resource %q: %w", r.URL, err)
+		if err := c.finishResource(r); err != nil {
+			return err
 		}
-		if err := requireHTTPS(u); err != nil {
-			return fmt.Errorf("resource %q: %w", r.URL, err)
+		if _, dup := c.resources[r.URL]; dup {
+			return fmt.Errorf("duplicate resource %s", r.URL)
 		}
-		r.URL = u
-		if r.Access.empty() {
-			return fmt.Errorf("resource %s: set access (emails, subjects, domains or any_user: true)", u)
-		}
-		if err := r.Access.normalize(); err != nil {
-			return fmt.Errorf("resource %s: %w", u, err)
-		}
-		if _, dup := c.resources[u]; dup {
-			return fmt.Errorf("duplicate resource %s", u)
-		}
-		c.resources[u] = r
+		c.resources[r.URL] = r
 	}
 
 	c.clients = map[string]*Client{}
 	for _, cl := range c.Clients {
-		if cl.ID == "" {
-			return errors.New("each client needs a client_id")
-		}
-		if strings.Contains(cl.ID, "://") {
-			return fmt.Errorf("client %q: URL client IDs are reserved for client metadata documents", cl.ID)
-		}
-		if _, dup := c.clients[cl.ID]; dup {
-			return fmt.Errorf("duplicate client %q", cl.ID)
-		}
-		d, err := readDigest(baseDir, cl.SecretHash, cl.SecretFile)
-		if err != nil {
-			return fmt.Errorf("client %s: %w", cl.ID, err)
-		}
-		cl.secretDigest = d
-		for i, res := range cl.Resources {
-			u, err := CanonicalURL(res)
-			if err != nil || c.resources[u] == nil {
-				return fmt.Errorf("client %s: resource %q is not configured", cl.ID, res)
-			}
-			cl.Resources[i] = u
-		}
-		if err := c.finishClientAuth(cl); err != nil {
-			return fmt.Errorf("client %s: %w", cl.ID, err)
-		}
-		// Redirect URIs and an access rule are for clients that sign people in (a device
-		// signs them in elsewhere, so needs no redirect URI).
-		if cl.AllowsGrant(GrantAuthCode) || cl.AllowsGrant(GrantDeviceCode) || cl.AllowsGrant(GrantCIBA) {
-			if len(cl.RedirectURIs) == 0 && cl.AllowsGrant(GrantAuthCode) {
-				return fmt.Errorf("client %s: redirect_uris is required", cl.ID)
-			}
-			if cl.Access == nil {
-				return fmt.Errorf("client %s: set access (emails, subjects, domains or any_user: true)", cl.ID)
+		if cl.ID != "" {
+			if _, dup := c.clients[cl.ID]; dup {
+				return fmt.Errorf("duplicate client %q", cl.ID)
 			}
 		}
-		if !cl.AllowsGrant(GrantAuthCode) && (len(cl.RedirectURIs) > 0 || len(cl.PostLogoutRedirectURIs) > 0) {
-			return fmt.Errorf("client %s: redirect URIs are for clients with the authorization_code grant", cl.ID)
+		if err := c.finishClient(cl, baseDir); err != nil {
+			return err
 		}
-		// first_party skips the consent page, and for the device grant the approval page.
-		if cl.FirstParty && !cl.AllowsGrant(GrantAuthCode) && !cl.AllowsGrant(GrantDeviceCode) {
-			return fmt.Errorf("client %s: first_party is for clients with the authorization_code or device grant", cl.ID)
-		}
-		for _, ru := range append(slices.Clone(cl.RedirectURIs), cl.PostLogoutRedirectURIs...) {
-			if err := ValidateRedirectURI(ru); err != nil {
-				return fmt.Errorf("client %s: %w", cl.ID, err)
-			}
-		}
-		if cl.Access != nil {
-			if cl.Access.empty() {
-				return fmt.Errorf("client %s: access is empty", cl.ID)
-			}
-			if err := cl.Access.normalize(); err != nil {
-				return fmt.Errorf("client %s: %w", cl.ID, err)
-			}
-		}
-		def(&cl.Name, cl.ID)
 		c.clients[cl.ID] = cl
 	}
 	for _, cl := range c.Clients {
@@ -844,7 +797,95 @@ func (c *Config) finish(baseDir string) error {
 	return nil
 }
 
+// finishResource checks and normalizes one resource (from the config, or defined at run
+// time through the admin API): its URL and access rule. Its roles and claims are checked
+// by finishResourceAuthz, once attributes and upstreams are known.
+func (c *Config) finishResource(r *Resource) error {
+	if r == nil {
+		return errors.New("a resource is empty")
+	}
+	u, err := CanonicalURL(r.URL)
+	if err != nil {
+		return fmt.Errorf("resource %q: %w", r.URL, err)
+	}
+	if err := requireHTTPS(u); err != nil {
+		return fmt.Errorf("resource %q: %w", r.URL, err)
+	}
+	r.URL = u
+	if r.Access.empty() {
+		return fmt.Errorf("resource %s: set access (emails, subjects, domains or any_user: true)", u)
+	}
+	if err := r.Access.normalize(); err != nil {
+		return fmt.Errorf("resource %s: %w", u, err)
+	}
+	return nil
+}
+
+// finishClient checks and normalizes one client (from the config, or defined at run time
+// through the admin API) against the resources already known. Its token exchange policy,
+// roles and claims are checked afterwards (finishTokenExchange, finishClientAuthz).
+func (c *Config) finishClient(cl *Client, baseDir string) error {
+	if cl == nil || cl.ID == "" {
+		return errors.New("each client needs a client_id")
+	}
+	if strings.Contains(cl.ID, "://") {
+		return fmt.Errorf("client %q: URL client IDs are reserved for client metadata documents", cl.ID)
+	}
+	d, err := readDigest(baseDir, cl.SecretHash, cl.SecretFile)
+	if err != nil {
+		return fmt.Errorf("client %s: %w", cl.ID, err)
+	}
+	cl.secretDigest = d
+	for i, res := range cl.Resources {
+		u, err := CanonicalURL(res)
+		if err != nil || c.resources[u] == nil {
+			return fmt.Errorf("client %s: resource %q is not configured", cl.ID, res)
+		}
+		cl.Resources[i] = u
+	}
+	if err := c.finishClientAuth(cl); err != nil {
+		return fmt.Errorf("client %s: %w", cl.ID, err)
+	}
+	// Redirect URIs and an access rule are for clients that sign people in (a device
+	// signs them in elsewhere, so needs no redirect URI).
+	if cl.AllowsGrant(GrantAuthCode) || cl.AllowsGrant(GrantDeviceCode) || cl.AllowsGrant(GrantCIBA) {
+		if len(cl.RedirectURIs) == 0 && cl.AllowsGrant(GrantAuthCode) {
+			return fmt.Errorf("client %s: redirect_uris is required", cl.ID)
+		}
+		if cl.Access == nil {
+			return fmt.Errorf("client %s: set access (emails, subjects, domains or any_user: true)", cl.ID)
+		}
+	}
+	if !cl.AllowsGrant(GrantAuthCode) && (len(cl.RedirectURIs) > 0 || len(cl.PostLogoutRedirectURIs) > 0) {
+		return fmt.Errorf("client %s: redirect URIs are for clients with the authorization_code grant", cl.ID)
+	}
+	// first_party skips the consent page, and for the device grant the approval page.
+	if cl.FirstParty && !cl.AllowsGrant(GrantAuthCode) && !cl.AllowsGrant(GrantDeviceCode) {
+		return fmt.Errorf("client %s: first_party is for clients with the authorization_code or device grant", cl.ID)
+	}
+	for _, ru := range append(slices.Clone(cl.RedirectURIs), cl.PostLogoutRedirectURIs...) {
+		if err := ValidateRedirectURI(ru); err != nil {
+			return fmt.Errorf("client %s: %w", cl.ID, err)
+		}
+	}
+	if cl.Access != nil {
+		if cl.Access.empty() {
+			return fmt.Errorf("client %s: access is empty", cl.ID)
+		}
+		if err := cl.Access.normalize(); err != nil {
+			return fmt.Errorf("client %s: %w", cl.ID, err)
+		}
+	}
+	def(&cl.Name, cl.ID)
+	return nil
+}
+
 func (a *Admin) finish(baseDir string) error {
+	if a.Console != nil {
+		if err := a.Console.finish(); err != nil {
+			return err
+		}
+	}
 	switch {
 	case a.TokenHash != "" && a.TokenFile != "":
 		return errors.New("set token_hash or token_file, not both")

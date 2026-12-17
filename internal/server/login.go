@@ -29,7 +29,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		return "", errLoginRefused
 	}
 	// A new sign-in always gets a new session (no fixation); the old one ends.
-	sid, sess, err := s.store.CreateSession(ctx, user.ID, method, amr, r.UserAgent(), ipFrom(ctx), s.cfg.Tokens.SessionMax.D())
+	sid, sess, err := s.store.CreateSession(ctx, user.ID, method, amr, r.UserAgent(), ipFrom(ctx), s.cfg().Tokens.SessionMax.D())
 	if err != nil {
 		return "", err
 	}
@@ -46,7 +46,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		s.store.RevokeSession(ctx, oldHash, "")
 		s.deliveries.poke()
 	}
-	s.setCookie(w, cookieSession, sid, s.cfg.Tokens.SessionMax.D())
+	s.setCookie(w, cookieSession, sid, s.cfg().Tokens.SessionMax.D())
 	// This network is now known: guesses from elsewhere can't pause the account for it.
 	f := strings.Fields(amr)
 	usedCode := slices.Contains(f, "mfa") && slices.Contains(f, "pwd") && !slices.Contains(f, "hwk") // TOTP or a recovery code
@@ -58,7 +58,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		// The browser continues at /resume with an interaction ID it knows. (After an
 		// upstream callback only the old interaction's hash is known, so a new one is made.)
 		if ixID == "" {
-			nid, nix, err := s.store.CreateInteraction(ctx, ix.Kind, ix.Params, ix.BrowserHash, s.cfg.Tokens.InteractionTTL.D())
+			nid, nix, err := s.store.CreateInteraction(ctx, ix.Kind, ix.Params, ix.BrowserHash, s.cfg().Tokens.InteractionTTL.D())
 			if err != nil {
 				return "", err
 			}
@@ -68,7 +68,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		if err := s.store.SetInteractionUser(ctx, ix.IDHash, user.ID, sess.IDHash); err != nil {
 			return "", err
 		}
-		return s.cfg.URL("/resume?" + url.Values{"interaction": {ixID}}.Encode()), nil
+		return s.cfg().URL("/resume?" + url.Values{"interaction": {ixID}}.Encode()), nil
 	default: // account (including re-authentication for a sensitive change)
 		s.store.CompleteInteraction(ctx, ix.IDHash)
 		if ix.Params.ConfirmEmail != "" {
@@ -82,6 +82,9 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 				return s.uiURL("account", nil), nil
 			}
 			return s.uiURL("verify", nil), nil
+		}
+		if ix.Params.ReturnTo == "admin" {
+			return s.cfg().URL("/admin/"), nil
 		}
 		return s.uiURL("account", nil), nil
 	}
@@ -110,6 +113,10 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ix.Kind == "device" {
+		if sess.ImpersonatorID != "" { // a device's tokens would not say who signed in
+			s.errorPage(w, r, "impersonating")
+			return
+		}
 		s.proceedDevice(w, r, id, ix, cl, user, sess)
 		return
 	}
@@ -150,7 +157,7 @@ func (s *Server) loginDone(w http.ResponseWriter, r *http.Request, ix *store.Int
 // ---- password sign-in ---------------------------------------------------------------------
 
 func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.LocalEnabled() {
+	if !s.cfg().LocalEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -217,7 +224,7 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
 		return
 	}
-	if s.cfg.RequireVerifiedEmail() && !u.EmailVerified {
+	if s.cfg().RequireVerifiedEmail() && !u.EmailVerified {
 		s.sendVerification(r, u, u.Email)
 		writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email", Reason: "unverified"})
 		return
@@ -326,7 +333,7 @@ func (s *Server) checkTOTP(ctx context.Context, userID, code string) bool {
 // ---- passkey sign-in (alone, or as the second factor) -------------------------------------
 
 func (s *Server) apiPasskeyBegin(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.PasskeysEnabled() {
+	if !s.cfg().PasskeysEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -352,7 +359,7 @@ func (s *Server) apiPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) apiPasskeyFinish(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.PasskeysEnabled() {
+	if !s.cfg().PasskeysEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -429,9 +436,9 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_email"})
 		return
 	}
-	if !s.cfg.SignupAllowed(email) {
+	if !s.cfg().SignupAllowed(email) {
 		code := "signup_closed"
-		if s.cfg.Local.Signup == "domains" {
+		if s.cfg().Local.Signup == "domains" {
 			code = "domain_not_allowed"
 		}
 		writeJSON(w, http.StatusForbidden, apiError{Error: code})
@@ -459,7 +466,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 				Subject: m.T("mail.account_exists.subject"),
 				Intro:   m.T("mail.account_exists.intro"),
 				Action:  m.T("mail.account_exists.action"),
-				Link:    s.cfg.URL("/ui/forgot"),
+				Link:    s.cfg().URL("/ui/forgot"),
 				Note:    m.T("mail.account_exists.note"),
 			})
 			writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email"})
@@ -488,7 +495,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	if s.mailer != nil {
 		s.sendVerification(r, u, email)
 	}
-	if s.cfg.RequireVerifiedEmail() {
+	if s.cfg().RequireVerifiedEmail() {
 		writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email"})
 		return
 	}

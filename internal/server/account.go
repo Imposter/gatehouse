@@ -21,7 +21,7 @@ import (
 // sign-in, so an unattended browser can't be used to take the account over.
 
 func (s *Server) issuerOrigin() string {
-	u, _ := url.Parse(s.cfg.Issuer)
+	u, _ := url.Parse(s.cfg().Issuer)
 	return u.Scheme + "://" + u.Host
 }
 
@@ -35,8 +35,12 @@ func (s *Server) accountChange(w http.ResponseWriter, r *http.Request, recent bo
 		writeJSON(w, http.StatusForbidden, apiError{Error: "csrf"})
 		return nil, nil, false
 	}
+	// An impersonation never changes the user's security settings.
+	if recent && s.impersonating(w, sess) {
+		return nil, nil, false
+	}
 	if recent && !s.recentAuth(sess) {
-		writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg.URL("/account?reauth=1")})
+		writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg().URL("/account?reauth=1")})
 		return nil, nil, false
 	}
 	return sess, user, true
@@ -70,7 +74,7 @@ func (s *Server) apiResendVerification(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) recentAuth(sess *store.Session) bool {
-	return time.Since(time.Unix(sess.AuthTime, 0)) <= s.cfg.Account.ReauthWindow.D()
+	return time.Since(time.Unix(sess.AuthTime, 0)) <= s.cfg().Account.ReauthWindow.D()
 }
 
 // keepsASignIn refuses to remove a user's last way to sign in.
@@ -143,15 +147,15 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 	linked := map[string]bool{}
 	for _, id := range ids {
 		name := id.Upstream
-		if up := s.cfg.Upstream(id.Upstream); up != nil && up.Name != "" {
+		if up := s.cfg().Upstream(id.Upstream); up != nil && up.Name != "" {
 			name = up.Name
 		}
 		linked[id.Upstream] = true
 		identities = append(identities, apiIdentity{ID: id.ID, Upstream: id.Upstream, Provider: name, Email: id.Email, CreatedAt: id.CreatedAt, LastLoginAt: id.LastLoginAt})
 	}
 	linkable := []apiProvider{}
-	if *s.cfg.Account.AllowLink {
-		for _, up := range s.cfg.Upstreams {
+	if *s.cfg().Account.AllowLink {
+		for _, up := range s.cfg().Upstreams {
 			if !linked[up.ID] {
 				linkable = append(linkable, apiProvider{ID: up.ID, Name: up.Name})
 			}
@@ -167,19 +171,19 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 		Identities:        identities,
 		Linkable:          linkable,
 		RecentAuth:        s.recentAuth(sess),
-		ReauthURL:         s.cfg.URL("/account?reauth=1"),
+		ReauthURL:         s.cfg().URL("/account?reauth=1"),
 		AMR:               strings.Fields(sess.AMR),
 		Features: accountFeatures{
-			Password: s.cfg.LocalEnabled(),
-			Passkeys: s.cfg.PasskeysEnabled(),
-			Link:     *s.cfg.Account.AllowLink && len(s.cfg.Upstreams) > 0,
-			Delete:   *s.cfg.Account.AllowDelete,
+			Password: s.cfg().LocalEnabled(),
+			Passkeys: s.cfg().PasskeysEnabled(),
+			Link:     *s.cfg().Account.AllowLink && len(s.cfg().Upstreams) > 0,
+			Delete:   *s.cfg().Account.AllowDelete,
 			Email:    s.mailer != nil,
-			Phone:    s.cfg.SMSEnabled(),
-			SMS:      s.cfg.SMSSecondFactor(),
+			Phone:    s.cfg().SMSEnabled(),
+			SMS:      s.cfg().SMSSecondFactor(),
 		},
-		PasswordMinLength: s.cfg.Local.PasswordMinLength,
-		PasswordPolicy:    policyOf(s.cfg),
+		PasswordMinLength: s.cfg().Local.PasswordMinLength,
+		PasswordPolicy:    policyOf(s.cfg()),
 	}
 }
 
@@ -246,7 +250,7 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusTooManyRequests, apiError{Error: "rate_limited"})
 			return
 		}
-		tok, err := s.store.CreateEmailToken(ctx, user.ID, "email_change", email, s.cfg.Local.LinkTTL.D())
+		tok, err := s.store.CreateEmailToken(ctx, user.ID, "email_change", email, s.cfg().Local.LinkTTL.D())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 			return
@@ -258,8 +262,8 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 			Intro:    m.T("mail.email_change.intro"),
 			Action:   m.T("mail.email_change.action"),
 			Link:     s.link("verify", tok),
-			Note:     m.T("mail.email_change.note", "duration", m.duration(s.cfg.Local.LinkTTL.D())),
-			ValidFor: s.cfg.Local.LinkTTL.D(),
+			Note:     m.T("mail.email_change.note", "duration", m.duration(s.cfg().Local.LinkTTL.D())),
+			ValidFor: s.cfg().Local.LinkTTL.D(),
 		})
 		s.audit(r, store.AuditEvent{Event: "email_change_requested", UserID: user.ID})
 		writeJSON(w, http.StatusOK, apiPending{Pending: true})
@@ -277,12 +281,12 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 // apiChangePassword sets or changes the password. Changing one needs the current password;
 // adding the first one needs a recent sign-in.
 func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.LocalEnabled() {
+	if !s.cfg().LocalEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
 	sess, user, ok := s.accountChange(w, r, false)
-	if !ok {
+	if !ok || s.impersonating(w, sess) {
 		return
 	}
 	var body struct {
@@ -316,7 +320,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		s.store.AttemptSucceeded(ctx, user.ID)
 	case errors.Is(err, store.ErrNotFound):
 		if !s.recentAuth(sess) {
-			writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg.URL("/account?reauth=1")})
+			writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg().URL("/account?reauth=1")})
 			return
 		}
 		if user.Email == "" || !user.EmailVerified {
@@ -353,7 +357,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 			Subject: m.T("mail.password_changed.subject"),
 			Intro:   m.T("mail.password_changed.intro"),
 			Action:  m.T("mail.password_changed.action"),
-			Link:    s.cfg.URL("/ui/forgot"),
+			Link:    s.cfg().URL("/ui/forgot"),
 			Note:    m.T("mail.password_changed.note"),
 		})
 	}
@@ -482,7 +486,7 @@ func (s *Server) apiRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 // ---- passkeys -----------------------------------------------------------------------------
 
 func (s *Server) apiPasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.PasskeysEnabled() {
+	if !s.cfg().PasskeysEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -519,7 +523,7 @@ func (s *Server) apiPasskeyRegisterBegin(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) apiPasskeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.PasskeysEnabled() {
+	if !s.cfg().PasskeysEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -604,18 +608,18 @@ func (s *Server) apiLinkStart(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.confirmedForNewSignIn(w, user) {
 		return
 	}
-	up := s.cfg.Upstream(r.PathValue("upstream"))
-	if up == nil || !*s.cfg.Account.AllowLink {
+	up := s.cfg().Upstream(r.PathValue("upstream"))
+	if up == nil || !*s.cfg().Account.AllowLink {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
 	browser := s.browserID(w, r)
-	id, ix, err := s.store.CreateInteraction(r.Context(), "link", store.AuthParams{ReturnTo: "account", Prompt: "select_account"}, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, ix, err := s.store.CreateInteraction(r.Context(), "link", store.AuthParams{ReturnTo: "account", Prompt: "select_account"}, store.Hash(browser), s.cfg().Tokens.InteractionTTL.D())
 	if err != nil || s.store.SetInteractionPending(r.Context(), ix.IDHash, user.ID, "") != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg.URL("/login/" + up.ID + "?" + url.Values{"interaction": {id}}.Encode())})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg().URL("/login/" + up.ID + "?" + url.Values{"interaction": {id}}.Encode())})
 }
 
 // finishLink attaches the provider identity from an upstream callback to the user who
@@ -656,7 +660,7 @@ func (s *Server) apiUnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 	dead := false
 	if ids, err := s.store.Identities(r.Context(), user.ID); err == nil {
 		for _, id := range ids {
-			if id.ID == r.PathValue("id") && s.cfg.Upstream(id.Upstream) == nil {
+			if id.ID == r.PathValue("id") && s.cfg().Upstream(id.Upstream) == nil {
 				dead = true
 			}
 		}
@@ -675,7 +679,7 @@ func (s *Server) apiUnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 // ---- deleting the account -----------------------------------------------------------------
 
 func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
-	if !*s.cfg.Account.AllowDelete {
+	if !*s.cfg().Account.AllowDelete {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "not_allowed"})
 		return
 	}
@@ -723,16 +727,16 @@ func (s *Server) usableSignIns(r *http.Request, userID string) (int, error) {
 		return 0, err
 	}
 	for _, id := range ids {
-		if s.cfg.Upstream(id.Upstream) != nil {
+		if s.cfg().Upstream(id.Upstream) != nil {
 			n++
 		}
 	}
-	if s.cfg.LocalEnabled() {
+	if s.cfg().LocalEnabled() {
 		if _, err := s.store.PasswordHash(ctx, userID); err == nil {
 			n++
 		}
 	}
-	if s.cfg.PasskeysEnabled() {
+	if s.cfg().PasskeysEnabled() {
 		if pk, err := s.store.Passkeys(ctx, userID); err == nil {
 			n += len(pk)
 		}
@@ -741,7 +745,7 @@ func (s *Server) usableSignIns(r *http.Request, userID string) (int, error) {
 }
 
 func (s *Server) upstreamName(id string) string {
-	if up := s.cfg.Upstream(id); up != nil && up.Name != "" {
+	if up := s.cfg().Upstream(id); up != nil && up.Name != "" {
 		return up.Name
 	}
 	return id
@@ -759,7 +763,7 @@ func (s *Server) notifySignInAdded(r *http.Request, u *store.User, what func(mai
 		Subject: m.T("mail.sign_in_added.subject"),
 		Intro:   m.T("mail.sign_in_added.intro", "what", what(m)),
 		Action:  m.T("mail.sign_in_added.action"),
-		Link:    s.cfg.URL("/account"),
+		Link:    s.cfg().URL("/account"),
 		Note:    m.T("mail.sign_in_added.note"),
 	})
 }

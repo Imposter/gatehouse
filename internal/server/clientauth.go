@@ -191,7 +191,7 @@ func (s *Server) verifyAssertion(ctx context.Context, cl *client, tok *jwt.JSONW
 	}
 	// The audience is Gatehouse: its issuer identifier (what RFC 7523bis and FAPI 2.0 ask
 	// for), or the URL of the token endpoint or of the endpoint called (OIDC Core §9).
-	okAud := map[string]bool{s.cfg.Issuer: true, s.cfg.URL("/token"): true, endpoint: true}
+	okAud := map[string]bool{s.cfg().Issuer: true, s.cfg().URL("/token"): true, endpoint: true}
 	if len(c.Audience) == 0 {
 		return errors.New("no aud")
 	}
@@ -235,7 +235,7 @@ func (s *Server) verifyAssertion(ctx context.Context, cl *client, tok *jwt.JSONW
 // clientCert is the TLS client certificate the proxy passed on, or nil. The header counts
 // only when the request comes straight from a trusted proxy.
 func (s *Server) clientCert(r *http.Request) *x509.Certificate {
-	name := s.cfg.MTLS.ClientCertHeader
+	name := s.cfg().MTLS.ClientCertHeader
 	if name == "" {
 		return nil
 	}
@@ -243,7 +243,7 @@ func (s *Server) clientCert(r *http.Request) *x509.Certificate {
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if ip := net.ParseIP(host); ip == nil || !s.cfg.TrustedProxy(ip) {
+	if ip := net.ParseIP(host); ip == nil || !s.cfg().TrustedProxy(ip) {
 		return nil
 	}
 	vals := r.Header.Values(name)
@@ -329,7 +329,7 @@ func certThumbprint(c *x509.Certificate) string {
 // certMatchesPKI checks a tls_client_auth certificate: it chains to mtls.ca_file for client
 // authentication, and carries the client's registered subject or name.
 func (s *Server) certMatchesPKI(cl *client, cert *x509.Certificate) bool {
-	roots := s.cfg.MTLS.Roots()
+	roots := s.cfg().MTLS.Roots()
 	if roots == nil {
 		return false
 	}

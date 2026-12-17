@@ -4,24 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
-// The admin API: a bearer token whose SHA-256 is in the config (admin.token_hash).
-
-func (s *Server) requireAdmin(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || !s.cfg.AdminCheck(token) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="gatehouse-admin"`)
-			writeJSON(w, http.StatusUnauthorized, apiError{Error: "unauthorized"})
-			return
-		}
-		h(w, r)
-	}
-}
+// The admin API's handlers. Who may call each is in routes (server.go) and console.go.
 
 func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := s.store.Users(r.Context(), r.URL.Query().Get("q"))
@@ -54,7 +41,7 @@ func (s *Server) adminSetDisabled(disabled bool) http.HandlerFunc {
 		if disabled {
 			event = "user_disabled"
 		}
-		s.audit(r, store.AuditEvent{Event: event, UserID: id, Detail: map[string]any{"by": "admin"}})
+		s.audit(r, store.AuditEvent{Event: event, UserID: id, Detail: map[string]any{"by": adminBy(r)}})
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -118,7 +105,7 @@ func (s *Server) adminUnlock(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	s.audit(r, store.AuditEvent{Event: "account_unlocked", UserID: id, Detail: map[string]any{"by": "admin"}})
+	s.audit(r, store.AuditEvent{Event: "account_unlocked", UserID: id, Detail: map[string]any{"by": adminBy(r)}})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -129,7 +116,7 @@ func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
-	s.audit(r, store.AuditEvent{Event: "account_deleted", UserID: id, Detail: map[string]any{"by": "admin"}})
+	s.audit(r, store.AuditEvent{Event: "account_deleted", UserID: id, Detail: map[string]any{"by": adminBy(r)}})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -160,7 +147,7 @@ func (s *Server) adminRevokeGrant(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
-	s.audit(r, store.AuditEvent{Event: "grant_revoked", GrantID: id, Detail: map[string]any{"by": "admin"}})
+	s.audit(r, store.AuditEvent{Event: "grant_revoked", GrantID: id, Detail: map[string]any{"by": adminBy(r)}})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -180,21 +167,4 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Events []*store.AuditEvent `json:"events"`
 	}{events})
-}
-
-func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
-	type out struct {
-		ID           string   `json:"client_id"`
-		Name         string   `json:"name"`
-		Public       bool     `json:"public"`
-		RedirectURIs []string `json:"redirect_uris"`
-		FirstParty   bool     `json:"first_party"`
-	}
-	list := []out{}
-	for _, c := range s.cfg.Clients {
-		list = append(list, out{c.ID, c.Name, c.Public(), c.RedirectURIs, c.FirstParty})
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Clients []out `json:"clients"`
-	}{list})
 }

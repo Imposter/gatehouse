@@ -43,6 +43,12 @@ gatehouse webhooks deliveries ID [--status pending|delivered|failed] [--limit N]
 gatehouse webhooks redeliver ID DELIVERY   send a delivery again (same webhook-id)
 gatehouse webhooks test ID         queue a webhook.test message
 gatehouse webhooks secret          generate a webhook signing secret (whsec_...)
+gatehouse clients list             every client: the config file's and the database's
+gatehouse clients show ID | delete ID
+gatehouse clients create FILE | update ID FILE    FILE: a JSON definition, or - for stdin
+gatehouse clients rotate-secret ID print a new secret (once) and keep only its hash
+gatehouse resources list | show URL | create FILE | update URL FILE | delete URL | rotate-secret URL
+gatehouse roles list | show NAME | create NAME FILE | update NAME FILE | delete NAME
 gatehouse version
 ```
 
@@ -58,7 +64,7 @@ gatehouse users invite ops@example.com -- "-ops team-"
 
 New IDs never start with `-`.
 
-With [realms](configuration.md#realms), `users`, `groups`, `orgs`, `grants`, `audit` and `webhooks` act on one realm. Pass
+With [realms](configuration.md#realms), `users`, `groups`, `orgs`, `grants`, `audit`, `webhooks`, `clients`, `resources` and `roles` act on one realm. Pass
 `--realm ID`; it may be left out only when the config has one realm. `check-config` lists
 every realm.
 
@@ -69,68 +75,229 @@ gatehouse users invite ops@acme.example --realm acme
 
 ## Admin API
 
-Every call needs `Authorization: Bearer <admin token>`, where the token is the one whose
-hash is `admin.token_hash`. The paths are under the issuer. With realms, each realm has its
-own admin API under its own issuer, which sees only that realm's users, grants and audit
-log. It takes the realm's `admin` token or the top-level one.
+The paths are under the issuer. With realms, each realm has its own admin API under its own
+issuer, which sees only that realm's users, grants and audit log. A call is authorized one
+of two ways, and the same handlers serve both:
 
-| Method and path | |
-|---|---|
-| `GET /admin/api/v1/users?q=` | List or search users. |
-| `POST /admin/api/v1/users` | `{"email", "name"}`: invite. Returns `user`, `link`, `emailed` (the invitation is queued to be emailed). |
-| `DELETE /admin/api/v1/users/{id}` | Delete a user. |
-| `POST /admin/api/v1/users/{id}/reset-link` | Returns `{"link"}`. |
-| `POST /admin/api/v1/users/{id}/reset-mfa` | Remove second factors and passkeys. |
-| `POST /admin/api/v1/users/{id}/disable` | Disable a user. Their refreshes then fail. |
-| `POST /admin/api/v1/users/{id}/enable` | Enable a user. |
-| `POST /admin/api/v1/users/{id}/unlock` | End the account's [lockout](configuration.md#account-lockout) and clear its guess counters (the per-network pauses too). `204`, or `404` for an unknown user. |
-| `PUT /admin/api/v1/users/{id}/required-actions` | `{"actions": [...]}`: what the user must do at their next sign-in, replacing the list (`[]` clears it): `verify_email`, `update_password`, `configure_totp`, `configure_mfa`, `update_profile`, `accept_terms` (asks for the current terms again). `204`; `400 invalid_action`. See [Required actions](accounts.md#required-actions). |
-| `GET /admin/api/v1/grants?user_id=&client_id=&all=true` | List grants. |
-| `POST /admin/api/v1/grants/{id}/revoke` | Revoke a grant. |
-| `GET /admin/api/v1/audit?event=&limit=` | Audit events: newest first, up to 1000, default 100. |
-| `GET /admin/api/v1/clients` | Configured clients. |
-| `GET /admin/api/v1/webhooks` | The realm's [webhooks](observability.md#webhooks) (`id`, `url`, `events`, `include_pii`; never the secret), with how many deliveries are `pending` and how many of the last week's `failed`. |
-| `GET /admin/api/v1/webhooks/{id}/deliveries?status=&limit=&payload=true` | The delivery log, newest first (up to 1000, default 100): `id`, `msg_id`, `event_type`, `status` (`pending`, `delivered`, `failed`), `attempts`, `last_status`, `last_error`, `next_at`, `delivered_at`, and with `payload=true` the body sent. |
-| `POST /admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver` | Send a delivery again now, with the same `webhook-id`, retried for the webhook's `retry_for`. `204`. |
-| `POST /admin/api/v1/webhooks/{id}/test` | Queue a `webhook.test` message. `202 {"msg_id"}`. |
+- **The admin token**: `Authorization: Bearer <admin token>`, where the token is the one
+  whose hash is `admin.token_hash` (the realm's `admin` token or the top-level one). The
+  token may do everything.
+- **A console session**: a browser signed in to the [admin console](#admin-console), with
+  the session's CSRF token in `X-CSRF-Token`. The caller may do what their console level
+  allows (the **Level** column: **V**iewer, **O**perator, **A**dmin), and the calls marked
+  **fresh** need a sign-in within the console's `reauth_window` (else `401
+  reauth_required`, with a `login_url` to confirm it's them).
+
+| Method and path | Level | |
+|---|---|---|
+| `GET /admin/api/v1/users?q=` | V | List or search users. |
+| `POST /admin/api/v1/users` | O | `{"email", "name"}`: invite. Returns `user`, `link`, `emailed` (the invitation is queued to be emailed). |
+| `GET /admin/api/v1/users/{id}` | V | The user, their `sessions` and active `grants`, and their own `console` level. |
+| `DELETE /admin/api/v1/users/{id}` | A, fresh | Delete a user. |
+| `POST /admin/api/v1/users/{id}/reset-link` | O, fresh | Returns `{"link"}`. |
+| `POST /admin/api/v1/users/{id}/reset-mfa` | O, fresh | Remove second factors and passkeys. |
+| `POST /admin/api/v1/users/{id}/disable` | O | Disable a user. Their refreshes then fail. |
+| `POST /admin/api/v1/users/{id}/enable` | O | Enable a user. |
+| `POST /admin/api/v1/users/{id}/unlock` | O | End the account's [lockout](configuration.md#account-lockout) and clear its guess counters (the per-network pauses too). `204`, or `404` for an unknown user. |
+| `PUT /admin/api/v1/users/{id}/required-actions` | O | `{"actions": [...]}`: what the user must do at their next sign-in, replacing the list (`[]` clears it): `verify_email`, `update_password`, `configure_totp`, `configure_mfa`, `update_profile`, `accept_terms` (asks for the current terms again). `204`; `400 invalid_action`. See [Required actions](accounts.md#required-actions). |
+| `DELETE /admin/api/v1/users/{id}/sessions/{session}` | O | End one of the user's sessions. `204`. |
+| `POST /admin/api/v1/users/{id}/impersonate` | O, fresh | `{"reason"}`: [sign in as the user](#impersonation). Console only. |
+| `GET /admin/api/v1/grants?user_id=&client_id=&all=true` | V | List grants. |
+| `POST /admin/api/v1/grants/{id}/revoke` | O | Revoke a grant. |
+| `GET /admin/api/v1/audit?event=&user_id=&before=&limit=` | V | Audit events, newest first: up to `limit` (at most 1000, default 100), for one `event` or `user_id`, and older than the event ID `before` (the last `id` of a page, for the next). |
+| `GET /admin/api/v1/stats` | V | The dashboard: `counts` (users, disabled users, live sessions and grants, groups, organizations), how many clients, resources and roles, the outboxes' backlog, each webhook's pending and failed deliveries, the latest audit events, and runtime definitions left out (`problems`). |
+| `GET /admin/api/v1/settings` | V | `{"realm", "yaml"}`: the configuration as loaded, with every secret, hash, key and password replaced by `[redacted]`. |
+| `GET /admin/api/v1/webhooks` | V | The realm's [webhooks](observability.md#webhooks) (`id`, `url`, `events`, `include_pii`; never the secret), with how many deliveries are `pending` and how many of the last week's `failed`. |
+| `GET /admin/api/v1/webhooks/{id}/deliveries?status=&limit=&payload=true` | V | The delivery log, newest first (up to 1000, default 100): `id`, `msg_id`, `event_type`, `status` (`pending`, `delivered`, `failed`), `attempts`, `last_status`, `last_error`, `next_at`, `delivered_at`, and with `payload=true` the body sent. |
+| `POST /admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver` | O | Send a delivery again now, with the same `webhook-id`, retried for the webhook's `retry_for`. `204`. |
+| `POST /admin/api/v1/webhooks/{id}/test` | O | Queue a `webhook.test` message. `202 {"msg_id"}`. |
 
 Errors are JSON `{"error", "error_description"}`: `400` for a bad value (`invalid_name`,
-`unknown_role`, `invalid_attribute`, ...), `404 not_found`, and `409` for `conflict` (the
-name or slug is taken), `cycle`, `too_deep`, `has_children`, `configured_group`,
-`domain_taken` and `last_owner`. Every change is audited.
+`unknown_role`, `invalid_attribute`, `invalid_definition`, ...), `401 unauthorized` (a
+wrong token), `401 login_required` or `reauth_required` and `403 forbidden`,
+`mfa_required` or `csrf` (a console session), `404 not_found`, and `409` for `conflict`
+(the name or slug is taken), `cycle`, `too_deep`, `has_children`, `configured_group`,
+`configured_entity`, `domain_taken` and `last_owner`. Every change is audited, with who
+made it: `"by": "admin"` for the token, `"admin:<user ID>"` for a console user.
 
 ### Groups, roles and attributes
 
 See [groups](configuration.md#groups), [roles](configuration.md#roles-and-access-rules) and
 [attributes](configuration.md#custom-user-attributes).
 
-| Method and path | |
-|---|---|
-| `GET /admin/api/v1/groups` | Every group, configured (`"source": "config"`) and in the database (`"database"`), with its `path`. |
-| `POST /admin/api/v1/groups` | `{"name", "description", "parent"}`: create a database group. `201`. |
-| `GET /admin/api/v1/groups/{name}` | A group, with its `members` for a database group. |
-| `PATCH /admin/api/v1/groups/{name}` | `{"description", "parent"}` (either; `"parent": ""` makes it top-level). |
-| `DELETE /admin/api/v1/groups/{name}` | Delete a group without subgroups; its memberships go with it. |
-| `POST /admin/api/v1/groups/{name}/members` | `{"user_id"}`: add a member. `204`. |
-| `DELETE /admin/api/v1/groups/{name}/members/{user}` | Remove a member. |
-| `GET /admin/api/v1/users/{id}/access` | The user's `groups` (inherited ones too), `paths`, realm `roles`, `assigned` roles, each client's and resource's roles (`clients`), and `organizations`. |
-| `POST /admin/api/v1/users/{id}/roles` | `{"role", "client_id"}` or `{"role", "resource"}` or `{"role"}` (a realm role): assign a role. The role must be configured. |
-| `DELETE /admin/api/v1/users/{id}/roles/{role}?client_id=&resource=` | Remove an assignment. |
-| `GET /admin/api/v1/users/{id}/attributes` | `{"attributes": {"name": value, ...}}`. |
-| `PATCH /admin/api/v1/users/{id}/attributes` | `{"attributes": {...}}`: set the values given; `null` removes one. Returns the attributes. |
+| Method and path | Level | |
+|---|---|---|
+| `GET /admin/api/v1/groups` | V | Every group, configured (`"source": "config"`) and in the database (`"database"`), with its `path`. |
+| `POST /admin/api/v1/groups` | A | `{"name", "description", "parent"}`: create a database group. `201`. |
+| `GET /admin/api/v1/groups/{name}` | V | A group, with its `members` for a database group. |
+| `PATCH /admin/api/v1/groups/{name}` | A | `{"description", "parent"}` (either; `"parent": ""` makes it top-level). |
+| `DELETE /admin/api/v1/groups/{name}` | A | Delete a group without subgroups; its memberships go with it. |
+| `POST /admin/api/v1/groups/{name}/members` | O | `{"user_id"}`: add a member. `204`. |
+| `DELETE /admin/api/v1/groups/{name}/members/{user}` | O | Remove a member. |
+| `GET /admin/api/v1/users/{id}/access` | V | The user's `groups` (inherited ones too), `paths`, realm `roles`, `assigned` roles, each client's and resource's roles (`clients`), and `organizations`. |
+| `POST /admin/api/v1/users/{id}/roles` | A, fresh | `{"role", "client_id"}` or `{"role", "resource"}` or `{"role"}` (a realm role): assign a role. The role must be configured. |
+| `DELETE /admin/api/v1/users/{id}/roles/{role}?client_id=&resource=` | A, fresh | Remove an assignment. |
+| `GET /admin/api/v1/users/{id}/attributes` | V | `{"attributes": {"name": value, ...}}`. |
+| `PATCH /admin/api/v1/users/{id}/attributes` | A | `{"attributes": {...}}`: set the values given; `null` removes one. Returns the attributes. |
 
 ### Organizations
 
 See [Organizations](organizations.md). `{org}` is an organization's ID or slug.
 
-| Method and path | |
+| Method and path | Level | |
+|---|---|---|
+| `GET /admin/api/v1/organizations` | V | List organizations. |
+| `POST /admin/api/v1/organizations` | A | `{"name", "slug", "domains", "upstream"}`. `201` with the organization. |
+| `GET /admin/api/v1/organizations/{org}` | V | The organization, its `members` and pending `invitations`. |
+| `PATCH /admin/api/v1/organizations/{org}` | A | `{"name", "domains", "upstream"}` (any of them). |
+| `DELETE /admin/api/v1/organizations/{org}` | A, fresh | Delete it, with its memberships and invitations. Grants for it stop refreshing. |
+| `PUT /admin/api/v1/organizations/{org}/members/{user}` | A | `{"role", "roles"}`: add a member or change their roles. |
+| `DELETE /admin/api/v1/organizations/{org}/members/{user}` | A | Remove a member. |
+| `POST /admin/api/v1/organizations/{org}/invitations` | A | `{"email", "role", "roles"}`: invite. `201` with `invitation`, `link` and `emailed`. |
+| `DELETE /admin/api/v1/organizations/{org}/invitations/{id}` | A | Revoke an invitation. |
+
+### Clients, resources and roles
+
+Clients, resources and realm roles can be defined at runtime, in the database, beside the
+ones in the config file. The config file stays the source of its own entries: they are
+listed with `"source": "config"` and can't be changed or deleted here (`409
+configured_entity`), and a runtime entry can't take a name the file uses. Runtime entries
+have `"source": "database"`.
+
+A definition is the config file's entry, as JSON: the same keys (`client_id`,
+`redirect_uris`, `access`, `token_endpoint_auth_method`, ... for a client; `url`, `name`,
+`access`, `introspection`, ... for a resource; `emails`, `groups`, `includes`, ... for a
+role) and the same checks as loading the file, so a definition that wouldn't load is
+refused (`400 invalid_definition`, with what is wrong in `error_description`). Unknown keys
+are refused too, as are `secret_hash` and `secret_file`: secrets are made by Gatehouse.
+
+| Method and path | Level | |
+|---|---|---|
+| `GET /admin/api/v1/clients` | V | Every client: `client_id`, `name`, `public`, `redirect_uris`, `first_party`, and `source`, `spec` (its definition), `has_secret`, `created_at`/`updated_at` and `created_by`/`updated_by` (runtime ones), and `problem` for one left out. |
+| `POST /admin/api/v1/clients` | A, fresh | A definition: add a client. `201 {"entity", "secret"}`. |
+| `GET /admin/api/v1/clients/{id}` | V | One client (`entity` fields). |
+| `PUT /admin/api/v1/clients/{id}` | A, fresh | Replace a runtime client's definition. Its secret is kept. |
+| `DELETE /admin/api/v1/clients/{id}` | A, fresh | Delete a runtime client. Its grants stop refreshing. |
+| `POST /admin/api/v1/clients/{id}/secret` | A, fresh | A new secret, returned once; the old one stops working at once. |
+| `GET /admin/api/v1/resources` | V | Every resource, as for clients. |
+| `POST /admin/api/v1/resources` | A, fresh | Add a resource. |
+| `GET`, `PUT`, `DELETE /admin/api/v1/resource?url=` | V / A, fresh | One resource, by its URL (a query parameter, as URLs don't fit in a path). |
+| `POST /admin/api/v1/resource/secret?url=` | A, fresh | A new introspection secret for a resource that uses [introspection](configuration.md#resources). |
+| `GET /admin/api/v1/roles` | V | Every realm role. |
+| `GET`, `POST`, `PUT`, `DELETE /admin/api/v1/roles/{name}` | V / A, fresh | One role: show, add (`201`), replace or delete. Roles may include the file's roles and each other. |
+
+**Secrets.** A client that authenticates with `client_secret_basic` or `client_secret_post`,
+and a resource with `introspection`, get a secret when they are created: it is in the
+response that one time, and only its hash is kept. Copy it then, or make a new one later.
+
+**Taking effect.** A change is in use on the instance that made it at once, and on every
+other instance within a couple of seconds: each keeps a version number of the realm's
+runtime entries in the database and checks it every 2 seconds, and with [Redis](configuration.md#redis)
+a change is also announced on `<key_prefix>config:<realm>`, so the others reload straight
+away. Two admins changing entries at once can't overwrite each other: a change is checked
+against the entries it read and retried. A change is refused when the entry itself doesn't
+pass the checks, or when it would break another one (deleting a resource a runtime client
+names, or a role another includes). When a runtime entry stops fitting anyway (the config
+file changed under it), Gatehouse leaves just that entry out, logs why, and lists it in the
+dashboard's `problems` until it is fixed or deleted.
+
+Every change is audited (`client_created`, `client_updated`, `client_deleted`,
+`client_secret_rotated`, and the same for `resource_*` and `role_created`/`updated`/`deleted`)
+and sent to [webhooks](observability.md#webhooks) as `client.created`, `resource.updated`,
+`role.deleted`, and so on. The CLI does the same with `gatehouse clients|resources|roles`.
+`admin.runtime_config: false` turns runtime entries off: the API refuses changes (`403
+runtime_config_disabled`) and entries already in the database are ignored.
+
+**Not upstreams or realms.** Upstreams hold a client secret Gatehouse must send to the
+provider, so it would have to keep it decryptable in the database, where every other
+secret is a hash; and a realm needs its routes, signing keys and cookies set up when the
+server starts, and routes can't be taken away from a running server. Both stay in the
+config file.
+
+## Admin console
+
+The console is a web UI for the admin API at `<issuer>/admin/`. It is part of the same UI
+bundle as the sign-in pages, under the same strict Content Security Policy. Admins sign in
+there with their own account in the realm (any sign-in method), and get a level from the
+first rule in `admin.console` that matches them:
+
+```yaml
+admin:
+  console:
+    access: {groups: [it-admins]}          # admin: everything, including clients and roles
+    operators: {groups: [support]}         # operator: the support work
+    viewers: {domains: [example.com]}      # viewer: reads everything, changes nothing
+    # require_mfa: true                    # default: only sessions with a second factor or a passkey
+    # reauth_window: 10m                   # default account.reauth_window
+```
+
+| Level | May |
 |---|---|
-| `GET /admin/api/v1/organizations` | List organizations. |
-| `POST /admin/api/v1/organizations` | `{"name", "slug", "domains", "upstream"}`. `201` with the organization. |
-| `GET /admin/api/v1/organizations/{org}` | The organization, its `members` and pending `invitations`. |
-| `PATCH /admin/api/v1/organizations/{org}` | `{"name", "domains", "upstream"}` (any of them). |
-| `DELETE /admin/api/v1/organizations/{org}` | Delete it, with its memberships and invitations. Grants for it stop refreshing. |
-| `PUT /admin/api/v1/organizations/{org}/members/{user}` | `{"role", "roles"}`: add a member or change their roles. |
-| `DELETE /admin/api/v1/organizations/{org}/members/{user}` | Remove a member. |
-| `POST /admin/api/v1/organizations/{org}/invitations` | `{"email", "role", "roles"}`: invite. `201` with `invitation`, `link` and `emailed`. |
-| `DELETE /admin/api/v1/organizations/{org}/invitations/{id}` | Revoke an invitation. |
+| Viewer | See the dashboard, users (with their sessions, grants, groups, roles and attributes), groups, organizations, clients, resources, roles, webhooks and their deliveries, the audit log, and the settings (redacted). |
+| Operator | Also invite, disable and enable users, unlock them, reset their second factors, make reset links, end their sessions, revoke grants, add and remove group members, send webhook deliveries again and send test events, and (with permission) [sign in as a user](#impersonation). |
+| Admin | Also create, change and delete groups, organizations and their members, attributes, role assignments, users, and runtime clients, resources and roles. |
+
+The console is on when any of the three rules is set (a rule can't be `any_user`). A
+realm's own `admin.console` applies to that realm; otherwise the top-level one does, read
+in each realm against that realm's users.
+
+**Sign-in.** `/admin/login` starts a normal sign-in and comes back to the console. With
+`require_mfa` (the default), only a session signed in with a second factor or a passkey is
+let in; a sign-in through an upstream provider doesn't count, because Gatehouse can't see
+the provider's factors. Use a passkey or a password with a second factor, or set
+`require_mfa: false` if the provider enforces MFA itself. The changes marked **fresh** in
+the tables above (deleting users, reset links and second factors, role assignments,
+clients, resources and roles, impersonation) also need a sign-in within `reauth_window`; the
+console asks to confirm it's you when one is older.
+
+**Pages.** A dashboard (counts, outboxes, webhooks, definitions left out, recent
+activity); users (search, details, every operator and admin action above); groups;
+organizations (members, roles, invitations); clients, resources and roles (the config
+file's read-only, runtime ones edited as JSON, secrets shown once); webhooks (deliveries,
+send again, test); the audit log (filter by event or user, page back through it); and the
+settings (the configuration as loaded, every secret redacted). The console is in the same
+languages as the rest of the UI.
+
+The console's calls are the admin API's, made with the session cookie and its CSRF token
+(`GET /admin/api/v1/console/session` hands out the token, the user and their level, to the
+console's own page only). The admin token isn't needed for the console, and `admin` routes
+work with the console alone: an admin token is optional once the console is configured.
+
+## Impersonation
+
+Support staff can sign in as a user to see what they see. It is off unless configured:
+
+```yaml
+admin:
+  console:
+    operators: {groups: [support]}
+    impersonation:
+      access: {groups: [support-leads]}   # who may (console users only)
+      # ttl: 15m                           # how long it lasts: 1m to 1h
+      # notify_user: true                  # email the user when it starts
+      # allow_admins: false                # console users can't be impersonated
+```
+
+From a user's page, an operator or admin allowed by `impersonation.access` gives a reason
+(10 to 500 characters, kept in the audit log) and is signed in as the user for `ttl`, in
+the same browser. Their own console session is kept aside and comes back when they end the
+session from the banner every page shows while it lasts, or when it runs out.
+
+While impersonating:
+
+- Tokens issued to apps carry `"act": {"sub": "<admin's user ID>"}` (RFC 8693) in the
+  access and ID tokens, expire when the impersonation does, and come without a refresh
+  token. Each is audited (`impersonation_token_issued`).
+- The account's security settings are out of reach: password, second factors, passkeys,
+  linked sign-ins, email address and deleting the account. So are
+  approving consent, devices and sign-in requests (CIBA), and the console itself (`403
+  impersonating`).
+- Disabled users can't be impersonated, nor (without `allow_admins`) users who have
+  console access themselves.
+
+Starting (`impersonation_started`, with the reason and the admin), ending
+(`impersonation_ended`) and every token are audited and sent to webhooks
+(`impersonation.started`, `impersonation.ended`, `impersonation.token_issued`). With
+`notify_user` (the default) and [SMTP](configuration.md#smtp), the user is emailed when
+someone from support signs in as them. In the console, the user's sessions show the support
+session and who started it.
