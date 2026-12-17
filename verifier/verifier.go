@@ -201,6 +201,11 @@ func (v *Verifier) fetch(ctx context.Context) (jose.JSONWebKeySet, error) {
 
 // Verify checks a raw access token and returns its claims.
 func (v *Verifier) Verify(ctx context.Context, raw string) (*Claims, error) {
+	// A request that has already gone away gets its error every time, not only when it
+	// loses the race with a key fetch.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	tok, err := jwt.ParseSigned(raw, v.cfg.Algorithms)
 	if err != nil || len(tok.Headers) != 1 {
 		return nil, ErrInvalid
