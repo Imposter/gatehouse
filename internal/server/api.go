@@ -153,8 +153,10 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 				SignupDomains:     s.signupDomains(),
 				Forgot:            s.cfg.LocalEnabled() && s.mailer != nil,
 				PasswordMinLength: s.cfg.Local.PasswordMinLength,
+				PasswordPolicy:    policyOf(s.cfg),
 			},
 			Passkeys: s.cfg.PasskeysEnabled(),
+			Captcha:  s.captchaFor(r, ix),
 		}
 	case ix.Kind == "device":
 		u, err := s.store.User(r.Context(), ix.UserID)
@@ -203,6 +205,7 @@ type loginStage struct {
 	Reauth    bool          `json:"reauth"`
 	Local     apiLocal      `json:"local"`
 	Passkeys  bool          `json:"passkeys"`
+	Captcha   *apiCaptcha   `json:"captcha,omitempty"`
 }
 
 // apiLocal describes local (password) accounts at the login page.
@@ -212,6 +215,8 @@ type apiLocal struct {
 	SignupDomains     []string `json:"signup_domains"`
 	Forgot            bool     `json:"forgot"`
 	PasswordMinLength int      `json:"password_min_length"`
+	// PasswordPolicy is what a new password must meet, for the hints at sign-up.
+	PasswordPolicy passwordPolicy `json:"password_policy"`
 }
 
 type mfaStage struct {
@@ -515,13 +520,15 @@ func (s *Server) apiAccountLogout(w http.ResponseWriter, r *http.Request) {
 
 // apiConfig is what every UI page needs before anything else.
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, apiUIConfig{Issuer: s.cfg.Issuer, Theme: s.cfg.UI.Theme, AccountURL: s.cfg.URL("/account")})
+	writeJSON(w, http.StatusOK, apiUIConfig{Issuer: s.cfg.Issuer, Theme: s.cfg.UI.Theme, AccountURL: s.cfg.URL("/account"), Captcha: s.captchaFor(r, nil)})
 }
 
 type apiUIConfig struct {
 	Issuer     string `json:"issuer"`
 	Theme      string `json:"theme"`
 	AccountURL string `json:"account_url"`
+	// Captcha is for the pages outside an interaction (reset requests, device codes).
+	Captcha *apiCaptcha `json:"captcha,omitempty"`
 }
 
 func (s *Server) signupDomains() []string {

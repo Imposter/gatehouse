@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Card, useUI } from "../App";
-import { api, ApiError, go, type Client, type Interaction, type Redirect } from "../api";
+import { api, ApiError, go, type Client, type Interaction, type Redirect, type UIConfig } from "../api";
+import { useCaptcha, withCaptcha } from "../captcha";
 import { ErrorPage } from "./ErrorPage";
 import { Alert, errorCode, Field, Form } from "../ui";
 
@@ -22,13 +23,25 @@ export function DeviceEntry() {
   const [found, setFound] = useState<{ code: string; result: DeviceCodeResult }>();
   const [lookupErr, setLookupErr] = useState<string>();
   const done = q.get("done");
+  const [cfg, setCfg] = useState<UIConfig>();
+  const captcha = useCaptcha(cfg?.captcha, "device_code");
   useEffect(() => setTheme("default"), []);
   useEffect(() => {
-    if (!prefilled || done) return;
+    if (done) return;
     let live = true;
     api
-      .public<DeviceCodeResult>("/api/v1/device", { user_code: prefilled })
-      .then((result) => live && setFound({ code: prefilled, result }))
+      .get<UIConfig>("/api/v1/config")
+      .catch(() => ({}) as UIConfig)
+      .then((c) => {
+        if (!live) return;
+        setCfg(c);
+        // A code that came in the link is looked up at once, unless that needs a captcha:
+        // then it is looked up when the user continues.
+        if (!prefilled || c.captcha?.required.includes("device_code")) return;
+        return api
+          .public<DeviceCodeResult>("/api/v1/device", { user_code: prefilled })
+          .then((result) => live && setFound({ code: prefilled, result }));
+      })
       .catch((e) => live && setLookupErr(errorCode(e)));
     return () => {
       live = false;
@@ -61,11 +74,12 @@ export function DeviceEntry() {
         submit={t("continue")}
         onSubmit={async () => {
           if (shown) return go(shown.redirect);
-          const r = await api.public<DeviceCodeResult>("/api/v1/device", { user_code: code });
+          const r = await withCaptcha(captcha, (token) => api.public<DeviceCodeResult>("/api/v1/device", { user_code: code, captcha: token || undefined }));
           go(r.redirect);
         }}
       >
         <Field label={t("device.code")} value={code} onChange={setCode} autoComplete="off" autoFocus={!code} hint={t("device.code_hint")} />
+        {captcha.element}
       </Form>
     </Card>
   );

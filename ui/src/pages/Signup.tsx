@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Card, Loading, useUI } from "../App";
 import { api, ApiError, basePath, go, type Interaction, type LoginStep } from "../api";
-import { Field, Form } from "../ui";
+import { Field, Form, passwordHint } from "../ui";
+import { useCaptcha, withCaptcha } from "../captcha";
 import { ErrorPage } from "./ErrorPage";
 
 export function Signup() {
@@ -13,6 +14,7 @@ export function Signup() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const captcha = useCaptcha(ix?.captcha, "signup");
   useEffect(() => {
     if (!id) {
       go(`${basePath}/account?signup=1`);
@@ -47,7 +49,9 @@ export function Signup() {
       <Form
         submit={t("signup.submit")}
         onSubmit={async () => {
-          const r = await api.post<LoginStep>(`/api/v1/interactions/${encodeURIComponent(id)}/signup`, ix.csrf!, { name, email, password });
+          const r = await withCaptcha(captcha, (token) =>
+            api.post<LoginStep>(`/api/v1/interactions/${encodeURIComponent(id)}/signup`, ix.csrf!, { name, email, password, captcha: token || undefined }),
+          );
           if (r.redirect) go(r.redirect);
           else setDone(true);
         }}
@@ -60,9 +64,11 @@ export function Signup() {
           value={password}
           onChange={setPassword}
           autoComplete="new-password"
-          minLength={ix.local.password_min_length}
-          hint={t("password.hint", { n: String(ix.local.password_min_length) })}
+          minLength={ix.local.password_policy.min_length}
+          maxLength={ix.local.password_policy.max_length}
+          hint={passwordHint(t, ix.local.password_policy)}
         />
+        {captcha.element}
       </Form>
       <p className="gh-center gh-small">
         <a href={`${basePath}/ui/login?i=${encodeURIComponent(id)}`}>{t("signup.have_account")}</a>

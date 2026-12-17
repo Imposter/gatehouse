@@ -376,6 +376,9 @@ type Config struct {
 	Redis          Redis              `yaml:"redis"`
 	PAR            PAR                `yaml:"par"`
 	DPoP           DPoP               `yaml:"dpop"`
+	Passwords      Passwords          `yaml:"passwords"`
+	Lockout        Lockout            `yaml:"lockout"`
+	Captcha        Captcha            `yaml:"captcha"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
 
@@ -610,6 +613,12 @@ func (c *Config) finish(baseDir string) error {
 	}
 	def(&c.SecretKeyFile, filepath.Join(c.DataDir, "secret.key"))
 	if err := c.finishAccounts(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishPasswords(); err != nil {
+		return err
+	}
+	if err := c.finishCaptcha(baseDir); err != nil {
 		return err
 	}
 	if err := c.finishRedis(baseDir); err != nil {

@@ -286,3 +286,7 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 
 /* Two choices at the foot of a narrow card (consent, sign-out) share its width. */
 .gh-card:not(.gh-card-wide) > .gh-actions > .gh-button { flex: 1; }
+
+/* Captcha widgets (rendered by the provider's script into this box). */
+.gh-captcha { display: flex; justify-content: center; min-height: 65px; }
+.gh-captcha-invisible { min-height: 0; }

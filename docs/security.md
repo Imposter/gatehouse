@@ -104,7 +104,9 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
   issuer at the root of its host, the cookies are named `__Host-gh_session` and
   `__Host-gh_browser`, so a sibling subdomain can't plant one.
 - One strict Content-Security-Policy covers every page: `script-src 'self'; style-src 'self'`,
-  no inline code, `frame-ancestors 'none'`. Other headers: HSTS on https,
+  no inline code, `frame-ancestors 'none'`. With a captcha configured, the pages that show
+  its widget also allow the provider's script, frame and connection origins, and nothing
+  else. Other headers: HSTS on https,
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
 
 ## Operations
@@ -147,8 +149,35 @@ so every guess that counted was checked, and a right one among them never locks 
   owner is emailed, without a lock.
 - A paused account answers exactly like a wrong password, so the answer doesn't reveal
   which addresses have accounts.
+- Optionally, [`lockout`](configuration.md#account-lockout) locks the whole account after
+  `max_failures` wrong passwords and codes within `window`, from anywhere, for `duration`
+  (at most 24 hours: never permanently), audits it and emails the owner. A locked account
+  answers like a wrong password. The trade-off: anyone who knows an address can keep its
+  owner locked out of password sign-in, which the per-network pauses above are designed to
+  avoid. It is off by default; a [captcha](configuration.md#captcha) in `after_failures`
+  mode is the better defence against automated guessing, since it slows the guesser without
+  locking out the owner. The owner's reset link, `gatehouse users unlock ID` and the admin
+  API end a lock.
 - Behind a proxy, list it in `trusted_proxies`. Otherwise every client looks like the
   proxy, and the per-network pause becomes a pause for everyone.
+
+## Passwords
+
+New passwords follow NIST SP 800-63B rev. 4: at least `passwords.min_length` (10 by
+default) and at most `max_length` characters, no composition rules unless configured, and
+not on the bundled list of 10,000 common passwords, not built from the account's email,
+name, realm or the service's name, and (opt-in) not known from breaches through the Have I
+Been Pwned range API, which sees only the first five hex digits of the password's SHA-1.
+See [Passwords](configuration.md#passwords).
+
+## Captchas
+
+Optional Cloudflare Turnstile or Google reCAPTCHA (v2 or v3) in front of sign-up, password
+sign-in, reset requests and device codes, always or only after failures. The secret key
+stays on the server; every token is verified with the provider (success, hostname, action,
+the sign-in it was solved for, age, v3 score), accepted once, and verification fails closed.
+The CSP of the pages with a widget allows exactly the provider's origins. See
+[Captcha](configuration.md#captcha).
 
 ## Rate limits
 

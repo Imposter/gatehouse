@@ -4,7 +4,7 @@
 //	gatehouse check-config     load and validate the config, then exit
 //	gatehouse keygen ALG FILE  write a new signing key (ES256, EdDSA, RS256, PS384, ...)
 //	gatehouse secret           generate a client secret or admin token and print its hash
-//	gatehouse users  list [QUERY] | disable ID | enable ID | invite EMAIL [NAME]
+//	gatehouse users  list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | unlock ID
 //	                 | reset-link ID | reset-mfa ID | delete ID
 //	gatehouse grants list [--user ID] [--client ID] [--all] | revoke ID
 //	gatehouse audit  [--event NAME] [--limit N] [--json]
@@ -401,7 +401,7 @@ func adminAudit(st *store.Store, event, userID string) {
 func users(args []string) error {
 	args = configFirst(args)
 	if len(args) == 0 {
-		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | delete ID")
+		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | unlock ID | delete ID")
 	}
 	sub, rest := args[0], args[1:]
 	return withServer(rest, func(st *store.Store, srv *server.Server, fs *flag.FlagSet) error {
@@ -440,6 +440,16 @@ func users(args []string) error {
 			}
 			fmt.Println("second factors and passkeys removed")
 			return nil
+		case "unlock":
+			if fs.NArg() != 1 {
+				return errors.New("usage: gatehouse users unlock ID")
+			}
+			if err := st.UnlockAccount(ctx, fs.Arg(0)); err != nil {
+				return err
+			}
+			adminAudit(st, "account_unlocked", fs.Arg(0))
+			fmt.Println("unlocked")
+			return nil
 		case "delete":
 			if fs.NArg() != 1 {
 				return errors.New("usage: gatehouse users delete ID")
@@ -472,7 +482,7 @@ func users(args []string) error {
 			fmt.Println(sub + "d")
 			return nil
 		}
-		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | delete ID")
+		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | unlock ID | delete ID")
 	}, nil, sub == "invite" || sub == "reset-link" || sub == "reset-mfa")
 }
 

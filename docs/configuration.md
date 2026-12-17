@@ -263,9 +263,130 @@ local:
 - `require_verified_email` refuses password sign-in until the address is verified, and it
   needs `smtp`. Without SMTP, an address from open sign-up stays unverified, so it matches no
   `emails` or `domains` access rule.
-- Password policy follows NIST 800-63B: a minimum length, at most 512 bytes, no composition
-  rules, not the email or its local part, not one repeated character, not a short list of
-  common passwords.
+- `password_min_length` is the older name of `passwords.min_length` (below); set one. The
+  password policy is under `passwords`.
+- `max_failed_logins` and `lockout` are the per-network throttle (see
+  [Security](security.md#lockout)). The account-wide lockout is the separate
+  [`lockout`](#account-lockout) section.
+
+## Passwords
+
+The policy for every new password: sign-up, a change, a reset and an invitation. It follows
+[NIST SP 800-63B rev. 4](https://pages.nist.gov/800-63-4/sp800-63b.html) §3.1.1.2: length
+matters, composition rules don't, and passwords that are common, expected or known from
+breaches are refused.
+
+```yaml
+passwords:
+  min_length: 10               # default: local.password_min_length (10); at least 8
+  max_length: 512              # default 512 characters; between 64 and 4096
+  require_classes: 0           # default 0; 1-4: how many of lowercase, capitals, digits and
+                               # symbols to mix (NIST advises against it)
+  common_list: true            # default true: refuse the bundled list of common passwords
+  context_words: true          # default true: refuse passwords built from the account's
+                               # email, name, the realm, the issuer's host or "gatehouse"
+  deny_words: [acme, rocketship] # more words, compared like the context words
+  breach_check:
+    enabled: false             # default false: ask Have I Been Pwned
+    min_count: 1               # refuse a password seen in at least this many breaches
+    fail_open: true            # default true: accept the password if the API can't be reached
+    timeout: 3s                # default 3s
+```
+
+- Lengths count characters (Unicode code points), so a passphrase in any script works. Every
+  character is allowed, spaces and emoji included. Passwords are compared Unicode-normalised
+  (NFKC) and lowercased, and hashed as typed.
+- **Common passwords**: the bundled list holds the 10,000 most frequent passwords of at least
+  8 characters (from the zxcvbn frequency list, MIT licence), stored compressed in the
+  binary. A password is refused if it is on the list, also with digits and symbols around it
+  (`Baseball2024!` is `baseball`), or if it is one character repeated.
+- **Context words**: a word of at least four letters from the account's email address (and
+  its parts), its name, the realm ID, the issuer's host name and `deny_words` may appear, but
+  what's left once they're taken out must still be `min_length` long. So
+  `rosalind-example` is refused for `rosalind@example.com`, but
+  `rosalind loves the mountains` is fine.
+- **Breach check** (opt-in) uses the
+  [range API](https://haveibeenpwned.com/API/v3#PwnedPasswords): only the first five hex
+  digits of the password's SHA-1 leave the server (k-anonymity), with `Add-Padding: true`
+  so the response's size doesn't narrow it down either. The match is made locally. If the
+  API can't be reached within `timeout`, `fail_open: true` accepts the password (and logs a
+  warning), `false` refuses it with `breach_check_unavailable`, which the UI shows as "try
+  again in a moment". The server needs outbound access to `api.pwnedpasswords.com`.
+- A refused password gets one of `weak_password` (length), `password_classes`,
+  `common_password`, `context_password` or `breached_password`, each explained in the UI. The
+  sign-up, reset and account pages show the policy next to the field.
+- Existing passwords keep working when the policy changes: it applies when one is set.
+
+## Account lockout
+
+```yaml
+lockout:
+  max_failures: 0              # default 0: off. At least 3 when set
+  window: 15m                  # count failures this long from the first; default 15m
+  duration: 15m                # lock this long; default 15m, at most 24h
+  notify_user: true            # default true: email the owner when the account locks
+```
+
+After `max_failures` wrong passwords and second-factor codes together within `window`, from
+anywhere, password and code sign-in for the account is locked for `duration`. Passkeys and
+linked providers still work. A locked account answers exactly like a wrong password, so the
+lock doesn't reveal that the account exists. Failures are counted in the database, so every
+instance sees the same lock. The owner's reset link ends the lock early; so do
+`gatehouse users unlock ID` and `POST /admin/api/v1/users/{id}/unlock`. Every lock is audited
+(`account_locked_out`, and `account_unlocked`).
+
+A lockout lets anyone who knows an address lock its owner out, again and again: that's why
+it is off by default and always temporary. The per-network throttle (`local.max_failed_logins`)
+already stops guessing without that risk, and a [captcha](#captcha) with
+`mode: after_failures` slows automated guessing without locking anyone out. Prefer those;
+use `lockout` where a policy demands one. See [Security](security.md#lockout).
+
+## Captcha
+
+```yaml
+captcha:
+  provider: turnstile          # turnstile (Cloudflare) | recaptcha_v2 | recaptcha_v3 (Google)
+  site_key: 0x4AAAAAAA...      # public: the browser renders the widget with it
+  secret_key: ${CAPTCHA_SECRET} # or secret_file; never sent to the browser
+  on: [signup, password_login, password_forgot, device_code] # default: all four
+  mode: always                 # always (default) | after_failures
+  failures: 3                  # after_failures: failures before a captcha is asked for
+  failure_window: 1h           # ... counted over this window; default 1h
+  min_score: 0.5               # recaptcha_v3 only: lowest score accepted; default 0.5
+  invisible: false             # recaptcha_v2 only: the invisible widget instead of the checkbox
+  recaptcha_net: false         # reCAPTCHA through www.recaptcha.net instead of www.google.com
+  hostnames: [auth.example.com] # where the captcha must have been solved; default: the issuer's host
+  timeout: 5s                  # the verification call; default 5s
+```
+
+- **Flows** (`on`): `signup`, `password_login`, `password_forgot` (reset requests) and
+  `device_code` (entering a device's code).
+- **`mode: after_failures`** asks for a captcha only once a network (an IPv4 address or IPv6
+  /64) has had `failures` failures within `failure_window`: wrong passwords (also counted per
+  email address, whether or not it has an account, so needing a captcha reveals nothing) and
+  wrong device codes; for sign-ups and reset requests every request counts. The counts are in
+  [Redis](#redis) when configured, so several instances count together. The UI shows the
+  widget as soon as the server answers `captcha_required`.
+- **Verification** is done by Gatehouse with the provider's siteverify API, with the secret
+  key: the answer must be successful, solved on one of `hostnames`, not older than 10
+  minutes, and for Turnstile and reCAPTCHA v3 for the flow's action. A Turnstile token is
+  also bound to the sign-in it was solved for (`cdata`), and v3 needs `min_score`. Each token
+  is accepted once (remembered in Redis when configured). Verification fails closed: without
+  a token the answer is `403 captcha_required`, a bad one `403 captcha_failed`, and a
+  provider that can't be reached `503 captcha_unavailable`.
+- **The page**: the provider's script loads only on the pages that may show a widget (sign-in,
+  sign-up, forgot password, device code), and only when one is needed. Those pages' CSP adds
+  exactly the provider's origins to `script-src`, `frame-src` and `connect-src`
+  (`https://challenges.cloudflare.com` for Turnstile;
+  `https://www.google.com/recaptcha/` or `https://www.recaptcha.net/recaptcha/`,
+  `https://www.gstatic.com/recaptcha/` and `https://recaptcha.google.com/recaptcha/` for
+  reCAPTCHA). Everything else stays as strict as on every other page, with no inline code:
+  the widget is rendered through the provider's JavaScript API. It follows the browser's
+  light or dark setting.
+- With [realms](#realms), a realm can set its own `captcha` (or override parts of the
+  top-level one).
+- The server needs outbound access to the provider's siteverify endpoint
+  (`challenges.cloudflare.com`, or `www.google.com` / `www.recaptcha.net`).
 
 ## Passkeys
 

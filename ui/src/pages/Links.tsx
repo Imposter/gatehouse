@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Card, Loading, useUI } from "../App";
-import { api, ApiError, basePath, go, linkToken, type Redirect } from "../api";
-import { Field, Form } from "../ui";
+import { api, ApiError, basePath, go, linkToken, type PasswordPolicy, type Redirect, type UIConfig } from "../api";
+import { useCaptcha, withCaptcha } from "../captcha";
+import { Field, Form, passwordHint } from "../ui";
 import { ErrorPage } from "./ErrorPage";
 
 /** Pages reached from email links and the forgot-password form. */
@@ -10,7 +11,12 @@ export function Forgot() {
   const { t, setTheme } = useUI();
   const [email, setEmail] = useState("");
   const [result, setResult] = useState<"sent" | "no_email">();
-  useEffect(() => setTheme("default"), []);
+  const [cfg, setCfg] = useState<UIConfig>();
+  const captcha = useCaptcha(cfg?.captcha, "password_forgot");
+  useEffect(() => {
+    setTheme("default");
+    api.get<UIConfig>("/api/v1/config").then(setCfg, () => {});
+  }, []);
   if (result)
     return (
       <Card>
@@ -32,11 +38,12 @@ export function Forgot() {
       <Form
         submit={t("forgot.submit")}
         onSubmit={async () => {
-          const r = await api.public<{ email: boolean }>("/api/v1/password/forgot", { email });
+          const r = await withCaptcha(captcha, (token) => api.public<{ email: boolean }>("/api/v1/password/forgot", { email, captcha: token || undefined }));
           setResult(r.email ? "sent" : "no_email");
         }}
       >
         <Field label={t("login.email")} type="email" value={email} onChange={setEmail} autoComplete="email" autoFocus inputMode="email" />
+        {captcha.element}
       </Form>
     </Card>
   );
@@ -47,6 +54,7 @@ interface LinkInfo {
   email: string;
   name?: string;
   password_min_length: number;
+  password_policy: PasswordPolicy;
 }
 
 export function Reset() {
@@ -89,8 +97,9 @@ export function Reset() {
           value={password}
           onChange={setPassword}
           autoComplete="new-password"
-          minLength={info.password_min_length}
-          hint={t("password.hint", { n: String(info.password_min_length) })}
+          minLength={info.password_policy.min_length}
+          maxLength={info.password_policy.max_length}
+          hint={passwordHint(t, info.password_policy)}
           autoFocus
         />
       </Form>
