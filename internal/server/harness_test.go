@@ -306,11 +306,23 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 		t.Fatal(err)
 	}
 	e.gh = gh
-	e.mail.idle = gh.mailOut.wait
+	e.mail.idle = func() { gh.waitMail(5 * time.Second) }
+	if gh.mailer != nil {
+		e.startMail(t)
+	}
 	e.srv = &httptest.Server{Listener: ln, Config: &http.Server{Handler: gh}}
 	e.srv.Start()
 	t.Cleanup(e.srv.Close)
 	return e
+}
+
+// startMail runs the server's mail worker until the test ends (newEnv does when smtp is
+// configured; a test that turns mail on later calls it after setting the mailer).
+func (e *env) startMail(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.gh.RunMail(ctx); close(done) }()
+	t.Cleanup(func() { stop(); <-done }) // before the store closes
 }
 
 // ---- a browser: a cookie jar, redirects followed by hand ----------------------------------

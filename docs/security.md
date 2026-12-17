@@ -131,7 +131,10 @@ never counts as a wrong password.
   allowed, so a refused request never replaces a link already sent.
   Mail a request causes (all but warnings and change notices) is also limited to 20 an hour per
   network, whatever the recipients. Mail refused by one limit counts against none. Dropped
-  mail is logged and audited (`mail_dropped`).
+  mail is logged and audited (`mail_dropped`). With several instances, these limits are
+  per instance unless [Redis](configuration.md#redis) is set up.
+- Queued mail waits in the database encrypted with `secret.key` and bound to its recipient,
+  because it holds working links. It is deleted once sent or given up.
 - That per-network budget is shared by everyone behind one address: an office or carrier
   NAT, or the whole deployment when its proxy is missing from `trusted_proxies`. Someone
   on the same address can use it up for an hour.

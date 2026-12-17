@@ -603,6 +603,8 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		{&cimdCache{}, "expires_at < ?", []any{t}},
 		{&challenge{}, "expires_at < ?", []any{t}},
 		{&usedJTI{}, "expires_at < ?", []any{t - 60}},
+		// Mail no worker sent in time (the mail server was down, or smtp was removed).
+		{&mailOutbox{}, "expires_at < ? AND claimed_until <= ?", []any{t, t}},
 		{&emailToken{}, "expires_at < ?", []any{t - 86400}},
 		{&loginThrottle{}, "locked_until < ? AND updated_at < ?", []any{t, t - 86400}},
 		{&loginSource{}, "last_ok_at < ?", []any{t - 7776000}},

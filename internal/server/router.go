@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/Imposter/gatehouse/internal/config"
 )
@@ -40,8 +41,13 @@ func NewRouter(realms ...*Server) (r *Router, err error) {
 	// Rate limits and email quotas are the server's, not each realm's: someone who can reach
 	// several realms gets no more requests, and an address no more mail, than with one. The
 	// router's routes are registered below, after this, so they count against these.
+	// So are the counts in Redis (redis is a server-wide setting): one client for all.
 	for _, s := range realms[1:] {
 		s.limits, s.mailQuota = realms[0].limits, realms[0].mailQuota
+		if s.shared != nil {
+			s.shared.close()
+		}
+		s.shared = realms[0].shared
 	}
 	for _, s := range realms {
 		r.hsts = r.hsts || strings.HasPrefix(s.cfg.Issuer, "https://")
@@ -104,6 +110,19 @@ func (rt *Router) Prune(ctx context.Context) error {
 	}
 	return errors.Join(errs...)
 }
+
+// RunMail runs every realm's mail worker (each sends its own realm's mail, with its smtp
+// settings) until ctx is done, and returns once they have all stopped.
+func (rt *Router) RunMail(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, s := range rt.realms {
+		wg.Go(func() { s.RunMail(ctx) })
+	}
+	wg.Wait()
+}
+
+// Close releases what the realms share (the Redis client).
+func (rt *Router) Close() error { return rt.realms[0].Close() }
 
 // HealthPath is where `gatehouse health` asks: the router's own /healthz, or the only
 // realm's.

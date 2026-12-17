@@ -194,6 +194,7 @@ func TestPlantedSessionCannotConfirmVerifyLink(t *testing.T) {
 		t.Fatalf("email change without SMTP: %d %v", st, out)
 	}
 	e.gh.mailer = e.mail
+	e.startMail(t)
 	b.api("POST", "/api/v1/account/email/resend", csrf, nil)
 	tok := linkToken(t, e.mail.waitFor(t, "ceo@example.com", "Confirm your email").Body)
 	_, info := b.public("/api/v1/links/inspect", map[string]any{"token": tok})
@@ -364,6 +365,7 @@ func verifyByLoginSetup(t *testing.T, e *env) (*browser, string) {
 		t.Fatalf("email change without SMTP: %d %v", st, out)
 	}
 	e.gh.mailer = e.mail
+	e.startMail(t)
 	b.api("POST", "/api/v1/account/email/resend", csrf, nil)
 	return b, linkToken(t, e.mail.waitFor(t, "ceo@example.com", "Confirm your email").Body)
 }

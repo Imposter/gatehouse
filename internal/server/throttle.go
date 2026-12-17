@@ -87,7 +87,7 @@ func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
 // second step, at most once a lock period per account, so whoever is guessing can't use it
 // to fill the owner's inbox or the security mail allowance.
 func (s *Server) passwordKnown(r *http.Request, u *store.User) {
-	if u.Email == "" || !s.notices.allow("password_known:"+u.ID, s.cfg.Local.Lockout.D()) {
+	if u.Email == "" || !s.allowNotice(r.Context(), "password_known:"+u.ID, s.cfg.Local.Lockout.D()) {
 		return
 	}
 	s.sendMail(r, mailSecurity, u.Email, letter{Subject: "Someone has your password", Intro: "Someone signed in to your account with your password, then entered wrong codes for the second step, so the second step may be paused for a while. " +

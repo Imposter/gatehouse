@@ -113,18 +113,12 @@ func (s *Server) reserveMail(r *http.Request, class mailClass, to, userID string
 		keys = append(keys, "src:"+sourceKey(ipFrom(r.Context())))
 		limits = append(limits, mailPerSourceHour)
 	}
-	if s.mailQuota.allow(keys, limits) {
+	if s.allowMail(r.Context(), keys, limits) {
 		return true
 	}
 	s.log.Warn("email dropped: hourly limit reached", "class", int(class))
 	s.audit(r, store.AuditEvent{Event: "mail_dropped", UserID: userID, Detail: map[string]any{"class": int(class)}})
 	return false
-}
-
-// deliverMail sends a message already counted by reserveMail, in the background, after any
-// earlier message to the same address (see mailOut).
-func (s *Server) deliverMail(to string, l letter) {
-	s.mailOut.send(s, to, s.compose(l))
 }
 
 func (s *Server) sendVerification(r *http.Request, u *store.User, email string) {
@@ -136,11 +130,12 @@ func (s *Server) sendVerification(r *http.Request, u *store.User, email string) 
 		return
 	}
 	s.deliverMail(email, letter{
-		Subject: "Confirm your email address",
-		Intro:   "Confirm this address to finish setting up your account.",
-		Action:  "Confirm email address",
-		Link:    s.link("verify", tok),
-		Note:    "The link works once and expires in " + human(s.cfg.Local.LinkTTL.D()) + ". If you didn't sign up, ignore this email.",
+		Subject:  "Confirm your email address",
+		Intro:    "Confirm this address to finish setting up your account.",
+		Action:   "Confirm email address",
+		Link:     s.link("verify", tok),
+		Note:     "The link works once and expires in " + human(s.cfg.Local.LinkTTL.D()) + ". If you didn't sign up, ignore this email.",
+		ValidFor: s.cfg.Local.LinkTTL.D(),
 	})
 }
 
@@ -197,11 +192,12 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			s.audit(r, store.AuditEvent{Event: "password_reset_requested", UserID: login.User.ID})
 			s.deliverMail(login.User.Email, letter{
-				Subject: "Reset your password",
-				Intro:   "Someone asked to reset the password for your account. Choose a new one here.",
-				Action:  "Choose a new password",
-				Link:    s.link("reset", tok),
-				Note:    "The link works once and expires in " + human(ttl) + ". If you didn't ask for this, ignore this email; your password hasn't changed.",
+				Subject:  "Reset your password",
+				Intro:    "Someone asked to reset the password for your account. Choose a new one here.",
+				Action:   "Choose a new password",
+				Link:     s.link("reset", tok),
+				Note:     "The link works once and expires in " + human(ttl) + ". If you didn't ask for this, ignore this email; your password hasn't changed.",
+				ValidFor: ttl,
 			})
 		}
 	}
@@ -472,8 +468,9 @@ func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kin
 
 // ---- for admins (CLI and admin API) -------------------------------------------------------
 
-// Invite creates a password account and returns the link that sets its password. The link
-// is also emailed when smtp is configured.
+// Invite creates a password account and returns the link that sets its password. When smtp
+// is configured the link is also queued to be emailed (by the running server's mail worker,
+// when Invite runs from the CLI), and queued says so.
 func (s *Server) Invite(ctx context.Context, email, name string) (*store.User, string, bool, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if !validEmail(email) {
@@ -490,13 +487,17 @@ func (s *Server) Invite(ctx context.Context, email, name string) (*store.User, s
 	link := s.link("reset", tok)
 	s.store.Audit(ctx, &store.AuditEvent{Event: "user_invited", UserID: u.ID})
 	if s.mailer != nil {
-		err := s.mailer.Send(ctx, email, s.compose(letter{
-			Subject: "You're invited",
-			Intro:   "An account has been created for you. Choose a password to start using it.",
-			Action:  "Choose a password",
-			Link:    link,
-			Note:    "The link works once and expires in " + human(s.cfg.Local.InviteTTL.D()) + ".",
-		}))
+		err := s.queueMail(ctx, email, letter{
+			Subject:  "You're invited",
+			Intro:    "An account has been created for you. Choose a password to start using it.",
+			Action:   "Choose a password",
+			Link:     link,
+			Note:     "The link works once and expires in " + human(s.cfg.Local.InviteTTL.D()) + ".",
+			ValidFor: s.cfg.Local.InviteTTL.D(),
+		})
+		if err != nil {
+			s.log.Error("queueing email failed", "err", err)
+		}
 		return u, link, err == nil, nil
 	}
 	return u, link, false, nil
