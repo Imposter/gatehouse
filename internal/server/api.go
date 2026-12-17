@@ -314,9 +314,10 @@ func (s *Server) handleEndSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sess, user := s.currentSession(r)
-	if hinted != nil && (sess == nil || (hinted.SessionID != "" && len(sess.IDHash) >= 32 && sess.IDHash[:32] == hinted.SessionID)) {
+	if hinted != nil && (sess == nil || (hinted.SessionID != "" && store.SID(sess.IDHash) == hinted.SessionID)) {
 		if sess != nil {
 			s.store.RevokeSession(r.Context(), sess.IDHash, "")
+			s.deliveries.poke()
 			s.audit(r, store.AuditEvent{Event: "logout", ClientID: clientID, UserID: user.ID})
 		}
 		s.clearCookie(w, cookieSession)
@@ -361,6 +362,7 @@ func (s *Server) apiLogoutConfirm(w http.ResponseWriter, r *http.Request) {
 	s.store.CompleteInteraction(r.Context(), ix.IDHash)
 	if sess, user := s.currentSession(r); sess != nil {
 		s.store.RevokeSession(r.Context(), sess.IDHash, "")
+		s.deliveries.poke()
 		s.audit(r, store.AuditEvent{Event: "logout", ClientID: ix.Params.ClientID, UserID: user.ID})
 	}
 	s.clearCookie(w, cookieSession)
@@ -465,6 +467,7 @@ func (s *Server) apiAccountRevokeGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changed, _ := s.store.RevokeGrant(r.Context(), g.ID, user.ID, "revoked_by_user"); changed {
+		s.deliveries.poke()
 		s.audit(r, store.AuditEvent{Event: "grant_revoked", ClientID: g.ClientID, UserID: user.ID, GrantID: g.ID, Detail: map[string]any{"by": "user"}})
 	}
 	s.store.ForgetConsent(r.Context(), user.ID, g.ClientID, g.Resource)
@@ -486,6 +489,7 @@ func (s *Server) apiAccountRevokeSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
+	s.deliveries.poke()
 	if id == sess.IDHash {
 		s.clearCookie(w, cookieSession)
 	}
@@ -503,6 +507,7 @@ func (s *Server) apiAccountLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.store.RevokeSession(r.Context(), sess.IDHash, "")
+	s.deliveries.poke()
 	s.clearCookie(w, cookieSession)
 	s.audit(r, store.AuditEvent{Event: "logout", UserID: user.ID})
 	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.uiURL("logged-out", nil)})

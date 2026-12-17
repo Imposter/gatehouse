@@ -357,6 +357,73 @@ type DeviceCode struct {
 
 func (DeviceCode) TableName() string { return "device_codes" }
 
+// rpSession is a client (a relying party) that a session handed an ID token to, kept so the
+// client hears when the session ends (OpenID Connect Back-Channel Logout). Only clients
+// that take back-channel logout are recorded. sid is the ID tokens' sid claim: the
+// session's when it was recorded (a sign-in again in the same browser moves the row to the
+// new session, keeping the sid the client knows).
+type rpSession struct {
+	SessionHash string `gorm:"column:session_hash;primaryKey"`
+	ClientID    string `gorm:"column:client_id;primaryKey"`
+	Realm       string `gorm:"column:realm;not null"`
+	UserID      string `gorm:"column:user_id;not null;index:rp_sessions_user"`
+	SID         string `gorm:"column:sid;primaryKey"`
+	CreatedAt   int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+}
+
+func (rpSession) TableName() string { return "rp_sessions" }
+
+// outboxRow is a notification to a client waiting to be delivered (backchannel_outbox): a
+// back-channel logout token, or a CIBA ping. It holds no bearer secret in the clear (a
+// ping's body is sealed by the server) and no reference to the user, so a logout for a
+// deleted user still goes out.
+type outboxRow struct {
+	ID           int64  `gorm:"column:id;primaryKey;autoIncrement"`
+	Realm        string `gorm:"column:realm;not null;index:backchannel_outbox_due,priority:1"`
+	Kind         string `gorm:"column:kind;not null"`
+	ClientID     string `gorm:"column:client_id;not null"`
+	Subject      string `gorm:"column:subject;not null;default:''"`
+	SID          string `gorm:"column:sid;not null;default:''"`
+	Body         []byte `gorm:"column:body"`
+	Attempts     int    `gorm:"column:attempts;not null;default:0"`
+	NextAt       int64  `gorm:"column:next_at;not null;index:backchannel_outbox_due,priority:2"`
+	ClaimedUntil int64  `gorm:"column:claimed_until;not null;default:0"`
+	Claim        string `gorm:"column:claim;not null;default:''"`
+	CreatedAt    int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+	ExpiresAt    int64  `gorm:"column:expires_at;not null"`
+}
+
+func (outboxRow) TableName() string { return "backchannel_outbox" }
+
+// CIBARequest is a client-initiated backchannel authentication request (OpenID Connect
+// CIBA): a client asks for a user's sign-in, the user approves it on their account page, and
+// the client polls the token endpoint (or is pinged, then asks). auth_req_id is stored only
+// as its hash. A request whose hint named nobody Gatehouse may sign in has no user_id: it
+// is never shown to anyone and expires (see handleBackchannelAuthorize).
+type CIBARequest struct {
+	IDHash         string   `gorm:"column:id_hash;primaryKey"`
+	Realm          string   `gorm:"column:realm;not null"`
+	ClientID       string   `gorm:"column:client_id;not null"`
+	UserID         string   `gorm:"column:user_id;not null;default:'';index:ciba_requests_user"`
+	Scopes         []string `gorm:"column:scopes;not null;serializer:json;type:text"`
+	Resource       string   `gorm:"column:resource;not null;default:''"`
+	BindingMessage string   `gorm:"column:binding_message;not null;default:''"`
+	Mode           string   `gorm:"column:mode;not null"` // poll or ping
+	Notify         []byte   `gorm:"column:notify"`        // ping: sealed by the server
+	Interval       int64    `gorm:"column:interval_seconds;not null"`
+	LastPolledAt   int64    `gorm:"column:last_polled_at;not null;default:0"`
+	CreatedAt      int64    `gorm:"column:created_at;not null;autoCreateTime:false"`
+	ExpiresAt      int64    `gorm:"column:expires_at;not null;index:ciba_requests_expires"`
+	Status         string   `gorm:"column:status;not null"` // pending, approved or denied
+	SessionHash    string   `gorm:"column:session_hash;not null;default:''"`
+	AuthTime       int64    `gorm:"column:auth_time;not null;default:0"`
+	AMR            string   `gorm:"column:amr;not null;default:''"`
+	UsedAt         *int64   `gorm:"column:used_at"`
+	GrantID        string   `gorm:"column:grant_id;not null;default:''"`
+}
+
+func (CIBARequest) TableName() string { return "ciba_requests" }
+
 // userTables are the tables whose rows belong to a user (user_id references users (id)).
 var userTables = []string{"sessions", "grants", "consents", "identities", "passwords", "totp",
 	"recovery_codes", "passkeys", "email_tokens", "login_throttle", "login_sources"}
@@ -366,5 +433,5 @@ var models = []any{
 	&User{}, &Session{}, &Interaction{}, &AuthCode{}, &Grant{}, &refreshToken{}, &consent{},
 	&DCRClient{}, &cimdCache{}, &auditRow{}, &Identity{}, &password{}, &totp{}, &recoveryCode{},
 	&passkeyRow{}, &emailToken{}, &challenge{}, &loginThrottle{}, &loginSource{},
-	&usedJTI{}, &mailOutbox{}, &DeviceCode{},
+	&usedJTI{}, &mailOutbox{}, &DeviceCode{}, &rpSession{}, &outboxRow{}, &CIBARequest{},
 }

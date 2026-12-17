@@ -366,10 +366,12 @@ clients:
 
 - `grant_types` lists `authorization_code`, `refresh_token`, `client_credentials`,
   `urn:ietf:params:oauth:grant-type:token-exchange` ([token exchange](#token-exchange)) and
-  `urn:ietf:params:oauth:grant-type:device_code` ([devices](#devices-device-authorization)).
+  `urn:ietf:params:oauth:grant-type:device_code` ([devices](#devices-device-authorization))
+  and `urn:openid:params:grant-type:ciba` ([CIBA](#ciba-sign-in-requests)).
   The default is `[authorization_code, refresh_token]`. Without `refresh_token`, no refresh
   token is issued. A client without `authorization_code` needs no `redirect_uris`, and one
-  without `authorization_code` or the device grant needs no `access` and can't sign anyone in.
+  without `authorization_code`, the device grant or CIBA needs no `access` and can't sign
+  anyone in.
 - Only confidential clients may use `client_credentials`, and they must list `resources`.
 - The request names a `resource` from that list (or none, when the list has one). The token
   gets the client's `scopes` that the resource also has, or the subset it asks for. OIDC
@@ -475,6 +477,102 @@ clients:
 - Audited: `device_code_issued`, `device_approved` (with `approval: user`, or
   `first_party` when the page was skipped), `device_denied`, `grant_created`
   (with `via: device`), `device_code_reuse_detected`.
+
+### Back-channel logout
+
+A client can be told, server to server, when a user's sign-in ends (OpenID Connect
+Back-Channel Logout 1.0), so it can end its own session even when the browser never comes
+back to it:
+
+```yaml
+clients:
+  - client_id: notes
+    # ...
+    backchannel_logout_uri: https://notes.example.com/backchannel-logout
+    backchannel_logout_session_required: true   # every logout token names the session (sid)
+```
+
+- `backchannel_logout_uri` is https (http only on a loopback address), with no fragment or
+  user info. It needs the `authorization_code` grant. Configured clients may use any host;
+  metadata-document and registered clients set it in their metadata (below) and are sent
+  logouts only at public addresses.
+- Gatehouse remembers which clients each browser session gave ID tokens to. When the session
+  ends (RP-initiated logout at `/logout`, signing out on the account page, revoking a session
+  or every other session, a sign-in as someone else in the same browser, an admin disabling
+  or deleting the account) each of those clients is sent a logout token with the session's
+  `sid`, the same `sid` its ID tokens carried.
+- When a user's grants end without one session ending (the user or an admin revokes the
+  client's access, "sign out everywhere", refresh token reuse, an access policy that no longer
+  admits the user, a disabled or deleted account), the client is sent a logout token with only
+  `sub`. Clients with `backchannel_logout_session_required` are sent only logout tokens with a
+  `sid`. A client revoking its own token at `/revoke` is not sent one.
+- The logout token is a JWT (`typ` `logout+jwt`) signed like the client's ID tokens, with
+  `iss`, `aud` (the `client_id`), `iat`, `exp` (2 minutes), `jti`, `sub` and/or `sid`, and the
+  `events` claim `{"http://schemas.openid.net/event/backchannel-logout": {}}`. It is POSTed as
+  the form parameter `logout_token`.
+- Logouts are queued in the database and sent by every instance's worker in the background,
+  so ending a session never waits for a client, and a restart loses nothing. A 2xx answer is
+  delivered (`backchannel_logout_delivered`). A 4xx answer (other than 408 and 429) or a
+  redirect is given up at once; anything else, a timeout (10 s) or an unreachable client is
+  retried after 10 s, doubling up to 10 minutes, for up to a day
+  (`backchannel_logout_failed` when it gives up).
+- Discovery says `backchannel_logout_supported` and `backchannel_logout_session_supported`.
+- Logout ends the grants of the session's sign-ins, as before; refresh tokens of
+  `offline_access` grants still work after it.
+
+### CIBA (sign-in requests)
+
+A trusted backend, a call center or a till for example, can ask to sign a user in without a
+browser redirect (OpenID Connect Client-Initiated Backchannel Authentication Core 1.0, poll
+and ping modes). The user approves on their own account page.
+
+```yaml
+clients:
+  - client_id: helpdesk
+    secret_hash: sha256:...                    # confidential clients only
+    grant_types: [urn:openid:params:grant-type:ciba, refresh_token]
+    access: {domains: [example.com]}
+    backchannel_token_delivery_mode: poll      # default; or ping:
+    # backchannel_token_delivery_mode: ping
+    # backchannel_client_notification_endpoint: https://helpdesk.example.com/ciba-ping
+    # ciba_require_mfa: true                   # approve only from a sign-in with a second factor
+    # ciba_require_recent_login: true          # approve only soon after signing in (account.reauth_window)
+    # require_signed_request_object: true      # only as a signed request (below)
+```
+
+- Only configured, confidential clients may use it. Push mode is not supported, nor are
+  `login_hint_token` and `user_code`.
+- `POST <issuer>/bc-authorize` takes the client's credentials, `scope` (with `openid`),
+  one `resource` (as at `/authorize`), exactly one of `login_hint` (the user's verified email
+  address or Gatehouse ID) and `id_token_hint` (an ID token Gatehouse issued to the client),
+  an optional `binding_message` (up to 64 printable characters, shown to the user) and
+  `requested_expiry` (seconds; it can only shorten `tokens.ciba_request_ttl`, default 5
+  minutes). In ping mode it also takes `client_notification_token`.
+- Instead, the parameters may be sent as a `request` JWT signed with one of the client's keys
+  (`iss` the `client_id`, `aud` the issuer, `exp`, `iat`, `nbf` and `jti` all required, `exp`
+  at most 10 minutes away, each `jti` once); then only the client's credentials may be sent
+  beside it. `require_signed_request_object` makes this the only way.
+- The answer has `auth_req_id` (stored hashed), `expires_in` and `interval` (5 seconds).
+  A login hint that names nobody, a disabled user, a user the client's access rules don't
+  admit or one with 5 requests already waiting gets the same answer, and that request just
+  expires: the client can't learn who has an account.
+- The user is emailed a link (when SMTP is set up) and sees the request under **Sign-in
+  requests** on their account page: the client, the binding message, the scopes and the
+  resource, with Approve and Deny. With `ciba_require_mfa`, approving needs a sign-in with a
+  second factor; with `ciba_require_recent_login`, one within `account.reauth_window`. Otherwise the
+  user is asked to sign in again first.
+- Poll mode: the client polls `/token` with `grant_type=urn:openid:params:grant-type:ciba` and
+  `auth_req_id`, and gets the same answers as the [device grant](#devices-device-authorization)
+  (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or the tokens: an
+  ID token, and a refresh token with the `refresh_token` grant). An `auth_req_id` works once.
+  A DPoP proof binds the tokens as at any token request.
+- Ping mode: when the user decides, Gatehouse POSTs `{"auth_req_id": "..."}` to the client's
+  `backchannel_client_notification_endpoint` with `Authorization: Bearer
+  <client_notification_token>`, queued and retried like logout tokens until the request
+  expires; the client then asks `/token` once. The notification token is stored encrypted.
+- `/bc-authorize` is limited by `rate_limits.token`. Audited: `ciba_requested`,
+  `ciba_approved`, `ciba_denied`, `ciba_ping_delivered`, `ciba_ping_failed`, `grant_created`
+  (with `via: ciba`), `ciba_reuse_detected`.
 
 ### Authorization request hardening
 
@@ -615,6 +713,8 @@ A metadata document is accepted only if all of these hold:
 - Its grant types are `authorization_code` and optionally `refresh_token`.
 - `response_types`, if present, is `["code"]`.
 - `id_token_signed_response_alg`, if present, is an enabled asymmetric algorithm.
+- `backchannel_logout_uri`, if present, is https on the `client_id`'s own host and default
+  port; `backchannel_logout_session_required` may go with it.
 
 CIMD and DCR clients **must** send `resource`, so their tokens are always bound to an
 audience.
@@ -628,7 +728,8 @@ audience.
 | `dcr.allow_loopback_redirects` | `true` | |
 | `dcr.max_clients` | `50` | Clients that haven't completed an authorization yet are limited: 5 per network (IPv4 address or IPv6 /64), 10 per IPv6 /48, and half the table in all, so they can't crowd out clients in use. At a limit, a registration replaces the oldest such client that is more than 30 minutes old (the registrant network's own first). One younger than that, which may be mid-sign-in, is never replaced. These limits protect the database, not availability: someone with about 25 addresses can keep the unused half full. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. Open registration can't be made safe against a patient attacker with many networks. Deployments that care should prefer client ID metadata documents. |
 
-Registered clients may set `token_endpoint_auth_method` (`none`, `client_secret_basic`,
+Registered clients may set `backchannel_logout_uri` (https, on a `dcr.redirect_hosts` host)
+and `backchannel_logout_session_required`. They may also set `token_endpoint_auth_method` (`none`, `client_secret_basic`,
 `client_secret_post` or `private_key_jwt` with an inline `jwks`; `jwks_uri` is refused, so
 open registration can't make Gatehouse fetch URLs) and `id_token_signed_response_alg`.
 Gatehouse stores their secrets hashed. Registered and metadata-document clients can't use
@@ -644,6 +745,7 @@ Gatehouse stores their secrets hashed. Registered and metadata-document clients 
 | `tokens.refresh_absolute_ttl` | 90 days (`2160h`) |
 | `tokens.code_ttl` | `2m` |
 | `tokens.device_code_ttl` | `10m`: how long a device code waits for the user |
+| `tokens.ciba_request_ttl` | `5m`: how long a CIBA sign-in request waits for the user |
 | `tokens.interaction_ttl` | `15m`: how long a sign-in or consent page stays usable |
 | `tokens.session_idle_ttl` | `24h` |
 | `tokens.session_max_ttl` | 14 days (`336h`) |
@@ -666,7 +768,7 @@ These limits are per client IP, per minute.
 | Key | Default | Covers |
 |---|---|---|
 | `rate_limits.authorize` | 60 | `/authorize`, upstream login and callback, `/resume`, `/account` |
-| `rate_limits.token` | 120 | `/token`, `/revoke`, `/introspect`, `/device_authorization` |
+| `rate_limits.token` | 120 | `/token`, `/revoke`, `/introspect`, `/device_authorization`, `/bc-authorize` |
 | `rate_limits.api` | 120 | the UI's JSON API, `/userinfo`, `/logout`, the admin API |
 | `rate_limits.register` | 10 | `/register` |
 | `rate_limits.login` | 20 | password, second factor, passkey sign-in, sign-up, email links, password change, device code entry |

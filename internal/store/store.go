@@ -110,6 +110,10 @@ func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool) e
 			return ErrNotFound
 		}
 		if disabled {
+			// The clients hear that the user's sessions and grants ended.
+			if err := s.logoutUser(tx, id, ""); err != nil {
+				return err
+			}
 			t := now()
 			if err := tx.Model(&Session{}).Where("user_id = ? AND revoked_at IS NULL", id).Update("revoked_at", t).Error; err != nil {
 				return err
@@ -175,20 +179,43 @@ func (s *Store) SessionByHash(ctx context.Context, idHash string) (*Session, err
 	return &x, nil
 }
 
-// RevokeSession ends a session. With userID set, only that user's session is touched.
+// RevokeSession ends a session. With userID set, only that user's session is touched. The
+// clients the session gave ID tokens to are sent a back-channel logout.
 func (s *Store) RevokeSession(ctx context.Context, idHash, userID string) (bool, error) {
-	q := s.q(ctx).Model(&Session{}).Where("id_hash = ? AND realm = ? AND revoked_at IS NULL", idHash, s.realm)
-	if userID != "" {
-		q = q.Where("user_id = ?", userID)
-	}
-	res := q.Update("revoked_at", now())
-	return res.RowsAffected > 0, res.Error
+	changed := false
+	err := s.tx(ctx, func(tx *gorm.DB) error {
+		q := tx.Model(&Session{}).Where("id_hash = ? AND realm = ? AND revoked_at IS NULL", idHash, s.realm)
+		if userID != "" {
+			q = q.Where("user_id = ?", userID)
+		}
+		res := q.Update("revoked_at", now())
+		if res.Error != nil {
+			return res.Error
+		}
+		if changed = res.RowsAffected > 0; !changed {
+			return nil
+		}
+		return s.queueSessionLogouts(tx, "session_hash = ?", idHash)
+	})
+	return changed, err
 }
 
 // RevokeOtherSessions ends every session of the user except keepHash (after a password
-// change, say).
+// change, say), with a back-channel logout for each.
 func (s *Store) RevokeOtherSessions(ctx context.Context, userID, keepHash string) error {
-	return s.q(ctx).Model(&Session{}).Where("user_id = ? AND id_hash <> ? AND revoked_at IS NULL", userID, keepHash).Update("revoked_at", now()).Error
+	return s.tx(ctx, func(tx *gorm.DB) error {
+		var hashes []string
+		if err := tx.Model(&Session{}).Where("user_id = ? AND id_hash <> ? AND revoked_at IS NULL", userID, keepHash).Pluck("id_hash", &hashes).Error; err != nil {
+			return err
+		}
+		if len(hashes) == 0 {
+			return nil
+		}
+		if err := tx.Model(&Session{}).Where("id_hash IN ?", hashes).Update("revoked_at", now()).Error; err != nil {
+			return err
+		}
+		return s.queueSessionLogouts(tx, "session_hash IN ?", hashes)
+	})
 }
 
 // ---- interactions ----------------------------------------------------------------------
@@ -360,14 +387,39 @@ func (s *Store) Grants(ctx context.Context, f GrantFilter) ([]*Grant, error) {
 
 // RevokeGrant revokes a grant (its refresh tokens stop working). With userID set, only
 // that user's grant is touched. It reports whether anything changed.
+//
+// Unless the client itself revoked it (RevokedByClient), the client is also sent a
+// back-channel logout of the user, and of each session of theirs that gave it ID tokens:
+// the user disconnected the app, an administrator cut it off, or the grant was revoked
+// because its tokens were replayed or its policy no longer allows the user.
 func (s *Store) RevokeGrant(ctx context.Context, id, userID, reason string) (bool, error) {
-	q := s.q(ctx).Model(&Grant{}).Where("id = ? AND realm = ? AND revoked_at IS NULL", id, s.realm)
-	if userID != "" {
-		q = q.Where("user_id = ?", userID)
-	}
-	res := q.Updates(map[string]any{"revoked_at": now(), "revoked_reason": reason})
-	return res.RowsAffected > 0, res.Error
+	changed := false
+	err := s.tx(ctx, func(tx *gorm.DB) error {
+		var g Grant
+		q := tx.Where("id = ? AND realm = ? AND revoked_at IS NULL", id, s.realm)
+		if userID != "" {
+			q = q.Where("user_id = ?", userID)
+		}
+		if err := q.Take(&g).Error; err != nil {
+			if err = notFound(err); err == ErrNotFound {
+				return nil
+			}
+			return err
+		}
+		if reason != RevokedByClient {
+			if err := s.logoutUser(tx, g.UserID, g.ClientID); err != nil {
+				return err
+			}
+		}
+		res := tx.Model(&Grant{}).Where("id = ? AND revoked_at IS NULL", id).Updates(map[string]any{"revoked_at": now(), "revoked_reason": reason})
+		changed = res.RowsAffected > 0
+		return res.Error
+	})
+	return changed, err
 }
+
+// RevokedByClient is the reason of a grant the client revoked itself (RFC 7009).
+const RevokedByClient = "revoked_by_client"
 
 // RefreshState is what the token endpoint needs to decide on a refresh token.
 type RefreshState struct {
@@ -622,6 +674,10 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		// Mail no worker sent in time (the mail server was down, or smtp was removed).
 		{&mailOutbox{}, "expires_at < ? AND claimed_until <= ?", []any{t, t}},
 		{&DeviceCode{}, "expires_at < ?", []any{t - 86400}}, // kept a day, like codes, to spot a replay
+		{&CIBARequest{}, "expires_at < ?", []any{t - 86400}},
+		// Logouts and pings that could never be delivered (the worker gives them up itself
+		// when it gets to them).
+		{&outboxRow{}, "expires_at < ? AND claimed_until < ?", []any{t - 86400, t}},
 		{&emailToken{}, "expires_at < ?", []any{t - 86400}},
 		{&loginThrottle{}, "locked_until < ? AND updated_at < ?", []any{t, t - 86400}},
 		{&loginSource{}, "last_ok_at < ?", []any{t - 7776000}},
@@ -633,5 +689,6 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 			return err
 		}
 	}
-	return nil
+	// Clients of sessions that ended without a logout (they expired).
+	return db.Where("NOT EXISTS (SELECT 1 FROM sessions x WHERE x.id_hash = rp_sessions.session_hash AND x.revoked_at IS NULL AND x.expires_at > ?)", t).Delete(&rpSession{}).Error
 }

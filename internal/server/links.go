@@ -312,6 +312,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		// Every session and every app's grant ends: whoever had the old password is out.
 		s.store.RevokeOtherSessions(ctx, u.ID, "")
 		s.store.RevokeUserGrants(ctx, u.ID, "password_reset")
+		s.deliveries.poke()
 		msg := "The password for your account was just reset, and every device and app was signed out."
 		if !wasVerified {
 			// The reset is the first proof that this person owns the address: anything set

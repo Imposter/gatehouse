@@ -48,6 +48,9 @@ type Options struct {
 	Logger *slog.Logger
 	// Mailer sends account emails. nil: SMTP from the config, if configured.
 	Mailer mail.Sender
+	// BackchannelTransport delivers logout tokens to metadata-document and registered
+	// clients. nil: the address-guarded transport. (Configured clients' go directly.)
+	BackchannelTransport http.RoundTripper
 }
 
 type Server struct {
@@ -71,6 +74,10 @@ type Server struct {
 	shared     *shared // Redis, when configured (one client for every realm)
 	box        *secretBox
 	webauthn   *webauthn.WebAuthn
+	// Back-channel notifications (logout tokens, CIBA pings): their HTTP clients, and the
+	// worker's wake-up.
+	bcConfigured, bcOther *http.Client
+	deliveries            deliveryWorker
 }
 
 func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Server, error) {
@@ -90,6 +97,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	}
 	s.cimd = cimd.New(&cfg.CIMD, st, opts.CIMDTransport)
 	s.jwks = jwks.New(opts.JWKSTransport)
+	s.bcConfigured, s.bcOther = newDeliveryClients(opts.BackchannelTransport)
 	s.ui = opts.UI
 	if cfg.UI.Dir != "" {
 		s.ui = osDirFS(cfg.UI.Dir)
@@ -221,6 +229,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	handle(p+"/introspect", s.limit("token", http.HandlerFunc(s.handleIntrospect)))
 	handle(p+"/device_authorization", cors(s.limit("token", http.HandlerFunc(s.handleDeviceAuthorization))))
 	handle("GET "+p+"/device", s.limit("authorize", http.HandlerFunc(s.handleDevicePage)))
+	handle(p+"/bc-authorize", s.limit("token", http.HandlerFunc(s.handleBackchannelAuthorize)))
 	handle(p+"/userinfo", cors(s.limit("api", http.HandlerFunc(s.handleUserinfo))))
 	handle(p+"/logout", s.limit("api", http.HandlerFunc(s.handleEndSession)))
 	if s.cfg.DCR.Enabled {
@@ -239,6 +248,8 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	api("DELETE "+p+"/api/v1/account/grants/{id}", s.apiAccountRevokeGrant)
 	api("DELETE "+p+"/api/v1/account/sessions/{id}", s.apiAccountRevokeSession)
 	api("POST "+p+"/api/v1/account/logout", s.apiAccountLogout)
+	api("GET "+p+"/api/v1/account/ciba", s.apiAccountCIBA)
+	api("POST "+p+"/api/v1/account/ciba/{id}", s.apiAccountCIBADecision)
 	api("GET "+p+"/api/v1/config", s.apiConfig)
 
 	// Signing in inside an interaction.
