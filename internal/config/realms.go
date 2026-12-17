@@ -41,7 +41,7 @@ var serverUIKeys = []string{"dir", "themes_dir"}
 
 // realmKeys are settings that only make sense in a realm: with a realms list they are
 // refused at the top level rather than copied into every realm.
-var realmKeys = []string{"issuer", "clients", "resources", "roles"}
+var realmKeys = []string{"issuer", "clients", "resources", "roles", "groups"}
 
 // realmSigningKeys are the signing settings that are a realm's own (its keys).
 var realmSigningKeys = []string{"keys_dir", "previous_keys"}
@@ -358,16 +358,24 @@ func checkKnownFields(n *yaml.Node, t reflect.Type, path string) error {
 			return nil // the decoder reports the type mismatch
 		}
 		fields := map[string]reflect.Type{}
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
-			if name == "" {
-				name = strings.ToLower(f.Name) // yaml.v3's default
-			}
-			if name != "-" && f.IsExported() {
-				fields[name] = f.Type
+		var addFields func(t reflect.Type)
+		addFields = func(t reflect.Type) {
+			for i := 0; i < t.NumField(); i++ {
+				f := t.Field(i)
+				name, opts, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+				if opts == "inline" && f.Type.Kind() == reflect.Struct {
+					addFields(f.Type)
+					continue
+				}
+				if name == "" {
+					name = strings.ToLower(f.Name) // yaml.v3's default
+				}
+				if name != "-" && f.IsExported() {
+					fields[name] = f.Type
+				}
 			}
 		}
+		addFields(t)
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k := n.Content[i]
 			if k.Value == "<<" {

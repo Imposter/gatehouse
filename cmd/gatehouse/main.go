@@ -5,7 +5,15 @@
 //	gatehouse keygen ALG FILE  write a new signing key (ES256, EdDSA, RS256, PS384, ...)
 //	gatehouse secret           generate a client secret or admin token and print its hash
 //	gatehouse users  list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | unlock ID
-//	                 | reset-link ID | reset-mfa ID | delete ID
+//	                 | reset-link ID | reset-mfa ID | delete ID | access ID
+//	                 | grant-role ID ROLE [--client ID | --resource URL] | revoke-role ID ROLE [...]
+//	                 | attributes ID | set-attribute ID NAME VALUE | unset-attribute ID NAME
+//	gatehouse groups list | create NAME [--parent P] [--description D] | delete NAME
+//	                 | set-parent NAME [PARENT] | members NAME | add NAME USER_ID | remove NAME USER_ID
+//	gatehouse orgs   list | create SLUG NAME [--domains D,...] [--upstream ID] | show ORG
+//	                 | update ORG [--name N] [--domains D,...] [--upstream ID] | delete ORG
+//	                 | add-member ORG USER_ID [--role R] [--roles R,...] | remove-member ORG USER_ID
+//	                 | invite ORG EMAIL [--role R] [--roles R,...] | revoke-invite ORG INVITATION_ID
 //	gatehouse grants list [--user ID] [--client ID] [--all] | revoke ID
 //	gatehouse audit  [--event NAME] [--limit N] [--json]
 //	gatehouse health                 exit 0 if the local server answers /healthz
@@ -24,6 +32,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -107,7 +116,7 @@ func pickRealm(cfg *config.Config, id string) (*config.Config, error) {
 }
 
 func usage() error {
-	return errors.New("usage: gatehouse [serve|check-config|health|keygen|secret|users|grants|audit|version] [--config FILE] ...")
+	return errors.New("usage: gatehouse [serve|check-config|health|keygen|secret|users|groups|orgs|grants|audit|version] [--config FILE] ...")
 }
 
 func run(args []string) error {
@@ -163,6 +172,10 @@ func run(args []string) error {
 		return nil
 	case "users":
 		return users(rest)
+	case "groups":
+		return groups(rest)
+	case "orgs":
+		return orgs(rest)
 	case "grants":
 		return grants(rest)
 	case "audit":
@@ -398,15 +411,101 @@ func adminAudit(st *store.Store, event, userID string) {
 	st.Audit(context.Background(), &store.AuditEvent{Event: event, UserID: userID, Detail: map[string]any{"by": "cli"}})
 }
 
+const usersUsage = "usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | unlock ID | delete ID" +
+	" | access ID | grant-role ID ROLE [--client ID | --resource URL] | revoke-role ID ROLE [--client ID | --resource URL]" +
+	" | attributes ID | set-attribute ID NAME VALUE | unset-attribute ID NAME"
+
 func users(args []string) error {
 	args = configFirst(args)
 	if len(args) == 0 {
-		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | unlock ID | delete ID")
+		return errors.New(usersUsage)
 	}
 	sub, rest := args[0], args[1:]
+	var client, resource *string
 	return withServer(rest, func(st *store.Store, srv *server.Server, fs *flag.FlagSet) error {
 		ctx := context.Background()
 		switch sub {
+		case "access":
+			if fs.NArg() != 1 {
+				return errors.New("usage: gatehouse users access ID")
+			}
+			a, err := srv.UserAuthz(ctx, fs.Arg(0))
+			if err != nil {
+				return err
+			}
+			fmt.Printf("groups:   %s\n", strings.Join(a.Groups, " "))
+			fmt.Printf("paths:    %s\n", strings.Join(a.Paths, " "))
+			fmt.Printf("roles:    %s\n", strings.Join(a.Roles, " "))
+			for _, as := range a.Assigned {
+				target := "realm"
+				if as.Target != "" {
+					target = as.Target
+				}
+				fmt.Printf("assigned: %s (%s)\n", as.Role, target)
+			}
+			for _, c := range a.Clients {
+				fmt.Printf("roles of %s%s: %s\n", c.ClientID, c.Resource, strings.Join(c.Roles, " "))
+			}
+			for _, o := range a.Orgs {
+				fmt.Printf("organization %s: %s\n", o.Org.Slug, strings.Join(append([]string{o.Role}, o.Roles...), " "))
+			}
+			return nil
+		case "grant-role", "revoke-role":
+			if fs.NArg() != 2 {
+				return fmt.Errorf("usage: gatehouse users %s ID ROLE [--client ID | --resource URL]", sub)
+			}
+			if sub == "grant-role" {
+				if err := srv.AssignRole(ctx, fs.Arg(0), fs.Arg(1), *client, *resource, "cli"); err != nil {
+					return err
+				}
+				fmt.Println("role assigned")
+				return nil
+			}
+			if err := srv.UnassignRole(ctx, fs.Arg(0), fs.Arg(1), *client, *resource, "cli"); err != nil {
+				return err
+			}
+			fmt.Println("role assignment removed")
+			return nil
+		case "attributes":
+			if fs.NArg() != 1 {
+				return errors.New("usage: gatehouse users attributes ID")
+			}
+			attrs, err := srv.UserAttributes(ctx, fs.Arg(0))
+			if err != nil {
+				return err
+			}
+			names := make([]string, 0, len(attrs))
+			for n := range attrs {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			w := table()
+			fmt.Fprintln(w, "ATTRIBUTE\tVALUE")
+			for _, n := range names {
+				fmt.Fprintf(w, "%s\t%s\n", n, attrs[n])
+			}
+			return w.Flush()
+		case "set-attribute", "unset-attribute":
+			want := 3
+			if sub == "unset-attribute" {
+				want = 2
+			}
+			if fs.NArg() != want {
+				return errors.New("usage: gatehouse users set-attribute ID NAME VALUE | unset-attribute ID NAME")
+			}
+			value := json.RawMessage("null")
+			if sub == "set-attribute" {
+				v, err := srv.AttributeArg(fs.Arg(1), fs.Arg(2))
+				if err != nil {
+					return err
+				}
+				value = v
+			}
+			if err := srv.SetUserAttributes(ctx, fs.Arg(0), server.Attributes{fs.Arg(1): value}, false, "cli"); err != nil {
+				return err
+			}
+			fmt.Println("saved")
+			return nil
 		case "invite":
 			if fs.NArg() < 1 {
 				return errors.New("usage: gatehouse users invite EMAIL [NAME]")
@@ -482,8 +581,266 @@ func users(args []string) error {
 			fmt.Println(sub + "d")
 			return nil
 		}
-		return errors.New("usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | unlock ID | delete ID")
-	}, nil, sub == "invite" || sub == "reset-link" || sub == "reset-mfa")
+		return errors.New(usersUsage)
+	}, func(fs *flag.FlagSet) {
+		client = fs.String("client", "", "a client's role (grant-role, revoke-role)")
+		resource = fs.String("resource", "", "a resource's role (grant-role, revoke-role)")
+	}, true)
+}
+
+const groupsUsage = "usage: gatehouse groups list | create NAME [--parent P] [--description D] | delete NAME | set-parent NAME [PARENT] | members NAME | add NAME USER_ID | remove NAME USER_ID"
+
+func groups(args []string) error {
+	args = configFirst(args)
+	if len(args) == 0 {
+		return errors.New(groupsUsage)
+	}
+	sub, rest := args[0], args[1:]
+	var parent, description *string
+	return withServer(rest, func(st *store.Store, srv *server.Server, fs *flag.FlagSet) error {
+		ctx := context.Background()
+		need := func(n int) error {
+			if fs.NArg() != n {
+				return errors.New(groupsUsage)
+			}
+			return nil
+		}
+		switch sub {
+		case "list":
+			list, err := srv.Groups(ctx)
+			if err != nil {
+				return err
+			}
+			w := table()
+			fmt.Fprintln(w, "PATH\tSOURCE\tDESCRIPTION")
+			for _, g := range list {
+				fmt.Fprintf(w, "%s\t%s\t%s\n", g.Path, g.Source, g.Description)
+			}
+			return w.Flush()
+		case "create":
+			if err := need(1); err != nil {
+				return err
+			}
+			if _, err := srv.CreateGroup(ctx, fs.Arg(0), *description, *parent, "cli"); err != nil {
+				return err
+			}
+			fmt.Println("created")
+			return nil
+		case "delete":
+			if err := need(1); err != nil {
+				return err
+			}
+			if err := srv.DeleteGroup(ctx, fs.Arg(0), "cli"); err != nil {
+				return err
+			}
+			fmt.Println("deleted")
+			return nil
+		case "set-parent":
+			if fs.NArg() != 1 && fs.NArg() != 2 {
+				return errors.New(groupsUsage)
+			}
+			p := fs.Arg(1)
+			if _, err := srv.UpdateGroup(ctx, fs.Arg(0), store.GroupChange{Parent: &p}, "cli"); err != nil {
+				return err
+			}
+			fmt.Println("saved")
+			return nil
+		case "members":
+			if err := need(1); err != nil {
+				return err
+			}
+			list, err := srv.GroupMembers(ctx, fs.Arg(0))
+			if err != nil {
+				return err
+			}
+			w := table()
+			fmt.Fprintln(w, "ID\tEMAIL\tNAME")
+			for _, u := range list {
+				fmt.Fprintf(w, "%s\t%s\t%s\n", u.ID, u.Email, u.Name)
+			}
+			return w.Flush()
+		case "add", "remove":
+			if err := need(2); err != nil {
+				return err
+			}
+			if sub == "add" {
+				if err := srv.AddGroupMember(ctx, fs.Arg(0), fs.Arg(1), "cli"); err != nil {
+					return err
+				}
+				fmt.Println("added")
+				return nil
+			}
+			if err := srv.RemoveGroupMember(ctx, fs.Arg(0), fs.Arg(1), "cli"); err != nil {
+				return err
+			}
+			fmt.Println("removed")
+			return nil
+		}
+		return errors.New(groupsUsage)
+	}, func(fs *flag.FlagSet) {
+		parent = fs.String("parent", "", "the group to nest the new group under")
+		description = fs.String("description", "", "what the group is for")
+	}, true)
+}
+
+const orgsUsage = "usage: gatehouse orgs list | create SLUG NAME [--domains D,...] [--upstream ID] | show ORG | update ORG [--name N] [--domains D,...] [--upstream ID] | delete ORG" +
+	" | add-member ORG USER_ID [--role R] [--roles R,...] | remove-member ORG USER_ID | invite ORG EMAIL [--role R] [--roles R,...] | revoke-invite ORG INVITATION_ID"
+
+// splitList splits a comma-separated flag value.
+func splitList(v string) []string {
+	out := []string{}
+	for _, x := range strings.Split(v, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func orgs(args []string) error {
+	args = configFirst(args)
+	if len(args) == 0 {
+		return errors.New(orgsUsage)
+	}
+	sub, rest := args[0], args[1:]
+	var name, domains, upstream, role, roles *string
+	return withServer(rest, func(st *store.Store, srv *server.Server, fs *flag.FlagSet) error {
+		ctx := context.Background()
+		set := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+		need := func(n int) error {
+			if fs.NArg() != n {
+				return errors.New(orgsUsage)
+			}
+			return nil
+		}
+		switch sub {
+		case "list":
+			list, err := srv.Orgs(ctx)
+			if err != nil {
+				return err
+			}
+			w := table()
+			fmt.Fprintln(w, "ID\tSLUG\tNAME\tDOMAINS\tUPSTREAM")
+			for _, o := range list {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", o.ID, o.Slug, o.Name, strings.Join(o.Domains, ","), o.Upstream)
+			}
+			return w.Flush()
+		case "create":
+			if fs.NArg() < 2 {
+				return errors.New(orgsUsage)
+			}
+			o, err := srv.CreateOrg(ctx, server.OrgSpec{Slug: fs.Arg(0), Name: strings.Join(fs.Args()[1:], " "), Domains: splitList(*domains), Upstream: *upstream}, "cli")
+			if err != nil {
+				return err
+			}
+			fmt.Printf("created organization %s\n", o.ID)
+			return nil
+		case "show":
+			if err := need(1); err != nil {
+				return err
+			}
+			o, err := srv.Org(ctx, fs.Arg(0))
+			if err != nil {
+				return err
+			}
+			fmt.Printf("id:       %s\nslug:     %s\nname:     %s\ndomains:  %s\nupstream: %s\n", o.ID, o.Slug, o.Name, strings.Join(o.Domains, ","), o.Upstream)
+			members, err := srv.OrgMembers(ctx, o.ID)
+			if err != nil {
+				return err
+			}
+			w := table()
+			fmt.Fprintln(w, "\nMEMBER\tEMAIL\tROLES")
+			for _, m := range members {
+				fmt.Fprintf(w, "%s\t%s\t%s\n", m.User.ID, m.User.Email, strings.Join(append([]string{m.Role}, m.Roles...), " "))
+			}
+			invs, err := srv.OrgInvites(ctx, o.ID)
+			if err != nil {
+				return err
+			}
+			for _, inv := range invs {
+				fmt.Fprintf(w, "invited %s\t%s\t%s\n", inv.ID, inv.Email, strings.Join(append([]string{inv.Role}, inv.Roles...), " "))
+			}
+			return w.Flush()
+		case "update":
+			if err := need(1); err != nil {
+				return err
+			}
+			var u server.OrgUpdate
+			if set["name"] {
+				u.Name = name
+			}
+			if set["domains"] {
+				d := splitList(*domains)
+				u.Domains = &d
+			}
+			if set["upstream"] {
+				u.Upstream = upstream
+			}
+			if _, err := srv.UpdateOrg(ctx, fs.Arg(0), u, "cli"); err != nil {
+				return err
+			}
+			fmt.Println("saved")
+			return nil
+		case "delete":
+			if err := need(1); err != nil {
+				return err
+			}
+			if err := srv.DeleteOrg(ctx, fs.Arg(0), "cli"); err != nil {
+				return err
+			}
+			fmt.Println("deleted")
+			return nil
+		case "add-member":
+			if err := need(2); err != nil {
+				return err
+			}
+			if err := srv.SetOrgMember(ctx, fs.Arg(0), fs.Arg(1), *role, splitList(*roles), "cli"); err != nil {
+				return err
+			}
+			fmt.Println("saved")
+			return nil
+		case "remove-member":
+			if err := need(2); err != nil {
+				return err
+			}
+			if err := srv.RemoveOrgMember(ctx, fs.Arg(0), fs.Arg(1), "cli"); err != nil {
+				return err
+			}
+			fmt.Println("removed")
+			return nil
+		case "invite":
+			if err := need(2); err != nil {
+				return err
+			}
+			inv, err := srv.InviteToOrg(ctx, nil, fs.Arg(0), fs.Arg(1), *role, splitList(*roles), "", "cli")
+			if err != nil {
+				return err
+			}
+			fmt.Printf("invitation %s for %s\n", inv.Invite.ID, inv.Invite.Email)
+			if inv.Emailed {
+				fmt.Println("an email is queued: the running server sends it")
+			}
+			fmt.Printf("the invitee signs in with that address and accepts it at %s\n", inv.Link)
+			return nil
+		case "revoke-invite":
+			if err := need(2); err != nil {
+				return err
+			}
+			if err := srv.RevokeOrgInvite(ctx, fs.Arg(0), fs.Arg(1), "cli"); err != nil {
+				return err
+			}
+			fmt.Println("revoked")
+			return nil
+		}
+		return errors.New(orgsUsage)
+	}, func(fs *flag.FlagSet) {
+		name = fs.String("name", "", "the organization's name (update)")
+		domains = fs.String("domains", "", "comma-separated email domains of the organization")
+		upstream = fs.String("upstream", "", "the upstream the organization's members sign in through")
+		role = fs.String("role", "member", "owner, admin or member")
+		roles = fs.String("roles", "", "comma-separated custom organization roles")
+	}, true)
 }
 
 func grants(args []string) error {
