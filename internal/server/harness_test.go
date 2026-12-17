@@ -353,8 +353,9 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	}
 	e.keys = ks
 	ui := fstest.MapFS{
-		"index.html":      {Data: []byte(`<!doctype html><html lang="en"><title>ui</title><noscript>This page needs JavaScript.</noscript></html>`)},
-		"assets/app-1.js": {Data: []byte("console.log(1)")},
+		"index.html":           {Data: []byte(`<!doctype html><html lang="en"><title>ui</title><noscript>This page needs JavaScript.</noscript></html>`)},
+		"assets/app-1.js":      {Data: []byte("console.log(1)")},
+		"assets/inter-1.woff2": {Data: []byte("wOF2\x00\x01\x00\x00")},
 	}
 	e.mail = &fakeMailer{}
 	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", SMSBaseURL: e.sms.srv.URL, UI: ui, Logger: slog.New(slog.DiscardHandler)}

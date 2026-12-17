@@ -60,7 +60,7 @@ export function App() {
   );
   const fmt = useMemo(() => formatter(locale), [locale]);
   useEffect(() => {
-    document.title = t("app.name");
+    if (!isConsole) document.title = t("app.name"); // the console titles each view
     const root = document.documentElement;
     root.lang = locale;
     if (locale === "en" && boot.locale !== "en") root.dir = "ltr"; // the catalog failed: English

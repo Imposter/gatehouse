@@ -1,6 +1,7 @@
 import { useUI } from "../App";
 import type { SAMLServiceProvider } from "./adminApi";
 import { Pending, Table, useConsole, useLoad } from "./Console";
+import { PageHeader } from "./components";
 
 /** SAML: the realm's identity provider and its service providers (read-only: they are configured in the YAML). */
 export function Saml() {
@@ -22,7 +23,7 @@ export function Saml() {
       .join(", ");
   return (
     <>
-      <h1>{t("admin.nav.saml")}</h1>
+      <PageHeader title={t("admin.nav.saml")} />
       {!data ? (
         <Pending err={err} />
       ) : !data.enabled ? (
