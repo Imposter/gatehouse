@@ -78,6 +78,42 @@ local:
   # link_ttl: 24h                        # verify, email-change and admin reset links
   # reset_ttl: 1h                        # forgot-password links
   # invite_ttl: 168h                     # invite links (7 days)
+  # email_code:                          # "Email me a code": passwordless sign-in; needs smtp
+  #   enabled: true
+  #   ttl: 10m                           # 1m to 1h
+  #   length: 6                          # 6 to 8 digits
+  #   second_factor: false               # also offer an emailed code as a second step (weaker)
+  # magic_link:                          # a sign-in link in the same email; works only in the
+  #   enabled: true                      # browser that asked, otherwise the code is needed
+  #   ttl: 15m
+
+# Ask people to set up a second factor after signing in, and to accept terms of service.
+# mfa:
+#   required_for: {domains: [example.com]}   # an access rule
+# terms:
+#   version: "2026-01"                       # a new version asks everyone again
+#   url: https://example.com/terms
+#   required: true
+
+# Levels of assurance (acr): tokens say which one the sign-in reached; apps ask for one with
+# acr_values, and clients or resources can require one (require_acr). A short session is
+# stepped up with a second factor.
+# acr:
+#   levels:
+#     - {value: "urn:example:acr:basic"}
+#     - {value: "urn:example:acr:mfa", amr: [mfa]}
+
+# Codes by text message, as a second factor (off by default; NIST calls SMS restricted).
+# sms:
+#   provider: twilio                     # twilio_verify | twilio | webhook
+#   allowed_prefixes: ["+1"]             # required: where messages may go (toll fraud)
+#   # blocked_prefixes: ["+1900"]
+#   # limits: {per_number_per_hour: 3, per_number_per_day: 10, per_account_per_day: 10, per_network_per_hour: 10, daily_cap: 500}
+#   twilio:
+#     account_sid: ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#     auth_token_file: /run/secrets/twilio
+#     from: "+14155550199"               # or messaging_service_sid; verify_service_sid for twilio_verify
+#   # webhook: {url: https://sms.internal/send, secret_file: /run/secrets/sms-webhook}
 
 # The policy for new passwords (NIST SP 800-63B rev. 4): length, not common, not built from
 # the account's email or name, optionally not known from breaches. No composition rules.
@@ -108,7 +144,7 @@ local:
 #   provider: turnstile        # turnstile (Cloudflare) | recaptcha_v2 | recaptcha_v3 (Google)
 #   site_key: 0x4AAAAAAA...
 #   secret_file: secrets/captcha   # or secret_key: (an environment variable reference)
-#   # on: [signup, password_login, password_forgot, device_code]   # default: all
+#   # on: [signup, password_login, password_forgot, device_code, email_code]   # default: all
 #   # mode: after_failures     # default always; after_failures asks only after `failures`
 #   # failures: 3              #   failures from a network (or for an address) in failure_window
 #   # failure_window: 1h

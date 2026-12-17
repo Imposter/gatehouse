@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,7 +65,7 @@ func r8Dump(t *testing.T, db *gorm.DB) map[string][]string {
 
 // tablesAddedAfter009 are the tables migrations after 009 create.
 var tablesAddedAfter009 = []string{"jtis", "mail_outbox", "device_codes", "rp_sessions", "backchannel_outbox", "ciba_requests",
-	"user_groups", "group_members", "user_roles", "user_attributes", "organizations", "org_members", "org_invites"}
+	"user_groups", "group_members", "user_roles", "user_attributes", "organizations", "org_members", "org_invites", "login_codes"}
 
 // r8OldStore opens a database with the 04582cb schema (no references to users) without
 
@@ -95,10 +96,17 @@ func r8OldStore(t *testing.T) (database string, users []*User) {
 	if err := old.db.Exec(`ALTER TABLE users ADD COLUMN locale TEXT NOT NULL DEFAULT ''`).Error; err != nil {
 		t.Fatal(err)
 	}
-	// And migrations 020 and 021's columns.
+	// And migrations 020, 021 and 025's columns.
 	for _, q := range []string{`ALTER TABLE auth_codes ADD COLUMN org_id TEXT NOT NULL DEFAULT ''`, `ALTER TABLE grants ADD COLUMN org_id TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE identities ADD COLUMN claims TEXT NOT NULL DEFAULT ''`} {
+		`ALTER TABLE identities ADD COLUMN claims TEXT NOT NULL DEFAULT ''`, `ALTER TABLE grants ADD COLUMN amr TEXT NOT NULL DEFAULT ''`} {
 		if err := old.db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// And migrations 023 and 024's user columns.
+	for _, col := range []string{`phone TEXT NOT NULL DEFAULT ''`, `phone_verified BOOLEAN NOT NULL DEFAULT false`,
+		`required_actions TEXT NOT NULL DEFAULT ''`, `terms_version TEXT NOT NULL DEFAULT ''`, `terms_accepted_at INTEGER NOT NULL DEFAULT 0`} {
+		if err := old.db.Exec(`ALTER TABLE users ADD COLUMN ` + col).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -421,7 +429,7 @@ func TestOwnerAssociationIsInert(t *testing.T) {
 	}
 	var after User
 	s.db.Take(&after, "id = ?", u.ID)
-	if before != after {
+	if !reflect.DeepEqual(before, after) {
 		t.Errorf("users row changed:\n %+v\n %+v", before, after)
 	}
 	var users int64

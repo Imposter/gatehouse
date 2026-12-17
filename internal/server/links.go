@@ -45,10 +45,50 @@ var mailPerHour = map[mailClass]int{mailReset: 10, mailRequested: 10, mailSecuri
 
 const mailPerSourceHour = 20
 
-// mailQuota counts messages per key over a sliding hour.
+// mailQuota counts messages per key over a sliding hour (or window, when set).
 type mailQuota struct {
-	mu   sync.Mutex
-	sent map[string][]time.Time
+	mu     sync.Mutex
+	sent   map[string][]time.Time
+	window time.Duration
+}
+
+func (q *mailQuota) span() time.Duration {
+	if q.window == 0 {
+		return time.Hour
+	}
+	return q.window
+}
+
+// forget takes back the last message allow recorded for keys.
+func (q *mailQuota) forget(keys []string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, k := range keys {
+		if v := q.sent[k]; len(v) > 0 {
+			q.sent[k] = v[:len(v)-1]
+		}
+	}
+}
+
+// smsQuota limits text messages per hour and per day; a message refused by one limit
+// counts against none.
+type smsQuota struct {
+	hour, day *mailQuota
+}
+
+func newSMSQuota() *smsQuota {
+	return &smsQuota{hour: &mailQuota{}, day: &mailQuota{window: 24 * time.Hour}}
+}
+
+func (q *smsQuota) allow(hour, day quotaWindow) bool {
+	if !q.hour.allow(hour.keys, hour.limits) {
+		return false
+	}
+	if !q.day.allow(day.keys, day.limits) {
+		q.hour.forget(hour.keys)
+		return false
+	}
+	return true
 }
 
 // allow records one message against every key, if each is under its limit: a message
@@ -62,7 +102,7 @@ func (q *mailQuota) allow(keys []string, limits []int) bool {
 	}
 	if len(q.sent) > 10000 { // forget idle keys
 		for k, v := range q.sent {
-			if len(v) == 0 || now.Sub(v[len(v)-1]) > time.Hour {
+			if len(v) == 0 || now.Sub(v[len(v)-1]) > q.span() {
 				delete(q.sent, k)
 			}
 		}
@@ -71,7 +111,7 @@ func (q *mailQuota) allow(keys []string, limits []int) bool {
 	for i, k := range keys {
 		recent := q.sent[k][:0]
 		for _, t := range q.sent[k] {
-			if now.Sub(t) < time.Hour {
+			if now.Sub(t) < q.span() {
 				recent = append(recent, t)
 			}
 		}
@@ -307,6 +347,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wasVerified := u.EmailVerified
+	s.store.DropRequiredActions(ctx, u.ID, config.ActionUpdatePassword)
 	s.store.SetEmailVerified(ctx, u.ID)
 	s.store.AttemptSucceeded(ctx, u.ID)
 	if name := strings.TrimSpace(body.Name); t.Kind == "invite" && name != "" && len(name) <= 128 {

@@ -171,17 +171,19 @@ func TestPARRequired(t *testing.T) {
 // requestClaims are a test request object: its JWT claims and the parameters.
 type requestClaims struct {
 	jwt.Claims
-	ClientID            string `json:"client_id,omitempty"`
-	ResponseType        string `json:"response_type,omitempty"`
-	ResponseMode        string `json:"response_mode,omitempty"`
-	RedirectURI         string `json:"redirect_uri,omitempty"`
-	Scope               string `json:"scope,omitempty"`
-	State               string `json:"state,omitempty"`
-	Nonce               string `json:"nonce,omitempty"`
-	CodeChallenge       string `json:"code_challenge,omitempty"`
-	CodeChallengeMethod string `json:"code_challenge_method,omitempty"`
-	MaxAge              any    `json:"max_age,omitempty"` // a number or a string
-	RequestURI          string `json:"request_uri,omitempty"`
+	ClientID            string            `json:"client_id,omitempty"`
+	ResponseType        string            `json:"response_type,omitempty"`
+	ResponseMode        string            `json:"response_mode,omitempty"`
+	RedirectURI         string            `json:"redirect_uri,omitempty"`
+	Scope               string            `json:"scope,omitempty"`
+	State               string            `json:"state,omitempty"`
+	Nonce               string            `json:"nonce,omitempty"`
+	CodeChallenge       string            `json:"code_challenge,omitempty"`
+	CodeChallengeMethod string            `json:"code_challenge_method,omitempty"`
+	MaxAge              any               `json:"max_age,omitempty"` // a number or a string
+	RequestURI          string            `json:"request_uri,omitempty"`
+	ACRValues           string            `json:"acr_values,omitempty"`
+	ClaimsReq           *acrClaimsRequest `json:"claims,omitempty"`
 }
 
 const jarClient = "jar"

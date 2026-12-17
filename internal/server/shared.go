@@ -16,7 +16,7 @@ import (
 )
 
 // Counters that several instances should share: the request rate limits (limiter), the
-// hourly email allowances (mailQuota), the once-per-period notices (onceEvery, which also
+// hourly email allowances (mailQuota), the text message allowances (smsQuota), the once-per-period notices (onceEvery, which also
 // remember used captcha tokens) and the failures that make a captcha due (failureCounts). Each is
 // kept in the instance's memory, and in Redis as well when redis is configured: Redis then
 // decides, and the instance's own count is the fallback for when Redis can't be reached, so
@@ -178,19 +178,39 @@ func (r *shared) rateExhausted(ctx context.Context, name, k string, perMinute fl
 // the count and its undo another instance may see it, and refuse a message it could have
 // sent: never one more than the limits allow.
 func (r *shared) allowQuota(ctx context.Context, keys []string, limits []int, window time.Duration) (bool, error) {
+	return r.allowQuotas(ctx, "mail", []quotaWindow{{keys, limits, window}})
+}
+
+// quotaWindow is a set of keys, each with its limit, counted over one window.
+type quotaWindow struct {
+	keys   []string
+	limits []int
+	window time.Duration
+}
+
+// allowQuotas is allowQuota over several windows at once (text messages are limited by the
+// hour and by the day): the event counts against every key, or, refused by any, none.
+func (r *shared) allowQuotas(ctx context.Context, name string, ws []quotaWindow) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sharedOpTimeout)
 	defer cancel()
-	rkeys := make([]string, len(keys))
-	for i, k := range keys {
-		rkeys[i] = r.key("quota", "mail", k)
-	}
-	counts, cur, err := r.window(ctx, rkeys, window)
-	if err != nil {
-		return false, err
-	}
-	for i, c := range counts {
-		if c > float64(limits[i]) {
-			return false, r.undo(ctx, cur)
+	var added []string
+	for _, w := range ws {
+		rkeys := make([]string, len(w.keys))
+		for i, k := range w.keys {
+			rkeys[i] = r.key("quota", name, k)
+		}
+		counts, cur, err := r.window(ctx, rkeys, w.window)
+		if err != nil {
+			if len(added) > 0 {
+				r.undo(ctx, added)
+			}
+			return false, err
+		}
+		added = append(added, cur...)
+		for i, c := range counts {
+			if c > float64(w.limits[i]) {
+				return false, r.undo(ctx, added)
+			}
 		}
 	}
 	return true, nil
@@ -295,6 +315,18 @@ func (s *Server) allowMail(ctx context.Context, keys []string, limits []int) boo
 		s.sharedFailed(err)
 	}
 	return s.mailQuota.allow(keys, limits)
+}
+
+// allowSMS records a text message against hourly and daily limits (see smsQuota).
+func (s *Server) allowSMS(ctx context.Context, hour, day quotaWindow) bool {
+	if s.shared != nil && s.shared.up() {
+		ok, err := s.shared.allowQuotas(ctx, "sms", []quotaWindow{hour, day})
+		if err == nil {
+			return ok
+		}
+		s.sharedFailed(err)
+	}
+	return s.smsQuota.allow(hour, day)
 }
 
 func (s *Server) allowNotice(ctx context.Context, key string, period time.Duration) bool {

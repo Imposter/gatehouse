@@ -46,6 +46,8 @@ type tokenClaims struct {
 	ClientID     string        `json:"client_id,omitempty"`
 	GrantID      string        `json:"grant_id,omitempty"`
 	Confirmation *Confirmation `json:"cnf,omitempty"`
+	AuthTime     int64         `json:"auth_time,omitempty"`
+	ACR          string        `json:"acr,omitempty"`
 }
 
 func at(unix int64) *jwt.NumericDate { return jwt.NewNumericDate(time.Unix(unix, 0)) }
@@ -180,5 +182,42 @@ func TestClientTokensAndBinding(t *testing.T) {
 	presented = cert
 	if got := call(); got != 204 {
 		t.Errorf("bound token with its certificate: %d", got)
+	}
+}
+
+// RFC 9470: a token whose sign-in is too weak or too old gets
+// insufficient_user_authentication, with what to ask for.
+func TestStepUp(t *testing.T) {
+	is := newIssuer(t)
+	const aud = "https://api.example.com/mcp"
+	v, _ := New(Config{Issuer: is.srv.URL, Audience: aud, JWKSURL: is.srv.URL})
+	need := StepUp{ACRValues: []string{"strong", "mfa"}, MaxAge: 10 * time.Minute}
+	h := v.Middleware(v.RequireStepUp(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), need))
+	now := time.Now().Unix()
+	call := func(acr string, authTime int64) *httptest.ResponseRecorder {
+		tok := is.sign(t, 0, "at+jwt", tokenClaims{Claims: jwt.Claims{Issuer: is.srv.URL, Audience: jwt.Audience{aud}, Subject: "u", Expiry: at(now + 60)},
+			GrantID: "g", ACR: acr, AuthTime: authTime})
+		req := httptest.NewRequest("GET", "/mcp", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call("mfa", now-60); rec.Code != 200 {
+		t.Errorf("good: %d", rec.Code)
+	}
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"weak":  call("pwd", now-60),
+		"none":  call("", now-60),
+		"stale": call("strong", now-3600),
+	} {
+		want := `Bearer resource_metadata="https://api.example.com/.well-known/oauth-protected-resource/mcp", error="insufficient_user_authentication", acr_values="strong mfa", max_age=600`
+		if rec.Code != 401 || rec.Header().Get("WWW-Authenticate") != want {
+			t.Errorf("%s: %d %q", name, rec.Code, rec.Header().Get("WWW-Authenticate"))
+		}
+	}
+	c := &Claims{ACR: "mfa", AuthTime: now}
+	if !c.HasACR("x", "mfa") || c.HasACR("x") || !c.AuthenticatedWithin(time.Minute) || (&Claims{}).AuthenticatedWithin(time.Hour) {
+		t.Error("helpers")
 	}
 }

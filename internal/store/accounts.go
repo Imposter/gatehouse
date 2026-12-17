@@ -336,7 +336,7 @@ func deleteUserRows(tx *gorm.DB, userID string) error {
 	if err := tx.Where("grant_id IN (?)", tx.Model(&Grant{}).Select("id").Where("user_id = ?", userID)).Delete(&refreshToken{}).Error; err != nil {
 		return err
 	}
-	for _, t := range append([]string{"auth_codes", "challenges", "device_codes", "ciba_requests", "rp_sessions"}, userTables...) {
+	for _, t := range append([]string{"auth_codes", "challenges", "device_codes", "ciba_requests", "rp_sessions", "login_codes"}, userTables...) {
 		if err := tx.Exec(`DELETE FROM `+t+` WHERE user_id = ?`, userID).Error; err != nil {
 			return err
 		}
@@ -452,7 +452,8 @@ func (s *Store) DeletePasskey(ctx context.Context, userID, id string) (bool, err
 	return res.RowsAffected > 0, res.Error
 }
 
-// DeleteFactors removes a user's TOTP, recovery codes and passkeys (an admin MFA reset).
+// DeleteFactors removes a user's TOTP, recovery codes, passkeys and phone number (an admin
+// MFA reset).
 func (s *Store) DeleteFactors(ctx context.Context, userID string) error {
 	return s.tx(ctx, func(tx *gorm.DB) error {
 		if ok, err := exists(tx.Model(&User{}).Where("id = ? AND realm = ?", userID, s.realm)); err != nil || !ok {
@@ -466,8 +467,14 @@ func (s *Store) DeleteFactors(ctx context.Context, userID string) error {
 				return err
 			}
 		}
-		return nil
+		return tx.Model(&User{}).Where("id = ?", userID).Updates(map[string]any{"phone": "", "phone_verified": false}).Error
 	})
+}
+
+// SetPhone saves a user's phone number ("" removes it).
+func (s *Store) SetPhone(ctx context.Context, userID, phone string, verified bool) error {
+	return s.q(ctx).Model(&User{}).Where("id = ? AND realm = ?", userID, s.realm).
+		Updates(map[string]any{"phone": phone, "phone_verified": verified && phone != ""}).Error
 }
 
 // ---- email links ---------------------------------------------------------------------------

@@ -214,6 +214,12 @@ func (s *Server) proceedDevice(w http.ResponseWriter, r *http.Request, interacti
 		s.errorPage(w, r, "access_denied")
 		return
 	}
+	if !s.proceedACR(w, r, ix, cl, u, sess) {
+		return
+	}
+	if !s.proceedActions(w, r, interactionID, ix, u, sess) {
+		return
+	}
 	if cl.Kind == kindConfig && cl.FirstParty {
 		if !s.approveDevice(r, ix, cl, u, sess, "first_party") {
 			s.errorPage(w, r, "expired")

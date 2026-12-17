@@ -261,6 +261,19 @@ type AuthParams struct {
 	OrgID        string `json:"org_id,omitempty"`
 	// PickOrg: the user is choosing the organization (the interaction's organization page).
 	PickOrg bool `json:"pick_org,omitempty"`
+	// ACRValues are the acr levels asked for (acr_values, or the claims parameter), most
+	// preferred first; with ACREssential one of them must be reached.
+	ACRValues    []string `json:"acr_values,omitempty"`
+	ACREssential bool     `json:"acr_essential,omitempty"`
+	// StepUp: the user signed in already, and only a second factor reaching ACR is left.
+	StepUp *StepUp `json:"step_up,omitempty"`
+}
+
+// StepUp is a sign-in that is stepped up to an acr level: Method is how the session being
+// stepped up signed in (its upstream: local, passkey, email or a provider).
+type StepUp struct {
+	ACR    string `json:"acr"`
+	Method string `json:"method"`
 }
 
 // CreateInteraction stores a pending login/consent and returns its (unhashed) ID.
@@ -356,7 +369,7 @@ func (s *Store) Code(ctx context.Context, code string) (*AuthCode, error) {
 // dpopJKT, if set, binds the grant's refresh tokens to that DPoP key.
 func (s *Store) RedeemCode(ctx context.Context, c *AuthCode, dpopJKT string, absolute, sliding time.Duration) (*Grant, string, error) {
 	t := now()
-	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: c.ClientID, UserID: c.UserID, Resource: c.Resource, Scopes: c.Scopes, AuthTime: c.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT, OrgID: c.OrgID}
+	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: c.ClientID, UserID: c.UserID, Resource: c.Resource, Scopes: c.Scopes, AuthTime: c.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT, OrgID: c.OrgID, AMR: c.AMR}
 	refresh := NewSecret()
 	err := s.tx(ctx, func(tx *gorm.DB) error {
 		res := tx.Model(&AuthCode{}).Where("code_hash = ? AND realm = ? AND used_at IS NULL", c.CodeHash, s.realm).Updates(map[string]any{"used_at": t, "grant_id": g.ID})
@@ -693,6 +706,7 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		{&refreshToken{}, "expires_at < ?", []any{t}},
 		{&cimdCache{}, "expires_at < ?", []any{t}},
 		{&challenge{}, "expires_at < ?", []any{t}},
+		{&LoginCode{}, "expires_at < ? AND link_expires_at < ?", []any{t, t}},
 		{&usedJTI{}, "expires_at < ?", []any{t - 60}},
 		// Mail no worker sent in time (the mail server was down, or smtp was removed).
 		{&mailOutbox{}, "expires_at < ? AND claimed_until <= ?", []any{t, t}},

@@ -71,7 +71,38 @@ Put `--config` before positional arguments
   as the second factor after a password.
 - MFA applies to **password** sign-ins. If a user has TOTP or a passkey, the password is
   followed by a second step.
+- **Email codes and links** (`local.email_code`, `local.magic_link`) sign in without a
+  password. An account with TOTP or a passkey still takes the second step after them.
+- **Text messages** (`sms`, off by default): a phone number confirmed on the account page
+  becomes a second factor. It is weaker than TOTP or a passkey; see
+  [Security](security.md#text-messages).
 - **Upstream** sign-ins rely on the provider's own MFA.
+
+## Required actions
+
+After signing in, and before going back to the app, people may be asked to do a few
+things on one page (`/ui/actions`). Each is done with the account page's own controls:
+
+| Action | Asked when | Done when |
+|---|---|---|
+| `verify_email` | an admin sets it (needs SMTP) | the address is confirmed |
+| `update_password` | an admin sets it | the password is changed or reset |
+| `configure_totp` | an admin sets it | an authenticator app is set up |
+| `configure_mfa` | an admin sets it, or [`mfa.required_for`](configuration.md#mfa-policy-and-terms) names the user | a second factor (authenticator app, passkey, or phone with SMS) is set up |
+| `update_profile` | an admin sets it, or an attribute with `required_at_signup` is missing | the profile or attributes are saved, and none required is missing |
+| `accept_terms` | [`terms`](configuration.md#mfa-policy-and-terms) is required and the user hasn't accepted its current version | the current version is accepted |
+
+- Admins set actions with `PUT /admin/api/v1/users/{id}/required-actions` or
+  `gatehouse users require ID ACTION...`.
+- They are asked for on authorization requests and device approvals. With `prompt=none`
+  the app gets `interaction_required`. Setting up a factor needs a recent sign-in, so an
+  older session signs in again first.
+- `mfa.required_for` only applies to accounts that can set up a factor here: ones with a
+  password, or any account when passkeys or SMS are on. Accounts that only sign in through
+  a provider rely on its MFA.
+- Accepting terms stores the version and time on the user, and is audited
+  (`terms_accepted`). Changing `terms.version` asks everyone again at their next sign-in.
+- The account page and CIBA approvals don't ask for actions: they aren't a return to an app.
 
 ## Upstream identities
 
@@ -92,6 +123,7 @@ The account page (`<issuer>/account`) lets people manage:
   old address gets a notice. Without SMTP, it changes at once but stays unverified.
 - Their password: set, change (needs the current one) or remove.
 - TOTP and recovery codes.
+- Their phone number, when `sms` is configured: added once the texted code is typed back.
 - Passkeys.
 - Linked sign-ins. People can link another provider and unlink one. The last way to sign
   in can't be removed. Provider accounts are **never merged automatically by email**.
@@ -122,3 +154,8 @@ ID tokens carry RFC 8176 method references:
 | password + recovery code | `pwd mfa` |
 | password + passkey | `pwd hwk mfa` |
 | passkey alone | `hwk user mfa` |
+| emailed code | `otp email` |
+| emailed link | `email` |
+| emailed code + TOTP | `otp email mfa` |
+| password + emailed code (second factor) | `pwd otp email mfa` |
+| password + text message code | `pwd sms mfa` |

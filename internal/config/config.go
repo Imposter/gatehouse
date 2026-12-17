@@ -125,8 +125,10 @@ func (a *Access) normalize() error {
 
 // Client is a pre-registered OAuth/OIDC client (a web app, a CLI, a service).
 type Client struct {
-	ID                     string   `yaml:"client_id"`
-	Name                   string   `yaml:"name"`
+	ID   string `yaml:"client_id"`
+	Name string `yaml:"name"`
+	// RequireACR is the acr level every sign-in to the client must reach (acr.levels).
+	RequireACR             string   `yaml:"require_acr"`
 	SecretHash             string   `yaml:"secret_hash"` // "sha256:<hex>", from `gatehouse secret`
 	SecretFile             string   `yaml:"secret_file"` // or the plaintext secret, in a file
 	RedirectURIs           []string `yaml:"redirect_uris"`
@@ -219,6 +221,8 @@ type Resource struct {
 	Scopes []string `yaml:"scopes"`
 	Access *Access  `yaml:"access"`
 	Theme  string   `yaml:"theme"`
+	// RequireACR is the acr level a sign-in must reach for tokens for this resource.
+	RequireACR string `yaml:"require_acr"`
 	// SigningAlg signs access tokens for this resource. Default: signing.default.
 	SigningAlg string `yaml:"signing_alg"`
 	// Introspection lets the resource server call the introspection endpoint (RFC 7662).
@@ -343,6 +347,9 @@ type Local struct {
 	// ResetTTL is how long a forgot-password link works. Default 1h.
 	ResetTTL  Duration `yaml:"reset_ttl"`
 	InviteTTL Duration `yaml:"invite_ttl"`
+	// EmailCode and MagicLink are passwordless sign-in by email (signin.go).
+	EmailCode EmailCode `yaml:"email_code"`
+	MagicLink MagicLink `yaml:"magic_link"`
 }
 
 // Passkeys are WebAuthn credentials: a sign-in method on their own and a second factor.
@@ -420,6 +427,10 @@ type Config struct {
 	Passwords      Passwords     `yaml:"passwords"`
 	Lockout        Lockout       `yaml:"lockout"`
 	Captcha        Captcha       `yaml:"captcha"`
+	SMS            SMS           `yaml:"sms"`
+	MFA            MFA           `yaml:"mfa"`
+	ACR            ACR           `yaml:"acr"`
+	Terms          Terms         `yaml:"terms"`
 	I18n           I18n          `yaml:"i18n"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
@@ -663,7 +674,19 @@ func (c *Config) finish(baseDir string) error {
 	if err := c.finishPasswords(); err != nil {
 		return err
 	}
+	if err := c.finishEmailSignIn(); err != nil {
+		return err
+	}
 	if err := c.finishCaptcha(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishSMS(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishPolicy(); err != nil {
+		return err
+	}
+	if err := c.finishSMS(baseDir); err != nil {
 		return err
 	}
 	if err := c.finishI18n(); err != nil {
@@ -797,6 +820,9 @@ func (c *Config) finish(baseDir string) error {
 	}
 
 	if err := c.finishAuthz(); err != nil {
+		return err
+	}
+	if err := c.finishACR(); err != nil {
 		return err
 	}
 
