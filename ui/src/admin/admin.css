@@ -446,18 +446,12 @@ textarea.gh-admin-code { min-height: 10rem; resize: vertical; white-space: pre; 
 .gh-admin-dialog-body .gh-admin-dialog-foot { margin: 0.375rem -1.25rem -1.25rem; }
 .gh-admin-consequences { margin: 0; padding-inline-start: 1.25rem; display: flex; flex-direction: column; gap: 0.25rem; }
 
-/* ---- the old views' classes, until their pages are rebuilt --------------------------------- */
+/* ---- filters, alerts and sub-headings inside pages ------------------------------------------ */
 
 .gh-admin-filter { display: flex; align-items: flex-end; gap: 0.75rem; flex-wrap: wrap; }
 .gh-admin-filter .gh-field, .gh-admin-filter .gh-admin-field { min-width: 12rem; flex: 0 1 18rem; }
-.gh-admin-main .gh-actions { margin-top: 0; justify-content: flex-start; }
-.gh-admin-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 1rem; }
-.gh-admin-tile { display: flex; flex-direction: column-reverse; gap: 0.25rem; padding: 1.125rem 1.25rem; border: 1px solid var(--gh-color-border); border-radius: var(--gh-admin-panel-radius); background: var(--gh-color-surface); box-shadow: var(--gh-shadow-panel, none); }
-.gh-admin-tile-value { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .gh-admin-main .gh-alert { margin: 0; }
-.gh-admin-main .gh-field label { font-weight: 600; }
 .gh-admin-panel h3 { font-size: 0.875rem; font-weight: 600; margin: 0.5rem 0 0; }
-.gh-admin-panel .gh-muted { font-size: 0.875rem; }
 
 /* ---- phone width: the sidebar is a drawer -------------------------------------------------- */
 

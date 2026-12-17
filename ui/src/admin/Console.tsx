@@ -33,9 +33,6 @@ import "./admin.css";
 
 export { useConsole, useRoute, usePage, signIn, type Crumb, type PageMeta } from "./context";
 export { link } from "./route";
-// The shared pieces the views used before the component library; new code imports ./components.
-export { ActionError, Panel, Pending, SourceBadge, useLoad, useAsyncAction as useAction } from "./components";
-export { Table, Input } from "./legacy";
 
 export function Console() {
   const { t, setTheme } = useUI();
