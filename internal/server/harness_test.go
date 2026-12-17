@@ -290,6 +290,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 		t.Fatal(err)
 	}
 	e.gh = gh
+	e.mail.idle = gh.mailOut.wait
 	e.srv = &httptest.Server{Listener: ln, Config: &http.Server{Handler: gh}}
 	e.srv.Start()
 	t.Cleanup(e.srv.Close)
@@ -521,6 +522,7 @@ type sentMail struct{ To, Subject, Body, HTML string }
 type fakeMailer struct {
 	mu   sync.Mutex
 	sent []sentMail
+	idle func() // waits until the server has handed over all queued mail
 }
 
 func (m *fakeMailer) Send(_ context.Context, to string, msg mail.Message) error {
@@ -534,6 +536,9 @@ func (m *fakeMailer) Send(_ context.Context, to string, msg mail.Message) error 
 // in the background).
 func (m *fakeMailer) waitFor(t *testing.T, to, subject string) sentMail {
 	t.Helper()
+	if m.idle != nil {
+		m.idle() // so "latest" is the newest message, not just the first to arrive
+	}
 	for range 200 {
 		m.mu.Lock()
 		for i := len(m.sent) - 1; i >= 0; i-- {

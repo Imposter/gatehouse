@@ -62,6 +62,7 @@ type Server struct {
 	mux       *http.ServeMux
 	mailer    mail.Sender
 	mailQuota mailQuota
+	mailOut   mailOut
 	notices   onceEvery
 	box       *secretBox
 	webauthn  *webauthn.WebAuthn
