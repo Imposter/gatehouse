@@ -125,11 +125,12 @@ realms use `<data_dir>/realms/<id>/keys`. Two realms can't share a `keys_dir`.
 email address, makes a separate account in each realm, with its own password, factors and
 sessions, and nothing one realm issues (a session, code, refresh token, email link or
 registered client) is accepted by another. Each realm's cookies have their own name
-(`gh_session-<id>`; `default` keeps `gh_session`), and its rate limits are counted apart.
-A client ID only has to be unique within its realm.
+(`gh_session-<id>`; `default` keeps `gh_session`). A client ID only has to be unique within
+its realm.
 
-**What is shared.** The database, `secret.key` (which encrypts TOTP secrets) and the fetched
-client metadata documents (each realm still applies its own `cimd` rules to them). Passkeys
+**What is shared.** The database, `secret.key` (which encrypts TOTP secrets), the rate
+limits and hourly email quota (counted across all realms, so adding realms doesn't multiply
+them) and the fetched client metadata documents (each realm still applies its own `cimd` rules to them). Passkeys
 are bound to `passkeys.rp_id`, the issuer's host by default, so realms on one host offer the
 same passkeys in the browser. A realm only accepts its own users' passkeys, though.
 

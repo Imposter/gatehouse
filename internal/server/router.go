@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/Imposter/gatehouse/internal/config"
 )
@@ -17,6 +18,7 @@ import (
 type Router struct {
 	realms []*Server
 	mux    *http.ServeMux
+	hsts   bool // a realm is served over https
 }
 
 // NewRouter combines the realms' servers. Their configurations must come from one
@@ -35,6 +37,15 @@ func NewRouter(realms ...*Server) (r *Router, err error) {
 	}
 	byHost := len(hosts) > 1
 	r = &Router{realms: realms, mux: http.NewServeMux()}
+	// Rate limits and email quotas are the server's, not each realm's: someone who can reach
+	// several realms gets no more requests, and an address no more mail, than with one. The
+	// router's routes are registered below, after this, so they count against these.
+	for _, s := range realms[1:] {
+		s.limits, s.mailQuota = realms[0].limits, realms[0].mailQuota
+	}
+	for _, s := range realms {
+		r.hsts = r.hsts || strings.HasPrefix(s.cfg.Issuer, "https://")
+	}
 	defer func() {
 		// ServeMux panics on patterns that collide.
 		if p := recover(); p != nil {
@@ -62,6 +73,11 @@ func NewRouter(realms ...*Server) (r *Router, err error) {
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The headers every response gets; the realm's handler adds its own.
 	r = rt.realms[0].prepare(w, r)
+	// On every response, routed or not, as a single realm's server does. Browsers ignore
+	// the header on plain-HTTP responses, so an http (localhost) realm beside is unaffected.
+	if rt.hsts {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+	}
 	rt.mux.ServeHTTP(w, r)
 }
 

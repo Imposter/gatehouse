@@ -97,6 +97,9 @@ func parseRealms(root *yaml.Node, realmsNode *yaml.Node, baseDir string) (*Confi
 	}
 	// What each realm inherits: the top level without the realms list, the settings only
 	// a realm has, and the server-wide admin token.
+	if err := noDuplicateKeys(root); err != nil {
+		return nil, err
+	}
 	inherited := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	var adminNode *yaml.Node
 	for i := 0; i+1 < len(root.Content); i += 2 {
@@ -195,6 +198,9 @@ func checkRealmsFields(root, realmsNode *yaml.Node) error {
 func realmEntry(entry *yaml.Node) (string, *yaml.Node, error) {
 	own := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Line: entry.Line}
 	id := ""
+	if err := noDuplicateKeys(entry); err != nil {
+		return "", nil, err
+	}
 	for i := 0; i+1 < len(entry.Content); i += 2 {
 		k, v := entry.Content[i], resolve(entry.Content[i+1])
 		switch {
@@ -261,6 +267,31 @@ func checkRealms(realms []*Config) error {
 				return fmt.Errorf("realm %s: its issuer path %q is under realm %s's, where /%s is one of %s's own routes: choose another path",
 					b.realmID, ub.Path, a.realmID, first, a.realmID)
 			}
+		}
+	}
+	return nil
+}
+
+// noDuplicateKeys refuses a mapping that names a key twice, at any depth, as the strict
+// decoder does: merging would otherwise keep one of the two silently.
+func noDuplicateKeys(n *yaml.Node) error {
+	n = resolve(n)
+	if n == nil {
+		return nil
+	}
+	if n.Kind == yaml.MappingNode {
+		seen := map[string]bool{}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k := n.Content[i]
+			if seen[k.Value] {
+				return fmt.Errorf("line %d: %s is set twice", k.Line, k.Value)
+			}
+			seen[k.Value] = true
+		}
+	}
+	for _, c := range n.Content {
+		if err := noDuplicateKeys(c); err != nil {
+			return err
 		}
 	}
 	return nil

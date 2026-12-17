@@ -61,7 +61,7 @@ type Server struct {
 	limits    map[string]*limiter
 	mux       *http.ServeMux
 	mailer    mail.Sender
-	mailQuota mailQuota
+	mailQuota *mailQuota
 	mailOut   mailOut
 	notices   onceEvery
 	box       *secretBox
@@ -108,6 +108,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 			return nil, errors.New("resource " + rs.URL + ": theme " + rs.Theme + " is not defined")
 		}
 	}
+	s.mailQuota = &mailQuota{}
 	s.mailer = opts.Mailer
 	if s.mailer == nil && cfg.SMTP.Enabled() {
 		s.mailer = mail.NewSMTP(&cfg.SMTP)

@@ -114,6 +114,9 @@ func TestRealmsReject(t *testing.T) {
 		"shared keys dir":        head + "realms:\n" + one + "    signing: {keys_dir: /k}\n  - id: b\n    issuer: https://b.example.com\n    signing: {keys_dir: /k}\n",
 		"route under another":    head + "realms:\n" + one + "  - id: b\n    issuer: https://id.example.com/token\n",
 		"only the port differs":  head + "realms:\n" + one + "  - id: b\n    issuer: https://id.example.com:8443\n",
+		"key twice in a realm":   head + "local: {signup: invite}\nrealms:\n" + one + "    local: {signup: invite}\n    local: {signup: open}\n",
+		"nested key twice":       head + "realms:\n" + one + "    local: {signup: invite, signup: open}\n",
+		"key twice at top":       head + "tokens: {access_ttl: 1m}\ntokens: {access_ttl: 2m}\nrealms:\n" + one,
 		"realm fails alone":      head + "realms:\n  - id: a\n    issuer: http://id.example.com\n",
 	}
 	for name, raw := range cases {

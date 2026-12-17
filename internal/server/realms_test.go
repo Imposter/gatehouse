@@ -284,3 +284,38 @@ func TestRoutesUnderReservedSegments(t *testing.T) {
 		}
 	}
 }
+
+// With several realms the rate limits and email quotas are the server's: requests at one
+// realm spend the same allowance as at another.
+func TestRealmsShareLimits(t *testing.T) {
+	envs := newRealmsEnv(t, twoRealms)
+	def, acme := envs["default"].gh, envs["acme"].gh
+	if def.limits["login"] != acme.limits["login"] || def.mailQuota != acme.mailQuota {
+		t.Fatal("the realms keep limits of their own")
+	}
+	l := acme.limits["login"]
+	for l.allow("203.0.113.9") {
+	}
+	req := httptest.NewRequest("POST", envs["default"].issuer+"/api/v1/password/forgot", strings.NewReader("{}"))
+	req.RemoteAddr = "203.0.113.9:1234"
+	rec := httptest.NewRecorder()
+	envs["default"].srv.Config.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Errorf("default realm after acme's login limit was spent: %d", rec.Code)
+	}
+}
+
+// Every response gets HSTS when a realm is served over https, routed or not.
+func TestRouterHSTSOnEveryResponse(t *testing.T) {
+	envs := newRealmsEnv(t, twoRealms)
+	router := envs["default"].srv.Config.Handler.(*Router)
+	if router.hsts {
+		t.Fatal("realms on http://localhost turned HSTS on")
+	}
+	router.hsts = true // as if one of them were https
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest("GET", "/no/such/route", nil))
+	if rec.Code != 404 || rec.Header().Get("Strict-Transport-Security") == "" {
+		t.Errorf("unrouted response: %d, HSTS %q", rec.Code, rec.Header().Get("Strict-Transport-Security"))
+	}
+}
