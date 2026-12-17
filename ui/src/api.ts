@@ -81,7 +81,7 @@ export interface LocalOptions {
   password_min_length: number;
 }
 export interface Interaction {
-  stage: "login" | "consent" | "logout" | "mfa";
+  stage: "login" | "consent" | "logout" | "mfa" | "device";
   local?: LocalOptions;
   passkeys?: boolean;
   reauth?: boolean;

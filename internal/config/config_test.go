@@ -260,3 +260,45 @@ func TestRedis(t *testing.T) {
 		}
 	}
 }
+
+func TestExchangeAndDeviceConfig(t *testing.T) {
+	const res = "resources: [{url: \"https://api.example.com\", scopes: [api:read], access: {any_user: true}}, {url: \"https://b.example.com\", access: {any_user: true}}]\n"
+	web := "{client_id: web, redirect_uris: [\"https://a.example.com/cb\"], access: {any_user: true}}"
+	sec := "secret_hash: \"" + HashSecret("s") + "\""
+	te := "grant_types: [\"" + GrantTokenExchange + "\"]"
+	dc := "grant_types: [\"" + GrantDeviceCode + "\", refresh_token]"
+	ok := map[string]string{
+		"exchange":           res + "clients: [" + web + ", {client_id: gw, " + sec + ", " + te + ", token_exchange: {from_clients: [web], resources: [\"https://api.example.com/\"]}}]\n",
+		"device":             "clients: [{client_id: tv, " + dc + ", access: {any_user: true}}]\n",
+		"device first_party": "clients: [{client_id: tv, " + dc + ", access: {any_user: true}, first_party: true}]\n",
+	}
+	for name, raw := range ok {
+		c, err := Parse([]byte(base+raw), t.TempDir())
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if name == "exchange" && c.Client("gw").TokenExchange.Resources[0] != "https://api.example.com" {
+			t.Errorf("resources not canonical: %v", c.Client("gw").TokenExchange.Resources)
+		}
+	}
+	bad := map[string]string{
+		"exchange without policy":    res + "clients: [" + web + ", {client_id: gw, " + sec + ", " + te + "}]\n",
+		"policy without grant":       res + "clients: [" + web + ", {client_id: gw, " + sec + ", grant_types: [client_credentials], resources: [\"https://api.example.com\"], token_exchange: {from_clients: [web], resources: [\"https://api.example.com\"]}}]\n",
+		"public exchanger":           res + "clients: [" + web + ", {client_id: gw, " + te + ", token_exchange: {from_clients: [web], resources: [\"https://api.example.com\"]}}]\n",
+		"unknown from_client":        res + "clients: [" + web + ", {client_id: gw, " + sec + ", " + te + ", token_exchange: {from_clients: [nobody], resources: [\"https://api.example.com\"]}}]\n",
+		"no from_clients":            res + "clients: [" + web + ", {client_id: gw, " + sec + ", " + te + ", token_exchange: {resources: [\"https://api.example.com\"]}}]\n",
+		"no resources":               res + "clients: [" + web + ", {client_id: gw, " + sec + ", " + te + ", token_exchange: {from_clients: [web]}}]\n",
+		"unknown resource":           res + "clients: [" + web + ", {client_id: gw, " + sec + ", " + te + ", token_exchange: {from_clients: [web], resources: [\"https://c.example.com\"]}}]\n",
+		"outside client resources":   res + "clients: [" + web + ", {client_id: gw, " + sec + ", " + te + ", resources: [\"https://b.example.com\"], token_exchange: {from_clients: [web], resources: [\"https://api.example.com\"]}}]\n",
+		"device without access":      "clients: [{client_id: tv, " + dc + "}]\n",
+		"device with redirect":       "clients: [{client_id: tv, " + dc + ", access: {any_user: true}, redirect_uris: [\"https://a.example.com/cb\"]}]\n",
+		"service first_party":        res + "clients: [{client_id: svc, " + sec + ", grant_types: [client_credentials], resources: [\"https://api.example.com\"], first_party: true}]\n",
+		"refresh with only exchange": res + "clients: [" + web + ", {client_id: gw, " + sec + ", grant_types: [refresh_token, \"" + GrantTokenExchange + "\"], token_exchange: {from_clients: [web], resources: [\"https://api.example.com\"]}}]\n",
+	}
+	for name, raw := range bad {
+		if _, err := Parse([]byte(base+raw), t.TempDir()); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

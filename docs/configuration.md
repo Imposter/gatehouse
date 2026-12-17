@@ -364,10 +364,12 @@ clients:
     resources: [https://api.example.com/billing] # where it may get it
 ```
 
-- `grant_types` lists `authorization_code`, `refresh_token` and `client_credentials`. The
-  default is `[authorization_code, refresh_token]`. Without `refresh_token`, no refresh token
-  is issued. A client without `authorization_code` needs no `redirect_uris` or `access`, and
-  can't sign anyone in.
+- `grant_types` lists `authorization_code`, `refresh_token`, `client_credentials`,
+  `urn:ietf:params:oauth:grant-type:token-exchange` ([token exchange](#token-exchange)) and
+  `urn:ietf:params:oauth:grant-type:device_code` ([devices](#devices-device-authorization)).
+  The default is `[authorization_code, refresh_token]`. Without `refresh_token`, no refresh
+  token is issued. A client without `authorization_code` needs no `redirect_uris`, and one
+  without `authorization_code` or the device grant needs no `access` and can't sign anyone in.
 - Only confidential clients may use `client_credentials`, and they must list `resources`.
 - The request names a `resource` from that list (or none, when the list has one). The token
   gets the client's `scopes` that the resource also has, or the subset it asks for. OIDC
@@ -375,6 +377,104 @@ clients:
 - The access token's `sub` and `client_id` are the client's ID, and it has no `grant_id`,
   `auth_time`, refresh token or ID token. Revoking it (`/revoke`) is remembered until it
   expires, so introspection reports it inactive. Each token is audited (`client_token_issued`).
+
+### Token exchange
+
+A service that receives a user's token (an API behind a gateway, say) can exchange it
+(RFC 8693) for a token for another API it calls on the user's behalf. Nothing may be
+exchanged unless the exchanging client's `token_exchange` policy says so:
+
+```yaml
+clients:
+  - client_id: orders-api
+    secret_hash: sha256:...            # confidential clients only
+    grant_types: [client_credentials, urn:ietf:params:oauth:grant-type:token-exchange]
+    scopes: [billing:read]
+    resources: [https://api.example.com/billing]
+    token_exchange:
+      from_clients: [web]              # whose users' tokens it may exchange
+      resources: [https://api.example.com/billing]   # what the new tokens may be for
+      impersonation: false             # the default: an actor_token is required
+```
+
+The request is `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` with
+`subject_token` and `subject_token_type`:
+
+- `urn:ietf:params:oauth:token-type:access_token`: one of Gatehouse's access tokens for a
+  user, issued to a client in `from_clients`. It is checked as introspection would: its grant
+  live, its user enabled, its resource still configured.
+- `urn:ietf:params:oauth:token-type:id_token`: a Gatehouse ID token whose audience is in
+  `from_clients`. It stands for the grant of that sign-in, which must still be live.
+
+**Delegation** (the default) needs `actor_token` with `actor_token_type`
+`urn:ietf:params:oauth:token-type:access_token`: an active access token issued to the
+exchanging client itself, typically its own client credentials token. The new token's `act`
+claim names the actor (`{"sub": "orders-api"}`); exchanging a token that already has an
+`act` nests the earlier one inside (`{"sub": "reports", "act": {"sub": "orders-api"}}`), up
+to five deep. **Impersonation** (no `actor_token`, no `act` claim: the token looks like the
+user's own) is refused unless `impersonation: true`.
+
+- `resource` or `audience` (either; both name a resource's URL) picks the resource, which
+  must be in `token_exchange.resources`. With one listed, it may be left out.
+- The resource's access rule applies to the user, as it would at sign-in.
+- The scopes are the resource's scopes that the exchanging client is configured with
+  (`scopes`) or the subject token carries, plus `email`, `profile` and `roles` if the subject
+  token has them; `scope` asks for a subset.
+- The new token's `client_id` is the exchanging client, its `sub` the user and its
+  `grant_id` the user's grant, so revoking that grant (or disabling the user) ends it. It
+  expires no later than the subject token. The response has `issued_token_type`
+  `urn:ietf:params:oauth:token-type:access_token` and never a refresh or ID token.
+  `requested_token_type`, if sent, must be that type.
+- Revoking an exchanged token at `/revoke` revokes that token only (introspection reports it
+  inactive), not the user's grant with the other client.
+- Each exchange is audited (`token_exchanged`, with the source client and actor), as is each
+  refusal for policy (`token_exchange_denied`).
+
+### Devices (device authorization)
+
+A device without a browser, or a command-line tool, can sign a user in with the device
+authorization grant (RFC 8628): it asks `POST <issuer>/device_authorization` for a code,
+shows the user code and `verification_uri` (`<issuer>/device`), and polls `/token` while the
+user enters the code on their phone or computer, signs in and approves.
+
+```yaml
+clients:
+  - client_id: tv-app
+    name: Living Room TV
+    grant_types: [urn:ietf:params:oauth:grant-type:device_code, refresh_token]
+    access: {domains: [example.com]}
+    # public (no secret) or confidential, like any client; no redirect_uris needed
+```
+
+- The device authorization request takes `client_id` (and the client's credentials, if it
+  has any), `scope` and one `resource`, checked as at `/authorize`.
+- The response has `device_code`, `user_code` (eight letters from `BCDFGHJKLMNPQRSTVWXZ`,
+  shown as `BCDF-GHJK`), `verification_uri`, `verification_uri_complete` (with the code
+  filled in), `expires_in` (`tokens.device_code_ttl`, default 10 minutes) and `interval`
+  (5 seconds). Both codes are stored hashed.
+- Polling `/token` with `grant_type=urn:ietf:params:oauth:grant-type:device_code` and
+  `device_code` answers `authorization_pending`, `slow_down` (polled sooner than the
+  interval, which then grows by 5 seconds), `access_denied`, `expired_token`, or the tokens:
+  an ID token when `openid` was asked for, a refresh token if the client has
+  `refresh_token`. A device code works once; using it again revokes what it gave.
+- On the verification page the user enters the code (or, when it came filled in from
+  `verification_uri_complete`, sees which client it is for and a warning, and clicks
+  Continue), signs in as usual (provider, password, passkey, second factor), then sees the
+  client, the account, the resource and scopes, and a warning to deny a code someone else
+  sent them. The approval page is shown whatever the user approved before: approving it is
+  what ties the device to the account. Approving saves no consent. The client's and
+  resource's access rules apply.
+- `first_party: true` skips the approval page: once the user has entered or confirmed the
+  code and signed in (and the access rules admit them), the device is approved and the page
+  says so. Set it only for your own apps, and only if your users won't be sent codes by
+  others: the code-entry step is then the only check against a code someone else started
+  (see [security](security.md)).
+- Each network may enter 10 wrong codes a minute (IPv6 networks by /64, with wider limits
+  for /56 and /48); then every code is refused from it until the minute is up. With
+  [Redis](#redis) set up, the count is shared by every instance.
+- Audited: `device_code_issued`, `device_approved` (with `approval: user`, or
+  `first_party` when the page was skipped), `device_denied`, `grant_created`
+  (with `via: device`), `device_code_reuse_detected`.
 
 ## mTLS (client certificates)
 
@@ -458,6 +558,7 @@ Gatehouse stores their secrets hashed. Registered and metadata-document clients 
 | `tokens.refresh_sliding_ttl` | 14 days (`336h`). Must not exceed the absolute TTL. |
 | `tokens.refresh_absolute_ttl` | 90 days (`2160h`) |
 | `tokens.code_ttl` | `2m` |
+| `tokens.device_code_ttl` | `10m`: how long a device code waits for the user |
 | `tokens.interaction_ttl` | `15m`: how long a sign-in or consent page stays usable |
 | `tokens.session_idle_ttl` | `24h` |
 | `tokens.session_max_ttl` | 14 days (`336h`) |
@@ -480,15 +581,15 @@ These limits are per client IP, per minute.
 | Key | Default | Covers |
 |---|---|---|
 | `rate_limits.authorize` | 60 | `/authorize`, upstream login and callback, `/resume`, `/account` |
-| `rate_limits.token` | 120 | `/token`, `/revoke`, `/introspect` |
+| `rate_limits.token` | 120 | `/token`, `/revoke`, `/introspect`, `/device_authorization` |
 | `rate_limits.api` | 120 | the UI's JSON API, `/userinfo`, `/logout`, the admin API |
 | `rate_limits.register` | 10 | `/register` |
-| `rate_limits.login` | 20 | password, second factor, passkey sign-in, sign-up, email links, password change |
+| `rate_limits.login` | 20 | password, second factor, passkey sign-in, sign-up, email links, password change, device code entry |
 
 ## Redis
 
-Optional. With several instances, Redis shares the request rate limits, the hourly email
-quota and the "at most once" security notices, which otherwise each instance counts on its
+Optional. With several instances, Redis shares the request rate limits (and the limit on
+wrong device codes), the hourly email quota and the "at most once" security notices, which otherwise each instance counts on its
 own. One instance, and SQLite deployments, don't need it.
 
 ```yaml

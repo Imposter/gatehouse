@@ -139,6 +139,24 @@ clients:
   #   # tls_client_certificate_bound_access_tokens: true           # cnf-bound tokens (needs mtls)
   #   scopes: [notes:read]                         # what it may get, of the resources' scopes
   #   resources: [https://api.example.com/notes]   # required for client_credentials
+  # An API that calls another API for the user (token exchange, RFC 8693). Default deny:
+  # only the clients and resources listed here.
+  # - client_id: notes-api
+  #   secret_hash: sha256:...                      # confidential clients only
+  #   grant_types: [client_credentials, urn:ietf:params:oauth:grant-type:token-exchange]
+  #   scopes: [search:read]
+  #   resources: [https://api.example.com/search]
+  #   token_exchange:
+  #     from_clients: [notes]                      # whose users' tokens it may exchange
+  #     resources: [https://api.example.com/search]
+  #     # impersonation: true                      # allow exchanges without an actor_token
+  # A TV app or CLI that signs people in on another device (device authorization, RFC 8628):
+  # users go to <issuer>/device and enter the code it shows. No redirect URIs.
+  # - client_id: notes-tv
+  #   name: Notes for TV
+  #   grant_types: [urn:ietf:params:oauth:grant-type:device_code, refresh_token]
+  #   access: {any_user: true}
+  #   # first_party: true        # skip the approval page after the code and sign-in (own apps only)
 
 # Client ID metadata documents: a client_id that is an https URL is fetched and used as the
 # client's registration. Off until allowed_hosts names the hosts you trust to publish them.
@@ -170,6 +188,7 @@ tokens:
   session_idle_ttl: 24h        # SSO session cookie
   session_max_ttl: 336h
   # code_ttl: 2m
+  # device_code_ttl: 10m       # how long a device code waits for the user
   # interaction_ttl: 15m       # how long a sign-in page stays valid
 
 ui:

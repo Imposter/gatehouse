@@ -116,6 +116,26 @@ func (r *shared) window(ctx context.Context, keys []string, w time.Duration) ([]
 	return out, cur, nil
 }
 
+// peek returns the key's estimated count over the last window, as window would before
+// adding an event, without adding one.
+func (r *shared) peek(ctx context.Context, k string, w time.Duration) (float64, error) {
+	now := r.now()
+	n := now.UnixNano() / int64(w)
+	passed := float64(now.UnixNano()%int64(w)) / float64(w)
+	var cur, prev *redis.StringCmd
+	_, err := r.rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+		cur = p.Get(ctx, fmt.Sprintf("%s:%d", k, n))
+		prev = p.Get(ctx, fmt.Sprintf("%s:%d", k, n-1))
+		return nil
+	})
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return 0, err
+	}
+	c, _ := cur.Float64()
+	before, _ := prev.Float64()
+	return c + before*(1-passed), nil
+}
+
 // undo takes back the event window added, for one that was refused: refused requests and
 // mail count against nothing, as in memory.
 func (r *shared) undo(ctx context.Context, cur []string) error {
@@ -139,6 +159,17 @@ func (r *shared) allowRate(ctx context.Context, name, k string, perMinute float6
 		return true, nil
 	}
 	return false, r.undo(ctx, cur)
+}
+
+// rateExhausted reports whether k has no request left under the limit, without using one.
+func (r *shared) rateExhausted(ctx context.Context, name, k string, perMinute float64) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, sharedOpTimeout)
+	defer cancel()
+	c, err := r.peek(ctx, r.key("rate", name, k), time.Minute)
+	if err != nil {
+		return false, err
+	}
+	return c+1 > perMinute, nil
 }
 
 // allowQuota records one event against every key if each is within its limit for the
@@ -220,6 +251,23 @@ func (s *Server) allowRate(ctx context.Context, name, key string) bool {
 		s.sharedFailed(err)
 	}
 	return l.allow(key)
+}
+
+// rateExhausted reports whether key has no request left under the named limit, without
+// using one: for limits that count only failures (wrong device codes), checked first.
+func (s *Server) rateExhausted(ctx context.Context, name, key string) bool {
+	l := s.limits[name]
+	if l.perMinute <= 0 {
+		return false
+	}
+	if s.shared != nil && s.shared.up() {
+		ex, err := s.shared.rateExhausted(ctx, name, key, l.perMinute)
+		if err == nil {
+			return ex
+		}
+		s.sharedFailed(err)
+	}
+	return l.exhausted(key)
 }
 
 func (s *Server) allowMail(ctx context.Context, keys []string, limits []int) bool {

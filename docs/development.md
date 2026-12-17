@@ -9,8 +9,8 @@ cd ui && npm run build              # rebuild ui/dist (commit it)
 ```
 
 The Vite dev server proxies `/api`, `/theme`, `/login`, `/callback`, `/account`,
-`/authorize` and `/logout` to a Gatehouse running on `http://localhost:8080`. See
-`ui/vite.config.ts`. `npm run typecheck` type-checks the UI. The UI build emits no inline
+`/authorize`, `/logout`, `/device` and the other protocol endpoints to a Gatehouse running
+on `http://localhost:8080`. See `ui/vite.config.ts`. `npm run typecheck` type-checks the UI. The UI build emits no inline
 scripts or styles, which keeps it compatible with the CSP.
 
 ## The database and migrations

@@ -68,3 +68,44 @@ curl -u billing-worker:$SECRET -d grant_type=client_credentials \
 
 The token has no user: its `sub` is the `client_id`. There is no refresh token; ask for a
 new access token when it expires.
+
+## Calling another API for the user (token exchange)
+
+A service that received a user's access token can exchange it for a token for another API
+it calls on the user's behalf ([configuration](configuration.md#token-exchange)), proving
+who it is with its own client credentials token as the actor:
+
+```sh
+curl -u orders-api:$SECRET \
+     -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+     -d subject_token=$USER_ACCESS_TOKEN \
+     -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \
+     -d actor_token=$OWN_CLIENT_CREDENTIALS_TOKEN \
+     -d actor_token_type=urn:ietf:params:oauth:token-type:access_token \
+     -d resource=https://api.example.com/billing \
+     https://auth.example.com/token
+```
+
+The new token is the user's (`sub`), for the other API (`aud`), with `act: {"sub": "orders-api"}`.
+
+## Devices and command-line tools (device authorization)
+
+A TV app or a CLI that can't open a browser itself uses the device authorization grant
+([configuration](configuration.md#devices-device-authorization)):
+
+```sh
+curl -d client_id=tv-app -d scope="openid offline_access" https://auth.example.com/device_authorization
+# {"device_code":"...","user_code":"BCDF-GHJK","verification_uri":"https://auth.example.com/device",
+#  "verification_uri_complete":"https://auth.example.com/device?user_code=BCDF-GHJK","expires_in":600,"interval":5}
+```
+
+Show the user code and the URI (or a QR code of `verification_uri_complete`), then poll every
+`interval` seconds:
+
+```sh
+curl -d client_id=tv-app -d grant_type=urn:ietf:params:oauth:grant-type:device_code \
+     -d device_code=$DEVICE_CODE https://auth.example.com/token
+```
+
+until the answer is no longer `authorization_pending` (on `slow_down`, wait 5 seconds
+longer from then on).

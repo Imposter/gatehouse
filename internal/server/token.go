@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/subtle"
@@ -34,6 +35,22 @@ type AccessClaims struct {
 	EmailVerified bool     `json:"email_verified,omitempty"`
 	Roles         []string `json:"roles,omitempty"`
 	Cnf           *cnf     `json:"cnf,omitempty"`
+	Act           *actor   `json:"act,omitempty"` // token exchange: who acts for the subject
+}
+
+// actor is the act claim of RFC 8693 §4.1: the party acting for the token's subject, and
+// in its own act, the one that acted before it.
+type actor struct {
+	Subject string `json:"sub"`
+	Act     *actor `json:"act,omitempty"`
+}
+
+func (a *actor) depth() int {
+	n := 0
+	for ; a != nil; a = a.Act {
+		n++
+	}
+	return n
 }
 
 // cnf binds a token to the client's TLS certificate (RFC 8705 §3.1).
@@ -70,6 +87,8 @@ type tokenResponse struct {
 	RefreshToken string `json:"refresh_token,omitempty"`
 	IDToken      string `json:"id_token,omitempty"`
 	Scope        string `json:"scope,omitempty"`
+	// IssuedTokenType is for token exchange responses (RFC 8693 §2.2.1).
+	IssuedTokenType string `json:"issued_token_type,omitempty"`
 }
 
 func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +113,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	gt := form.Get("grant_type")
 	switch gt {
-	case config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds:
+	case config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds, config.GrantTokenExchange, config.GrantDeviceCode:
 	default:
 		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "")
 		return
@@ -121,6 +140,10 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		s.tokenFromRefresh(w, r, form, cl, bind)
 	case config.GrantClientCreds:
 		s.tokenFromClientCredentials(w, r, form, cl, bind)
+	case config.GrantTokenExchange:
+		s.tokenFromExchange(w, r, form, cl, bind)
+	case config.GrantDeviceCode:
+		s.tokenFromDeviceCode(w, r, form, cl, bind)
 	}
 }
 
@@ -434,9 +457,9 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 			grantID, userID = st.Grant.ID, st.Grant.UserID
 		}
 	} else if c, err := s.verifyAccess(token); err == nil && c.ClientID == cl.ID {
-		if c.isClientToken() {
-			// No grant to revoke: the token itself is remembered as revoked until it expires,
-			// which introspection reports.
+		if c.isClientToken() || s.exchanged(r.Context(), c) {
+			// No grant of this client's to revoke: the token itself is remembered as revoked
+			// until it expires, which introspection reports.
 			if fresh, err := s.store.UseJTI(r.Context(), store.JTIRevoked, cl.ID, c.JTI, c.Expiry); err == nil && fresh {
 				s.audit(r, store.AuditEvent{Event: "token_revoked", ClientID: cl.ID, Resource: c.Audience, Detail: map[string]any{"by": "client"}})
 			}
@@ -451,6 +474,13 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+}
+
+// exchanged reports a token from a token exchange: its grant is another client's. Revoking
+// it revokes the token alone, not the user's grant with that client.
+func (s *Server) exchanged(ctx context.Context, c *AccessClaims) bool {
+	g, err := s.store.Grant(ctx, c.GrantID)
+	return err == nil && g.ClientID != c.ClientID
 }
 
 // halfHash is the at_hash / c_hash of OIDC Core: the left half of the token's hash, using

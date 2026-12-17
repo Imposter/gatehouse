@@ -209,6 +209,8 @@ type AuthParams struct {
 	// For kind "account": the hash of an email link this sign-in confirms, for an account
 	// without a password (see confirmMode).
 	ConfirmEmail string `json:"confirm_email,omitempty"`
+	// For kind "device": the hash of the device code the user is approving.
+	DeviceCode string `json:"device_code,omitempty"`
 }
 
 // CreateInteraction stores a pending login/consent and returns its (unhashed) ID.
@@ -605,6 +607,7 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		{&usedJTI{}, "expires_at < ?", []any{t - 60}},
 		// Mail no worker sent in time (the mail server was down, or smtp was removed).
 		{&mailOutbox{}, "expires_at < ? AND claimed_until <= ?", []any{t, t}},
+		{&DeviceCode{}, "expires_at < ?", []any{t - 86400}}, // kept a day, like codes, to spot a replay
 		{&emailToken{}, "expires_at < ?", []any{t - 86400}},
 		{&loginThrottle{}, "locked_until < ? AND updated_at < ?", []any{t, t - 86400}},
 		{&loginSource{}, "last_ok_at < ?", []any{t - 7776000}},

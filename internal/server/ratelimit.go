@@ -53,6 +53,20 @@ func (l *limiter) allow(key string) bool {
 	return true
 }
 
+// exhausted reports whether key has no request left, without using one.
+func (l *limiter) exhausted(key string) bool {
+	if l.perMinute <= 0 {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[key]
+	if !ok {
+		return false
+	}
+	return min(l.perMinute, b.tokens+time.Since(b.last).Minutes()*l.perMinute) < 1
+}
+
 // IPv6 allocations get a larger share each, so one customer's /56 or a site's /48 can't
 // multiply its allowance by using many addresses, while clients elsewhere are unaffected.
 // IPv4 has no such step: an IPv4 /24 or /16 is often shared by strangers (carrier NAT, a
@@ -66,7 +80,7 @@ var wider = []struct {
 // widerGroups are the limits that also apply to wider networks: the ones an attacker gains
 // from spreading out (guessing passwords, filling the registration cap). Token and API
 // traffic from shared networks (a company's NAT, a cloud region) is left alone.
-var widerGroups = []string{"login", "register"}
+var widerGroups = []string{"login", "register", "device_guess"}
 
 func (s *Server) limit(name string, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
