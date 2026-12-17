@@ -99,6 +99,9 @@ type AuthCode struct {
 	ExpiresAt     int64    `gorm:"column:expires_at;not null"`
 	UsedAt        *int64   `gorm:"column:used_at"`
 	GrantID       string   `gorm:"column:grant_id;not null;default:''"`
+	// DPoPJKT binds the code to a DPoP key (RFC 9449 §10, the dpop_jkt parameter): only a
+	// token request with a proof from that key redeems it.
+	DPoPJKT string `gorm:"column:dpop_jkt;not null;default:''"`
 }
 
 func (AuthCode) TableName() string { return "auth_codes" }
@@ -117,6 +120,8 @@ type Grant struct {
 	AbsoluteExpiresAt int64    `gorm:"column:absolute_expires_at;not null" json:"expires_at"`
 	RevokedAt         *int64   `gorm:"column:revoked_at" json:"revoked_at,omitempty"`
 	RevokedReason     string   `gorm:"column:revoked_reason;not null;default:''" json:"revoked_reason,omitempty"`
+	// DPoPJKT binds a public client's refresh tokens to its DPoP key (RFC 9449 §5).
+	DPoPJKT string `gorm:"column:dpop_jkt;not null;default:''" json:"-"`
 	OwnedByUser
 }
 

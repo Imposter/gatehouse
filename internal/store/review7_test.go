@@ -111,7 +111,7 @@ func r7Seed(t *testing.T, s *Store) (*User, map[string]string) {
 	must(err)
 	c, err := s.Code(ctx, code)
 	must(err)
-	_, refresh, err := s.RedeemCode(ctx, c, time.Hour, time.Hour)
+	_, refresh, err := s.RedeemCode(ctx, c, "", time.Hour, time.Hour)
 	must(err)
 	_, err = s.CreateCode(ctx, &AuthCode{ClientID: "c", UserID: u.ID, SessionHash: sess.IDHash, RedirectURI: "https://c/cb", CodeChallenge: "x", Scopes: []string{"a"}, Resource: "r", Nonce: "n", AuthTime: now()}, time.Minute)
 	must(err)
@@ -345,7 +345,7 @@ func TestConcurrentOneTimeUse(t *testing.T) {
 	var refresh string
 	var grant *Grant
 	ok, refused, other = r7Par(n, func(int) error {
-		g, r, err := s.RedeemCode(ctx, c, time.Hour, time.Hour)
+		g, r, err := s.RedeemCode(ctx, c, "", time.Hour, time.Hour)
 		if err == nil {
 			mu.Lock()
 			refresh, grant = r, g

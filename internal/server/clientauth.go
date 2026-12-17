@@ -148,6 +148,25 @@ func (s *Server) clientKeys(ctx context.Context, cl *client, has func(*jose.JSON
 	return nil, errors.New("the client has no keys")
 }
 
+// verifyClientSigned checks a JWT's signature against the client's keys (the one its kid
+// names, or any that suits its alg) and decodes its claims into dest.
+func (s *Server) verifyClientSigned(ctx context.Context, cl *client, tok *jwt.JSONWebToken, dest ...any) error {
+	h := tok.Headers[0]
+	set, err := s.clientKeys(ctx, cl, func(set *jose.JSONWebKeySet) bool { return h.KeyID == "" || len(set.Key(h.KeyID)) > 0 })
+	if err != nil {
+		return err
+	}
+	for _, k := range set.Keys {
+		if (h.KeyID != "" && k.KeyID != h.KeyID) || !keys.KeyFits(k, h.Algorithm) {
+			continue
+		}
+		if tok.Claims(k.Key, dest...) == nil {
+			return nil
+		}
+	}
+	return errors.New("signature does not verify with the client's keys")
+}
+
 type assertionClaims struct {
 	jwt.Claims
 }
@@ -163,23 +182,9 @@ func (s *Server) verifyAssertion(ctx context.Context, cl *client, tok *jwt.JSONW
 			return errors.New("wrong typ")
 		}
 	}
-	set, err := s.clientKeys(ctx, cl, func(set *jose.JSONWebKeySet) bool { return h.KeyID == "" || len(set.Key(h.KeyID)) > 0 })
-	if err != nil {
-		return err
-	}
 	var c assertionClaims
-	verified := false
-	for _, k := range set.Keys {
-		if (h.KeyID != "" && k.KeyID != h.KeyID) || !keys.KeyFits(k, h.Algorithm) {
-			continue
-		}
-		if tok.Claims(k.Key, &c) == nil {
-			verified = true
-			break
-		}
-	}
-	if !verified {
-		return errors.New("signature does not verify with the client's keys")
+	if err := s.verifyClientSigned(ctx, cl, tok, &c); err != nil {
+		return err
 	}
 	if c.Issuer != cl.ID || c.Subject != cl.ID {
 		return errors.New("iss and sub must be the client_id")

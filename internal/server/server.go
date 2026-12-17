@@ -217,6 +217,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	handle(p+"/authorize", s.limit("authorize", http.HandlerFunc(s.handleAuthorize)))
 	handle(p+"/token", cors(s.limit("token", http.HandlerFunc(s.handleToken))))
 	handle(p+"/revoke", cors(s.limit("token", http.HandlerFunc(s.handleRevoke))))
+	handle(p+"/par", cors(s.limit("token", http.HandlerFunc(s.handlePAR))))
 	handle(p+"/introspect", s.limit("token", http.HandlerFunc(s.handleIntrospect)))
 	handle(p+"/device_authorization", cors(s.limit("token", http.HandlerFunc(s.handleDeviceAuthorization))))
 	handle("GET "+p+"/device", s.limit("authorize", http.HandlerFunc(s.handleDevicePage)))
@@ -345,7 +346,8 @@ func cors(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != "" {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, DPoP")
+			w.Header().Set("Access-Control-Expose-Headers", "DPoP-Nonce, WWW-Authenticate")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}

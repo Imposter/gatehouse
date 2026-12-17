@@ -476,6 +476,91 @@ clients:
   `first_party` when the page was skipped), `device_denied`, `grant_created`
   (with `via: device`), `device_code_reuse_detected`.
 
+### Authorization request hardening
+
+Each of these is off unless set, per client:
+
+| Key | |
+|---|---|
+| `require_pushed_authorization_requests` | `true` accepts the client's authorization requests only through the [PAR endpoint](#par-pushed-authorization-requests). |
+| `require_signed_request_object` | `true` accepts them only as a request object (RFC 9101, the `request` parameter, at `/authorize` or `/par`) signed with one of the client's keys. Needs `jwks` or `jwks_uri`. |
+| `dpop_bound_access_tokens` | `true` refuses token requests without a [DPoP proof](#dpop-proof-of-possession), so every access token of the client is bound to its key. |
+
+Request objects are JWTs the client signs with a key from its `jwks` or `jwks_uri` (any
+asymmetric algorithm; `typ` `oauth-authz-req+jwt`, `JWT` or none). `iss` is the `client_id`,
+`aud` is the issuer, `exp` is at most 10 minutes away (and `nbf`, if set, at most 10 minutes
+ago), and a `jti`, if set, is accepted once. The claims are the authorization request's
+parameters (`response_type`, `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`,
+`code_challenge_method`, `prompt`, `max_age`, `resource`, `response_mode`, `dpop_jkt`), and
+only they count: parameters outside the request object are ignored, except `client_id`, which
+must match. Encrypted request objects and the `claims` parameter are not supported.
+`request_uri` takes only URNs from the PAR endpoint; Gatehouse never fetches a request object
+from a URL (discovery says `request_uri_parameter_supported: false`).
+
+**Signed responses (JARM).** With `response_mode=jwt` (or `query.jwt`, the same thing for the
+code flow), the authorization response is one query parameter, `response`: a JWT signed with
+the client's `signing_alg` (default `signing.default`) holding `iss`, `aud` (the client),
+`exp` (2 minutes), `state`, and `code` or `error` and `error_description`. Errors are signed
+too, once the client and redirect URI are verified. `fragment.jwt` and `form_post.jwt` are
+not supported (Gatehouse has neither fragment nor form_post responses). Without JARM, every
+response carries `iss` (RFC 9207).
+
+## PAR (pushed authorization requests)
+
+A client can push its authorization request to `POST <issuer>/par` (RFC 9126) instead of
+putting it in the browser's URL. It authenticates as at the token endpoint (a public client
+sends just its `client_id`; PKCE is still required), sends the parameters it would send to
+`/authorize` (or a `request` object), and gets
+`{"request_uri": "urn:ietf:params:oauth:request_uri:...", "expires_in": 60}`. It then sends
+the browser to `/authorize?client_id=...&request_uri=...`; other parameters there are
+ignored. A `request_uri` works once, for its client only. Invalid pushed requests get a JSON
+error at once, with no browser involved.
+
+```yaml
+par:
+  required: false      # true: authorization requests only through /par, for every client of the realm
+  request_uri_ttl: 60s # 5s to 10m
+```
+
+With `required: true`, discovery says `require_pushed_authorization_requests: true`. Like
+most settings, both can be set per realm.
+
+## DPoP (proof of possession)
+
+A client that sends a `DPoP` header (RFC 9449) with a proof to the token endpoint gets an
+access token bound to the proof's key (`cnf.jkt`, `token_type: DPoP`), for every grant:
+authorization code, refresh, client credentials, token exchange and device code. It is used
+with `Authorization: DPoP <token>` and a new proof each time, at userinfo and at resource
+servers ([checks](resource-servers.md#dpop)). A public client's refresh tokens are bound to
+the key of its first token request; a confidential client's aren't (its authentication
+already binds them), and its refreshed tokens are bound to whatever key the refresh request
+proves.
+
+- The authorization request may carry `dpop_jkt` (the key's thumbprint), and a pushed request
+  a proof: the code is then redeemed only with a proof from that key.
+- Proofs must be `typ: dpop+jwt`, signed with an asymmetric algorithm by the public `jwk` in
+  their header, with `htm` the method and `htu` the endpoint's URL under the issuer (scheme
+  and host in any case, no query), an `iat` at most `proof_max_age` old, and a `jti` used once.
+  The URL is always the one under the configured issuer, so behind a proxy the client uses
+  the public URL.
+- Discovery lists `dpop_signing_alg_values_supported`. Introspection reports `cnf.jkt`.
+- Revocation needs no proof (RFC 9449 §5.8 leaves it out), and neither does a bound token
+  given as a token exchange `subject_token`: the exchanging client is authenticated and
+  allowed by its policy, and the new token is bound to the exchanging client's own proof,
+  if it sends one.
+
+```yaml
+dpop:
+  require_nonce: false # true: proofs must carry a nonce from the DPoP-Nonce header
+  nonce_ttl: 5m
+  proof_max_age: 5m
+```
+
+With `require_nonce`, a proof without a valid nonce gets `use_dpop_nonce` (400 at the token
+endpoint, 401 at userinfo) and a `DPoP-Nonce` header to retry with; every response to a
+request with a proof carries a fresh one. Nonces are the time sealed with `secret_key_file`,
+so every instance sharing the key accepts them, and each realm accepts only its own.
+
 ## mTLS (client certificates)
 
 Gatehouse speaks plain HTTP, so the TLS proxy in front asks for the client's certificate and

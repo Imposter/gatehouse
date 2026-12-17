@@ -83,6 +83,12 @@ func r8OldStore(t *testing.T) (database string, users []*User) {
 			t.Fatal(err)
 		}
 	}
+	// And migration 013's DPoP columns.
+	for _, tbl := range []string{"auth_codes", "grants"} {
+		if err := old.db.Exec(`ALTER TABLE ` + tbl + ` ADD COLUMN dpop_jkt TEXT NOT NULL DEFAULT ''`).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
 		u, _ := r7Seed(t, old)

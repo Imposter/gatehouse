@@ -219,7 +219,7 @@ func (s *Server) apiConsent(w http.ResponseWriter, r *http.Request) {
 	if body.Decision != "allow" {
 		s.store.CompleteInteraction(r.Context(), ix.IDHash)
 		s.audit(r, store.AuditEvent{Event: "consent_denied", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
-		writeJSON(w, http.StatusOK, map[string]string{"redirect": s.clientRedirectURL(p.RedirectURI, p.State, authErrorParams("access_denied", ""))})
+		writeJSON(w, http.StatusOK, map[string]string{"redirect": s.clientRedirectURL(p, authErrorParams("access_denied", ""))})
 		return
 	}
 	if !s.mayUse(cl, s.cfg.Resource(p.Resource), u) {

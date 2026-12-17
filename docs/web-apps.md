@@ -109,3 +109,32 @@ curl -d client_id=tv-app -d grant_type=urn:ietf:params:oauth:grant-type:device_c
 
 until the answer is no longer `authorization_pending` (on `slow_down`, wait 5 seconds
 longer from then on).
+
+## Pushed and signed authorization requests, signed responses, DPoP
+
+All optional, and supported by most current OAuth libraries (they are part of FAPI 2.0):
+
+- **PAR** (RFC 9126): push the authorization request to `<issuer>/par` with the client's
+  credentials, then send the browser to `/authorize?client_id=notes&request_uri=<urn>`.
+  Nothing about the request is in the browser's URL, and a bad request fails at once.
+  `require_pushed_authorization_requests: true` on the client (or `par.required`) makes it
+  the only way.
+- **Request objects** (RFC 9101): sign the request's parameters as a JWT with the client's key
+  (`iss` the client, `aud` the issuer) and send it as `request`, at `/authorize` or `/par`.
+  `require_signed_request_object: true` makes it the only way.
+- **JARM**: add `response_mode=jwt`, and the code comes back inside a JWT signed by Gatehouse
+  (`response`), which the client verifies with the issuer's JWKS before using the code.
+- **DPoP** (RFC 9449): send a `DPoP` proof with every token request, and use the access token
+  as `Authorization: DPoP <token>` with a new proof. A stolen token or refresh token (of a
+  public client) is then useless without the client's key. `dpop_bound_access_tokens: true`
+  makes it required.
+
+```sh
+curl -u notes:$SECRET -d response_type=code -d redirect_uri=https://notes.example.com/auth/callback \
+     -d scope=openid -d code_challenge=$CHALLENGE -d code_challenge_method=S256 https://auth.example.com/par
+# {"request_uri":"urn:ietf:params:oauth:request_uri:...","expires_in":60}
+```
+
+See [authorization request hardening](configuration.md#authorization-request-hardening),
+[PAR](configuration.md#par-pushed-authorization-requests) and
+[DPoP](configuration.md#dpop-proof-of-possession).
