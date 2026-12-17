@@ -1,7 +1,7 @@
 # Gatehouse CI on GitHub-hosted runners.
 #
 #   go     vet, gofmt and the test suite with the race detector, once on SQLite and once on PostgreSQL
-#   ui     type-check and build the UI, and check the committed ui/dist matches the source
+#   ui     test, type-check and build the UI, and check the committed ui/dist matches the source
 #   image  build linux/amd64 and linux/arm64 (arm64 under QEMU) images and
 #          publish them to GHCR: main → :edge and :sha-<short>, tag vX.Y.Z → :X.Y.Z, :X.Y,
 #          :latest. Pull requests build the image but publish nothing.
@@ -68,6 +68,7 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - run: npm test
       - run: npm run build
       - name: Committed ui/dist is up to date
         working-directory: .

@@ -1,13 +1,13 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ApiError } from "./api";
 import { useUI } from "./App";
+import { passkeyErrorCode } from "./passkeyError";
 
 /** Shared form pieces. All styling is class-based (the CSP forbids inline styles). */
 
 export function errorCode(e: unknown): string {
   if (e instanceof ApiError) return e.code;
-  if (e instanceof Error && (e.name === "NotAllowedError" || e.name === "AbortError")) return "passkey_cancelled";
-  return "server_error";
+  return passkeyErrorCode(e) ?? "server_error";
 }
 
 export function Alert({ code, kind = "error" }: { code?: string; kind?: "error" | "info" }) {
