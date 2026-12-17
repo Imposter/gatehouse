@@ -347,6 +347,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wasVerified := u.EmailVerified
+	s.store.DropRequiredActions(ctx, u.ID, config.ActionUpdatePassword)
 	s.store.SetEmailVerified(ctx, u.ID)
 	s.store.AttemptSucceeded(ctx, u.ID)
 	if name := strings.TrimSpace(body.Name); t.Kind == "invite" && name != "" && len(name) <= 128 {

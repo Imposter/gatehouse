@@ -423,6 +423,23 @@ passkeys:
 `passkeys.enabled: false`. Use `localhost` for local testing. Passkeys are created as
 discoverable credentials with user verification required.
 
+## MFA policy and terms
+
+```yaml
+mfa:
+  required_for: {domains: [example.com]} # an access rule; default nobody
+terms:
+  version: "2026-01"           # letters, digits, . _ -; a new version asks everyone again
+  url: https://example.com/terms
+  required: true
+```
+
+- `mfa.required_for` uses the [access rule](#roles-and-access-rules) syntax. Users it
+  names without a second factor are asked to set one up after signing in (the
+  `configure_mfa` [required action](accounts.md#required-actions)).
+- With `terms.required`, users accept the current `version` once, at their next sign-in.
+  The page links to `url`. Each realm can have its own.
+
 ## SMS
 
 Codes by text message: a second factor, and the check that a number people add on the

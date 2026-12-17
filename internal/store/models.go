@@ -43,6 +43,12 @@ type User struct {
 	// sign-in codes.
 	Phone         string `gorm:"column:phone;not null;default:''" json:"phone,omitempty"`
 	PhoneVerified bool   `gorm:"column:phone_verified;not null;default:false" json:"phone_verified,omitempty"`
+	// RequiredActions are what an admin asked the user to do at their next sign-in
+	// (config.RequiredActions); each is dropped once done.
+	RequiredActions ActionList `gorm:"column:required_actions;not null;default:''" json:"required_actions,omitempty"`
+	// TermsVersion is the version of the terms the user last accepted, at TermsAcceptedAt.
+	TermsVersion    string `gorm:"column:terms_version;not null;default:''" json:"terms_version,omitempty"`
+	TermsAcceptedAt int64  `gorm:"column:terms_accepted_at;not null;default:0" json:"terms_accepted_at,omitempty"`
 }
 
 func (User) TableName() string { return "users" }

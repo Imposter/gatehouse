@@ -398,6 +398,27 @@ var migrations = []*gormigrate.Migration{
 			return nil
 		},
 	},
+	{
+		// Required actions, and the terms a user accepted.
+		ID: "024_required_actions",
+		Migrate: func(tx *gorm.DB) error {
+			type user024 struct {
+				RequiredActions string `gorm:"column:required_actions;not null;default:''"`
+				TermsVersion    string `gorm:"column:terms_version;not null;default:''"`
+				TermsAcceptedAt int64  `gorm:"column:terms_accepted_at;not null;default:0"`
+			}
+			m := tx.Table("users").Migrator()
+			for _, f := range []string{"RequiredActions", "TermsVersion", "TermsAcceptedAt"} {
+				if m.HasColumn(&user024{}, f) {
+					continue
+				}
+				if err := m.AddColumn(&user024{}, f); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references

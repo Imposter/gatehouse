@@ -12,6 +12,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -217,6 +218,7 @@ func (s *Server) apiUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.audit(r, store.AuditEvent{Event: "profile_updated", UserID: user.ID})
+	s.store.DropRequiredActions(r.Context(), user.ID, config.ActionUpdateProfile)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -343,6 +345,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	s.store.RevokeUserGrants(ctx, user.ID, "password_changed")
 	s.deliveries.poke()
 	s.audit(r, store.AuditEvent{Event: "password_changed", UserID: user.ID})
+	s.store.DropRequiredActions(ctx, user.ID, config.ActionUpdatePassword)
 	if user.Email != "" {
 		m := s.mailText(r, user)
 		s.sendMail(r, mailChange, user.Email, letter{

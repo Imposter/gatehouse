@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,8 +103,9 @@ func r8OldStore(t *testing.T) (database string, users []*User) {
 			t.Fatal(err)
 		}
 	}
-	// And migration 023's phone number.
-	for _, col := range []string{`phone TEXT NOT NULL DEFAULT ''`, `phone_verified BOOLEAN NOT NULL DEFAULT false`} {
+	// And migrations 023 and 024's user columns.
+	for _, col := range []string{`phone TEXT NOT NULL DEFAULT ''`, `phone_verified BOOLEAN NOT NULL DEFAULT false`,
+		`required_actions TEXT NOT NULL DEFAULT ''`, `terms_version TEXT NOT NULL DEFAULT ''`, `terms_accepted_at INTEGER NOT NULL DEFAULT 0`} {
 		if err := old.db.Exec(`ALTER TABLE users ADD COLUMN ` + col).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -427,7 +429,7 @@ func TestOwnerAssociationIsInert(t *testing.T) {
 	}
 	var after User
 	s.db.Take(&after, "id = ?", u.ID)
-	if before != after {
+	if !reflect.DeepEqual(before, after) {
 		t.Errorf("users row changed:\n %+v\n %+v", before, after)
 	}
 	var users int64
