@@ -11,7 +11,10 @@ import { Dashboard } from "./Dashboard";
 import { UserDetail, Users } from "./Users";
 import { GroupDetail, Groups } from "./Directory";
 import { OrgDetail, Orgs } from "./Organizations";
-import { Entities } from "./Entities";
+import { Clients } from "./pages/Clients";
+import { ClientEditor } from "./pages/ClientEditor";
+import { ResourceEditor, Resources } from "./pages/Resources";
+import { RoleEditor, Roles } from "./pages/Roles";
 import { Webhooks } from "./Webhooks";
 import { Saml } from "./Saml";
 import { Audit } from "./Audit";
@@ -133,15 +136,15 @@ function View({ section, id }: { section: string; id?: string }): ReactNode {
     case "grants":
       return <Grants />;
     case "clients":
-      return <Entities key="client" kind="client" />;
+      return id ? <ClientEditor key={id} id={id} /> : <Clients />;
     case "resources":
-      return <Entities key="resource" kind="resource" />;
+      return id ? <ResourceEditor key={id} id={id} /> : <Resources />;
     case "roles":
-      return <Entities key="role" kind="role" />;
+      return id ? <RoleEditor key={id} id={id} /> : <Roles />;
     case "webhooks":
       return <Webhooks id={id} />;
     case "saml":
-      return <Saml />;
+      return <Saml key={id ?? ""} id={id} />;
     case "directories":
       return <Directories />;
     case "audit":
