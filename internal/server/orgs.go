@@ -183,6 +183,8 @@ type OrgMemberView struct {
 	User  apiUser  `json:"user"`
 	Role  string   `json:"role"`
 	Roles []string `json:"roles"`
+	// JoinedAt is when the user became a member (unix seconds).
+	JoinedAt int64 `json:"joined_at"`
 }
 
 // OrgMembers lists an organization's members.
@@ -197,7 +199,7 @@ func (s *Server) OrgMembers(ctx context.Context, idOrSlug string) ([]OrgMemberVi
 	}
 	out := []OrgMemberView{}
 	for _, m := range list {
-		out = append(out, OrgMemberView{User: toAPIUser(m.User), Role: m.Role, Roles: nonNil(m.Roles)})
+		out = append(out, OrgMemberView{User: toAPIUser(m.User), Role: m.Role, Roles: nonNil(m.Roles), JoinedAt: m.CreatedAt})
 	}
 	return out, nil
 }
@@ -810,6 +812,8 @@ type adminOrg struct {
 	*store.Organization
 	Members     []OrgMemberView    `json:"members"`
 	Invitations []*store.OrgInvite `json:"invitations"`
+	// CustomRoles are the realm's custom organization roles (organizations.roles).
+	CustomRoles []string `json:"custom_roles"`
 }
 
 func (s *Server) adminOrgs(w http.ResponseWriter, r *http.Request) {
@@ -853,7 +857,7 @@ func (s *Server) adminGetOrg(w http.ResponseWriter, r *http.Request) {
 		writeDirectoryError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, adminOrg{Organization: o, Members: members, Invitations: invs})
+	writeJSON(w, http.StatusOK, adminOrg{Organization: o, Members: members, Invitations: invs, CustomRoles: nonNil(s.cfg().Organizations.Roles)})
 }
 
 func (s *Server) adminUpdateOrg(w http.ResponseWriter, r *http.Request) {

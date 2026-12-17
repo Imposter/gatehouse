@@ -169,7 +169,7 @@ See [Organizations](organizations.md). `{org}` is an organization's ID or slug.
 |---|---|---|
 | `GET /admin/api/v1/organizations` | V | List organizations. |
 | `POST /admin/api/v1/organizations` | A | `{"name", "slug", "domains", "upstream"}`. `201` with the organization. |
-| `GET /admin/api/v1/organizations/{org}` | V | The organization, its `members` and pending `invitations`. |
+| `GET /admin/api/v1/organizations/{org}` | V | The organization, its `members` (each with `joined_at`) and pending `invitations`, and `custom_roles`: the organization roles configured to choose from. |
 | `PATCH /admin/api/v1/organizations/{org}` | A | `{"name", "domains", "upstream"}` (any of them). |
 | `DELETE /admin/api/v1/organizations/{org}` | A, fresh | Delete it, with its memberships and invitations. Grants for it stop refreshing. |
 | `PUT /admin/api/v1/organizations/{org}/members/{user}` | A | `{"role", "roles"}`: add a member or change their roles. |
@@ -256,7 +256,8 @@ The pages the console builds from, with each field's JSON type. Times are unix s
     "locked_until": int                                       // 0: not locked
   }],
   "next_cursor": string,   // "" after the last page
-  "total": int             // users matching the filters
+  "total": int,            // users matching the filters
+  "upstreams": [{"id": string, "name": string, "kind": "upstream" | "ldap"}]   // for the upstream filter
 }
 ```
 
