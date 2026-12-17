@@ -87,7 +87,9 @@ Chinese and right-to-left Arabic), chosen by `ui_locales`, the user or the brows
 
 ### 👤 Self-service accounts
 An **account page** for profile, email, password, MFA, passkeys, linked sign-ins, sessions
-and connected apps. Invites, sign-up and password reset by email.
+and connected apps. Invites, sign-up and password reset by email. **Required actions** after
+sign-in (verify email, new password, set up MFA, versioned **terms of service**, complete the
+profile), set by admins or by policy such as `mfa.required_for`.
 Nested **groups**, composite and per-app **roles**, typed **user attributes** and **claim
 mappers** decide what tokens say. **Organizations** for B2B apps: members with roles, invitations, an organization picker and
 sign-in through each organization's own provider.
@@ -198,6 +200,7 @@ gatehouse users invite EMAIL [NAME]
 gatehouse users reset-link ID      one-time set-password link
 gatehouse users reset-mfa ID       remove TOTP, recovery codes and passkeys
 gatehouse users unlock ID          end a lockout
+gatehouse users require ID [ACTION...]  actions for the next sign-in (none: clear them)
 gatehouse users disable ID | enable ID | delete ID
 gatehouse grants list [--user ID] [--client ID] [--all]
 gatehouse grants revoke ID

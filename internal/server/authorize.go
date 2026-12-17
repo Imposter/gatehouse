@@ -470,6 +470,9 @@ func (s *Server) proceed(w http.ResponseWriter, r *http.Request, interactionID s
 		s.authError(w, r, p, "access_denied", "this account may not use this application")
 		return
 	}
+	if !s.proceedActions(w, r, interactionID, ix, u, sess) {
+		return
+	}
 	if !s.proceedOrg(w, r, interactionID, ix, cl, u, sess) {
 		return
 	}

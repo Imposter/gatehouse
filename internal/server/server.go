@@ -300,6 +300,9 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	auth("POST "+p+"/api/v1/interactions/{id}/email-code", s.apiEmailCode)
 	auth("POST "+p+"/api/v1/interactions/{id}/email-code/verify", s.apiEmailCodeVerify)
 	auth("POST "+p+"/api/v1/interactions/{id}/mfa/send", s.apiMFASend)
+	api("GET "+p+"/api/v1/interactions/{id}/actions", s.apiGetActions)
+	api("POST "+p+"/api/v1/interactions/{id}/actions/terms", s.apiAcceptTerms)
+	api("POST "+p+"/api/v1/interactions/{id}/actions/continue", s.apiActionsContinue)
 	auth("POST "+p+"/api/v1/email/login", s.apiEmailLogin)
 	auth("POST "+p+"/api/v1/device", s.apiDeviceCode)
 	// Email links.
@@ -347,6 +350,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("POST "+p+"/admin/api/v1/users/{id}/disable", s.adminSetDisabled(true))
 		admin("POST "+p+"/admin/api/v1/users/{id}/enable", s.adminSetDisabled(false))
 		admin("POST "+p+"/admin/api/v1/users/{id}/unlock", s.adminUnlock)
+		admin("PUT "+p+"/admin/api/v1/users/{id}/required-actions", s.adminSetRequiredActions)
 		admin("GET "+p+"/admin/api/v1/grants", s.adminGrants)
 		admin("POST "+p+"/admin/api/v1/grants/{id}/revoke", s.adminRevokeGrant)
 		admin("GET "+p+"/admin/api/v1/audit", s.adminAudit)

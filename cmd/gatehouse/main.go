@@ -8,6 +8,7 @@
 //	                 | reset-link ID | reset-mfa ID | delete ID | access ID
 //	                 | grant-role ID ROLE [--client ID | --resource URL] | revoke-role ID ROLE [...]
 //	                 | attributes ID | set-attribute ID NAME VALUE | unset-attribute ID NAME
+//	                 | require ID [ACTION...]
 //	gatehouse groups list | create NAME [--parent P] [--description D] | delete NAME
 //	                 | set-parent NAME [PARENT] | members NAME | add NAME USER_ID | remove NAME USER_ID
 //	gatehouse orgs   list | create SLUG NAME [--domains D,...] [--upstream ID] | show ORG
@@ -413,7 +414,7 @@ func adminAudit(st *store.Store, event, userID string) {
 
 const usersUsage = "usage: gatehouse users list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | reset-link ID | reset-mfa ID | unlock ID | delete ID" +
 	" | access ID | grant-role ID ROLE [--client ID | --resource URL] | revoke-role ID ROLE [--client ID | --resource URL]" +
-	" | attributes ID | set-attribute ID NAME VALUE | unset-attribute ID NAME"
+	" | attributes ID | set-attribute ID NAME VALUE | unset-attribute ID NAME | require ID [ACTION...]"
 
 func users(args []string) error {
 	args = configFirst(args)
@@ -529,6 +530,19 @@ func users(args []string) error {
 				return err
 			}
 			fmt.Printf("set-password link (works once): %s\n", link)
+			return nil
+		case "require":
+			if fs.NArg() < 1 {
+				return errors.New("usage: gatehouse users require ID [ACTION...]  (verify_email, update_password, configure_totp, configure_mfa, update_profile, accept_terms; none clears them)")
+			}
+			if err := srv.SetRequiredActions(ctx, fs.Arg(0), fs.Args()[1:], "cli"); err != nil {
+				return err
+			}
+			if fs.NArg() == 1 {
+				fmt.Println("required actions cleared")
+			} else {
+				fmt.Println("required at the next sign-in: " + strings.Join(fs.Args()[1:], " "))
+			}
 			return nil
 		case "reset-mfa":
 			if fs.NArg() != 1 {

@@ -87,6 +87,14 @@ local:
   #   enabled: true                      # browser that asked, otherwise the code is needed
   #   ttl: 15m
 
+# Ask people to set up a second factor after signing in, and to accept terms of service.
+# mfa:
+#   required_for: {domains: [example.com]}   # an access rule
+# terms:
+#   version: "2026-01"                       # a new version asks everyone again
+#   url: https://example.com/terms
+#   required: true
+
 # Codes by text message, as a second factor (off by default; NIST calls SMS restricted).
 # sms:
 #   provider: twilio                     # twilio_verify | twilio | webhook

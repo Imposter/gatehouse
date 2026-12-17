@@ -13,6 +13,7 @@ import { Forgot, Reset, Verify } from "./pages/Links";
 import { DeviceApprove, DeviceEntry } from "./pages/Device";
 import { OrganizationPicker } from "./pages/Organization";
 import { EmailLogin } from "./pages/EmailLogin";
+import { ActionsPage } from "./pages/Actions";
 import { api, ApiError, type Interaction } from "./api";
 
 interface Ctx {
@@ -110,6 +111,8 @@ function Router() {
       return <Verify />;
     case "email-login":
       return <EmailLogin />;
+    case "actions":
+      return <ActionsPage />;
     case "account":
       return <Account />;
     case "device":

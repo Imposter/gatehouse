@@ -78,6 +78,32 @@ Put `--config` before positional arguments
   [Security](security.md#text-messages).
 - **Upstream** sign-ins rely on the provider's own MFA.
 
+## Required actions
+
+After signing in, and before going back to the app, people may be asked to do a few
+things on one page (`/ui/actions`). Each is done with the account page's own controls:
+
+| Action | Asked when | Done when |
+|---|---|---|
+| `verify_email` | an admin sets it (needs SMTP) | the address is confirmed |
+| `update_password` | an admin sets it | the password is changed or reset |
+| `configure_totp` | an admin sets it | an authenticator app is set up |
+| `configure_mfa` | an admin sets it, or [`mfa.required_for`](configuration.md#mfa-policy-and-terms) names the user | a second factor (authenticator app, passkey, or phone with SMS) is set up |
+| `update_profile` | an admin sets it, or an attribute with `required_at_signup` is missing | the profile or attributes are saved, and none required is missing |
+| `accept_terms` | [`terms`](configuration.md#mfa-policy-and-terms) is required and the user hasn't accepted its current version | the current version is accepted |
+
+- Admins set actions with `PUT /admin/api/v1/users/{id}/required-actions` or
+  `gatehouse users require ID ACTION...`.
+- They are asked for on authorization requests and device approvals. With `prompt=none`
+  the app gets `interaction_required`. Setting up a factor needs a recent sign-in, so an
+  older session signs in again first.
+- `mfa.required_for` only applies to accounts that can set up a factor here: ones with a
+  password, or any account when passkeys or SMS are on. Accounts that only sign in through
+  a provider rely on its MFA.
+- Accepting terms stores the version and time on the user, and is audited
+  (`terms_accepted`). Changing `terms.version` asks everyone again at their next sign-in.
+- The account page and CIBA approvals don't ask for actions: they aren't a return to an app.
+
 ## Upstream identities
 
 A provider sign-in is identified by the upstream ID and the provider's account ID (`sub`
