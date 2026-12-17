@@ -24,18 +24,26 @@ const MaxClientKeys = 20
 // keys, weak RSA keys and keys whose alg is not an asymmetric signature algorithm. Keys
 // meant for encryption (use "enc") are dropped.
 func ParseClientJWKS(raw []byte) (*jose.JSONWebKeySet, error) {
+	// The private and symmetric key members, present (even as null) or not.
+	type secretMembers struct {
+		D  json.RawMessage `json:"d"`
+		P  json.RawMessage `json:"p"`
+		Q  json.RawMessage `json:"q"`
+		DP json.RawMessage `json:"dp"`
+		DQ json.RawMessage `json:"dq"`
+		QI json.RawMessage `json:"qi"`
+		K  json.RawMessage `json:"k"`
+	}
 	var probe struct {
-		Keys []map[string]any `json:"keys"`
+		Keys []secretMembers `json:"keys"`
 	}
 	if err := json.Unmarshal(raw, &probe); err != nil {
 		return nil, errors.New("not a JWK Set")
 	}
 	for _, k := range probe.Keys {
 		// A private key in a published set means its owner made a mistake; never use it.
-		for _, p := range []string{"d", "p", "q", "dp", "dq", "qi", "k"} {
-			if _, ok := k[p]; ok {
-				return nil, errors.New("the key set contains a private or symmetric key")
-			}
+		if k.D != nil || k.P != nil || k.Q != nil || k.DP != nil || k.DQ != nil || k.QI != nil || k.K != nil {
+			return nil, errors.New("the key set contains a private or symmetric key")
 		}
 	}
 	var set jose.JSONWebKeySet

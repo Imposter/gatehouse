@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Card, useUI } from "../App";
 import { api, basePath, go, type Interaction, type LoginStep } from "../api";
-import { passkeyGet, passkeysSupported } from "../passkey";
+import { passkeyGet, passkeysSupported, type PasskeyRequest } from "../passkey";
 import { Alert, errorCode, Field, Form, KeyIcon } from "../ui";
 
 /** The login page: providers, password, passkey; then a second factor or "check your email". */
@@ -79,7 +79,7 @@ function PasskeyButton({ path, csrf, onDone, label }: { path: string; csrf: stri
     setBusy(true);
     setErr(undefined);
     try {
-      const opts = await api.post<any>(`${path}/passkey/begin`, csrf);
+      const opts = await api.post<PasskeyRequest>(`${path}/passkey/begin`, csrf);
       const cred = await passkeyGet(opts);
       onDone(await api.post<LoginStep>(`${path}/passkey/finish`, csrf, cred));
     } catch (e) {

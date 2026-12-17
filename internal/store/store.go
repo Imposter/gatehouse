@@ -248,6 +248,9 @@ func (s *Store) InteractionByUpstreamState(ctx context.Context, state string) (*
 	return s.interaction(ctx, "upstream_state_hash = ? AND completed_at IS NULL AND expires_at > ?", Hash(state), now())
 }
 
+// updateInteraction sets the named columns. Here and elsewhere in the store, updates name
+// their columns in a map because GORM skips zero values in a struct (clearing a column
+// needs the map).
 func (s *Store) updateInteraction(ctx context.Context, idHash string, set map[string]any) error {
 	return s.q(ctx).Model(&Interaction{}).Where("id_hash = ? AND realm = ?", idHash, s.realm).Updates(set).Error
 }
@@ -508,16 +511,18 @@ func (s *Store) JTIRecorded(ctx context.Context, kind, clientID, jti string) (bo
 // ---- audit log -----------------------------------------------------------------------------
 
 type AuditEvent struct {
-	ID       int64          `json:"id"`
-	Realm    string         `json:"realm,omitempty"`
-	TS       int64          `json:"ts"`
-	Event    string         `json:"event"`
-	ClientID string         `json:"client_id,omitempty"`
-	UserID   string         `json:"user_id,omitempty"`
-	Resource string         `json:"resource,omitempty"`
-	GrantID  string         `json:"grant_id,omitempty"`
-	IP       string         `json:"ip,omitempty"`
-	Detail   map[string]any `json:"detail,omitempty"`
+	ID       int64  `json:"id"`
+	Realm    string `json:"realm,omitempty"`
+	TS       int64  `json:"ts"`
+	Event    string `json:"event"`
+	ClientID string `json:"client_id,omitempty"`
+	UserID   string `json:"user_id,omitempty"`
+	Resource string `json:"resource,omitempty"`
+	GrantID  string `json:"grant_id,omitempty"`
+	IP       string `json:"ip,omitempty"`
+	// Detail is free-form: each event records its own particulars (who, how, why), and
+	// readers of the audit log take them as they come.
+	Detail map[string]any `json:"detail,omitempty"`
 }
 
 func (s *Store) Audit(ctx context.Context, e *AuditEvent) error {

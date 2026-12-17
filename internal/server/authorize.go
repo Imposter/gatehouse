@@ -29,51 +29,92 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		authMethods = append(authMethods, config.AuthSelfSignedTLS)
 	}
 	assertionAlgs := keys.AssertionAlgorithms()
-	doc := map[string]any{
-		"issuer":                   s.cfg.Issuer,
-		"authorization_endpoint":   s.cfg.URL("/authorize"),
-		"token_endpoint":           s.cfg.URL("/token"),
-		"userinfo_endpoint":        s.cfg.URL("/userinfo"),
-		"jwks_uri":                 s.cfg.URL("/jwks.json"),
-		"revocation_endpoint":      s.cfg.URL("/revoke"),
-		"end_session_endpoint":     s.cfg.URL("/logout"),
-		"scopes_supported":         s.cfg.AllScopes(),
-		"response_types_supported": []string{"code"},
-		"response_modes_supported": []string{"query", "query.jwt", "jwt"},
-		"authorization_signing_alg_values_supported":               s.keys.Algorithms(),
-		"pushed_authorization_request_endpoint":                    s.cfg.URL("/par"),
-		"require_pushed_authorization_requests":                    s.cfg.PAR.Required,
-		"request_object_signing_alg_values_supported":              assertionAlgs,
-		"dpop_signing_alg_values_supported":                        dpopAlgs(),
-		"grant_types_supported":                                    []string{config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds, config.GrantTokenExchange, config.GrantDeviceCode},
-		"device_authorization_endpoint":                            s.cfg.URL("/device_authorization"),
-		"subject_types_supported":                                  []string{"public"},
-		"id_token_signing_alg_values_supported":                    s.keys.Algorithms(),
-		"token_endpoint_auth_methods_supported":                    authMethods,
-		"revocation_endpoint_auth_methods_supported":               authMethods,
-		"introspection_endpoint":                                   s.cfg.URL("/introspect"),
-		"introspection_endpoint_auth_methods_supported":            authMethods[1:], // not none
-		"token_endpoint_auth_signing_alg_values_supported":         assertionAlgs,
-		"revocation_endpoint_auth_signing_alg_values_supported":    assertionAlgs,
-		"introspection_endpoint_auth_signing_alg_values_supported": assertionAlgs,
-		"code_challenge_methods_supported":                         []string{"S256"},
-		"prompt_values_supported":                                  []string{"none", "login", "consent"},
-		"claims_supported":                                         []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "email", "email_verified", "name", "picture", "roles"},
-		"claims_parameter_supported":                               false,
-		"request_parameter_supported":                              true,  // signed request objects only
-		"request_uri_parameter_supported":                          false, // only PAR's URNs: request objects are never fetched
-		"client_id_metadata_document_supported":                    *s.cfg.CIMD.Enabled,
-		"authorization_response_iss_parameter_supported":           true,
+	doc := providerMetadata{
+		Issuer:                                 s.cfg.Issuer,
+		AuthorizationEndpoint:                  s.cfg.URL("/authorize"),
+		TokenEndpoint:                          s.cfg.URL("/token"),
+		UserinfoEndpoint:                       s.cfg.URL("/userinfo"),
+		JWKSURI:                                s.cfg.URL("/jwks.json"),
+		RevocationEndpoint:                     s.cfg.URL("/revoke"),
+		EndSessionEndpoint:                     s.cfg.URL("/logout"),
+		ScopesSupported:                        s.cfg.AllScopes(),
+		ResponseTypesSupported:                 []string{"code"},
+		ResponseModesSupported:                 []string{"query", "query.jwt", "jwt"},
+		AuthorizationSigningAlgs:               s.keys.Algorithms(),
+		PAREndpoint:                            s.cfg.URL("/par"),
+		RequirePAR:                             s.cfg.PAR.Required,
+		RequestObjectSigningAlgs:               assertionAlgs,
+		DPoPSigningAlgs:                        dpopAlgs(),
+		GrantTypesSupported:                    []string{config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds, config.GrantTokenExchange, config.GrantDeviceCode},
+		DeviceAuthorizationEndpoint:            s.cfg.URL("/device_authorization"),
+		SubjectTypesSupported:                  []string{"public"},
+		IDTokenSigningAlgs:                     s.keys.Algorithms(),
+		TokenAuthMethods:                       authMethods,
+		RevocationAuthMethods:                  authMethods,
+		IntrospectionEndpoint:                  s.cfg.URL("/introspect"),
+		IntrospectionAuthMethods:               authMethods[1:], // not none
+		TokenAuthSigningAlgs:                   assertionAlgs,
+		RevocationAuthSigningAlgs:              assertionAlgs,
+		IntrospectionAuthSigningAlgs:           assertionAlgs,
+		CodeChallengeMethodsSupported:          []string{"S256"},
+		PromptValuesSupported:                  []string{"none", "login", "consent"},
+		ClaimsSupported:                        []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "email", "email_verified", "name", "picture", "roles"},
+		ClaimsParameterSupported:               false,
+		RequestParameterSupported:              true,  // signed request objects only
+		RequestURIParameterSupported:           false, // only PAR's URNs: request objects are never fetched
+		ClientIDMetadataDocumentSupported:      *s.cfg.CIMD.Enabled,
+		AuthorizationResponseISSParamSupported: true,
+		CertificateBoundAccessTokens:           s.cfg.MTLS.Enabled(),
 	}
 	if s.cfg.DCR.Enabled {
-		doc["registration_endpoint"] = s.cfg.URL("/register")
-	}
-	if s.cfg.MTLS.Enabled() {
-		doc["tls_client_certificate_bound_access_tokens"] = true
+		doc.RegistrationEndpoint = s.cfg.URL("/register")
 	}
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("Content-Type", "application/json")
 	writeJSONPublic(w, doc)
+}
+
+// providerMetadata is the discovery document: OpenID Provider Metadata (OpenID Connect
+// Discovery 1.0 §3) and OAuth Authorization Server Metadata (RFC 8414), with the
+// extensions of RFC 8628 (device), RFC 8705 (mTLS), RFC 9207 (iss) and CIMD.
+type providerMetadata struct {
+	Issuer                                 string   `json:"issuer"`
+	AuthorizationEndpoint                  string   `json:"authorization_endpoint"`
+	TokenEndpoint                          string   `json:"token_endpoint"`
+	UserinfoEndpoint                       string   `json:"userinfo_endpoint"`
+	JWKSURI                                string   `json:"jwks_uri"`
+	RegistrationEndpoint                   string   `json:"registration_endpoint,omitempty"`
+	RevocationEndpoint                     string   `json:"revocation_endpoint"`
+	EndSessionEndpoint                     string   `json:"end_session_endpoint"`
+	IntrospectionEndpoint                  string   `json:"introspection_endpoint"`
+	DeviceAuthorizationEndpoint            string   `json:"device_authorization_endpoint"`
+	ScopesSupported                        []string `json:"scopes_supported"`
+	ResponseTypesSupported                 []string `json:"response_types_supported"`
+	ResponseModesSupported                 []string `json:"response_modes_supported"`
+	AuthorizationSigningAlgs               []string `json:"authorization_signing_alg_values_supported"`
+	PAREndpoint                            string   `json:"pushed_authorization_request_endpoint"`
+	RequirePAR                             bool     `json:"require_pushed_authorization_requests"`
+	RequestObjectSigningAlgs               []string `json:"request_object_signing_alg_values_supported"`
+	DPoPSigningAlgs                        []string `json:"dpop_signing_alg_values_supported"`
+	GrantTypesSupported                    []string `json:"grant_types_supported"`
+	SubjectTypesSupported                  []string `json:"subject_types_supported"`
+	IDTokenSigningAlgs                     []string `json:"id_token_signing_alg_values_supported"`
+	TokenAuthMethods                       []string `json:"token_endpoint_auth_methods_supported"`
+	RevocationAuthMethods                  []string `json:"revocation_endpoint_auth_methods_supported"`
+	IntrospectionAuthMethods               []string `json:"introspection_endpoint_auth_methods_supported"`
+	TokenAuthSigningAlgs                   []string `json:"token_endpoint_auth_signing_alg_values_supported"`
+	RevocationAuthSigningAlgs              []string `json:"revocation_endpoint_auth_signing_alg_values_supported"`
+	IntrospectionAuthSigningAlgs           []string `json:"introspection_endpoint_auth_signing_alg_values_supported"`
+	CodeChallengeMethodsSupported          []string `json:"code_challenge_methods_supported"`
+	PromptValuesSupported                  []string `json:"prompt_values_supported"`
+	ClaimsSupported                        []string `json:"claims_supported"`
+	ClaimsParameterSupported               bool     `json:"claims_parameter_supported"`
+	RequestParameterSupported              bool     `json:"request_parameter_supported"`
+	RequestURIParameterSupported           bool     `json:"request_uri_parameter_supported"`
+	ClientIDMetadataDocumentSupported      bool     `json:"client_id_metadata_document_supported"`
+	AuthorizationResponseISSParamSupported bool     `json:"authorization_response_iss_parameter_supported"`
+	// Present (true) only when mTLS is configured.
+	CertificateBoundAccessTokens bool `json:"tls_client_certificate_bound_access_tokens,omitempty"`
 }
 
 func (s *Server) handleJWKS(w http.ResponseWriter, r *http.Request) {

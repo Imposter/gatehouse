@@ -91,8 +91,7 @@ type accessCnf struct {
 func cnfOf(t *testing.T, tok string) accessCnf {
 	t.Helper()
 	var c accessCnf
-	raw, _ := json.Marshal(claims(t, tok))
-	json.Unmarshal(raw, &c)
+	jwtPayload(t, tok, &c)
 	return c
 }
 
@@ -227,7 +226,7 @@ func TestDPoPConfidentialClient(t *testing.T) {
 
 	// A confidential client's refresh token isn't bound to the key: it refreshes as a
 	// bearer, or with another key.
-	if st, out := e.refresh("web", tok.RefreshToken, ""); st != 200 || out["token_type"] != "Bearer" {
+	if st, out := e.refreshTokens("web", tok.RefreshToken, ""); st != 200 || out.TokenType != "Bearer" {
 		t.Errorf("refresh without DPoP: %d %v", st, out)
 	}
 	if n := countRows(t, e, `SELECT COUNT(*) FROM grants WHERE dpop_jkt <> ''`); n != 0 {
@@ -413,7 +412,7 @@ func TestDPoPIssuerPath(t *testing.T) {
 	def, acme := envs["default"], envs["acme"]
 	k := newDPoPKey(t)
 	b := def.browser()
-	b.fullLogin(&authReq{clientID: "web", redirect: webRedirect})
+	b.loginTokens(&authReq{clientID: "web", redirect: webRedirect})
 	ab := *b
 	ab.e = acme
 	a := &authReq{clientID: "web", redirect: webRedirect}

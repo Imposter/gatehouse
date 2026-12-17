@@ -70,7 +70,7 @@ func NewRouter(realms ...*Server) (r *Router, err error) {
 	// unless a realm at the root of the only host already answers it.
 	if byHost || !atRoot {
 		r.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+			writeJSON(w, http.StatusOK, healthOK)
 		})
 	}
 	return r, nil

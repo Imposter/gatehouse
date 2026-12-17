@@ -18,6 +18,12 @@ export class ApiError extends Error {
   }
 }
 
+/** An error response: an OAuth-style code, and where to sign in when the session is gone. */
+interface ErrorBody {
+  error?: string;
+  login_url?: string;
+}
+
 async function request<T>(method: string, path: string, csrf?: string, body?: unknown): Promise<T> {
   // X-Gatehouse marks requests from this UI; a cross-site form can't send it.
   const headers: Record<string, string> = { Accept: "application/json", "X-Gatehouse": "1" };
@@ -31,13 +37,16 @@ async function request<T>(method: string, path: string, csrf?: string, body?: un
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (res.status === 204) return undefined as T;
-  let data: any = null;
+  let data: unknown = null;
   try {
     data = await res.json();
   } catch {
     /* not JSON */
   }
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? "server_error", data?.login_url);
+  if (!res.ok) {
+    const e = (data ?? {}) as ErrorBody;
+    throw new ApiError(res.status, e.error ?? "server_error", e.login_url);
+  }
   return data as T;
 }
 
@@ -163,6 +172,11 @@ export function go(url: string) {
 export function linkToken(): string {
   const m = /(?:^|[#&])token=([^&]+)/.exec(window.location.hash);
   return m ? decodeURIComponent(m[1]) : "";
+}
+
+export interface TotpSetup {
+  secret: string;
+  uri: string;
 }
 
 export interface LoginStep {

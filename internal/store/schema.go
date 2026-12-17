@@ -310,7 +310,7 @@ func rebuildTables(tx *gorm.DB, orphans func(*gorm.DB) error, missing []string) 
 			return fmt.Errorf("%s: %w", t, err)
 		}
 	}
-	var broken []map[string]any
+	var broken []fkViolation
 	if err := tx.Raw(`PRAGMA foreign_key_check`).Scan(&broken).Error; err != nil {
 		return err
 	}
@@ -318,6 +318,15 @@ func rebuildTables(tx *gorm.DB, orphans func(*gorm.DB) error, missing []string) 
 		return fmt.Errorf("%d rows reference missing rows after adding the references", len(broken))
 	}
 	return nil
+}
+
+// fkViolation is a row of SQLite's PRAGMA foreign_key_check: a row whose reference is
+// missing.
+type fkViolation struct {
+	Table  string `gorm:"column:table"`
+	RowID  *int64 `gorm:"column:rowid"` // null for a WITHOUT ROWID table
+	Parent string `gorm:"column:parent"`
+	FKID   int    `gorm:"column:fkid"`
 }
 
 // referencesUsers reports whether table t has a foreign key to users.
