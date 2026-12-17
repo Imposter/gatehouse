@@ -151,3 +151,21 @@ func TestDatabaseSetting(t *testing.T) {
 		}
 	}
 }
+
+func TestIssuerCharacters(t *testing.T) {
+	dir := t.TempDir()
+	rest := strings.Replace(base, "issuer: https://auth.example.com\n", "", 1)
+	for _, ok := range []string{
+		"https://id.example.com", "https://xn--bcher-kva.example/auth", "http://localhost:8080",
+		"https://id.example.com/a_b~c/v1", "https://id.example.com:8443",
+	} {
+		if _, err := Parse([]byte("issuer: "+ok+"\n"+rest), dir); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"https://bücher.example", "https://id.example.com/o'brien", "https://id.example.com/(x)"} {
+		if _, err := Parse([]byte("issuer: \""+bad+"\"\n"+rest), dir); err == nil || !strings.Contains(err.Error(), "punycode") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

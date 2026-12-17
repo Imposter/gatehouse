@@ -399,6 +399,11 @@ func lowerAll(in []string) []string {
 	return out
 }
 
+// issuerChars are the characters an issuer may use. Links built from it go into emails, where
+// HTML percent-encodes anything else in an href but not in the visible text, so the two would
+// differ and mail clients flag a link whose text doesn't match where it goes.
+var issuerChars = regexp.MustCompile(`^https?://[A-Za-z0-9.\-\[\]:]+(/[A-Za-z0-9.\-_~/%]*)?$`)
+
 func (c *Config) finish(baseDir string) error {
 	iss, err := CanonicalURL(c.Issuer)
 	if err != nil {
@@ -406,6 +411,9 @@ func (c *Config) finish(baseDir string) error {
 	}
 	if err := requireHTTPS(iss); err != nil {
 		return fmt.Errorf("issuer: %w", err)
+	}
+	if !issuerChars.MatchString(iss) {
+		return errors.New("issuer: use ASCII letters, digits and - . _ ~ / % only (write an internationalised host name in punycode, xn--...)")
 	}
 	c.Issuer = iss
 	u, _ := url.Parse(iss)

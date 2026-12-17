@@ -122,6 +122,10 @@ func (s *Server) reserveMail(r *http.Request, class mailClass, to, userID string
 }
 
 // deliverMail sends a message already counted by reserveMail, in the background.
+//
+// The message is composed before the goroutine starts (about 20 µs), so the goroutines start
+// sending at once and in the order the messages were made. Composing inside them widened the
+// window for a replaced link to arrive after the link that replaced it.
 func (s *Server) deliverMail(to string, l letter) {
 	msg := s.compose(l)
 	go func() {

@@ -17,7 +17,7 @@ Gatehouse reads one YAML file. [`gatehouse.example.yaml`](../gatehouse.example.y
 
 | Key | Default | |
 |---|---|---|
-| `issuer` | required | The public URL. https, or http for localhost only. It may have a path (`https://example.com/auth`). Every endpoint lives under it. |
+| `issuer` | required | The public URL. https, or http for localhost only. It may have a path (`https://example.com/auth`). Every endpoint lives under it. ASCII letters, digits and `- . _ ~ / %` only, so links in emails read the same as where they go: write an internationalised domain in punycode (`xn--...`). |
 | `listen` | `:8080` | |
 | `data_dir` | `data` | Holds the SQLite database, the keys and `secret.key`. |
 | `database` | `<data_dir>/gatehouse.db` | A SQLite file, or a PostgreSQL URL such as `postgres://gatehouse:${DB_PASSWORD}@db.internal/gatehouse?sslmode=verify-full`. See [Databases](#databases). |
