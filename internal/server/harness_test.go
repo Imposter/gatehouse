@@ -215,6 +215,9 @@ type env struct {
 	mail    *fakeMailer
 	issuer  string
 	webCSec string // the web client's secret
+	// hooks receives back-channel notifications: at {hooks} in the test's YAML, and as the
+	// transport of metadata-document and registered clients' ones.
+	hooks *hookServer
 }
 
 const (
@@ -228,7 +231,10 @@ type envOpt func(cfg *string)
 
 func newEnv(t *testing.T, extraYAML ...string) *env {
 	t.Helper()
-	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), jwks: &cimdDocs{hits: map[string]int{}, docs: map[string]string{}}, webCSec: "web-secret-value"}
+	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), jwks: &cimdDocs{hits: map[string]int{}, docs: map[string]string{}}, webCSec: "web-secret-value", hooks: newHookServer(t)}
+	for i, x := range extraYAML {
+		extraYAML[i] = strings.ReplaceAll(x, "{hooks}", e.hooks.srv.URL)
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +327,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 		"assets/app-1.js": {Data: []byte("console.log(1)")},
 	}
 	e.mail = &fakeMailer{}
-	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, UI: ui, Logger: slog.New(slog.DiscardHandler)}
+	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, UI: ui, Logger: slog.New(slog.DiscardHandler)}
 	if e.cfg.SMTP.Enabled() {
 		opts.Mailer = e.mail
 	}

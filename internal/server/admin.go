@@ -41,6 +41,7 @@ func (s *Server) adminSetDisabled(disabled bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		err := s.store.SetUserDisabled(r.Context(), id, disabled)
+		s.deliveries.poke()
 		if errors.Is(err, store.ErrNotFound) {
 			writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 			return
@@ -107,6 +108,7 @@ func (s *Server) adminResetMFA(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	defer s.deliveries.poke()
 	if err := s.store.DeleteUser(r.Context(), id); err != nil {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
@@ -133,6 +135,7 @@ func (s *Server) adminGrants(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminRevokeGrant(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	changed, err := s.store.RevokeGrant(r.Context(), id, "", "revoked_by_admin")
+	s.deliveries.poke()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return

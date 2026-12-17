@@ -45,7 +45,7 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		RequirePAR:                             s.cfg.PAR.Required,
 		RequestObjectSigningAlgs:               assertionAlgs,
 		DPoPSigningAlgs:                        dpopAlgs(),
-		GrantTypesSupported:                    []string{config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds, config.GrantTokenExchange, config.GrantDeviceCode},
+		GrantTypesSupported:                    []string{config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds, config.GrantTokenExchange, config.GrantDeviceCode, config.GrantCIBA},
 		DeviceAuthorizationEndpoint:            s.cfg.URL("/device_authorization"),
 		SubjectTypesSupported:                  []string{"public"},
 		IDTokenSigningAlgs:                     s.keys.Algorithms(),
@@ -65,6 +65,12 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		ClientIDMetadataDocumentSupported:      *s.cfg.CIMD.Enabled,
 		AuthorizationResponseISSParamSupported: true,
 		CertificateBoundAccessTokens:           s.cfg.MTLS.Enabled(),
+		BackchannelLogoutSupported:             true,
+		BackchannelLogoutSessionSupported:      true,
+		BackchannelAuthenticationEndpoint:      s.cfg.URL("/bc-authorize"),
+		BackchannelTokenDeliveryModes:          []string{store.CIBAPoll, store.CIBAPing},
+		BackchannelUserCodeParameterSupported:  false,
+		BackchannelAuthenticationRequestAlgs:   assertionAlgs,
 	}
 	if s.cfg.DCR.Enabled {
 		doc.RegistrationEndpoint = s.cfg.URL("/register")
@@ -76,7 +82,8 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 
 // providerMetadata is the discovery document: OpenID Provider Metadata (OpenID Connect
 // Discovery 1.0 §3) and OAuth Authorization Server Metadata (RFC 8414), with the
-// extensions of RFC 8628 (device), RFC 8705 (mTLS), RFC 9207 (iss) and CIMD.
+// extensions of RFC 8628 (device), RFC 8705 (mTLS), RFC 9207 (iss), CIMD, back-channel
+// logout and CIBA.
 type providerMetadata struct {
 	Issuer                                 string   `json:"issuer"`
 	AuthorizationEndpoint                  string   `json:"authorization_endpoint"`
@@ -115,6 +122,14 @@ type providerMetadata struct {
 	AuthorizationResponseISSParamSupported bool     `json:"authorization_response_iss_parameter_supported"`
 	// Present (true) only when mTLS is configured.
 	CertificateBoundAccessTokens bool `json:"tls_client_certificate_bound_access_tokens,omitempty"`
+	// OpenID Connect Back-Channel Logout 1.0: logout tokens carry sid (and sub).
+	BackchannelLogoutSupported        bool `json:"backchannel_logout_supported"`
+	BackchannelLogoutSessionSupported bool `json:"backchannel_logout_session_supported"`
+	// OpenID Connect CIBA Core 1.0.
+	BackchannelAuthenticationEndpoint     string   `json:"backchannel_authentication_endpoint"`
+	BackchannelTokenDeliveryModes         []string `json:"backchannel_token_delivery_modes_supported"`
+	BackchannelUserCodeParameterSupported bool     `json:"backchannel_user_code_parameter_supported"`
+	BackchannelAuthenticationRequestAlgs  []string `json:"backchannel_authentication_request_signing_alg_values_supported"`
 }
 
 func (s *Server) handleJWKS(w http.ResponseWriter, r *http.Request) {

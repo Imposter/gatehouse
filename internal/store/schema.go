@@ -232,6 +232,68 @@ var migrations = []*gormigrate.Migration{
 			return nil
 		},
 	},
+	{
+		// OpenID Connect Back-Channel Logout: the clients each session handed ID tokens to,
+		// and the queue of notifications to clients (logout tokens, and CIBA pings).
+		ID: "014_backchannel_logout",
+		Migrate: func(tx *gorm.DB) error {
+			type rpSession014 struct {
+				SessionHash string `gorm:"column:session_hash;primaryKey"`
+				ClientID    string `gorm:"column:client_id;primaryKey"`
+				Realm       string `gorm:"column:realm;not null"`
+				UserID      string `gorm:"column:user_id;not null;index:rp_sessions_user"`
+				SID         string `gorm:"column:sid;primaryKey"`
+				CreatedAt   int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+			}
+			type outbox014 struct {
+				ID           int64  `gorm:"column:id;primaryKey;autoIncrement"`
+				Realm        string `gorm:"column:realm;not null;index:backchannel_outbox_due,priority:1"`
+				Kind         string `gorm:"column:kind;not null"`
+				ClientID     string `gorm:"column:client_id;not null"`
+				Subject      string `gorm:"column:subject;not null;default:''"`
+				SID          string `gorm:"column:sid;not null;default:''"`
+				Body         []byte `gorm:"column:body"`
+				Attempts     int    `gorm:"column:attempts;not null;default:0"`
+				NextAt       int64  `gorm:"column:next_at;not null;index:backchannel_outbox_due,priority:2"`
+				ClaimedUntil int64  `gorm:"column:claimed_until;not null;default:0"`
+				Claim        string `gorm:"column:claim;not null;default:''"`
+				CreatedAt    int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+				ExpiresAt    int64  `gorm:"column:expires_at;not null"`
+			}
+			if err := tx.Table("rp_sessions").AutoMigrate(&rpSession014{}); err != nil {
+				return err
+			}
+			return tx.Table("backchannel_outbox").AutoMigrate(&outbox014{})
+		},
+	},
+	{
+		// Client-initiated backchannel authentication (OpenID Connect CIBA) requests.
+		ID: "015_ciba_requests",
+		Migrate: func(tx *gorm.DB) error {
+			type ciba015 struct {
+				IDHash         string   `gorm:"column:id_hash;primaryKey"`
+				Realm          string   `gorm:"column:realm;not null"`
+				ClientID       string   `gorm:"column:client_id;not null"`
+				UserID         string   `gorm:"column:user_id;not null;default:'';index:ciba_requests_user"`
+				Scopes         []string `gorm:"column:scopes;not null;serializer:json;type:text"`
+				Resource       string   `gorm:"column:resource;not null;default:''"`
+				BindingMessage string   `gorm:"column:binding_message;not null;default:''"`
+				Mode           string   `gorm:"column:mode;not null"`
+				Notify         []byte   `gorm:"column:notify"`
+				Interval       int64    `gorm:"column:interval_seconds;not null"`
+				LastPolledAt   int64    `gorm:"column:last_polled_at;not null;default:0"`
+				CreatedAt      int64    `gorm:"column:created_at;not null;autoCreateTime:false"`
+				ExpiresAt      int64    `gorm:"column:expires_at;not null;index:ciba_requests_expires"`
+				Status         string   `gorm:"column:status;not null"`
+				SessionHash    string   `gorm:"column:session_hash;not null;default:''"`
+				AuthTime       int64    `gorm:"column:auth_time;not null;default:0"`
+				AMR            string   `gorm:"column:amr;not null;default:''"`
+				UsedAt         *int64   `gorm:"column:used_at"`
+				GrantID        string   `gorm:"column:grant_id;not null;default:''"`
+			}
+			return tx.Table("ciba_requests").AutoMigrate(&ciba015{})
+		},
+	},
 }
 
 // addUserReferences is migration 007. The tables are listed here, not taken from the

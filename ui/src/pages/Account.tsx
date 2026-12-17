@@ -4,6 +4,7 @@ import { api, ApiError, go, type Account as AccountData, type Redirect } from ".
 import { ErrorPage } from "./ErrorPage";
 import { Alert } from "../ui";
 import { DeleteAccount, Linked, Passkeys, Password, Profile, Section, TwoStep } from "./Security";
+import { SignInRequests } from "./SignInRequests";
 
 function when(unix: number) {
   return new Date(unix * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -87,6 +88,7 @@ export function Account() {
         </p>
       )}
 
+      <SignInRequests csrf={data.csrf} />
       <Profile data={data} reload={load} />
       <h2 className="gh-section-title">{t("account.security")}</h2>
       <Password data={data} reload={load} />

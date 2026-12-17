@@ -202,8 +202,13 @@ func (s *Store) SignedInFrom(ctx context.Context, userID, source string, usedPas
 // refresh tokens stop working), authorization codes not yet redeemed are spent, and
 // remembered consents are forgotten, so the next authorization asks again. Known networks
 // are forgotten too (see ReserveAttempt), and sign-ins waiting for their second step end.
+//
+// Every client the user had a grant or a session with is sent a back-channel logout.
 func (s *Store) RevokeUserGrants(ctx context.Context, userID, reason string) error {
 	return s.tx(ctx, func(tx *gorm.DB) error {
+		if err := s.logoutUser(tx, userID, ""); err != nil {
+			return err
+		}
 		t := now()
 		for _, err := range []func() error{
 			func() error {

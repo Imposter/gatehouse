@@ -63,6 +63,7 @@ type handler interface {
 	http.Handler
 	Prune(context.Context) error
 	RunMail(context.Context)
+	RunDeliveries(context.Context)
 	Close() error
 }
 
@@ -344,6 +345,10 @@ func serve(args []string) error {
 	// it is sending; anything left is sent by another instance, or after the restart.
 	mailDone := make(chan struct{})
 	go func() { srv.RunMail(ctx); close(mailDone) }()
+	// Queued back-channel notifications (logout tokens, CIBA pings) are delivered by every
+	// instance's worker; at shutdown it finishes the ones it is delivering.
+	deliveriesDone := make(chan struct{})
+	go func() { srv.RunDeliveries(ctx); close(deliveriesDone) }()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.ListenAndServe() }()
 	log.Info("gatehouse listening", "addr", cfg.Listen, "realms", len(cfg.Realms()), "version", version)
@@ -359,6 +364,11 @@ func serve(args []string) error {
 	case <-mailDone:
 	case <-shutdown.Done():
 		log.Warn("stopped while sending email; it is sent again later")
+	}
+	select {
+	case <-deliveriesDone:
+	case <-shutdown.Done():
+		log.Warn("stopped while delivering notifications; they are delivered again later")
 	}
 	return err
 }

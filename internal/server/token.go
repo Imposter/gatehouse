@@ -131,7 +131,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	gt := form.Get("grant_type")
 	switch gt {
-	case config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds, config.GrantTokenExchange, config.GrantDeviceCode:
+	case config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds, config.GrantTokenExchange, config.GrantDeviceCode, config.GrantCIBA:
 	default:
 		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "")
 		return
@@ -180,6 +180,8 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		s.tokenFromExchange(w, r, form, cl, bind)
 	case config.GrantDeviceCode:
 		s.tokenFromDeviceCode(w, r, form, cl, bind)
+	case config.GrantCIBA:
+		s.tokenFromCIBA(w, r, form, cl, bind)
 	}
 }
 
@@ -212,6 +214,7 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 		// OAuth 2.1 §4.1.3: a replayed code revokes what was issued from it.
 		if code.GrantID != "" {
 			s.store.RevokeGrant(ctx, code.GrantID, "", "code_reuse")
+			s.deliveries.poke()
 		}
 		s.audit(r, store.AuditEvent{Event: "code_reuse_detected", ClientID: cl.ID, UserID: code.UserID, GrantID: code.GrantID})
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid authorization code")
@@ -266,6 +269,10 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 		s.store.DCRClientUsed(ctx, cl.ID) // used clients are kept; unused ones are pruned
 	}
 	s.audit(r, store.AuditEvent{Event: "grant_created", ClientID: cl.ID, UserID: user.ID, Resource: grant.Resource, GrantID: grant.ID})
+	if slices.Contains(grant.Scopes, "openid") {
+		// The ID token names the session (sid): the client hears when it ends.
+		s.recordRPSession(ctx, cl, code.SessionHash, user.ID)
+	}
 	if !cl.allowsGrant(config.GrantRefresh) {
 		refresh = "" // (the stored one is useless to a client without the refresh_token grant)
 	}
@@ -284,6 +291,7 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 	g := st.Grant
 	reuse := func() {
 		s.store.RevokeGrant(ctx, g.ID, "", "refresh_reuse")
+		s.deliveries.poke()
 		s.audit(r, store.AuditEvent{Event: "refresh_reuse_detected", ClientID: cl.ID, UserID: g.UserID, GrantID: g.ID})
 		invalid()
 	}
@@ -321,6 +329,7 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 	user, err := s.store.User(ctx, g.UserID)
 	if err != nil || !s.mayUse(cl, s.cfg.Resource(g.Resource), user) || (g.Resource != "" && s.cfg.Resource(g.Resource) == nil) {
 		s.store.RevokeGrant(ctx, g.ID, "", "policy")
+		s.deliveries.poke()
 		s.audit(r, store.AuditEvent{Event: "refresh_denied", ClientID: cl.ID, UserID: g.UserID, GrantID: g.ID})
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "access is no longer allowed")
 		return
@@ -391,7 +400,7 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 			AccessHash: halfHash(idAlg, access),
 		}
 		if sessionHash != "" {
-			idc.SessionID = sessionHash[:32]
+			idc.SessionID = store.SID(sessionHash)
 		}
 		idc.AMR = strings.Fields(amr)
 		s.profileClaims(&idc, u, scopes, roles)
@@ -566,7 +575,7 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if grantID != "" {
-		if changed, _ := s.store.RevokeGrant(r.Context(), grantID, "", "revoked_by_client"); changed {
+		if changed, _ := s.store.RevokeGrant(r.Context(), grantID, "", store.RevokedByClient); changed {
 			s.audit(r, store.AuditEvent{Event: "grant_revoked", ClientID: cl.ID, UserID: userID, GrantID: grantID, Detail: map[string]any{"by": "client"}})
 		}
 	}

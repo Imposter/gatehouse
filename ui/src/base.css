@@ -234,6 +234,7 @@ a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 .gh-section-body > :first-child { margin-top: 0; }
 .gh-section-body > :last-child { margin-bottom: 0; }
 .gh-section-body > .gh-list > li:first-child { border-top: 0; padding-top: 0; }
+.gh-list li > .gh-actions { margin-top: 0; flex-wrap: nowrap; }
 .gh-section-body > .gh-form { margin: 0.5rem 0 0; }
 .gh-section-body > .gh-form .gh-actions { margin-top: 0.25rem; }
 .gh-section-body .gh-actions { justify-content: flex-start; }

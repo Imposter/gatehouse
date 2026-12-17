@@ -32,6 +32,7 @@ const (
 	GrantClientCreds    = "client_credentials"
 	GrantTokenExchange  = "urn:ietf:params:oauth:grant-type:token-exchange" // RFC 8693
 	GrantDeviceCode     = "urn:ietf:params:oauth:grant-type:device_code"    // RFC 8628
+	GrantCIBA           = "urn:openid:params:grant-type:ciba"               // OpenID Connect CIBA
 	authSecretJWTRefuse = "client_secret_jwt"
 )
 
@@ -192,17 +193,17 @@ func (c *Config) finishClientAuth(cl *Client) error {
 	seen := map[string]bool{}
 	for _, g := range cl.GrantTypes {
 		switch g {
-		case GrantAuthCode, GrantRefresh, GrantClientCreds, GrantTokenExchange, GrantDeviceCode:
+		case GrantAuthCode, GrantRefresh, GrantClientCreds, GrantTokenExchange, GrantDeviceCode, GrantCIBA:
 		default:
-			return fmt.Errorf("grant_types: %q is not supported (authorization_code, refresh_token, client_credentials, %s, %s)", g, GrantTokenExchange, GrantDeviceCode)
+			return fmt.Errorf("grant_types: %q is not supported (authorization_code, refresh_token, client_credentials, %s, %s, %s)", g, GrantTokenExchange, GrantDeviceCode, GrantCIBA)
 		}
 		if seen[g] {
 			return fmt.Errorf("grant_types: %s is listed twice", g)
 		}
 		seen[g] = true
 	}
-	if seen[GrantRefresh] && !seen[GrantAuthCode] && !seen[GrantDeviceCode] {
-		return errors.New("grant_types: refresh_token needs authorization_code or the device code grant")
+	if seen[GrantRefresh] && !seen[GrantAuthCode] && !seen[GrantDeviceCode] && !seen[GrantCIBA] {
+		return errors.New("grant_types: refresh_token needs authorization_code, the device code grant or CIBA")
 	}
 	if cl.JWKS != nil {
 		raw, err := json.Marshal(cl.JWKS)
@@ -293,8 +294,12 @@ func (c *Config) finishClientAuth(cl *Client) error {
 	if cl.RequireSignedRequestObject && !hasKeys {
 		return errors.New("require_signed_request_object needs jwks or jwks_uri: the keys its request objects are signed with")
 	}
-	if (cl.RequirePAR || cl.RequireSignedRequestObject) && !seen[GrantAuthCode] {
-		return errors.New("require_pushed_authorization_requests and require_signed_request_object are for clients with the authorization_code grant")
+	if cl.RequirePAR && !seen[GrantAuthCode] {
+		return errors.New("require_pushed_authorization_requests is for clients with the authorization_code grant")
+	}
+	// (A CIBA client's authentication requests are signed requests too: CIBA Core §7.1.1.)
+	if cl.RequireSignedRequestObject && !seen[GrantAuthCode] && !seen[GrantCIBA] {
+		return errors.New("require_signed_request_object is for clients with the authorization_code grant or CIBA")
 	}
 	if seen[GrantClientCreds] {
 		if m == AuthNone {
@@ -303,6 +308,9 @@ func (c *Config) finishClientAuth(cl *Client) error {
 		if len(cl.Resources) == 0 {
 			return errors.New("client_credentials needs resources: the APIs the client may call")
 		}
+	}
+	if err := cl.finishBackchannel(seen, m); err != nil {
+		return err
 	}
 	if seen[GrantTokenExchange] {
 		if m == AuthNone {
@@ -395,6 +403,52 @@ func (c *Config) finishIntrospection(baseDir string) error {
 func (c *Config) IntrospectingResource(id string) *Resource {
 	if u, ok := c.introspectors[id]; ok {
 		return c.resources[u]
+	}
+	return nil
+}
+
+// finishBackchannel checks the client's back-channel logout and CIBA settings.
+func (cl *Client) finishBackchannel(seen map[string]bool, authMethod string) error {
+	if cl.BackchannelLogoutURI != "" {
+		// Only a sign-in through the authorization code grant makes a session that hands the
+		// client ID tokens with a sid.
+		if !seen[GrantAuthCode] {
+			return errors.New("backchannel_logout_uri is for clients with the authorization_code grant")
+		}
+		if err := ValidateNotificationURI(cl.BackchannelLogoutURI); err != nil {
+			return fmt.Errorf("backchannel_logout_uri: %w", err)
+		}
+	} else if cl.BackchannelLogoutSessionRequired {
+		return errors.New("backchannel_logout_session_required needs backchannel_logout_uri")
+	}
+	if !seen[GrantCIBA] {
+		if cl.BackchannelTokenDeliveryMode != "" || cl.BackchannelClientNotificationEndpoint != "" || cl.CIBARequireRecentLogin || cl.CIBARequireMFA {
+			return fmt.Errorf("backchannel_token_delivery_mode, backchannel_client_notification_endpoint and ciba_require_* need %s in grant_types", GrantCIBA)
+		}
+		return nil
+	}
+	// CIBA Core §4: the client authenticates at the backchannel authentication endpoint.
+	if authMethod == AuthNone {
+		return errors.New("CIBA is for confidential clients only: give the client a secret, keys or a certificate")
+	}
+	switch cl.BackchannelTokenDeliveryMode {
+	case "":
+		cl.BackchannelTokenDeliveryMode = "poll"
+	case "poll", "ping":
+	case "push":
+		return errors.New("backchannel_token_delivery_mode push is not supported (FAPI-CIBA does not allow it): use poll or ping")
+	default:
+		return fmt.Errorf("backchannel_token_delivery_mode %q is not supported (poll or ping)", cl.BackchannelTokenDeliveryMode)
+	}
+	if cl.BackchannelTokenDeliveryMode == "ping" {
+		if cl.BackchannelClientNotificationEndpoint == "" {
+			return errors.New("backchannel_token_delivery_mode ping needs backchannel_client_notification_endpoint")
+		}
+		if err := ValidateNotificationURI(cl.BackchannelClientNotificationEndpoint); err != nil {
+			return fmt.Errorf("backchannel_client_notification_endpoint: %w", err)
+		}
+	} else if cl.BackchannelClientNotificationEndpoint != "" {
+		return errors.New("backchannel_client_notification_endpoint is for ping mode")
 	}
 	return nil
 }

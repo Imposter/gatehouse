@@ -79,6 +79,18 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
   that one step as the defence against someone sending them a code for a device of theirs,
   so `first_party` on a device client is a trade-off to make only for your own apps. Polling
   faster than the interval gets `slow_down`, and a device code works once.
+- Logout tokens and CIBA pings wait in the database and are delivered in the background with
+  a 10-second timeout, no redirects and at most 4 KiB of the answer read. Configured clients'
+  URLs are trusted configuration; metadata-document and registered clients' are reached only
+  at public addresses (the same guarded transport as `jwks_uri` fetches), and must be on the
+  client's own host (CIMD) or a `dcr.redirect_hosts` host (DCR).
+- CIBA is for configured, confidential clients only. `auth_req_id`s are random (about 256
+  bits) and stored hashed; ping notification tokens are stored encrypted. A login hint that
+  names nobody, a disabled or not-admitted user, or one with 5 requests waiting gets an
+  ordinary-looking `auth_req_id` that never completes, so `/bc-authorize` doesn't reveal who
+  has an account and can't flood anyone with requests. The user sees the client and its
+  binding message before approving, and per client approving can require a second factor or
+  a recent sign-in.
 
 ## Browser
 

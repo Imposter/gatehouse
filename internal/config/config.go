@@ -166,6 +166,24 @@ type Client struct {
 	// DPoPBoundAccessTokens requires a DPoP proof (RFC 9449) on every token request, so
 	// all its access tokens are bound to the client's DPoP key.
 	DPoPBoundAccessTokens bool `yaml:"dpop_bound_access_tokens"`
+	// BackchannelLogoutURI is sent a logout token (OpenID Connect Back-Channel Logout 1.0)
+	// when a session that signed a user in to the client ends. https, or http on loopback.
+	BackchannelLogoutURI string `yaml:"backchannel_logout_uri"`
+	// BackchannelLogoutSessionRequired: the client needs a sid in every logout token, so it
+	// isn't sent the logouts of a whole user (account disabled or deleted, app disconnected)
+	// that name no session.
+	BackchannelLogoutSessionRequired bool `yaml:"backchannel_logout_session_required"`
+	// BackchannelTokenDeliveryMode is how a CIBA client (grant
+	// urn:openid:params:grant-type:ciba) learns the user decided: poll (the default) or ping.
+	BackchannelTokenDeliveryMode string `yaml:"backchannel_token_delivery_mode"`
+	// BackchannelClientNotificationEndpoint is where a ping mode client is notified.
+	BackchannelClientNotificationEndpoint string `yaml:"backchannel_client_notification_endpoint"`
+	// CIBARequireRecentLogin: the user approves the client's CIBA requests only within
+	// account.reauth_window of signing in, so an unattended signed-in browser can't.
+	CIBARequireRecentLogin bool `yaml:"ciba_require_recent_login"`
+	// CIBARequireMFA: the user approves the client's CIBA requests only from a sign-in with
+	// a second factor (or a passkey).
+	CIBARequireMFA bool `yaml:"ciba_require_mfa"`
 
 	secretDigest []byte
 	authMethod   string
@@ -220,7 +238,10 @@ type Tokens struct {
 	RefreshAbsolute Duration `yaml:"refresh_absolute_ttl"`
 	CodeTTL         Duration `yaml:"code_ttl"`
 	// DeviceCodeTTL is how long a device authorization (RFC 8628) waits for the user.
-	DeviceCodeTTL  Duration `yaml:"device_code_ttl"`
+	DeviceCodeTTL Duration `yaml:"device_code_ttl"`
+	// CIBARequestTTL is how long a CIBA request waits for the user (and the most a client's
+	// requested_expiry may ask for).
+	CIBARequestTTL Duration `yaml:"ciba_request_ttl"`
 	InteractionTTL Duration `yaml:"interaction_ttl"`
 	SessionIdle    Duration `yaml:"session_idle_ttl"`
 	SessionMax     Duration `yaml:"session_max_ttl"`
@@ -539,6 +560,7 @@ func (c *Config) finish(baseDir string) error {
 	def(&c.Tokens.RefreshAbsolute, Duration(90*24*time.Hour))
 	def(&c.Tokens.CodeTTL, Duration(2*time.Minute))
 	def(&c.Tokens.DeviceCodeTTL, Duration(10*time.Minute))
+	def(&c.Tokens.CIBARequestTTL, Duration(5*time.Minute))
 	def(&c.Tokens.InteractionTTL, Duration(15*time.Minute))
 	def(&c.Tokens.SessionIdle, Duration(24*time.Hour))
 	def(&c.Tokens.SessionMax, Duration(14*24*time.Hour))
@@ -702,7 +724,7 @@ func (c *Config) finish(baseDir string) error {
 		}
 		// Redirect URIs and an access rule are for clients that sign people in (a device
 		// signs them in elsewhere, so needs no redirect URI).
-		if cl.AllowsGrant(GrantAuthCode) || cl.AllowsGrant(GrantDeviceCode) {
+		if cl.AllowsGrant(GrantAuthCode) || cl.AllowsGrant(GrantDeviceCode) || cl.AllowsGrant(GrantCIBA) {
 			if len(cl.RedirectURIs) == 0 && cl.AllowsGrant(GrantAuthCode) {
 				return fmt.Errorf("client %s: redirect_uris is required", cl.ID)
 			}
@@ -871,6 +893,20 @@ func IsLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// ValidateNotificationURI checks a URL Gatehouse posts to (a back-channel logout URI, a
+// CIBA client notification endpoint): absolute https, or http on loopback, without
+// userinfo or a fragment.
+func ValidateNotificationURI(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || strings.Contains(raw, "#") {
+		return fmt.Errorf("%q must be an absolute URL without userinfo or a fragment", raw)
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !IsLoopbackHost(u.Hostname())) {
+		return fmt.Errorf("%q must be https (http is allowed for loopback addresses only)", raw)
+	}
+	return nil
 }
 
 // ValidateRedirectURI checks a registered redirect URI: absolute, no fragment, https or
