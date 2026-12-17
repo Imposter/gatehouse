@@ -8,6 +8,7 @@ import { UserDetail, Users } from "./Users";
 import { GroupDetail, Groups, OrgDetail, Orgs } from "./Directory";
 import { Entities } from "./Entities";
 import { Webhooks } from "./Webhooks";
+import { Saml } from "./Saml";
 import { Audit, Settings } from "./Audit";
 
 // The admin console: <issuer>/admin/. One page; the hash says which view ("#/users/<id>").
@@ -121,6 +122,7 @@ export function Console() {
     ["resources", "admin.nav.resources", "viewer"],
     ["roles", "admin.nav.roles", "viewer"],
     ["webhooks", "admin.nav.webhooks", "viewer"],
+    ["saml", "admin.nav.saml", "viewer"],
     ["audit", "admin.nav.audit", "viewer"],
     ["settings", "admin.nav.settings", "viewer"],
   ];
@@ -171,6 +173,8 @@ function View({ section, id }: { section: string; id?: string }) {
       return <Entities key="role" kind="role" />;
     case "webhooks":
       return <Webhooks id={id} />;
+    case "saml":
+      return <Saml />;
     case "audit":
       return <Audit />;
     case "settings":

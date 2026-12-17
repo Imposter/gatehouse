@@ -281,6 +281,18 @@ type AuthParams struct {
 	ACREssential bool     `json:"acr_essential,omitempty"`
 	// StepUp: the user signed in already, and only a second factor reaching ACR is left.
 	StepUp *StepUp `json:"step_up,omitempty"`
+	// SAML: for kind "saml", the SAML service provider's request being answered.
+	SAML *SAMLParams `json:"saml,omitempty"`
+}
+
+// SAMLParams is a SAML sign-in request (an AuthnRequest, or an IdP-initiated sign-in),
+// validated: where the response goes and what it answers.
+type SAMLParams struct {
+	EntityID   string `json:"entity_id"`
+	ACSURL     string `json:"acs_url"`
+	RequestID  string `json:"request_id,omitempty"` // "" for an IdP-initiated sign-in
+	RelayState string `json:"relay_state,omitempty"`
+	ForceAuthn bool   `json:"force_authn,omitempty"`
 }
 
 // StepUp is a sign-in that is stepped up to an acr level: Method is how the session being
