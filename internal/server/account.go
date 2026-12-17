@@ -191,11 +191,12 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.deliverMail(email, letter{
-			Subject: "Confirm your new email address",
-			Intro:   "Confirm this address to make it your account's email.",
-			Action:  "Confirm email address",
-			Link:    s.link("verify", tok),
-			Note:    "The link works once and expires in " + human(s.cfg.Local.LinkTTL.D()) + ". If you didn't ask for this, ignore this email.",
+			Subject:  "Confirm your new email address",
+			Intro:    "Confirm this address to make it your account's email.",
+			Action:   "Confirm email address",
+			Link:     s.link("verify", tok),
+			Note:     "The link works once and expires in " + human(s.cfg.Local.LinkTTL.D()) + ". If you didn't ask for this, ignore this email.",
+			ValidFor: s.cfg.Local.LinkTTL.D(),
 		})
 		s.audit(r, store.AuditEvent{Event: "email_change_requested", UserID: user.ID})
 		writeJSON(w, http.StatusOK, map[string]any{"pending": true})

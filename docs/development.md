@@ -63,6 +63,15 @@ docker run -d --rm --name gh-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=gatehou
 GATEHOUSE_TEST_POSTGRES='postgres://postgres:test@127.0.0.1:55432/gatehouse_test?sslmode=disable' go test ./internal/store/... ./internal/server/...
 ```
 
+The Redis counters (`internal/server/shared.go`) use only single Redis commands (no
+scripts), and are tested against miniredis.
+
+- **Mail** goes through the `mail_outbox` table (`internal/store/outbox.go`,
+  `internal/server/mailqueue.go`). Only the oldest row per recipient can be claimed, by a
+  compare-and-set on its lease, so one recipient's mail goes out in order across instances
+  without locks. Server tests that send mail run the worker (`env.startMail`); a test that
+  turns mail on after `newEnv` calls it itself.
+
 Test helpers that reach into the database (`execDB`, `countRows`) go through the store's
 GORM handle, so write their SQL portably: `?` placeholders, and `?` with `true` or `false`
 for booleans.

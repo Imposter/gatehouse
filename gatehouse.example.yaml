@@ -79,6 +79,12 @@ smtp:
   password: ${SMTP_PASSWORD}   # or password_file: secrets/smtp
   from: "Gatehouse <gatehouse@example.com>"
 
+# Optional, for several instances: share the request rate limits, email quota and notices in
+# Redis (6+ or Valkey). Without it each instance counts on its own. See docs/configuration.md.
+# redis:
+#   url: rediss://redis.internal:6380/0
+#   password: ${REDIS_PASSWORD}  # or password_file: secrets/redis
+
 # What people may do on their account page.
 account:
   allow_delete: true           # default true

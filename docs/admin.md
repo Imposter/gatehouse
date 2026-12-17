@@ -42,7 +42,7 @@ log. It takes the realm's `admin` token or the top-level one.
 | Method and path | |
 |---|---|
 | `GET /admin/api/v1/users?q=` | List or search users. |
-| `POST /admin/api/v1/users` | `{"email", "name"}`: invite. Returns `user`, `link`, `emailed`. |
+| `POST /admin/api/v1/users` | `{"email", "name"}`: invite. Returns `user`, `link`, `emailed` (the invitation is queued to be emailed). |
 | `DELETE /admin/api/v1/users/{id}` | Delete a user. |
 | `POST /admin/api/v1/users/{id}/reset-link` | Returns `{"link"}`. |
 | `POST /admin/api/v1/users/{id}/reset-mfa` | Remove second factors and passkeys. |

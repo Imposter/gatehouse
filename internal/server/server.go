@@ -51,25 +51,26 @@ type Options struct {
 }
 
 type Server struct {
-	cfg       *config.Config
-	store     *store.Store
-	keys      *keys.Set
-	cimd      *cimd.Fetcher
-	jwks      *jwks.Fetcher
-	log       *slog.Logger
-	ui        fs.FS
-	themes    *themeSet
-	upHTTP    *http.Client
-	upMu      sync.Mutex
-	upstreams map[string]*upstreamClient
-	limits    map[string]*limiter
-	mux       *http.ServeMux
-	mailer    mail.Sender
-	mailQuota *mailQuota
-	mailOut   mailOut
-	notices   onceEvery
-	box       *secretBox
-	webauthn  *webauthn.WebAuthn
+	cfg        *config.Config
+	store      *store.Store
+	keys       *keys.Set
+	cimd       *cimd.Fetcher
+	jwks       *jwks.Fetcher
+	log        *slog.Logger
+	ui         fs.FS
+	themes     *themeSet
+	upHTTP     *http.Client
+	upMu       sync.Mutex
+	upstreams  map[string]*upstreamClient
+	limits     map[string]*limiter
+	mux        *http.ServeMux
+	mailer     mail.Sender
+	mailQuota  *mailQuota
+	mailWorker mailWorker
+	notices    onceEvery
+	shared     *shared // Redis, when configured (one client for every realm)
+	box        *secretBox
+	webauthn   *webauthn.WebAuthn
 }
 
 func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Server, error) {
@@ -139,9 +140,26 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 			s.limits[name+wd.name] = newLimiter(int(l.perMinute) * wd.factor)
 		}
 	}
+	if cfg.Redis.Enabled() {
+		if s.shared, err = newShared(&cfg.Redis, s.box.subkey("redis-keys")); err != nil {
+			return nil, err
+		}
+		// Not fatal: until Redis answers, each instance counts on its own.
+		if err := s.shared.ping(context.Background()); err != nil {
+			s.log.Warn("redis not reachable at start; limits are per instance until it is", "err", err)
+		}
+	}
 	s.mux = http.NewServeMux()
 	s.routes(s.mux, "")
 	return s, nil
+}
+
+// Close releases the connections the server holds besides the store's (Redis).
+func (s *Server) Close() error {
+	if s.shared != nil {
+		return s.shared.close()
+	}
+	return nil
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

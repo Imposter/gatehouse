@@ -62,6 +62,8 @@ func newServer(cfg *config.Config, st *store.Store, log *slog.Logger) (*server.S
 type handler interface {
 	http.Handler
 	Prune(context.Context) error
+	RunMail(context.Context)
+	Close() error
 }
 
 func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger) (handler, error) {
@@ -121,11 +123,15 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		shared := "in memory"
+		if cfg.Redis.Enabled() {
+			shared = "in redis"
+		}
 		if len(cfg.Realms()) == 1 {
-			fmt.Printf("ok: issuer %s, %s database, %d upstream(s), %d client(s), %d resource(s)\n", cfg.Issuer, cfg.DatabaseKind(), len(cfg.Upstreams), len(cfg.Clients), len(cfg.Resources))
+			fmt.Printf("ok: issuer %s, %s database, rate limits %s, %d upstream(s), %d client(s), %d resource(s)\n", cfg.Issuer, cfg.DatabaseKind(), shared, len(cfg.Upstreams), len(cfg.Clients), len(cfg.Resources))
 			return nil
 		}
-		fmt.Printf("ok: %d realms, %s database\n", len(cfg.Realms()), cfg.DatabaseKind())
+		fmt.Printf("ok: %d realms, %s database, rate limits %s\n", len(cfg.Realms()), cfg.DatabaseKind(), shared)
 		for _, r := range cfg.Realms() {
 			fmt.Printf("  %s: issuer %s, %d upstream(s), %d client(s), %d resource(s)\n", r.RealmID(), r.Issuer, len(r.Upstreams), len(r.Clients), len(r.Resources))
 		}
@@ -281,6 +287,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	defer srv.Close()
 	hs := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           srv,
@@ -306,6 +313,10 @@ func serve(args []string) error {
 			}
 		}
 	}()
+	// Queued mail is sent by every instance's worker. At shutdown it finishes the messages
+	// it is sending; anything left is sent by another instance, or after the restart.
+	mailDone := make(chan struct{})
+	go func() { srv.RunMail(ctx); close(mailDone) }()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.ListenAndServe() }()
 	log.Info("gatehouse listening", "addr", cfg.Listen, "realms", len(cfg.Realms()), "version", version)
@@ -316,7 +327,13 @@ func serve(args []string) error {
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return hs.Shutdown(shutdown)
+	err = hs.Shutdown(shutdown)
+	select {
+	case <-mailDone:
+	case <-shutdown.Done():
+		log.Warn("stopped while sending email; it is sent again later")
+	}
+	return err
 }
 
 // ---- admin commands (they use the database directly; run them next to the server) ------
@@ -353,6 +370,7 @@ func withServer(args []string, fn func(*store.Store, *server.Server, *flag.FlagS
 		if srv, _, err = newServer(cfg, root, slog.New(slog.DiscardHandler)); err != nil {
 			return err
 		}
+		defer srv.Close()
 	}
 	return fn(st, srv, fs)
 }
@@ -389,7 +407,7 @@ func users(args []string) error {
 			}
 			fmt.Printf("created user %s\n", u.ID)
 			if emailed {
-				fmt.Println("an invitation was emailed")
+				fmt.Println("an invitation is queued: the running server emails it")
 			}
 			fmt.Printf("set-password link (works once): %s\n", link)
 			return nil

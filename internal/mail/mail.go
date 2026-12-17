@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -31,6 +32,14 @@ type Sender interface {
 	Send(ctx context.Context, to string, m Message) error
 }
 
+// ErrRejected marks a failure that sending again won't fix: the address is malformed, or the
+// mail server refused the recipient for good (a 5xx reply to RCPT). Other failures (the
+// server is down, a 4xx reply, a wrong SMTP password) may pass once things are fixed.
+var ErrRejected = errors.New("mail: recipient rejected")
+
+// Permanent reports a failure that sending again won't fix.
+func Permanent(err error) bool { return errors.Is(err, ErrRejected) }
+
 type SMTP struct {
 	cfg *config.SMTP
 }
@@ -39,7 +48,7 @@ func NewSMTP(cfg *config.SMTP) *SMTP { return &SMTP{cfg: cfg} }
 
 func (m *SMTP) Send(ctx context.Context, to string, msg Message) error {
 	if _, err := mail.ParseAddress(to); err != nil || strings.ContainsAny(to, "\r\n") {
-		return errors.New("mail: bad recipient")
+		return fmt.Errorf("%w: bad address", ErrRejected)
 	}
 	head, body, err := encode(msg)
 	if err != nil {
@@ -83,6 +92,10 @@ func (m *SMTP) Send(ctx context.Context, to string, msg Message) error {
 		return err
 	}
 	if err := c.Rcpt(to); err != nil {
+		var te *textproto.Error
+		if errors.As(err, &te) && te.Code >= 500 {
+			return fmt.Errorf("%w: %w", ErrRejected, err)
+		}
 		return err
 	}
 	w, err := c.Data()
