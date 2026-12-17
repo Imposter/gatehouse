@@ -1,7 +1,8 @@
 // Package config loads Gatehouse's YAML configuration.
 //
 // Values may reference environment variables as ${NAME}. Secrets can be read from files
-// (client_secret_file, secret_file, admin.token_file, smtp.password_file), for Docker secrets.
+// (client_secret_file, secret_file, admin.token_file, smtp.password_file,
+// redis.password_file), for Docker secrets.
 package config
 
 import (
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -288,6 +290,21 @@ type SMTP struct {
 
 func (s *SMTP) Enabled() bool { return s.Host != "" }
 
+// Redis is optional state shared by several instances: the request rate limits, the hourly
+// email allowances and the once-per-period security notices, which are otherwise counted in
+// each instance's memory. If Redis can't be reached, each instance counts on its own until
+// it can.
+type Redis struct {
+	// URL is redis://[user[:password]@]host[:port][/db], or rediss:// for TLS.
+	URL          string `yaml:"url"`
+	Password     string `yaml:"password"`
+	PasswordFile string `yaml:"password_file"`
+	// KeyPrefix starts every key Gatehouse writes. Default "gatehouse:".
+	KeyPrefix string `yaml:"key_prefix"`
+}
+
+func (r *Redis) Enabled() bool { return r.URL != "" }
+
 type Config struct {
 	Issuer         string             `yaml:"issuer"`
 	Listen         string             `yaml:"listen"`
@@ -310,6 +327,7 @@ type Config struct {
 	Account        Account            `yaml:"account"`
 	SMTP           SMTP               `yaml:"smtp"`
 	MTLS           MTLS               `yaml:"mtls"`
+	Redis          Redis              `yaml:"redis"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
 
@@ -530,6 +548,9 @@ func (c *Config) finish(baseDir string) error {
 	}
 	def(&c.SecretKeyFile, filepath.Join(c.DataDir, "secret.key"))
 	if err := c.finishAccounts(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishRedis(baseDir); err != nil {
 		return err
 	}
 
@@ -906,4 +927,40 @@ func (c *Config) DatabaseKind() string {
 		return "postgres"
 	}
 	return "sqlite"
+}
+
+// finishRedis checks the redis settings. Messages never include the URL, which may carry the
+// password.
+func (c *Config) finishRedis(baseDir string) error {
+	r := &c.Redis
+	if !r.Enabled() {
+		if r.Password != "" || r.PasswordFile != "" || r.KeyPrefix != "" {
+			return errors.New("redis: set url")
+		}
+		return nil
+	}
+	u, err := url.Parse(r.URL)
+	if err != nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Host == "" || u.Fragment != "" {
+		return errors.New("redis.url must be redis://host:port/db or rediss://host:port/db (percent-encode @ : / ? # % in the password)")
+	}
+	if db := strings.Trim(u.Path, "/"); db != "" {
+		if n, err := strconv.Atoi(db); err != nil || n < 0 {
+			return errors.New("redis.url: the path must be a database number")
+		}
+	}
+	if _, has := u.User.Password(); has && (r.Password != "" || r.PasswordFile != "") {
+		return errors.New("redis: the url has a password: don't also set password or password_file")
+	}
+	if r.Password != "" && r.PasswordFile != "" {
+		return errors.New("redis: set password or password_file, not both")
+	}
+	if r.PasswordFile != "" {
+		p, err := readSecretFile(baseDir, r.PasswordFile)
+		if err != nil {
+			return fmt.Errorf("redis.password_file: %w", err)
+		}
+		r.Password = p
+	}
+	def(&r.KeyPrefix, "gatehouse:")
+	return nil
 }

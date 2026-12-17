@@ -56,10 +56,13 @@ database: postgres://gatehouse:${DB_PASSWORD}@db.internal:5432/gatehouse?sslmode
 - **Starting several instances.** The first to start creates or upgrades the schema while
   the others wait. Every instance needs the same `issuer`, the same signing keys and the
   same `secret.key`: create them on one, then copy `data_dir` (or mount one volume).
-- **Limits per instance.** Guess counting, lockouts and registration caps are kept in the
-  database, so they hold across instances. The request rate limits, the hourly email
+- **Limits across instances.** Guess counting, lockouts and registration caps are kept in
+  the database, so they hold across instances. The request rate limits, the hourly email
   quota and the "at most once" security notices are kept in each instance's memory, so with
-  three instances each allows three times as much. Rate-limit at the load balancer too.
+  three instances each allows three times as much, unless you set up [Redis](#redis), which
+  shares them. Rate-limit at the load balancer too.
+- **Email.** Queued mail is in the database, and every instance's worker sends it, so it
+  survives restarts and any instance sends what another queued. See [SMTP](#smtp).
 
 `gatehouse check-config` says which kind of database a config uses. The CLI's admin commands
 use the same database, so they work from any host that can reach it.
@@ -99,7 +102,7 @@ other token settings), and anything else, a list or a value, is replaced (a real
 
 | | |
 |---|---|
-| Top level only | `listen`, `data_dir`, `database`, `secret_key_file`, `trusted_proxies`, `mtls`, `rate_limits`, `ui.dir`, `ui.themes_dir`. |
+| Top level only | `listen`, `data_dir`, `database`, `secret_key_file`, `trusted_proxies`, `mtls`, `rate_limits`, `redis`, `ui.dir`, `ui.themes_dir`. |
 | Realms only | `issuer`, `clients`, `resources`, `roles`, `signing.keys_dir`, `signing.previous_keys`. With `realms`, these are refused at the top level. |
 | `admin` | At the top level, a token for the admin API of every realm. In a realm, a token for that realm only. |
 | Everything else | Inherited, and can be set per realm: `upstreams`, `signing.algorithms`, `signing.default`, `local`, `passkeys`, `account`, `smtp`, `cimd`, `dcr`, `tokens`, `ui.theme`. |
@@ -128,9 +131,9 @@ registered client) is accepted by another. Each realm's cookies have their own n
 (`gh_session-<id>`; `default` keeps `gh_session`). A client ID only has to be unique within
 its realm.
 
-**What is shared.** The database, `secret.key` (which encrypts TOTP secrets), the rate
-limits and hourly email quota (counted across all realms, so adding realms doesn't multiply
-them) and the fetched client metadata documents (each realm still applies its own `cimd` rules to them). Passkeys
+**What is shared.** The database, `secret.key` (which encrypts TOTP secrets and queued
+mail), the rate limits and hourly email quota (counted across all realms, so adding realms
+doesn't multiply them, and kept in [Redis](#redis) when it is set up) and the fetched client metadata documents (each realm still applies its own `cimd` rules to them). Passkeys
 are bound to `passkeys.rp_id`, the issuer's host by default, so realms on one host offer the
 same passkeys in the browser. A realm only accepts its own users' passkeys, though.
 
@@ -209,8 +212,26 @@ smtp:
 ```
 
 Email is used for verification, password reset, invites, email change, and notices (password
-changed, email changed, account deleted). Mail is sent in the background. Without SMTP,
-admins hand out links instead. See [Accounts](accounts.md).
+changed, email changed, account deleted). Without SMTP, admins hand out links instead. See
+[Accounts](accounts.md).
+
+Mail goes through an outbox in the database: a request queues its message and returns, and
+a worker in every running instance sends what is queued. So:
+
+- **Nothing is lost** when Gatehouse restarts or the mail server is down for a while. A
+  message the mail server didn't take is tried again after 30 seconds, then after a pause
+  that doubles up to 15 minutes. It is given up (logged, and audited as `mail_failed`) once
+  its link has expired, after a day for a message without a link, or at once if the mail
+  server refuses the address for good (a 5xx reply).
+- **Mail to one address arrives in order**, so a link that replaced an earlier one never
+  arrives first. A message to one address waits while an earlier one is retried.
+- **Messages are encrypted** with `secret.key` while they wait, because they hold working
+  links. Every instance needs the same `secret.key`, or it gives up the others' mail.
+- **The CLI's `users invite` queues the invitation** for the running server to send.
+- **With [realms](#realms)**, each realm's mail is sent with that realm's `smtp` settings,
+  and one realm's queue never holds up another's.
+- A message can, rarely, arrive twice: if an instance stops after the mail server took it
+  but before it was marked sent (another instance sends it again after three minutes).
 
 ## Account
 
@@ -463,6 +484,32 @@ These limits are per client IP, per minute.
 | `rate_limits.api` | 120 | the UI's JSON API, `/userinfo`, `/logout`, the admin API |
 | `rate_limits.register` | 10 | `/register` |
 | `rate_limits.login` | 20 | password, second factor, passkey sign-in, sign-up, email links, password change |
+
+## Redis
+
+Optional. With several instances, Redis shares the request rate limits, the hourly email
+quota and the "at most once" security notices, which otherwise each instance counts on its
+own. One instance, and SQLite deployments, don't need it.
+
+```yaml
+redis:
+  url: rediss://redis.internal:6380/0   # redis:// without TLS; /0 is the database number
+  password: ${REDIS_PASSWORD}           # or password_file, or in the URL (percent-encoded)
+  # key_prefix: "gatehouse:"            # every key starts with it
+```
+
+- **Redis 6.2 or later, or Valkey**, a single server or a managed one with one endpoint.
+  Redis Cluster isn't supported. Nothing in it needs to be kept: a restarted, empty Redis
+  only starts the counts afresh.
+- **If Redis is down**, Gatehouse doesn't stop: each instance counts on its own again (and
+  logs a warning at most once a minute) until Redis answers. A call that fails or takes
+  longer than 250ms leaves Redis alone for five seconds, so requests don't wait on it.
+- **Keys hold no addresses.** A key is the prefix, the kind of count and a hash of what is
+  counted (an IP address, an email address, an account).
+- Guess counting, lockouts, sessions and queued mail stay in the database whether or not
+  Redis is set up.
+
+`gatehouse check-config` says whether the rate limits are in memory or in Redis.
 
 ## Admin
 

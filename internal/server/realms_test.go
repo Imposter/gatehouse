@@ -12,11 +12,14 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
+
+	"github.com/alicebob/miniredis/v2"
 )
 
 const acmeAdminToken = "acme-admin-token-for-tests"
@@ -317,5 +320,36 @@ func TestRouterHSTSOnEveryResponse(t *testing.T) {
 	router.ServeHTTP(rec, httptest.NewRequest("GET", "/no/such/route", nil))
 	if rec.Code != 404 || rec.Header().Get("Strict-Transport-Security") == "" {
 		t.Errorf("unrouted response: %d, HSTS %q", rec.Code, rec.Header().Get("Strict-Transport-Security"))
+	}
+}
+
+// Each realm's worker sends its own realm's mail (with the realm's smtp settings), and the
+// realms' queues don't hold each other up.
+func TestRealmsMailSeparate(t *testing.T) {
+	envs := newRealmsEnv(t, twoRealms)
+	mailers := map[string]*flakyMailer{}
+	for id, e := range envs {
+		mailers[id] = &flakyMailer{}
+		e.gh.mailer = mailers[id]
+	}
+	envs["default"].gh.deliverMail("a@example.com", letter{Subject: "default"})
+	envs["acme"].gh.deliverMail("a@example.com", letter{Subject: "acme"})
+	for _, e := range envs {
+		e.startMail(t)
+	}
+	for _, e := range envs {
+		e.gh.waitMail(5 * time.Second)
+	}
+	if strings.Join(mailers["default"].sent, " ") != "a@example.com:default" || strings.Join(mailers["acme"].sent, " ") != "a@example.com:acme" {
+		t.Fatalf("default sent %v, acme sent %v", mailers["default"].sent, mailers["acme"].sent)
+	}
+}
+
+// The realms share one Redis client, as they share the limits.
+func TestRealmsShareRedis(t *testing.T) {
+	mr := miniredis.RunT(t)
+	envs := newRealmsEnv(t, "redis: {url: \"redis://"+mr.Addr()+"\"}\n"+twoRealms)
+	if envs["default"].gh.shared == nil || envs["default"].gh.shared != envs["acme"].gh.shared {
+		t.Fatal("the realms don't share the Redis client")
 	}
 }

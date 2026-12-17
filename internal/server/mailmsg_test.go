@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/mail"
+	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
 
 func composer(tokens map[string]string) *Server {
@@ -118,17 +122,137 @@ func (m *slowMailer) Send(_ context.Context, to string, msg mail.Message) error 
 // Mail to one address arrives in the order it was made, even when an earlier message is
 // slower to send; another address doesn't wait for it.
 func TestMailInOrderPerRecipient(t *testing.T) {
-	s := composer(nil)
-	m := &slowMailer{}
-	s.mailer = m
-	s.log = slog.New(slog.DiscardHandler)
+	s := mailTestServer(t, &slowMailer{})
+	m := s.mailer.(*slowMailer)
 	s.deliverMail("a@example.com", letter{Subject: "first", Intro: "1"})
 	s.deliverMail("a@example.com", letter{Subject: "second", Intro: "2"})
 	s.deliverMail("b@example.com", letter{Subject: "other", Intro: "3"})
-	s.deliverMail("a@example.com", letter{Subject: "third", Intro: "4"})
-	s.mailOut.wait()
+	s.deliverMail("A@example.com", letter{Subject: "third", Intro: "4"})
+	runMail(t, s)
+	s.waitMail(5 * time.Second)
 	got := strings.Join(m.sent, " ")
-	if got != "b@example.com:other a@example.com:first a@example.com:second a@example.com:third" {
+	if got != "b@example.com:other a@example.com:first a@example.com:second A@example.com:third" {
 		t.Fatalf("sent %s", got)
+	}
+}
+
+// mailTestServer is a composer with a store, a secret box and mailer, for the outbox.
+func mailTestServer(t *testing.T, mailer mail.Sender) *Server {
+	t.Helper()
+	s := composer(nil)
+	s.store = storetest.Open(t)
+	s.mailer = mailer
+	s.log = slog.New(slog.DiscardHandler)
+	box, err := loadSecretBox(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.box = box
+	return s
+}
+
+// runMail runs the server's mail worker until the test ends.
+func runMail(t *testing.T, s *Server) {
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.RunMail(ctx); close(done) }()
+	t.Cleanup(func() { stop(); <-done })
+}
+
+// flakyMailer fails until told to work, or rejects every message.
+type flakyMailer struct {
+	mu     sync.Mutex
+	fails  int
+	reject bool
+	sent   []string
+}
+
+func (m *flakyMailer) Send(_ context.Context, to string, msg mail.Message) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.reject {
+		return fmt.Errorf("%w: 550 no such user", mail.ErrRejected)
+	}
+	if m.fails > 0 {
+		m.fails--
+		return errors.New("421 try again later")
+	}
+	m.sent = append(m.sent, to+":"+strings.Fields(msg.Subject)[0])
+	return nil
+}
+
+// A message the mail server didn't take stays queued and is retried after a pause, and the
+// recipient's later mail waits for it.
+func TestMailRetried(t *testing.T) {
+	m := &flakyMailer{fails: 1}
+	s := mailTestServer(t, m)
+	ctx := context.Background()
+	s.deliverMail("a@example.com", letter{Subject: "first"})
+	s.deliverMail("a@example.com", letter{Subject: "second"})
+	if n, err := s.sendMailRound(ctx); n != 1 || err != nil {
+		t.Fatalf("round: %d %v", n, err)
+	}
+	if n, _ := s.store.PendingMail(ctx); n != 2 || len(m.sent) != 0 {
+		t.Fatalf("after a failure: %d queued, sent %v", n, m.sent)
+	}
+	if n, _ := s.sendMailRound(ctx); n != 0 {
+		t.Fatal("retried before the pause")
+	}
+	s.store.DB().Exec(`UPDATE mail_outbox SET next_at = 0`)
+	for range 2 {
+		s.sendMailRound(ctx)
+	}
+	if strings.Join(m.sent, " ") != "a@example.com:first a@example.com:second" {
+		t.Fatalf("sent %v", m.sent)
+	}
+}
+
+// A refused address and a message past its link's lifetime are given up.
+func TestMailGivenUp(t *testing.T) {
+	m := &flakyMailer{reject: true}
+	s := mailTestServer(t, m)
+	ctx := context.Background()
+	s.deliverMail("a@example.com", letter{Subject: "rejected"})
+	s.sendMailRound(ctx)
+	m.reject = false
+	s.deliverMail("b@example.com", letter{Subject: "late", ValidFor: time.Second})
+	s.store.DB().Exec(`UPDATE mail_outbox SET expires_at = 0`)
+	s.sendMailRound(ctx)
+	if n, _ := s.store.PendingMail(ctx); n != 0 || len(m.sent) != 0 {
+		t.Fatalf("%d queued, sent %v", n, m.sent)
+	}
+	events, _ := s.store.AuditEvents(ctx, "mail_failed", 10)
+	if len(events) != 2 {
+		t.Fatalf("audited %d", len(events))
+	}
+}
+
+// Queued mail holds its links sealed, and an instance with another secret key can't send it.
+func TestMailSealed(t *testing.T) {
+	m := &flakyMailer{}
+	s := mailTestServer(t, m)
+	ctx := context.Background()
+	s.deliverMail("a@example.com", letter{Subject: "s", Link: "https://id.example.com/ui/reset#token=SECRET-TOKEN"})
+	var body []byte
+	s.store.DB().Raw(`SELECT body FROM mail_outbox`).Scan(&body)
+	if len(body) == 0 || strings.Contains(string(body), "SECRET-TOKEN") || strings.Contains(string(body), "a@example.com") {
+		t.Fatalf("queued in the clear: %q", body)
+	}
+	other, _ := loadSecretBox(filepath.Join(t.TempDir(), "other.key"))
+	s.box = other
+	s.sendMailRound(ctx)
+	if n, _ := s.store.PendingMail(ctx); n != 0 || len(m.sent) != 0 {
+		t.Fatalf("%d queued, sent %v", n, m.sent)
+	}
+}
+
+func TestMailRetryDelay(t *testing.T) {
+	for _, c := range []struct {
+		attempts int
+		want     time.Duration
+	}{{1, 30 * time.Second}, {2, time.Minute}, {3, 2 * time.Minute}, {6, 15 * time.Minute}, {50, 15 * time.Minute}} {
+		if got := mailRetryDelay(c.attempts); got != c.want {
+			t.Errorf("attempt %d: %v, want %v", c.attempts, got, c.want)
+		}
 	}
 }

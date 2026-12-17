@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Imposter/gatehouse/internal/mail"
 )
@@ -17,6 +18,9 @@ type letter struct {
 	Action  string // the button's label
 	Link    string
 	Note    string
+	// ValidFor is how long the message is worth sending: its one-time link's lifetime. A
+	// message the mail server hasn't taken by then is given up. 0: a day.
+	ValidFor time.Duration
 }
 
 // compose renders a letter as plain text and as HTML in the default theme's colours.

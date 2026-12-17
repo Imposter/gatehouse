@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -227,5 +228,35 @@ func TestClientAuthConfig(t *testing.T) {
 	realms := base + "trusted_proxies: [127.0.0.1]\nrealms:\n  - id: a\n    issuer: https://a.example.com\n    mtls: {client_cert_header: X}\n"
 	if _, err := Parse([]byte(realms), t.TempDir()); err == nil {
 		t.Error("mtls in a realm was accepted")
+	}
+}
+
+func TestRedis(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "redis-pw"), []byte("s3cret\n"), 0o600)
+	c, err := Parse([]byte(base+"redis: {url: \"rediss://redis.internal:6380/2\", password_file: redis-pw}\n"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Redis.Enabled() || c.Redis.Password != "s3cret" || c.Redis.KeyPrefix != "gatehouse:" {
+		t.Fatalf("redis: %+v", c.Redis)
+	}
+	if c, _ := Parse([]byte(base), dir); c.Redis.Enabled() {
+		t.Fatal("redis on by default")
+	}
+	for name, y := range map[string]string{
+		"not a redis url":      `redis: {url: "http://redis.internal"}`,
+		"no host":              `redis: {url: "redis://"}`,
+		"bad database":         `redis: {url: "redis://redis.internal/x"}`,
+		"two passwords":        `redis: {url: "redis://:a@redis.internal", password: b}`,
+		"password without url": `redis: {password: b}`,
+		"fragment":             `redis: {url: "redis://:a#b@redis.internal"}`,
+	} {
+		_, err := Parse([]byte(base+y+"\n"), dir)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), "redis.internal") || strings.Contains(err.Error(), ":a") {
+			t.Errorf("%s: the error shows the url: %v", name, err)
+		}
 	}
 }
