@@ -1,0 +1,134 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/store"
+)
+
+func TestParseArgs(t *testing.T) {
+	for _, c := range []struct {
+		args  []string
+		event string
+		json  bool
+		pos   []string
+		err   string
+	}{
+		{args: []string{"a", "b"}, pos: []string{"a", "b"}},
+		{args: []string{"--event", "x", "a"}, event: "x", pos: []string{"a"}},
+		{args: []string{"a", "--event", "x", "b"}, event: "x", pos: []string{"a", "b"}},
+		{args: []string{"a", "b", "--json"}, json: true, pos: []string{"a", "b"}},
+		{args: []string{"a", "--event=x", "--json", "b"}, event: "x", json: true, pos: []string{"a", "b"}},
+		{args: []string{"a", "--", "--json", "-b"}, pos: []string{"a", "--json", "-b"}},
+		{args: []string{"--", "a"}, pos: []string{"a"}},
+		{args: []string{"a", "--confg", "x"}, err: "not defined"},
+		{args: []string{"a", "-"}, pos: []string{"a", "-"}},
+		{args: nil, pos: []string{}},
+	} {
+		fs := flag.NewFlagSet("t", flag.ContinueOnError)
+		fs.SetOutput(new(strings.Builder))
+		event := fs.String("event", "", "")
+		asJSON := fs.Bool("json", false, "")
+		err := parseArgs(fs, c.args)
+		if c.err != "" {
+			if err == nil || !strings.Contains(err.Error(), c.err) {
+				t.Errorf("%q: err %v, want %q", c.args, err, c.err)
+			}
+			continue
+		}
+		if err != nil || *event != c.event || *asJSON != c.json || !slices.Equal(fs.Args(), c.pos) {
+			t.Errorf("%q: event %q json %v args %q err %v", c.args, *event, *asJSON, fs.Args(), err)
+		}
+	}
+}
+
+func TestConfigFirst(t *testing.T) {
+	for _, c := range []struct{ in, out string }{
+		{"users list", "users list"},
+		{"--config f users list", "users --config f list"},
+		{"-config=f users list", "users -config=f list"},
+		{"--config f", "serve --config f"},
+		{"--config f --config g audit", "audit --config f --config g"},
+		{"--event x audit", "--event x audit"}, // only --config moves
+	} {
+		if got := strings.Join(configFirst(strings.Fields(c.in)), " "); got != c.out {
+			t.Errorf("%q: got %q, want %q", c.in, got, c.out)
+		}
+	}
+}
+
+// The orders from the bug report, run for real against a throwaway SQLite database. The
+// config is never in the working directory, so only a --config that was applied finds it.
+func TestConfigFlagAnywhere(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "gh.yaml")
+	data := filepath.Join(dir, "data")
+	os.WriteFile(cfgPath, []byte("issuer: http://localhost:8080\nlisten: 127.0.0.1:8080\ndata_dir: "+data+"\nlocal: {signup: invite}\n"), 0o600)
+	t.Setenv("GATEHOUSE_CONFIG", filepath.Join(dir, "missing.yaml"))
+	t.Chdir(t.TempDir())
+
+	quiet(t)
+	if err := run([]string{"users", "invite", "demo@example.com", "Demo", "User", "--config", cfgPath}); err != nil {
+		t.Fatalf("invite with --config last: %v", err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.Users(context.Background(), "demo@example.com")
+	st.Close()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("users: %v %v", list, err)
+	}
+	if list[0].Name != "Demo User" {
+		t.Fatalf("name saved as %q", list[0].Name)
+	}
+	id := list[0].ID
+
+	for _, args := range [][]string{
+		{"users", "reset-link", id, "--config", cfgPath},
+		{"--config", cfgPath, "users", "reset-link", id},
+		{"users", "--config", cfgPath, "reset-link", id},
+		{"users", "reset-link", "--config=" + cfgPath, id},
+		{"audit", "--limit", "5", "--config", cfgPath},
+		{"--config", cfgPath, "check-config"},
+		{"check-config", "--config", cfgPath},
+	} {
+		if err := run(args); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+
+	for _, args := range [][]string{
+		{"users", "invite", "x@example.com", "X", "--confg", cfgPath}, // misspelled flag
+		{"users", "reset-link", id, "extra", "--config", cfgPath},     // too many arguments
+		{"check-config", "stray", "--config", cfgPath},                // argument nobody reads
+		{"keygen", "ES256", "--config"},                               // a flag is not a file name
+	} {
+		if err := run(args); err == nil {
+			t.Errorf("%q: no error", args)
+		}
+	}
+}
+
+// quiet sends the commands' output (links, tables) to a file for the test.
+func quiet(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = f
+	t.Cleanup(func() { os.Stdout = old; f.Close() })
+}
