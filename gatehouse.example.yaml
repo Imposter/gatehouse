@@ -36,8 +36,8 @@ signing:
   # Retired keys that stay in the JWKS after a rotation, so tokens they signed still verify:
   # previous_keys: ["ES256:data/keys/old-es256.pem"]   # "ALG:path", or "path" (RSA means RS256)
 
-# Upstream OpenID Connect providers people can sign in with. Any OIDC issuer works; the
-# login page lists every one. Redirect URI to register at the provider:
+# Upstream providers people can sign in with: any OpenID Connect issuer, or a plain OAuth 2.0
+# provider (type: oauth2, or a preset such as github). The login page lists every one. Redirect URI to register at the provider:
 #   <issuer>/callback/<id>      e.g. https://auth.example.com/callback/google
 # The ids "local" and "passkey" are reserved.
 upstreams:
@@ -47,6 +47,24 @@ upstreams:
     client_id: ${GOOGLE_CLIENT_ID}
     client_secret: ${GOOGLE_CLIENT_SECRET}   # or client_secret_file: secrets/google
     # scopes: [openid, email, profile]
+  # Plain OAuth 2.0 providers (no ID token): a preset fills in endpoints, scopes and which
+  # user info fields hold the account ID, email and name. Presets: github, gitlab (OIDC),
+  # discord, facebook, x. See docs/configuration.md for type: oauth2 without a preset.
+  # - id: github
+  #   preset: github
+  #   client_id: ${GITHUB_CLIENT_ID}
+  #   client_secret: ${GITHUB_CLIENT_SECRET}
+  # - id: example
+  #   type: oauth2
+  #   client_id: ${EXAMPLE_CLIENT_ID}
+  #   client_secret: ${EXAMPLE_CLIENT_SECRET}
+  #   authorization_endpoint: https://example.com/oauth/authorize
+  #   token_endpoint: https://example.com/oauth/token
+  #   userinfo_endpoint: https://api.example.com/me
+  #   # token_endpoint_auth_method: client_secret_basic   # | client_secret_post | none
+  #   # pkce: true
+  #   claims: {sub: id, email: email, email_verified: email_verified, name: name, picture: avatar_url}
+  #   # trust_email: false   # only for a provider without email_verified that only returns confirmed addresses
 
 # Password accounts kept in Gatehouse itself.
 local:
