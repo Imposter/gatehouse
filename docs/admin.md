@@ -23,6 +23,18 @@ gatehouse audit [--event NAME] [--limit N] [--json]
 gatehouse version
 ```
 
+Flags may go anywhere on the line, before or after the arguments. Everything after `--` is
+an argument, even if it starts with `-`. IDs made by older versions can start with `-`;
+the commands take such an ID as it is, but `--` always works, and a value that is not an ID
+(a name or a query, say) that starts with `-` needs it:
+
+```
+gatehouse users disable -- -Xq3...
+gatehouse users invite ops@example.com -- "-ops team-"
+```
+
+New IDs never start with `-`.
+
 With [realms](configuration.md#realms), `users`, `grants` and `audit` act on one realm. Pass
 `--realm ID`; it may be left out only when the config has one realm. `check-config` lists
 every realm.
