@@ -42,6 +42,8 @@ type adminUserList struct {
 	NextCursor string `json:"next_cursor"`
 	// Total is how many users match the filters (on every page).
 	Total int64 `json:"total"`
+	// Upstreams are the realm's sign-in providers, for the upstream filter (people.go).
+	Upstreams []adminUpstream `json:"upstreams"`
 }
 
 const (
@@ -84,7 +86,8 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	out := adminUserList{Users: make([]adminUserRow, 0, len(page.Users)), NextCursor: page.NextCursor, Total: page.Total}
+	out := adminUserList{Users: make([]adminUserRow, 0, len(page.Users)), NextCursor: page.NextCursor, Total: page.Total,
+		Upstreams: s.adminUpstreams()}
 	for _, u := range page.Users {
 		f := factors[u.ID]
 		out.Users = append(out.Users, adminUserRow{User: u, LockedUntil: f.LockedUntil,
