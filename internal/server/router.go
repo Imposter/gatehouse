@@ -1,0 +1,99 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+
+	"github.com/Imposter/gatehouse/internal/config"
+)
+
+// Router serves several realms from one listener. Each realm is a Server of its own (its
+// issuer, keys, clients, users and limits) and the router sends each request to the realm
+// whose routes it matches: by the issuer's path when the realms share a host, and by host
+// as well when they don't (so a reverse proxy must pass the Host header on).
+type Router struct {
+	realms []*Server
+	mux    *http.ServeMux
+}
+
+// NewRouter combines the realms' servers. Their configurations must come from one
+// config.Config (its Realms), which has already checked that their routes can't collide.
+func NewRouter(realms ...*Server) (r *Router, err error) {
+	if len(realms) == 0 {
+		return nil, errors.New("no realms")
+	}
+	// By host name: ServeMux matches a request's host without its port.
+	hosts := map[string]bool{}
+	atRoot := false
+	for _, s := range realms {
+		u, _ := url.Parse(s.cfg.Issuer)
+		hosts[u.Hostname()] = true
+		atRoot = atRoot || s.cfg.IssuerPath() == ""
+	}
+	byHost := len(hosts) > 1
+	r = &Router{realms: realms, mux: http.NewServeMux()}
+	defer func() {
+		// ServeMux panics on patterns that collide.
+		if p := recover(); p != nil {
+			r, err = nil, fmt.Errorf("realms' routes collide: %v", p)
+		}
+	}()
+	for _, s := range realms {
+		host := ""
+		if byHost {
+			u, _ := url.Parse(s.cfg.Issuer)
+			host = u.Hostname()
+		}
+		s.routes(r.mux, host)
+	}
+	// A health check for the whole server (gatehouse health), whatever host it is asked on,
+	// unless a realm at the root of the only host already answers it.
+	if byHost || !atRoot {
+		r.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		})
+	}
+	return r, nil
+}
+
+func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The headers every response gets; the realm's handler adds its own.
+	r = rt.realms[0].prepare(w, r)
+	rt.mux.ServeHTTP(w, r)
+}
+
+// Realms lists the realms' servers, in the order configured.
+func (rt *Router) Realms() []*Server { return rt.realms }
+
+// Realm returns the server of realm id, or nil.
+func (rt *Router) Realm(id string) *Server {
+	for _, s := range rt.realms {
+		if s.Realm() == id {
+			return s
+		}
+	}
+	return nil
+}
+
+// Prune prunes every realm's state.
+func (rt *Router) Prune(ctx context.Context) error {
+	var errs []error
+	for _, s := range rt.realms {
+		if err := s.Prune(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("realm %s: %w", s.Realm(), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// HealthPath is where `gatehouse health` asks: the router's own /healthz, or the only
+// realm's.
+func HealthPath(cfg *config.Config) string {
+	if len(cfg.Realms()) > 1 {
+		return "/healthz"
+	}
+	return cfg.IssuerPath() + "/healthz"
+}

@@ -133,50 +133,74 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 			s.limits[name+wd.name] = newLimiter(int(l.perMinute) * wd.factor)
 		}
 	}
-	s.routes()
+	s.mux = http.NewServeMux()
+	s.routes(s.mux, "")
 	return s, nil
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = s.prepare(w, r)
+	s.setHSTS(w)
+	s.mux.ServeHTTP(w, r)
+}
+
+// prepare sets the headers every response gets, whatever realm (if any) it is for, and
+// records the client's address.
+func (s *Server) prepare(w http.ResponseWriter, r *http.Request) *http.Request {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Content-Security-Policy", contentSecurityPolicy)
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
-	if strings.HasPrefix(s.cfg.Issuer, "https://") {
-		h.Set("Strict-Transport-Security", "max-age=31536000")
-	}
-	r = r.WithContext(context.WithValue(r.Context(), ipKey{}, s.clientIP(r)))
-	s.mux.ServeHTTP(w, r)
+	return r.WithContext(context.WithValue(r.Context(), ipKey{}, s.clientIP(r)))
 }
 
-func (s *Server) routes() {
+func (s *Server) setHSTS(w http.ResponseWriter) {
+	if strings.HasPrefix(s.cfg.Issuer, "https://") {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+	}
+}
+
+// wrap is every route's handler: the realm's own response headers.
+func (s *Server) wrap(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.setHSTS(w)
+		h.ServeHTTP(w, r)
+	})
+}
+
+// Realm is the realm this server is for.
+func (s *Server) Realm() string { return s.cfg.RealmID() }
+
+// routes registers the realm's routes on m. With host set, every pattern is for that host
+// only (realms on different hosts share one mux).
+func (s *Server) routes(m *http.ServeMux, host string) {
 	p := s.cfg.IssuerPath()
-	m := http.NewServeMux()
-	s.mux = m
+	handle := func(pattern string, h http.Handler) { m.Handle(withHost(pattern, host), s.wrap(h)) }
+	handleFunc := func(pattern string, h http.HandlerFunc) { handle(pattern, h) }
 
 	disc := cors(http.HandlerFunc(s.handleDiscovery))
-	m.Handle("GET "+p+"/.well-known/openid-configuration", disc)
-	m.Handle("GET /.well-known/oauth-authorization-server"+p, disc)
+	handle("GET "+p+"/.well-known/openid-configuration", disc)
+	handle("GET /.well-known/oauth-authorization-server"+p, disc)
 	if p != "" {
-		m.Handle("GET /.well-known/openid-configuration"+p, disc)
-		m.Handle("GET "+p+"/.well-known/oauth-authorization-server", disc)
+		handle("GET /.well-known/openid-configuration"+p, disc)
+		handle("GET "+p+"/.well-known/oauth-authorization-server", disc)
 	}
-	m.Handle("GET "+p+"/jwks.json", cors(http.HandlerFunc(s.handleJWKS)))
-	m.Handle(p+"/authorize", s.limit("authorize", http.HandlerFunc(s.handleAuthorize)))
-	m.Handle(p+"/token", cors(s.limit("token", http.HandlerFunc(s.handleToken))))
-	m.Handle(p+"/revoke", cors(s.limit("token", http.HandlerFunc(s.handleRevoke))))
-	m.Handle(p+"/userinfo", cors(s.limit("api", http.HandlerFunc(s.handleUserinfo))))
-	m.Handle(p+"/logout", s.limit("api", http.HandlerFunc(s.handleEndSession)))
+	handle("GET "+p+"/jwks.json", cors(http.HandlerFunc(s.handleJWKS)))
+	handle(p+"/authorize", s.limit("authorize", http.HandlerFunc(s.handleAuthorize)))
+	handle(p+"/token", cors(s.limit("token", http.HandlerFunc(s.handleToken))))
+	handle(p+"/revoke", cors(s.limit("token", http.HandlerFunc(s.handleRevoke))))
+	handle(p+"/userinfo", cors(s.limit("api", http.HandlerFunc(s.handleUserinfo))))
+	handle(p+"/logout", s.limit("api", http.HandlerFunc(s.handleEndSession)))
 	if s.cfg.DCR.Enabled {
-		m.Handle(p+"/register", cors(s.limit("register", http.HandlerFunc(s.handleRegister))))
+		handle(p+"/register", cors(s.limit("register", http.HandlerFunc(s.handleRegister))))
 	}
-	m.Handle("GET "+p+"/login/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamLogin)))
-	m.Handle("GET "+p+"/callback/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamCallback)))
-	m.Handle("GET "+p+"/account", s.limit("authorize", http.HandlerFunc(s.handleAccountEntry)))
+	handle("GET "+p+"/login/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamLogin)))
+	handle("GET "+p+"/callback/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamCallback)))
+	handle("GET "+p+"/account", s.limit("authorize", http.HandlerFunc(s.handleAccountEntry)))
 
-	api := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("api", h)) }
+	api := func(pattern string, h http.HandlerFunc) { handle(pattern, s.limit("api", h)) }
 	api("GET "+p+"/api/v1/interactions/{id}", s.apiInteraction)
 	api("POST "+p+"/api/v1/interactions/{id}/consent", s.apiConsent)
 	api("POST "+p+"/api/v1/interactions/{id}/logout", s.apiLogoutConfirm)
@@ -187,8 +211,8 @@ func (s *Server) routes() {
 	api("GET "+p+"/api/v1/config", s.apiConfig)
 
 	// Signing in inside an interaction.
-	m.Handle("GET "+p+"/resume", s.limit("authorize", http.HandlerFunc(s.handleResume)))
-	auth := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("login", h)) }
+	handle("GET "+p+"/resume", s.limit("authorize", http.HandlerFunc(s.handleResume)))
+	auth := func(pattern string, h http.HandlerFunc) { handle(pattern, s.limit("login", h)) }
 	auth("POST "+p+"/api/v1/interactions/{id}/password", s.apiPasswordLogin)
 	auth("POST "+p+"/api/v1/interactions/{id}/mfa", s.apiMFA)
 	auth("POST "+p+"/api/v1/interactions/{id}/passkey/begin", s.apiPasskeyBegin)
@@ -217,16 +241,16 @@ func (s *Server) routes() {
 	api("DELETE "+p+"/api/v1/account", s.apiDeleteAccount)
 	api("POST "+p+"/api/v1/account/link/{upstream}", s.apiLinkStart)
 
-	m.HandleFunc("GET "+p+"/theme/{name}/theme.css", s.handleThemeCSS)
-	m.HandleFunc("GET "+p+"/theme/{name}/theme.json", s.handleThemeJSON)
-	m.HandleFunc("GET "+p+"/theme/{name}/assets/{file}", s.handleThemeAsset)
+	handleFunc("GET "+p+"/theme/{name}/theme.css", s.handleThemeCSS)
+	handleFunc("GET "+p+"/theme/{name}/theme.json", s.handleThemeJSON)
+	handleFunc("GET "+p+"/theme/{name}/assets/{file}", s.handleThemeAsset)
 
-	m.HandleFunc("GET "+p+"/ui/assets/{file...}", s.handleUIAsset)
-	m.HandleFunc("GET "+p+"/ui/{page}", s.handleUIPage)
-	m.HandleFunc("GET "+p+"/ui/{$}", s.handleUIPage)
+	handleFunc("GET "+p+"/ui/assets/{file...}", s.handleUIAsset)
+	handleFunc("GET "+p+"/ui/{page}", s.handleUIPage)
+	handleFunc("GET "+p+"/ui/{$}", s.handleUIPage)
 
-	if s.cfg.Admin.Enabled() {
-		admin := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.limit("api", s.requireAdmin(h))) }
+	if s.cfg.AdminEnabled() {
+		admin := func(pattern string, h http.HandlerFunc) { handle(pattern, s.limit("api", s.requireAdmin(h))) }
 		admin("GET "+p+"/admin/api/v1/users", s.adminUsers)
 		admin("POST "+p+"/admin/api/v1/users", s.adminInvite)
 		admin("DELETE "+p+"/admin/api/v1/users/{id}", s.adminDeleteUser)
@@ -239,9 +263,20 @@ func (s *Server) routes() {
 		admin("GET "+p+"/admin/api/v1/audit", s.adminAudit)
 		admin("GET "+p+"/admin/api/v1/clients", s.adminClients)
 	}
-	m.HandleFunc("GET "+p+"/healthz", func(w http.ResponseWriter, r *http.Request) {
+	handleFunc("GET "+p+"/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+}
+
+// withHost puts host into a mux pattern ("GET /x" becomes "GET host/x").
+func withHost(pattern, host string) string {
+	if host == "" {
+		return pattern
+	}
+	if method, path, ok := strings.Cut(pattern, " "); ok {
+		return method + " " + host + path
+	}
+	return host + pattern
 }
 
 // ---- request helpers -----------------------------------------------------------------------
@@ -344,7 +379,13 @@ func (s *Server) cookiePath() string {
 // cookieName adds the __Host- prefix when the cookies are Secure and site-wide: a browser
 // then refuses one set by a sibling subdomain or over plain HTTP, so nobody can plant a
 // session or browser cookie from elsewhere.
+//
+// A realm other than the default one has cookies of its own name, so realms that share a
+// host never read each other's (a browser sends the cookies of every path above the page's).
 func (s *Server) cookieName(name string) string {
+	if id := s.cfg.RealmID(); id != "" && id != config.DefaultRealm {
+		name += "-" + id
+	}
 	if s.secureCookies() && s.cookiePath() == "/" {
 		return "__Host-" + name
 	}

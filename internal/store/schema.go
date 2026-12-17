@@ -90,7 +90,7 @@ func open(database string, migrate bool) (*Store, error) {
 		sqlDB.SetMaxIdleConns(5)
 		sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 	}
-	s := &Store{db: db, kind: kind}
+	s := &Store{db: db, kind: kind, realm: DefaultRealm, accounts: &accountLocks{}}
 	if !migrate {
 		return s, nil
 	}
@@ -149,6 +149,12 @@ var migrations = []*gormigrate.Migration{
 		Migrate: func(tx *gorm.DB) error {
 			return tx.Exec(`CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens (user_id, kind)`).Error
 		},
+	},
+	{
+		// Realms (tenants): a realm column on the tables that need one, every existing row
+		// in realm "default", and a provider sign-in unique per realm (schema_realms.go).
+		ID:      "009_realms",
+		Migrate: addRealms,
 	},
 }
 

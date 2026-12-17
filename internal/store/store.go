@@ -44,11 +44,29 @@ func Hash(secret string) string {
 
 func now() int64 { return time.Now().Unix() }
 
+// DefaultRealm is the realm of a configuration without realms, and of every row written
+// before realms existed.
+const DefaultRealm = "default"
+
+// Store is the database, seen from one realm: every query is limited to the realm's rows,
+// and every row it writes is the realm's. Open returns the default realm; Realm gives the
+// others, over the same connections.
 type Store struct {
 	db       *gorm.DB
 	kind     string
-	accounts accountLocks
+	realm    string
+	accounts *accountLocks
 }
+
+// Realm returns the store limited to realm id.
+func (s *Store) Realm(id string) *Store {
+	c := *s
+	c.realm = id
+	return &c
+}
+
+// RealmID is the realm this store reads and writes.
+func (s *Store) RealmID() string { return s.realm }
 
 // q is the database handle for one call.
 func (s *Store) q(ctx context.Context) *gorm.DB { return s.db.WithContext(ctx) }
@@ -66,14 +84,14 @@ func upsert(key []string, update ...string) clause.OnConflict {
 
 func (s *Store) User(ctx context.Context, id string) (*User, error) {
 	var u User
-	if err := s.q(ctx).Take(&u, "id = ?", id).Error; err != nil {
+	if err := s.q(ctx).Take(&u, "id = ? AND realm = ?", id, s.realm).Error; err != nil {
 		return nil, notFound(err)
 	}
 	return &u, nil
 }
 
 func (s *Store) Users(ctx context.Context, query string) ([]*User, error) {
-	q := s.q(ctx).Order("last_login_at DESC")
+	q := s.q(ctx).Where("realm = ?", s.realm).Order("last_login_at DESC")
 	if query != "" {
 		q = q.Where("id = ? OR email = ? OR upstream_sub = ?", query, strings.ToLower(query), query)
 	}
@@ -84,7 +102,7 @@ func (s *Store) Users(ctx context.Context, query string) ([]*User, error) {
 // SetUserDisabled disables or enables a user. Disabling also ends their sessions and grants.
 func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool) error {
 	return s.tx(ctx, func(tx *gorm.DB) error {
-		res := tx.Model(&User{}).Where("id = ?", id).Update("disabled", disabled)
+		res := tx.Model(&User{}).Where("id = ? AND realm = ?", id, s.realm).Update("disabled", disabled)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -114,7 +132,7 @@ func (s *Store) CreateSession(ctx context.Context, userID, upstream, amr, userAg
 	if len(userAgent) > 256 {
 		userAgent = userAgent[:256]
 	}
-	x := &Session{IDHash: Hash(id), UserID: userID, CSRF: NewSecret(), Upstream: upstream, AuthTime: t, CreatedAt: t, LastSeenAt: t, ExpiresAt: t + int64(maxTTL.Seconds()), UserAgent: userAgent, IP: ip, AMR: amr}
+	x := &Session{IDHash: Hash(id), Realm: s.realm, UserID: userID, CSRF: NewSecret(), Upstream: upstream, AuthTime: t, CreatedAt: t, LastSeenAt: t, ExpiresAt: t + int64(maxTTL.Seconds()), UserAgent: userAgent, IP: ip, AMR: amr}
 	return id, x, s.q(ctx).Omit(clause.Associations).Create(x).Error
 }
 
@@ -125,7 +143,7 @@ func (s *Store) ActiveSession(ctx context.Context, cookie string, idle time.Dura
 	}
 	t := now()
 	var x Session
-	err := s.q(ctx).Take(&x, "id_hash = ? AND revoked_at IS NULL AND expires_at > ? AND last_seen_at > ?", Hash(cookie), t, t-int64(idle.Seconds())).Error
+	err := s.q(ctx).Take(&x, "id_hash = ? AND realm = ? AND revoked_at IS NULL AND expires_at > ? AND last_seen_at > ?", Hash(cookie), s.realm, t, t-int64(idle.Seconds())).Error
 	if err != nil {
 		return nil, nil, notFound(err)
 	}
@@ -144,14 +162,14 @@ func (s *Store) ActiveSession(ctx context.Context, cookie string, idle time.Dura
 
 func (s *Store) UserSessions(ctx context.Context, userID string) ([]*Session, error) {
 	var out []*Session
-	err := s.q(ctx).Where("user_id = ? AND revoked_at IS NULL AND expires_at > ?", userID, now()).Order("last_seen_at DESC").Find(&out).Error
+	err := s.q(ctx).Where("user_id = ? AND realm = ? AND revoked_at IS NULL AND expires_at > ?", userID, s.realm, now()).Order("last_seen_at DESC").Find(&out).Error
 	return out, err
 }
 
 // SessionByHash returns a live session by its stored hash.
 func (s *Store) SessionByHash(ctx context.Context, idHash string) (*Session, error) {
 	var x Session
-	if err := s.q(ctx).Take(&x, "id_hash = ? AND revoked_at IS NULL AND expires_at > ?", idHash, now()).Error; err != nil {
+	if err := s.q(ctx).Take(&x, "id_hash = ? AND realm = ? AND revoked_at IS NULL AND expires_at > ?", idHash, s.realm, now()).Error; err != nil {
 		return nil, notFound(err)
 	}
 	return &x, nil
@@ -159,7 +177,7 @@ func (s *Store) SessionByHash(ctx context.Context, idHash string) (*Session, err
 
 // RevokeSession ends a session. With userID set, only that user's session is touched.
 func (s *Store) RevokeSession(ctx context.Context, idHash, userID string) (bool, error) {
-	q := s.q(ctx).Model(&Session{}).Where("id_hash = ? AND revoked_at IS NULL", idHash)
+	q := s.q(ctx).Model(&Session{}).Where("id_hash = ? AND realm = ? AND revoked_at IS NULL", idHash, s.realm)
 	if userID != "" {
 		q = q.Where("user_id = ?", userID)
 	}
@@ -197,13 +215,13 @@ type AuthParams struct {
 func (s *Store) CreateInteraction(ctx context.Context, kind string, p AuthParams, browserHash string, ttl time.Duration) (string, *Interaction, error) {
 	id := NewSecret()
 	t := now()
-	x := &Interaction{IDHash: Hash(id), Kind: kind, Params: p, BrowserHash: browserHash, CSRF: NewSecret(), CreatedAt: t, ExpiresAt: t + int64(ttl.Seconds())}
+	x := &Interaction{IDHash: Hash(id), Realm: s.realm, Kind: kind, Params: p, BrowserHash: browserHash, CSRF: NewSecret(), CreatedAt: t, ExpiresAt: t + int64(ttl.Seconds())}
 	return id, x, s.q(ctx).Create(x).Error
 }
 
 func (s *Store) interaction(ctx context.Context, where string, args ...any) (*Interaction, error) {
 	var x Interaction
-	if err := s.q(ctx).Where(where, args...).Take(&x).Error; err != nil {
+	if err := s.q(ctx).Where("realm = ?", s.realm).Where(where, args...).Take(&x).Error; err != nil {
 		return nil, notFound(err)
 	}
 	return &x, nil
@@ -223,7 +241,7 @@ func (s *Store) InteractionByUpstreamState(ctx context.Context, state string) (*
 }
 
 func (s *Store) updateInteraction(ctx context.Context, idHash string, set map[string]any) error {
-	return s.q(ctx).Model(&Interaction{}).Where("id_hash = ?", idHash).Updates(set).Error
+	return s.q(ctx).Model(&Interaction{}).Where("id_hash = ? AND realm = ?", idHash, s.realm).Updates(set).Error
 }
 
 func (s *Store) SetInteractionUpstream(ctx context.Context, idHash, upstreamID, state, nonce, verifier string) error {
@@ -246,7 +264,7 @@ func (s *Store) SetInteractionPending(ctx context.Context, idHash, userID, amr s
 
 // CompleteInteraction marks an interaction finished; it returns false if it already was.
 func (s *Store) CompleteInteraction(ctx context.Context, idHash string) (bool, error) {
-	res := s.q(ctx).Model(&Interaction{}).Where("id_hash = ? AND completed_at IS NULL", idHash).Update("completed_at", now())
+	res := s.q(ctx).Model(&Interaction{}).Where("id_hash = ? AND realm = ? AND completed_at IS NULL", idHash, s.realm).Update("completed_at", now())
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -257,13 +275,14 @@ func (s *Store) CreateCode(ctx context.Context, c *AuthCode, ttl time.Duration) 
 	code := NewSecret()
 	t := now()
 	row := *c
+	row.Realm = s.realm
 	row.CodeHash, row.CreatedAt, row.ExpiresAt, row.UsedAt, row.GrantID = Hash(code), t, t+int64(ttl.Seconds()), nil, ""
 	return code, s.q(ctx).Create(&row).Error
 }
 
 func (s *Store) Code(ctx context.Context, code string) (*AuthCode, error) {
 	var c AuthCode
-	if err := s.q(ctx).Take(&c, "code_hash = ?", Hash(code)).Error; err != nil {
+	if err := s.q(ctx).Take(&c, "code_hash = ? AND realm = ?", Hash(code), s.realm).Error; err != nil {
 		return nil, notFound(err)
 	}
 	return &c, nil
@@ -275,10 +294,10 @@ func (s *Store) Code(ctx context.Context, code string) (*AuthCode, error) {
 // It returns ErrNotFound if the code was already used (a race with another redemption).
 func (s *Store) RedeemCode(ctx context.Context, c *AuthCode, absolute, sliding time.Duration) (*Grant, string, error) {
 	t := now()
-	g := &Grant{ID: NewID(), ClientID: c.ClientID, UserID: c.UserID, Resource: c.Resource, Scopes: c.Scopes, AuthTime: c.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds())}
+	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: c.ClientID, UserID: c.UserID, Resource: c.Resource, Scopes: c.Scopes, AuthTime: c.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds())}
 	refresh := NewSecret()
 	err := s.tx(ctx, func(tx *gorm.DB) error {
-		res := tx.Model(&AuthCode{}).Where("code_hash = ? AND used_at IS NULL", c.CodeHash).Updates(map[string]any{"used_at": t, "grant_id": g.ID})
+		res := tx.Model(&AuthCode{}).Where("code_hash = ? AND realm = ? AND used_at IS NULL", c.CodeHash, s.realm).Updates(map[string]any{"used_at": t, "grant_id": g.ID})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -300,7 +319,7 @@ func insertRefresh(tx *gorm.DB, token string, g *Grant, sliding time.Duration) e
 
 func (s *Store) Grant(ctx context.Context, id string) (*Grant, error) {
 	var g Grant
-	if err := s.q(ctx).Take(&g, "id = ?", id).Error; err != nil {
+	if err := s.q(ctx).Take(&g, "id = ? AND realm = ?", id, s.realm).Error; err != nil {
 		return nil, notFound(err)
 	}
 	return &g, nil
@@ -313,7 +332,7 @@ type GrantFilter struct {
 }
 
 func (s *Store) Grants(ctx context.Context, f GrantFilter) ([]*Grant, error) {
-	q := s.q(ctx).Order("last_used_at DESC")
+	q := s.q(ctx).Where("realm = ?", s.realm).Order("last_used_at DESC")
 	if !f.All {
 		q = q.Where("revoked_at IS NULL AND absolute_expires_at > ?", now())
 	}
@@ -330,7 +349,7 @@ func (s *Store) Grants(ctx context.Context, f GrantFilter) ([]*Grant, error) {
 // RevokeGrant revokes a grant (its refresh tokens stop working). With userID set, only
 // that user's grant is touched. It reports whether anything changed.
 func (s *Store) RevokeGrant(ctx context.Context, id, userID, reason string) (bool, error) {
-	q := s.q(ctx).Model(&Grant{}).Where("id = ? AND revoked_at IS NULL", id)
+	q := s.q(ctx).Model(&Grant{}).Where("id = ? AND realm = ? AND revoked_at IS NULL", id, s.realm)
 	if userID != "" {
 		q = q.Where("user_id = ?", userID)
 	}
@@ -418,7 +437,7 @@ func (s *Store) ForgetConsent(ctx context.Context, userID, clientID, resource st
 
 func (s *Store) DCRClient(ctx context.Context, id string) (*DCRClient, error) {
 	var c DCRClient
-	if err := s.q(ctx).Take(&c, "client_id = ?", id).Error; err != nil {
+	if err := s.q(ctx).Take(&c, "client_id = ? AND realm = ?", id, s.realm).Error; err != nil {
 		return nil, notFound(err)
 	}
 	return &c, nil
@@ -426,7 +445,7 @@ func (s *Store) DCRClient(ctx context.Context, id string) (*DCRClient, error) {
 
 // DCRClientUsed records that a registered client completed an authorization.
 func (s *Store) DCRClientUsed(ctx context.Context, clientID string) error {
-	return s.q(ctx).Model(&DCRClient{}).Where("client_id = ?", clientID).Update("used_at", now()).Error
+	return s.q(ctx).Model(&DCRClient{}).Where("client_id = ? AND realm = ?", clientID, s.realm).Update("used_at", now()).Error
 }
 
 // ---- client metadata document cache --------------------------------------------------------
@@ -449,6 +468,7 @@ func (s *Store) CacheCIMD(ctx context.Context, clientID string, doc []byte, ttl 
 
 type AuditEvent struct {
 	ID       int64          `json:"id"`
+	Realm    string         `json:"realm,omitempty"`
 	TS       int64          `json:"ts"`
 	Event    string         `json:"event"`
 	ClientID string         `json:"client_id,omitempty"`
@@ -460,7 +480,7 @@ type AuditEvent struct {
 }
 
 func (s *Store) Audit(ctx context.Context, e *AuditEvent) error {
-	row := auditRow{TS: now(), Event: e.Event, ClientID: e.ClientID, UserID: e.UserID, Resource: e.Resource, GrantID: e.GrantID, IP: e.IP}
+	row := auditRow{TS: now(), Realm: s.realm, Event: e.Event, ClientID: e.ClientID, UserID: e.UserID, Resource: e.Resource, GrantID: e.GrantID, IP: e.IP}
 	if len(e.Detail) > 0 {
 		b, _ := json.Marshal(e.Detail)
 		row.Detail = string(b)
@@ -469,7 +489,7 @@ func (s *Store) Audit(ctx context.Context, e *AuditEvent) error {
 }
 
 func (s *Store) AuditEvents(ctx context.Context, event string, limit int) ([]*AuditEvent, error) {
-	q := s.q(ctx).Order("id DESC").Limit(limit)
+	q := s.q(ctx).Where("realm = ?", s.realm).Order("id DESC").Limit(limit)
 	if event != "" {
 		q = q.Where("event = ?", event)
 	}
@@ -479,7 +499,7 @@ func (s *Store) AuditEvents(ctx context.Context, event string, limit int) ([]*Au
 	}
 	out := make([]*AuditEvent, 0, len(rows))
 	for _, r := range rows {
-		e := &AuditEvent{ID: r.ID, TS: r.TS, Event: r.Event, ClientID: r.ClientID, UserID: r.UserID, Resource: r.Resource, GrantID: r.GrantID, IP: r.IP}
+		e := &AuditEvent{ID: r.ID, Realm: r.Realm, TS: r.TS, Event: r.Event, ClientID: r.ClientID, UserID: r.UserID, Resource: r.Resource, GrantID: r.GrantID, IP: r.IP}
 		if r.Detail != "" {
 			json.Unmarshal([]byte(r.Detail), &e.Detail)
 		}
@@ -501,14 +521,16 @@ type PruneOptions struct {
 	DCRIdle time.Duration
 }
 
-// Prune deletes expired, finished state. Run it periodically.
+// Prune deletes expired, finished state. Run it periodically, for each realm: the realm's
+// options apply to its own sign-ups and registered clients, and expired state goes whatever
+// its realm.
 func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 	t := now()
 	if o.DCRIdle <= 0 {
 		o.DCRIdle = 90 * 24 * time.Hour
 	}
 	db := s.q(ctx)
-	if err := db.Where("used_at < ?", t-int64(o.DCRIdle.Seconds())).Delete(&DCRClient{}).Error; err != nil {
+	if err := db.Where("realm = ? AND used_at < ?", s.realm, t-int64(o.DCRIdle.Seconds())).Delete(&DCRClient{}).Error; err != nil {
 		return err
 	}
 	if o.UnverifiedAfter > 0 {
@@ -522,14 +544,14 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		// then writes, except that an invite sent at this very moment to an account being
 		// pruned may come too late; it then fails on the missing user.
 		err := s.txReadCommitted(ctx, func(db *gorm.DB) error {
-			if err := db.Where(`upstream = 'local' AND email_verified = ? AND last_login_at = 0 AND created_at < ?
+			if err := db.Where(`realm = ? AND upstream = 'local' AND email_verified = ? AND last_login_at = 0 AND created_at < ?
 			AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM sessions x WHERE x.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = users.id)
 			AND NOT EXISTS (SELECT 1 FROM email_tokens e WHERE e.user_id = users.id AND e.expires_at > ? AND e.used_at IS NULL
 				AND (e.kind = 'invite' OR (e.created_at > ? AND users.created_at > ?)))`,
-				false, before, t, t-3600, before-30*86400).Delete(&User{}).Error; err != nil {
+				s.realm, false, before, t, t-3600, before-30*86400).Delete(&User{}).Error; err != nil {
 				return err
 			}
 			// What belonged to them goes too (the email links, a password set by an invite).

@@ -10,7 +10,8 @@
 //	gatehouse audit  [--event NAME] [--limit N] [--json]
 //	gatehouse health                 exit 0 if the local server answers /healthz
 //
-// Every command reads --config (default $GATEHOUSE_CONFIG, else gatehouse.yaml).
+// Every command reads --config (default $GATEHOUSE_CONFIG, else gatehouse.yaml). With several
+// realms, users, grants and audit act on the realm --realm names.
 package main
 
 import (
@@ -21,7 +22,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -45,13 +45,62 @@ func main() {
 	}
 }
 
+// newServer builds the server of one realm, over the realm's part of the store.
 func newServer(cfg *config.Config, st *store.Store, log *slog.Logger) (*server.Server, *keys.Set, error) {
 	ks, err := keys.Load(cfg.Signing.KeysDir, cfg.Signing.Algs(), cfg.Signing.DefaultAlg(), cfg.Signing.Previous())
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("realm %s: %w", cfg.RealmID(), err)
 	}
-	srv, err := server.New(cfg, st, ks, server.Options{UI: ui.FS(), Logger: log})
-	return srv, ks, err
+	srv, err := server.New(cfg, st.Realm(cfg.RealmID()), ks, server.Options{UI: ui.FS(), Logger: log})
+	if err != nil {
+		return nil, nil, fmt.Errorf("realm %s: %w", cfg.RealmID(), err)
+	}
+	return srv, ks, nil
+}
+
+// handler is what serve runs: one realm's server, or a router over several.
+type handler interface {
+	http.Handler
+	Prune(context.Context) error
+}
+
+func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger) (handler, error) {
+	realms := cfg.Realms()
+	if len(realms) == 1 {
+		srv, ks, err := newServer(realms[0], st, log)
+		if err == nil {
+			log.Info("realm", "realm", realms[0].RealmID(), "issuer", realms[0].Issuer, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
+		}
+		return srv, err
+	}
+	var servers []*server.Server
+	for _, rc := range realms {
+		srv, ks, err := newServer(rc, st, log.With("realm", rc.RealmID()))
+		if err != nil {
+			return nil, err
+		}
+		log.Info("realm", "realm", rc.RealmID(), "issuer", rc.Issuer, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
+		servers = append(servers, srv)
+	}
+	return server.NewRouter(servers...)
+}
+
+// pickRealm is the realm a command acts on: the one --realm names, else the only one.
+func pickRealm(cfg *config.Config, id string) (*config.Config, error) {
+	if id != "" {
+		if r := cfg.Realm(id); r != nil {
+			return r, nil
+		}
+		return nil, fmt.Errorf("no realm %q in the config", id)
+	}
+	if realms := cfg.Realms(); len(realms) == 1 {
+		return realms[0], nil
+	}
+	ids := []string{}
+	for _, r := range cfg.Realms() {
+		ids = append(ids, r.RealmID())
+	}
+	return nil, fmt.Errorf("the config has several realms (%s): choose one with --realm", strings.Join(ids, ", "))
 }
 
 func usage() error {
@@ -72,7 +121,14 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("ok: issuer %s, %s database, %d upstream(s), %d client(s), %d resource(s)\n", cfg.Issuer, cfg.DatabaseKind(), len(cfg.Upstreams), len(cfg.Clients), len(cfg.Resources))
+		if len(cfg.Realms()) == 1 {
+			fmt.Printf("ok: issuer %s, %s database, %d upstream(s), %d client(s), %d resource(s)\n", cfg.Issuer, cfg.DatabaseKind(), len(cfg.Upstreams), len(cfg.Clients), len(cfg.Resources))
+			return nil
+		}
+		fmt.Printf("ok: %d realms, %s database\n", len(cfg.Realms()), cfg.DatabaseKind())
+		for _, r := range cfg.Realms() {
+			fmt.Printf("  %s: issuer %s, %d upstream(s), %d client(s), %d resource(s)\n", r.RealmID(), r.Issuer, len(r.Upstreams), len(r.Clients), len(r.Resources))
+		}
 		return nil
 	case "keygen":
 		if len(rest) != 2 || strings.HasPrefix(rest[0], "-") || strings.HasPrefix(rest[1], "-") {
@@ -111,9 +167,8 @@ func run(args []string) error {
 			return err
 		}
 		_, port, _ := strings.Cut(cfg.Listen, ":")
-		iu, _ := url.Parse(cfg.Issuer)
 		c := &http.Client{Timeout: 3 * time.Second}
-		res, err := c.Get("http://127.0.0.1:" + port + strings.TrimSuffix(iu.Path, "/") + "/healthz")
+		res, err := c.Get("http://127.0.0.1:" + port + server.HealthPath(cfg))
 		if err != nil {
 			return err
 		}
@@ -222,7 +277,7 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
-	srv, ks, err := newServer(cfg, st, log)
+	srv, err := newHandler(cfg, st, log)
 	if err != nil {
 		return err
 	}
@@ -253,7 +308,7 @@ func serve(args []string) error {
 	}()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.ListenAndServe() }()
-	log.Info("gatehouse listening", "addr", cfg.Listen, "issuer", cfg.Issuer, "version", version, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
+	log.Info("gatehouse listening", "addr", cfg.Listen, "realms", len(cfg.Realms()), "version", version)
 	select {
 	case err := <-errc:
 		return err
@@ -273,6 +328,7 @@ func withStore(args []string, fn func(*store.Store, *flag.FlagSet) error, setup 
 func withServer(args []string, fn func(*store.Store, *server.Server, *flag.FlagSet) error, setup func(*flag.FlagSet), needServer bool) error {
 	fs := flag.NewFlagSet("gatehouse", flag.ContinueOnError)
 	path := configFlag(fs)
+	realm := fs.String("realm", "", "the realm to act on (needed when the config has several)")
 	if setup != nil {
 		setup(fs)
 	}
@@ -283,14 +339,18 @@ func withServer(args []string, fn func(*store.Store, *server.Server, *flag.FlagS
 	if err != nil {
 		return err
 	}
-	st, err := openStore(cfg)
+	if cfg, err = pickRealm(cfg, *realm); err != nil {
+		return err
+	}
+	root, err := openStore(cfg)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer root.Close()
+	st := root.Realm(cfg.RealmID())
 	var srv *server.Server
 	if needServer {
-		if srv, _, err = newServer(cfg, st, slog.New(slog.DiscardHandler)); err != nil {
+		if srv, _, err = newServer(cfg, root, slog.New(slog.DiscardHandler)); err != nil {
 			return err
 		}
 	}
