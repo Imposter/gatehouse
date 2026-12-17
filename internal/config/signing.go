@@ -60,7 +60,13 @@ func (c *Config) finishSigning(baseDir string) error {
 	if !slices.Contains(s.algs, a) {
 		return fmt.Errorf("signing.default %s is not in signing.algorithms", a)
 	}
-	def(&s.KeysDir, filepath.Join(c.DataDir, "keys"))
+	// The default realm keeps its keys where a configuration without realms always has;
+	// every other realm has a directory of its own.
+	if c.realmID == "" || c.realmID == DefaultRealm {
+		def(&s.KeysDir, filepath.Join(c.DataDir, "keys"))
+	} else {
+		def(&s.KeysDir, filepath.Join(c.DataDir, "realms", c.realmID, "keys"))
+	}
 	if !filepath.IsAbs(s.KeysDir) {
 		s.KeysDir = filepath.Join(baseDir, s.KeysDir)
 	}

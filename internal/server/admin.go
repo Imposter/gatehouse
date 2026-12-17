@@ -14,7 +14,7 @@ import (
 func (s *Server) requireAdmin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || !s.cfg.Admin.Check(token) {
+		if !ok || !s.cfg.AdminCheck(token) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="gatehouse-admin"`)
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "unauthorized"})
 			return

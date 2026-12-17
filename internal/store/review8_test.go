@@ -73,6 +73,13 @@ func r8OldStore(t *testing.T) (database string, users []*User) {
 		t.Fatal(err)
 	}
 	defer old.Close()
+	// The store's methods write realm columns (migration 009, which comes after the repair
+	// these tests are about): add them as 009 does, so the seed can go through those methods.
+	for _, tbl := range realmTables009 {
+		if err := old.db.Exec(`ALTER TABLE ` + tbl + ` ADD COLUMN realm TEXT NOT NULL DEFAULT 'default'`).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
 		u, _ := r7Seed(t, old)

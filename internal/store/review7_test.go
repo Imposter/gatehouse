@@ -178,7 +178,7 @@ func TestDCREvictsRegistrantsOwnFirst(t *testing.T) {
 	ctx := context.Background()
 	old := now() - 2*dcrGrace
 	mk := func(id, source string, created int64) {
-		if err := s.db.Create(&DCRClient{ClientID: id, Metadata: json.RawMessage(`{}`), CreatedAt: created, Source: source, SourceWide: "w-" + source}).Error; err != nil {
+		if err := s.db.Create(&DCRClient{ClientID: id, Realm: DefaultRealm, Metadata: json.RawMessage(`{}`), CreatedAt: created, Source: source, SourceWide: "w-" + source}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}

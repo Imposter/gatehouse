@@ -272,7 +272,7 @@ func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit i
 		t := now()
 		count := func(where string, args ...any) (int, error) {
 			var n int64
-			q := tx.Model(&DCRClient{})
+			q := tx.Model(&DCRClient{}).Where("realm = ?", s.realm)
 			if where != "" {
 				q = q.Where(where, args...)
 			}
@@ -281,7 +281,7 @@ func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit i
 		}
 		// evict removes the first unused client past its grace that matches, in order.
 		evict := func(where string, args []any, first *clause.Expr) (bool, error) {
-			oldest := tx.Model(&DCRClient{}).Select("client_id").Where("used_at IS NULL AND created_at < ?", t-dcrGrace)
+			oldest := tx.Model(&DCRClient{}).Select("client_id").Where("realm = ? AND used_at IS NULL AND created_at < ?", s.realm, t-dcrGrace)
 			if where != "" {
 				oldest = oldest.Where(where, args...)
 			}
@@ -300,7 +300,7 @@ func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit i
 			if id == "" {
 				return false, nil
 			}
-			res := tx.Where("client_id = ?", id).Delete(&DCRClient{})
+			res := tx.Where("client_id = ? AND realm = ?", id, s.realm).Delete(&DCRClient{})
 			return res.RowsAffected > 0, res.Error
 		}
 		for _, lim := range []struct {
@@ -340,7 +340,7 @@ func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit i
 			}
 		}
 		row := *c
-		row.CreatedAt, row.UsedAt, row.Source, row.SourceWide = t, nil, source, wide
+		row.Realm, row.CreatedAt, row.UsedAt, row.Source, row.SourceWide = s.realm, t, nil, source, wide
 		return tx.Create(&row).Error
 	})
 }

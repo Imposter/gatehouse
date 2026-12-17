@@ -303,6 +303,9 @@ type Config struct {
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
 
+	realmID        string
+	realms         []*Config
+	serverAdmin    *Admin
 	issuerPath     string
 	clients        map[string]*Client
 	resources      map[string]*Resource
@@ -335,12 +338,33 @@ func Parse(raw []byte, baseDir string) (*Config, error) {
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("config references unset environment variables: %s", strings.Join(missing, ", "))
 	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(expanded), &doc); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	if len(doc.Content) == 1 && doc.Content[0].Kind == yaml.MappingNode {
+		root := doc.Content[0]
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if root.Content[i].Value == "realms" {
+				realms := resolve(root.Content[i+1])
+				if err := checkRealmsFields(root, realms); err != nil {
+					return nil, fmt.Errorf("config: %w", err)
+				}
+				c, err := parseRealms(root, realms, baseDir)
+				if err != nil {
+					return nil, fmt.Errorf("config: %w", err)
+				}
+				return c, nil
+			}
+		}
+	}
 	var c Config
 	dec := yaml.NewDecoder(strings.NewReader(expanded))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
+	c.realmID = DefaultRealm
 	if err := c.finish(baseDir); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
@@ -630,22 +654,29 @@ func (c *Config) finish(baseDir string) error {
 		}
 	}
 
+	if err := c.Admin.finish(baseDir); err != nil {
+		return fmt.Errorf("admin: %w", err)
+	}
+	return nil
+}
+
+func (a *Admin) finish(baseDir string) error {
 	switch {
-	case c.Admin.TokenHash != "" && c.Admin.TokenFile != "":
-		return errors.New("admin: set token_hash or token_file, not both")
-	case c.Admin.TokenHash != "":
-		d, err := parseDigest(c.Admin.TokenHash)
+	case a.TokenHash != "" && a.TokenFile != "":
+		return errors.New("set token_hash or token_file, not both")
+	case a.TokenHash != "":
+		d, err := parseDigest(a.TokenHash)
 		if err != nil {
-			return fmt.Errorf("admin: %w", err)
+			return err
 		}
-		c.Admin.digest = d
-	case c.Admin.TokenFile != "":
-		s, err := readSecretFile(baseDir, c.Admin.TokenFile)
+		a.digest = d
+	case a.TokenFile != "":
+		s, err := readSecretFile(baseDir, a.TokenFile)
 		if err != nil {
-			return fmt.Errorf("admin: %w", err)
+			return err
 		}
 		sum := sha256.Sum256([]byte(s))
-		c.Admin.digest = sum[:]
+		a.digest = sum[:]
 	}
 	return nil
 }

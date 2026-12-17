@@ -17,7 +17,7 @@ Gatehouse reads one YAML file. [`gatehouse.example.yaml`](../gatehouse.example.y
 
 | Key | Default | |
 |---|---|---|
-| `issuer` | required | The public URL. https, or http for localhost only. It may have a path (`https://example.com/auth`). Every endpoint lives under it. ASCII letters, digits and `- . _ ~ / %` only, so links in emails read the same as where they go: write an internationalised domain in punycode (`xn--...`). |
+| `issuer` | required | The public URL (with [realms](#realms), each realm has its own). https, or http for localhost only. It may have a path (`https://example.com/auth`). Every endpoint lives under it. ASCII letters, digits and `- . _ ~ / %` only, so links in emails read the same as where they go: write an internationalised domain in punycode (`xn--...`). |
 | `listen` | `:8080` | |
 | `data_dir` | `data` | Holds the SQLite database, the keys and `secret.key`. |
 | `database` | `<data_dir>/gatehouse.db` | A SQLite file, or a PostgreSQL URL such as `postgres://gatehouse:${DB_PASSWORD}@db.internal/gatehouse?sslmode=verify-full`. See [Databases](#databases). |
@@ -63,6 +63,79 @@ database: postgres://gatehouse:${DB_PASSWORD}@db.internal:5432/gatehouse?sslmode
 
 `gatehouse check-config` says which kind of database a config uses. The CLI's admin commands
 use the same database, so they work from any host that can reach it.
+
+## Realms
+
+A realm is a tenant: its own issuer, signing keys, upstreams, clients, resources, roles,
+users, sessions, grants, admin token and audit log. One Gatehouse can serve several realms
+from one listener and one database. A config without `realms` is one realm, `default`.
+
+```yaml
+listen: ":8080"
+database: postgres://gatehouse:${DB_PASSWORD}@db.internal/gatehouse?sslmode=verify-full
+smtp: {host: smtp.example.com, from: "Sign-in <id@example.com>"}
+upstreams:
+  - {id: google, issuer: https://accounts.google.com, client_id: ..., client_secret_file: google.secret}
+admin: {token_hash: "sha256:..."}          # works in every realm
+
+realms:
+  - id: default
+    issuer: https://id.example.com
+    clients: [...]
+  - id: acme
+    issuer: https://id.example.com/realms/acme   # or https://acme.example.com
+    local: {signup: domains, signup_domains: [acme.example]}
+    admin: {token_hash: "sha256:..."}      # acme's own admin token
+    clients: [...]
+    roles: {admin: {emails: [ops@acme.example]}}
+```
+
+**Inheritance.** Every setting at the top level is inherited by each realm, which can
+override it. Mappings are merged key by key (a realm's `tokens: {access_ttl: 5m}` keeps the
+other token settings), and anything else, a list or a value, is replaced (a realm's
+`upstreams` replaces the whole list; `upstreams: []` gives it none).
+
+**What goes where.**
+
+| | |
+|---|---|
+| Top level only | `listen`, `data_dir`, `database`, `secret_key_file`, `trusted_proxies`, `rate_limits`, `ui.dir`, `ui.themes_dir`. |
+| Realms only | `issuer`, `clients`, `resources`, `roles`, `signing.keys_dir`, `signing.previous_keys`. With `realms`, these are refused at the top level. |
+| `admin` | At the top level, a token for the admin API of every realm. In a realm, a token for that realm only. |
+| Everything else | Inherited, and can be set per realm: `upstreams`, `signing.algorithms`, `signing.default`, `local`, `passkeys`, `account`, `smtp`, `cimd`, `dcr`, `tokens`, `ui.theme`. |
+
+**Realm IDs** are 1-63 lowercase letters, digits, `-` and `_`. The ID names the realm in
+the database, so don't rename one: its users stay under the old ID. Data from before realms
+existed is in realm `default`, so to add realms to a running Gatehouse, keep the current
+issuer as a realm with `id: default`. Removing a realm from the config stops serving it,
+but its data stays in the database.
+
+**Issuers.** Each realm needs its own issuer. Realms can share a host and differ by path
+(`https://id.example.com` and `https://id.example.com/realms/acme`) or have hosts of their own.
+When the hosts differ, requests are routed by host as well as path, so a reverse proxy in
+front must pass the `Host` header on. Realms are told apart by host name and path, never by
+port. A realm can't sit directly under another's path at one of that realm's own routes
+(`/token`, `/ui`, `/api` and so on). `/healthz` answers for the whole server on any host.
+
+**Keys.** Each realm signs with its own keys, so a token from one realm never verifies at
+another. The `default` realm keeps its keys in `<data_dir>/keys`, as without realms; other
+realms use `<data_dir>/realms/<id>/keys`. Two realms can't share a `keys_dir`.
+
+**What is separate.** Users belong to one realm. The same Google account, or the same
+email address, makes a separate account in each realm, with its own password, factors and
+sessions, and nothing one realm issues (a session, code, refresh token, email link or
+registered client) is accepted by another. Each realm's cookies have their own name
+(`gh_session-<id>`; `default` keeps `gh_session`). A client ID only has to be unique within
+its realm.
+
+**What is shared.** The database, `secret.key` (which encrypts TOTP secrets), the rate
+limits and hourly email quota (counted across all realms, so adding realms doesn't multiply
+them) and the fetched client metadata documents (each realm still applies its own `cimd` rules to them). Passkeys
+are bound to `passkeys.rp_id`, the issuer's host by default, so realms on one host offer the
+same passkeys in the browser. A realm only accepts its own users' passkeys, though.
+
+The CLI's `users`, `grants` and `audit` commands act on one realm: pass `--realm ID` when
+the config has several (see [Administration](admin.md)).
 
 ## Upstreams
 
@@ -304,4 +377,6 @@ These limits are per client IP, per minute.
 | `admin.token_hash` | `sha256:<hex>` of the admin bearer token, from `gatehouse secret`. |
 | `admin.token_file` | Or the plaintext token, in a file. |
 
-Without either, the admin API is off. The CLI works regardless.
+Without either, the admin API is off. The CLI works regardless. With [realms](#realms), the
+top-level `admin` is a token for every realm's admin API, and a realm's own `admin` is a
+token for that realm only.
