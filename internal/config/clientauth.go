@@ -30,6 +30,8 @@ const (
 	GrantAuthCode       = "authorization_code"
 	GrantRefresh        = "refresh_token"
 	GrantClientCreds    = "client_credentials"
+	GrantTokenExchange  = "urn:ietf:params:oauth:grant-type:token-exchange" // RFC 8693
+	GrantDeviceCode     = "urn:ietf:params:oauth:grant-type:device_code"    // RFC 8628
 	authSecretJWTRefuse = "client_secret_jwt"
 )
 
@@ -190,17 +192,17 @@ func (c *Config) finishClientAuth(cl *Client) error {
 	seen := map[string]bool{}
 	for _, g := range cl.GrantTypes {
 		switch g {
-		case GrantAuthCode, GrantRefresh, GrantClientCreds:
+		case GrantAuthCode, GrantRefresh, GrantClientCreds, GrantTokenExchange, GrantDeviceCode:
 		default:
-			return fmt.Errorf("grant_types: %q is not supported (authorization_code, refresh_token, client_credentials)", g)
+			return fmt.Errorf("grant_types: %q is not supported (authorization_code, refresh_token, client_credentials, %s, %s)", g, GrantTokenExchange, GrantDeviceCode)
 		}
 		if seen[g] {
 			return fmt.Errorf("grant_types: %s is listed twice", g)
 		}
 		seen[g] = true
 	}
-	if seen[GrantRefresh] && !seen[GrantAuthCode] {
-		return errors.New("grant_types: refresh_token needs authorization_code")
+	if seen[GrantRefresh] && !seen[GrantAuthCode] && !seen[GrantDeviceCode] {
+		return errors.New("grant_types: refresh_token needs authorization_code or the device code grant")
 	}
 	if cl.JWKS != nil {
 		raw, err := json.Marshal(cl.JWKS)
@@ -295,6 +297,59 @@ func (c *Config) finishClientAuth(cl *Client) error {
 		if len(cl.Resources) == 0 {
 			return errors.New("client_credentials needs resources: the APIs the client may call")
 		}
+	}
+	if seen[GrantTokenExchange] {
+		if m == AuthNone {
+			return errors.New("token exchange is for confidential clients only: give the client a secret, keys or a certificate")
+		}
+		if cl.TokenExchange == nil {
+			return errors.New("the token exchange grant needs token_exchange: which clients' tokens it may exchange, for which resources")
+		}
+	} else if cl.TokenExchange != nil {
+		return fmt.Errorf("token_exchange needs %s in grant_types", GrantTokenExchange)
+	}
+	return nil
+}
+
+// TokenExchange is a client's token exchange policy (RFC 8693). Nothing is allowed unless
+// listed here.
+type TokenExchange struct {
+	// FromClients are the clients whose users' tokens this client may exchange.
+	FromClients []string `yaml:"from_clients"`
+	// Resources are the resources it may get the new tokens for.
+	Resources []string `yaml:"resources"`
+	// Impersonation allows an exchange without an actor_token: the new token is the
+	// user's own, with no act claim saying this client acts for them.
+	Impersonation bool `yaml:"impersonation"`
+}
+
+// finishTokenExchange checks a client's token_exchange policy, once every client and
+// resource is known.
+func (c *Config) finishTokenExchange(cl *Client) error {
+	x := cl.TokenExchange
+	if x == nil {
+		return nil
+	}
+	if len(x.FromClients) == 0 {
+		return errors.New("token_exchange.from_clients is empty: list the clients whose tokens may be exchanged")
+	}
+	for _, id := range x.FromClients {
+		if c.clients[id] == nil {
+			return fmt.Errorf("token_exchange.from_clients: %q is not a configured client", id)
+		}
+	}
+	if len(x.Resources) == 0 {
+		return errors.New("token_exchange.resources is empty: list the resources the new tokens may be for")
+	}
+	for i, res := range x.Resources {
+		u, err := CanonicalURL(res)
+		if err != nil || c.resources[u] == nil {
+			return fmt.Errorf("token_exchange.resources: %q is not configured", res)
+		}
+		if len(cl.Resources) > 0 && !slices.Contains(cl.Resources, u) {
+			return fmt.Errorf("token_exchange.resources: %s is not in the client's resources", u)
+		}
+		x.Resources[i] = u
 	}
 	return nil
 }

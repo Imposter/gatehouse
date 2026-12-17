@@ -326,6 +326,32 @@ type mailOutbox struct {
 
 func (mailOutbox) TableName() string { return "mail_outbox" }
 
+// DeviceCode is a device authorization (RFC 8628): a device waits, polling with the device
+// code, while the user enters the user code in a browser and approves. Both codes are
+// stored only as hashes (the user code's includes the realm, so it is unique per realm).
+// user_id and the sign-in fields are set when the user decides.
+type DeviceCode struct {
+	DeviceHash   string   `gorm:"column:device_hash;primaryKey"`
+	Realm        string   `gorm:"column:realm;not null"`
+	UserCodeHash string   `gorm:"column:user_code_hash;not null;uniqueIndex:device_codes_user_code"`
+	ClientID     string   `gorm:"column:client_id;not null"`
+	Scopes       []string `gorm:"column:scopes;not null;serializer:json;type:text"`
+	Resource     string   `gorm:"column:resource;not null;default:''"`
+	Interval     int64    `gorm:"column:interval_seconds;not null"`
+	LastPolledAt int64    `gorm:"column:last_polled_at;not null;default:0"`
+	CreatedAt    int64    `gorm:"column:created_at;not null;autoCreateTime:false"`
+	ExpiresAt    int64    `gorm:"column:expires_at;not null;index:device_codes_expires"`
+	Status       string   `gorm:"column:status;not null"` // pending, approved or denied
+	UserID       string   `gorm:"column:user_id;not null;default:'';index:device_codes_user"`
+	SessionHash  string   `gorm:"column:session_hash;not null;default:''"`
+	AuthTime     int64    `gorm:"column:auth_time;not null;default:0"`
+	AMR          string   `gorm:"column:amr;not null;default:''"`
+	UsedAt       *int64   `gorm:"column:used_at"`
+	GrantID      string   `gorm:"column:grant_id;not null;default:''"`
+}
+
+func (DeviceCode) TableName() string { return "device_codes" }
+
 // userTables are the tables whose rows belong to a user (user_id references users (id)).
 var userTables = []string{"sessions", "grants", "consents", "identities", "passwords", "totp",
 	"recovery_codes", "passkeys", "email_tokens", "login_throttle", "login_sources"}
@@ -335,5 +361,5 @@ var models = []any{
 	&User{}, &Session{}, &Interaction{}, &AuthCode{}, &Grant{}, &refreshToken{}, &consent{},
 	&DCRClient{}, &cimdCache{}, &auditRow{}, &Identity{}, &password{}, &totp{}, &recoveryCode{},
 	&passkeyRow{}, &emailToken{}, &challenge{}, &loginThrottle{}, &loginSource{},
-	&usedJTI{}, &mailOutbox{},
+	&usedJTI{}, &mailOutbox{}, &DeviceCode{},
 }

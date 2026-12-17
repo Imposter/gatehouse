@@ -45,6 +45,16 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
   registered name; self-signed ones must hold a registered key.
 - Only confidential clients may introspect tokens, and see their own. Resource servers see
   only access tokens issued for them.
+- Token exchange is refused unless the exchanging client is confidential and its
+  `token_exchange` policy names both the client the user's token came from and the target
+  resource. Without an `actor_token` (an active token of the exchanging client's own) it is
+  impersonation, refused unless the policy allows it. The new token can't outlive the one
+  exchanged, ends with the user's grant, and carries no refresh token.
+- Device codes and user codes are stored hashed. User codes are eight characters from a
+  20-letter alphabet (about 34 bits), expire after 10 minutes, and each network may enter 10
+  wrong ones a minute. The approval page always shows the client and a warning against codes
+  someone else sent, and is never skipped (RFC 8628 §5.4). Polling faster than the interval
+  gets `slow_down`, and a device code works once.
 
 ## Browser
 

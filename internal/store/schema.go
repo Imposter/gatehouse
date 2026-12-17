@@ -190,6 +190,32 @@ var migrations = []*gormigrate.Migration{
 			return tx.Table("mail_outbox").Migrator().CreateTable(&mailOutbox{})
 		},
 	},
+	{
+		// Device authorizations (RFC 8628).
+		ID: "012_device_codes",
+		Migrate: func(tx *gorm.DB) error {
+			type device012 struct {
+				DeviceHash   string   `gorm:"column:device_hash;primaryKey"`
+				Realm        string   `gorm:"column:realm;not null"`
+				UserCodeHash string   `gorm:"column:user_code_hash;not null;uniqueIndex:device_codes_user_code"`
+				ClientID     string   `gorm:"column:client_id;not null"`
+				Scopes       []string `gorm:"column:scopes;not null;serializer:json;type:text"`
+				Resource     string   `gorm:"column:resource;not null;default:''"`
+				Interval     int64    `gorm:"column:interval_seconds;not null"`
+				LastPolledAt int64    `gorm:"column:last_polled_at;not null;default:0"`
+				CreatedAt    int64    `gorm:"column:created_at;not null;autoCreateTime:false"`
+				ExpiresAt    int64    `gorm:"column:expires_at;not null;index:device_codes_expires"`
+				Status       string   `gorm:"column:status;not null"`
+				UserID       string   `gorm:"column:user_id;not null;default:'';index:device_codes_user"`
+				SessionHash  string   `gorm:"column:session_hash;not null;default:''"`
+				AuthTime     int64    `gorm:"column:auth_time;not null;default:0"`
+				AMR          string   `gorm:"column:amr;not null;default:''"`
+				UsedAt       *int64   `gorm:"column:used_at"`
+				GrantID      string   `gorm:"column:grant_id;not null;default:''"`
+			}
+			return tx.Table("device_codes").AutoMigrate(&device012{})
+		},
+	},
 }
 
 // addUserReferences is migration 007. The tables are listed here, not taken from the

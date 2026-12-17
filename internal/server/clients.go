@@ -40,11 +40,12 @@ type client struct {
 	Theme                  string
 	SigningAlg             string // for ID tokens, and access tokens without a resource; "" = default
 	GrantTypes             []string
-	AuthMethods            []string            // token endpoint authentication methods it may use
-	JWKS                   *jose.JSONWebKeySet // its public keys, inline
-	JWKSURI                string              // or where it publishes them
-	TLSKind, TLSValue      string              // the certificate identity of a tls_client_auth client
-	BoundTokens            bool                // access tokens bound to its certificate (RFC 8705)
+	AuthMethods            []string              // token endpoint authentication methods it may use
+	JWKS                   *jose.JSONWebKeySet   // its public keys, inline
+	JWKSURI                string                // or where it publishes them
+	TLSKind, TLSValue      string                // the certificate identity of a tls_client_auth client
+	BoundTokens            bool                  // access tokens bound to its certificate (RFC 8705)
+	Exchange               *config.TokenExchange // its token exchange policy (RFC 8693), or nil
 	public                 bool
 	checkSecret            func(string) bool
 }
@@ -68,8 +69,8 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			ExtraScopes: c.Scopes, Resources: c.Resources, Access: c.Access,
 			FirstParty: c.FirstParty, Theme: c.Theme, SigningAlg: c.SigningAlg,
 			GrantTypes: c.GrantTypes, AuthMethods: c.AuthMethods(), JWKS: c.KeySet(), JWKSURI: c.JWKSURI,
-			BoundTokens: c.CertificateBoundTokens,
-			public:      c.Public(), checkSecret: c.CheckSecret,
+			BoundTokens: c.CertificateBoundTokens, Exchange: c.TokenExchange,
+			public: c.Public(), checkSecret: c.CheckSecret,
 		}
 		cl.TLSKind, cl.TLSValue = c.TLSIdentity()
 		return cl, nil
