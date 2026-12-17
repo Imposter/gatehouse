@@ -139,6 +139,23 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 			"password_min_length": s.cfg.Local.PasswordMinLength,
 		}
 		out["passkeys"] = s.cfg.PasskeysEnabled()
+	case ix.Kind == "device":
+		u, err := s.store.User(r.Context(), ix.UserID)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
+			return
+		}
+		if _, err := s.store.PendingDevice(r.Context(), ix.Params.DeviceCode); err != nil {
+			writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
+			return
+		}
+		out["stage"] = "device"
+		out["user"] = toAPIUser(u)
+		out["scopes"] = ix.Params.Scopes
+		out["csrf"] = ix.CSRF
+		if res != nil {
+			out["resource"] = apiResource{URL: res.URL, Name: res.DisplayName()}
+		}
 	case ix.Kind == "authorize":
 		u, err := s.store.User(r.Context(), ix.UserID)
 		if err != nil {

@@ -160,7 +160,7 @@ func (s *Server) introspect(ctx context.Context, caller *introspector, token str
 		return s.introspectRefresh(ctx, caller, st)
 	}
 	c, err := s.verifyAccess(token)
-	if err != nil || c.NotBefore > time.Now().Unix()+30 {
+	if err != nil {
 		return nil
 	}
 	switch {
@@ -169,28 +169,8 @@ func (s *Server) introspect(ctx context.Context, caller *introspector, token str
 	default:
 		return nil
 	}
-	if c.Audience != c.ClientID && s.cfg.Resource(c.Audience) == nil {
-		return nil // a resource no longer configured
-	}
-	if c.isClientToken() {
-		if c.Subject != c.ClientID {
-			return nil
-		}
-		if revoked, err := s.store.JTIRecorded(ctx, store.JTIRevoked, c.ClientID, c.JTI); err != nil || revoked {
-			return nil
-		}
-		cl, err := s.resolveClient(ctx, c.ClientID)
-		if err != nil || !cl.allowsGrant(config.GrantClientCreds) {
-			return nil
-		}
-	} else {
-		g, err := s.store.Grant(ctx, c.GrantID)
-		if err != nil || g.RevokedAt != nil || g.ClientID != c.ClientID || g.UserID != c.Subject {
-			return nil
-		}
-		if u, err := s.store.User(ctx, c.Subject); err != nil || u.Disabled {
-			return nil
-		}
+	if !s.accessActive(ctx, c) {
+		return nil
 	}
 	out := map[string]any{
 		"active": true, "token_type": "Bearer", "iss": c.Issuer, "sub": c.Subject, "aud": c.Audience,
@@ -208,7 +188,51 @@ func (s *Server) introspect(ctx context.Context, caller *introspector, token str
 	if c.Cnf != nil {
 		out["cnf"] = c.Cnf
 	}
+	if c.Act != nil {
+		out["act"] = c.Act
+	}
 	return out
+}
+
+// accessActive reports whether one of our access tokens (already verified) is still good:
+// its resource still configured, and its grant live and user enabled, or for a client's own
+// token, the client still allowed the grant and the token not revoked. A token from a token
+// exchange (its grant is another client's) also needs its client still allowed to exchange
+// tokens, and not to have revoked it.
+func (s *Server) accessActive(ctx context.Context, c *AccessClaims) bool {
+	if c.NotBefore > time.Now().Unix()+30 {
+		return false
+	}
+	if c.Audience != c.ClientID && s.cfg.Resource(c.Audience) == nil {
+		return false // a resource no longer configured
+	}
+	if c.isClientToken() {
+		if c.Subject != c.ClientID {
+			return false
+		}
+		if revoked, err := s.store.JTIRecorded(ctx, store.JTIRevoked, c.ClientID, c.JTI); err != nil || revoked {
+			return false
+		}
+		cl, err := s.resolveClient(ctx, c.ClientID)
+		return err == nil && cl.allowsGrant(config.GrantClientCreds)
+	}
+	g, err := s.store.Grant(ctx, c.GrantID)
+	if err != nil || g.RevokedAt != nil || g.UserID != c.Subject {
+		return false
+	}
+	if u, err := s.store.User(ctx, c.Subject); err != nil || u.Disabled {
+		return false
+	}
+	if g.ClientID != c.ClientID {
+		if revoked, err := s.store.JTIRecorded(ctx, store.JTIRevoked, c.ClientID, c.JTI); err != nil || revoked {
+			return false
+		}
+		cl, err := s.resolveClient(ctx, c.ClientID)
+		if err != nil || !cl.allowsGrant(config.GrantTokenExchange) || cl.Exchange == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // introspectRefresh: a refresh token is visible to the client it was issued to only.

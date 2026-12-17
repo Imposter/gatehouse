@@ -52,7 +52,8 @@ and **passkeys**. TOTP and passkeys work as second factors, with recovery codes.
 **OAuth 2.1, OpenID Connect**, resource indicators (**RFC 8707**), client metadata documents,
 dynamic registration and protected resource metadata (**RFC 9728**) for your APIs. For
 services: **client credentials**, **`private_key_jwt`**, **mTLS** client auth and bound tokens
-(**RFC 8705**) and **introspection** (**RFC 7662**).
+(**RFC 8705**), **introspection** (**RFC 7662**) and **token exchange** (**RFC 8693**). For
+TVs and CLIs: **device authorization** (**RFC 8628**).
 
 </td>
 </tr>

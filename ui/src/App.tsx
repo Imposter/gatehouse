@@ -9,6 +9,7 @@ import { Account } from "./pages/Account";
 import { ErrorPage } from "./pages/ErrorPage";
 import { Signup } from "./pages/Signup";
 import { Forgot, Reset, Verify } from "./pages/Links";
+import { DeviceApprove, DeviceEntry } from "./pages/Device";
 import { api, ApiError, type Interaction } from "./api";
 
 interface Ctx {
@@ -62,6 +63,8 @@ function Router() {
       return <Verify />;
     case "account":
       return <Account />;
+    case "device":
+      return new URLSearchParams(window.location.search).has("i") ? <InteractionPage /> : <DeviceEntry />;
     case "error":
       return <ErrorPage code={new URLSearchParams(window.location.search).get("code") ?? "server_error"} />;
     default:
@@ -100,6 +103,8 @@ function InteractionPage() {
       return <Consent ix={ix} id={id} />;
     case "logout":
       return <Logout ix={ix} id={id} />;
+    case "device":
+      return <DeviceApprove ix={ix} id={id} />;
   }
 }
 

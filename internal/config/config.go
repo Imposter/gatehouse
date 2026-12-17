@@ -132,9 +132,13 @@ type Client struct {
 	// SigningAlg signs this client's ID tokens (and its access tokens when no resource is
 	// requested). Default: signing.default.
 	SigningAlg string `yaml:"signing_alg"`
-	// GrantTypes the client may use: authorization_code, refresh_token and
-	// client_credentials. Default: authorization_code and refresh_token.
+	// GrantTypes the client may use: authorization_code, refresh_token,
+	// client_credentials, urn:ietf:params:oauth:grant-type:token-exchange and
+	// urn:ietf:params:oauth:grant-type:device_code. Default: authorization_code and
+	// refresh_token.
 	GrantTypes []string `yaml:"grant_types"`
+	// TokenExchange is the client's token exchange policy (RFC 8693).
+	TokenExchange *TokenExchange `yaml:"token_exchange"`
 	// TokenEndpointAuthMethod is how the client authenticates: none, client_secret_basic,
 	// client_secret_post, private_key_jwt, tls_client_auth or self_signed_tls_client_auth.
 	// Default: from what is set (a secret allows client_secret_basic and _post).
@@ -205,9 +209,11 @@ type Tokens struct {
 	RefreshSliding  Duration `yaml:"refresh_sliding_ttl"`
 	RefreshAbsolute Duration `yaml:"refresh_absolute_ttl"`
 	CodeTTL         Duration `yaml:"code_ttl"`
-	InteractionTTL  Duration `yaml:"interaction_ttl"`
-	SessionIdle     Duration `yaml:"session_idle_ttl"`
-	SessionMax      Duration `yaml:"session_max_ttl"`
+	// DeviceCodeTTL is how long a device authorization (RFC 8628) waits for the user.
+	DeviceCodeTTL  Duration `yaml:"device_code_ttl"`
+	InteractionTTL Duration `yaml:"interaction_ttl"`
+	SessionIdle    Duration `yaml:"session_idle_ttl"`
+	SessionMax     Duration `yaml:"session_max_ttl"`
 }
 
 type UI struct {
@@ -500,6 +506,7 @@ func (c *Config) finish(baseDir string) error {
 	def(&c.Tokens.RefreshSliding, Duration(14*24*time.Hour))
 	def(&c.Tokens.RefreshAbsolute, Duration(90*24*time.Hour))
 	def(&c.Tokens.CodeTTL, Duration(2*time.Minute))
+	def(&c.Tokens.DeviceCodeTTL, Duration(10*time.Minute))
 	def(&c.Tokens.InteractionTTL, Duration(15*time.Minute))
 	def(&c.Tokens.SessionIdle, Duration(24*time.Hour))
 	def(&c.Tokens.SessionMax, Duration(14*24*time.Hour))
@@ -649,15 +656,17 @@ func (c *Config) finish(baseDir string) error {
 		if err := c.finishClientAuth(cl); err != nil {
 			return fmt.Errorf("client %s: %w", cl.ID, err)
 		}
-		// Redirect URIs and an access rule are for clients that sign people in.
-		if cl.AllowsGrant(GrantAuthCode) {
-			if len(cl.RedirectURIs) == 0 {
+		// Redirect URIs and an access rule are for clients that sign people in (a device
+		// signs them in elsewhere, so needs no redirect URI).
+		if cl.AllowsGrant(GrantAuthCode) || cl.AllowsGrant(GrantDeviceCode) {
+			if len(cl.RedirectURIs) == 0 && cl.AllowsGrant(GrantAuthCode) {
 				return fmt.Errorf("client %s: redirect_uris is required", cl.ID)
 			}
 			if cl.Access == nil {
 				return fmt.Errorf("client %s: set access (emails, subjects, domains or any_user: true)", cl.ID)
 			}
-		} else if len(cl.RedirectURIs) > 0 || len(cl.PostLogoutRedirectURIs) > 0 || cl.FirstParty {
+		}
+		if !cl.AllowsGrant(GrantAuthCode) && (len(cl.RedirectURIs) > 0 || len(cl.PostLogoutRedirectURIs) > 0 || cl.FirstParty) {
 			return fmt.Errorf("client %s: redirect URIs and first_party are for clients with the authorization_code grant", cl.ID)
 		}
 		for _, ru := range append(slices.Clone(cl.RedirectURIs), cl.PostLogoutRedirectURIs...) {
@@ -675,6 +684,11 @@ func (c *Config) finish(baseDir string) error {
 		}
 		def(&cl.Name, cl.ID)
 		c.clients[cl.ID] = cl
+	}
+	for _, cl := range c.Clients {
+		if err := c.finishTokenExchange(cl); err != nil {
+			return fmt.Errorf("client %s: %w", cl.ID, err)
+		}
 	}
 	if err := c.finishIntrospection(baseDir); err != nil {
 		return err

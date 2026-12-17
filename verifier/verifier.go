@@ -50,6 +50,15 @@ type Claims struct {
 	Roles         []string         `json:"roles,omitempty"`
 	// Confirmation binds the token to a TLS client certificate (RFC 8705).
 	Confirmation *Confirmation `json:"cnf,omitempty"`
+	// Actor is set on a token from a token exchange (RFC 8693) in which a client acts for
+	// the user: who acts now, and in its own Actor who acted before it.
+	Actor *Actor `json:"act,omitempty"`
+}
+
+// Actor is the act claim of RFC 8693 §4.1.
+type Actor struct {
+	Subject string `json:"sub"`
+	Actor   *Actor `json:"act,omitempty"`
 }
 
 // Confirmation is the cnf claim of a certificate-bound token.

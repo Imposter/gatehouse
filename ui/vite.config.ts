@@ -15,7 +15,7 @@ export default defineConfig({
   server: {
     proxy: {
       // `npm run dev` against a local Gatehouse on :8080.
-      "^/(api|theme|login|callback|account|authorize|logout|resume|token|userinfo|revoke|jwks\\.json|healthz|\\.well-known)": "http://localhost:8080",
+      "^/(api|theme|login|callback|account|authorize|logout|resume|device|device_authorization|token|userinfo|revoke|jwks\\.json|healthz|\\.well-known)": "http://localhost:8080",
     },
   },
 });

@@ -321,7 +321,7 @@ func deleteUserRows(tx *gorm.DB, userID string) error {
 	if err := tx.Where("grant_id IN (?)", tx.Model(&Grant{}).Select("id").Where("user_id = ?", userID)).Delete(&refreshToken{}).Error; err != nil {
 		return err
 	}
-	for _, t := range append([]string{"auth_codes", "challenges"}, userTables...) {
+	for _, t := range append([]string{"auth_codes", "challenges", "device_codes"}, userTables...) {
 		if err := tx.Exec(`DELETE FROM `+t+` WHERE user_id = ?`, userID).Error; err != nil {
 			return err
 		}

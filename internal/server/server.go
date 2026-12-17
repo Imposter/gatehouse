@@ -133,6 +133,8 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		"api":       newLimiter(cfg.RateLimits.API),
 		"register":  newLimiter(cfg.RateLimits.Register),
 		"login":     newLimiter(cfg.RateLimits.Login),
+		// Wrong device user codes (counted only when wrong; see apiDeviceCode).
+		"device_guess": newLimiter(deviceGuessesPerMinute),
 	}
 	for _, name := range widerGroups {
 		l := s.limits[name]
@@ -216,6 +218,8 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	handle(p+"/token", cors(s.limit("token", http.HandlerFunc(s.handleToken))))
 	handle(p+"/revoke", cors(s.limit("token", http.HandlerFunc(s.handleRevoke))))
 	handle(p+"/introspect", s.limit("token", http.HandlerFunc(s.handleIntrospect)))
+	handle(p+"/device_authorization", cors(s.limit("token", http.HandlerFunc(s.handleDeviceAuthorization))))
+	handle("GET "+p+"/device", s.limit("authorize", http.HandlerFunc(s.handleDevicePage)))
 	handle(p+"/userinfo", cors(s.limit("api", http.HandlerFunc(s.handleUserinfo))))
 	handle(p+"/logout", s.limit("api", http.HandlerFunc(s.handleEndSession)))
 	if s.cfg.DCR.Enabled {
@@ -229,6 +233,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	api("GET "+p+"/api/v1/interactions/{id}", s.apiInteraction)
 	api("POST "+p+"/api/v1/interactions/{id}/consent", s.apiConsent)
 	api("POST "+p+"/api/v1/interactions/{id}/logout", s.apiLogoutConfirm)
+	api("POST "+p+"/api/v1/interactions/{id}/device", s.apiDeviceDecision)
 	api("GET "+p+"/api/v1/account", s.apiAccount)
 	api("DELETE "+p+"/api/v1/account/grants/{id}", s.apiAccountRevokeGrant)
 	api("DELETE "+p+"/api/v1/account/sessions/{id}", s.apiAccountRevokeSession)
@@ -243,6 +248,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	auth("POST "+p+"/api/v1/interactions/{id}/passkey/begin", s.apiPasskeyBegin)
 	auth("POST "+p+"/api/v1/interactions/{id}/passkey/finish", s.apiPasskeyFinish)
 	auth("POST "+p+"/api/v1/interactions/{id}/signup", s.apiSignup)
+	auth("POST "+p+"/api/v1/device", s.apiDeviceCode)
 	// Email links.
 	auth("POST "+p+"/api/v1/password/forgot", s.apiForgotPassword)
 	auth("POST "+p+"/api/v1/links/inspect", s.apiInspectLink)
