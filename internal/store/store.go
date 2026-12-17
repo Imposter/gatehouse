@@ -149,6 +149,19 @@ func (s *Store) CreateSession(ctx context.Context, userID, upstream, amr, userAg
 	return id, x, s.q(ctx).Omit(clause.Associations).Create(x).Error
 }
 
+// CreateImpersonation starts a session for userID that adminID (a console user) signs in
+// to as the user, for ttl. It counts as a sign-in now, by no method of the user's.
+func (s *Store) CreateImpersonation(ctx context.Context, userID, adminID, userAgent, ip string, ttl time.Duration) (string, *Session, error) {
+	id := NewSecret()
+	t := now()
+	if len(userAgent) > 256 {
+		userAgent = userAgent[:256]
+	}
+	x := &Session{IDHash: Hash(id), Realm: s.realm, UserID: userID, CSRF: NewSecret(), Upstream: "impersonation", AuthTime: t, CreatedAt: t, LastSeenAt: t,
+		ExpiresAt: t + int64(ttl.Seconds()), UserAgent: userAgent, IP: ip, ImpersonatorID: adminID}
+	return id, x, s.q(ctx).Omit(clause.Associations).Create(x).Error
+}
+
 // ActiveSession returns a live session by its cookie value, and refreshes its idle timer.
 func (s *Store) ActiveSession(ctx context.Context, cookie string, idle time.Duration) (*Session, *User, error) {
 	if cookie == "" {
@@ -647,9 +660,28 @@ func (s *Store) Audit(ctx context.Context, e *AuditEvent) error {
 }
 
 func (s *Store) AuditEvents(ctx context.Context, event string, limit int) ([]*AuditEvent, error) {
-	q := s.q(ctx).Where("realm = ?", s.realm).Order("id DESC").Limit(limit)
-	if event != "" {
-		q = q.Where("event = ?", event)
+	return s.AuditPage(ctx, AuditFilter{Event: event, Limit: limit})
+}
+
+// AuditFilter selects audit events: of one event name and one user (when set), older
+// than the event Before (an ID, for the next page), at most Limit, newest first.
+type AuditFilter struct {
+	Event, UserID string
+	Before        int64
+	Limit         int
+}
+
+// AuditPage lists audit events, newest first.
+func (s *Store) AuditPage(ctx context.Context, f AuditFilter) ([]*AuditEvent, error) {
+	q := s.q(ctx).Where("realm = ?", s.realm).Order("id DESC").Limit(f.Limit)
+	if f.Event != "" {
+		q = q.Where("event = ?", f.Event)
+	}
+	if f.UserID != "" {
+		q = q.Where("user_id = ?", f.UserID)
+	}
+	if f.Before > 0 {
+		q = q.Where("id < ?", f.Before)
 	}
 	var rows []auditRow
 	if err := q.Find(&rows).Error; err != nil {
@@ -757,4 +789,38 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 	}
 	// Clients of sessions that ended without a logout (they expired).
 	return db.Where("NOT EXISTS (SELECT 1 FROM sessions x WHERE x.id_hash = rp_sessions.session_hash AND x.revoked_at IS NULL AND x.expires_at > ?)", t).Delete(&rpSession{}).Error
+}
+
+// Counts are what the admin console's dashboard shows about the realm.
+type Counts struct {
+	Users         int64 `json:"users"`
+	DisabledUsers int64 `json:"disabled_users"`
+	Sessions      int64 `json:"active_sessions"`
+	Grants        int64 `json:"active_grants"`
+	Groups        int64 `json:"groups"`
+	Organizations int64 `json:"organizations"`
+}
+
+// Count counts the realm's users, live sessions and grants, groups and organizations.
+func (s *Store) Count(ctx context.Context) (Counts, error) {
+	var c Counts
+	t := now()
+	for _, q := range []struct {
+		n     *int64
+		model any
+		where string
+		args  []any
+	}{
+		{&c.Users, &User{}, "realm = ?", []any{s.realm}},
+		{&c.DisabledUsers, &User{}, "realm = ? AND disabled", []any{s.realm}},
+		{&c.Sessions, &Session{}, "realm = ? AND revoked_at IS NULL AND expires_at > ?", []any{s.realm, t}},
+		{&c.Grants, &Grant{}, "realm = ? AND revoked_at IS NULL AND absolute_expires_at > ?", []any{s.realm, t}},
+		{&c.Groups, &Group{}, "realm = ?", []any{s.realm}},
+		{&c.Organizations, &Organization{}, "realm = ?", []any{s.realm}},
+	} {
+		if err := s.q(ctx).Model(q.model).Where(q.where, q.args...).Count(q.n).Error; err != nil {
+			return c, err
+		}
+	}
+	return c, nil
 }

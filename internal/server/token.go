@@ -123,7 +123,9 @@ type idClaims struct {
 	OrgSlug        string         `json:"org_slug,omitempty"`
 	OrgName        string         `json:"org_name,omitempty"`
 	OrgRoles       []string       `json:"org_roles,omitempty"`
-	Extra          extraClaims    `json:"-"`
+	// Act names the console user acting for the subject (an impersonation).
+	Act   *actor      `json:"act,omitempty"`
+	Extra extraClaims `json:"-"`
 }
 
 func (c idClaims) MarshalJSON() ([]byte, error) {
@@ -159,7 +161,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cl, ok := s.authenticateClient(w, r, form, s.cfg.URL("/token"))
+	cl, ok := s.authenticateClient(w, r, form, s.cfg().URL("/token"))
 	if !ok {
 		return
 	}
@@ -239,7 +241,7 @@ func (s *Server) requestedResource(form url.Values, granted string) bool {
 	if len(vals) > 1 {
 		return false
 	}
-	res := s.cfg.Resource(vals[0])
+	res := s.cfg().Resource(vals[0])
 	return res != nil && res.URL == granted
 }
 
@@ -294,13 +296,14 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 	}
 	// A code is only as good as the sign-in it came from: once that session ends (signed
 	// out, or revoked by a password reset or change), its codes are worthless too.
+	var codeSess *store.Session
 	if code.SessionHash != "" {
-		if _, err := s.store.SessionByHash(ctx, code.SessionHash); err != nil {
+		if codeSess, err = s.store.SessionByHash(ctx, code.SessionHash); err != nil {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the sign-in this code came from has ended")
 			return
 		}
 	}
-	grant, refresh, err := s.store.RedeemCode(ctx, code, refreshBinding(cl, bind), s.cfg.Tokens.RefreshAbsolute.D(), s.cfg.Tokens.RefreshSliding.D())
+	grant, refresh, err := s.store.RedeemCode(ctx, code, refreshBinding(cl, bind), s.cfg().Tokens.RefreshAbsolute.D(), s.cfg().Tokens.RefreshSliding.D())
 	if errors.Is(err, store.ErrNotFound) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid authorization code")
 		return
@@ -320,6 +323,15 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 	}
 	if !cl.allowsGrant(config.GrantRefresh) {
 		refresh = "" // (the stored one is useless to a client without the refresh_token grant)
+	}
+	if codeSess != nil && codeSess.ImpersonatorID != "" {
+		// An impersonation's tokens say who acts for the user (RFC 8693 §4.1), last no
+		// longer than it does, and can't be refreshed after it.
+		act := &actor{Subject: codeSess.ImpersonatorID}
+		s.audit(r, store.AuditEvent{Event: "impersonation_token_issued", ClientID: cl.ID, UserID: user.ID, GrantID: grant.ID,
+			Detail: map[string]any{"by": "admin:" + codeSess.ImpersonatorID, "admin_id": codeSess.ImpersonatorID, "session": store.SID(codeSess.IDHash)}})
+		s.respondTokensAs(w, cl, user, grant, grant.Scopes, "", code.Nonce, code.SessionHash, code.AMR, bind, act, codeSess.ExpiresAt)
+		return
 	}
 	s.respondTokens(w, cl, user, grant, grant.Scopes, refresh, code.Nonce, code.SessionHash, code.AMR, bind)
 }
@@ -372,7 +384,7 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 	}
 	// The user and the policy are checked again on every refresh.
 	user, err := s.store.User(ctx, g.UserID)
-	if err != nil || !s.mayUse(cl, s.cfg.Resource(g.Resource), user) || (g.Resource != "" && s.cfg.Resource(g.Resource) == nil) {
+	if err != nil || !s.mayUse(cl, s.cfg().Resource(g.Resource), user) || (g.Resource != "" && s.cfg().Resource(g.Resource) == nil) {
 		s.store.RevokeGrant(ctx, g.ID, "", "policy")
 		s.deliveries.poke()
 		s.audit(r, store.AuditEvent{Event: "refresh_denied", ClientID: cl.ID, UserID: g.UserID, GrantID: g.ID})
@@ -387,7 +399,7 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "access is no longer allowed")
 		return
 	}
-	next, err := s.store.RotateRefresh(ctx, token, g, s.cfg.Tokens.RefreshSliding.D())
+	next, err := s.store.RotateRefresh(ctx, token, g, s.cfg().Tokens.RefreshSliding.D())
 	if errors.Is(err, store.ErrReused) {
 		reuse()
 		return
@@ -415,19 +427,29 @@ func refreshBinding(cl *client, bind *cnf) string {
 }
 
 func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User, g *store.Grant, scopes []string, refresh, nonce, sessionHash, amr string, bind *cnf) {
+	s.respondTokensAs(w, cl, u, g, scopes, refresh, nonce, sessionHash, amr, bind, nil, 0)
+}
+
+// respondTokensAs issues tokens with an act claim (act; nil for none) that expire by
+// until (unix time; 0 for no limit beyond their own).
+func (s *Server) respondTokensAs(w http.ResponseWriter, cl *client, u *store.User, g *store.Grant, scopes []string, refresh, nonce, sessionHash, amr string, bind *cnf, act *actor, until int64) {
 	now := time.Now().Unix()
-	ttl := int64(s.cfg.Tokens.AccessTTL.D().Seconds())
+	ttl := int64(s.cfg().Tokens.AccessTTL.D().Seconds())
+	idTTL := int64(s.cfg().Tokens.IDTokenTTL.D().Seconds())
+	if until > 0 {
+		ttl, idTTL = max(1, min(ttl, until-now)), max(1, min(idTTL, until-now))
+	}
 	aud := g.Resource
 	if aud == "" {
 		aud = cl.ID
 	}
 	ctx := context.Background()
 	p := s.principalOf(ctx, u)
-	res := s.cfg.Resource(g.Resource)
+	res := s.cfg().Resource(g.Resource)
 	at := AccessClaims{
-		Issuer: s.cfg.Issuer, Subject: u.ID, Audience: aud, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
+		Issuer: s.cfg().Issuer, Subject: u.ID, Audience: aud, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
 		IssuedAt: now, NotBefore: now, Expiry: now + ttl, JTI: store.NewID(), AuthTime: g.AuthTime, GrantID: g.ID,
-		ACR: s.acrOf(g.AMR), Cnf: bind,
+		ACR: s.acrOf(g.AMR), Cnf: bind, Act: act,
 	}
 	s.fillAccess(ctx, &at, p, cl, res, scopes, g.OrgID)
 	// The email goes to the client and resource only when the email scope was granted
@@ -451,9 +473,9 @@ func (s *Server) respondTokens(w http.ResponseWriter, cl *client, u *store.User,
 			idAlg = string(s.keys.Default())
 		}
 		idc := idClaims{
-			Issuer: s.cfg.Issuer, Subject: u.ID, Audience: cl.ID, AuthorizedBy: cl.ID, IssuedAt: now,
-			Expiry: now + int64(s.cfg.Tokens.IDTokenTTL.D().Seconds()), AuthTime: g.AuthTime, Nonce: nonce,
-			ACR: at.ACR, AccessHash: halfHash(idAlg, access),
+			Issuer: s.cfg().Issuer, Subject: u.ID, Audience: cl.ID, AuthorizedBy: cl.ID, IssuedAt: now,
+			Expiry: now + idTTL, AuthTime: g.AuthTime, Nonce: nonce,
+			ACR: at.ACR, AccessHash: halfHash(idAlg, access), Act: act,
 		}
 		if sessionHash != "" {
 			idc.SessionID = store.SID(sessionHash)
@@ -509,7 +531,7 @@ func (s *Server) verifyAccess(token string) (*AccessClaims, error) {
 	if err := s.keys.Verify(token, keys.TypAccess, &c); err != nil {
 		return nil, err
 	}
-	if c.Issuer != s.cfg.Issuer || c.Expiry < time.Now().Unix() {
+	if c.Issuer != s.cfg().Issuer || c.Expiry < time.Now().Unix() {
 		return nil, errors.New("invalid token")
 	}
 	return &c, nil
@@ -638,7 +660,7 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "")
 		return
 	}
-	cl, ok := s.authenticateClient(w, r, form, s.cfg.URL("/revoke"))
+	cl, ok := s.authenticateClient(w, r, form, s.cfg().URL("/revoke"))
 	if !ok {
 		return
 	}

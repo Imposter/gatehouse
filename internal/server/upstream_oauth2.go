@@ -52,7 +52,7 @@ func (s *Server) oauth2Upstream(uc *config.Upstream) *upstreamClient {
 			ClientID:     uc.ClientID,
 			ClientSecret: uc.ClientSecret,
 			Endpoint:     oauth2.Endpoint{AuthURL: uc.AuthorizationEndpoint, TokenURL: uc.TokenEndpoint, AuthStyle: style},
-			RedirectURL:  s.cfg.URL("/callback/" + uc.ID),
+			RedirectURL:  s.cfg().URL("/callback/" + uc.ID),
 			Scopes:       uc.Scopes,
 		},
 		http: &hc,
@@ -106,7 +106,7 @@ func (s *Server) oauth2Profile(ctx context.Context, up *upstreamClient, tok *oau
 		p.Email, p.EmailVerified = email, true
 	}
 
-	if keep := s.cfg.KeptUpstreamClaims(); len(keep) > 0 {
+	if keep := s.cfg().KeptUpstreamClaims(); len(keep) > 0 {
 		if raw, err := json.Marshal(info.v); err == nil {
 			p.Claims = store.KeepClaims(raw, keep)
 		}

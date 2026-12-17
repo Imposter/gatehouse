@@ -390,6 +390,19 @@ rate_limits: {authorize: 60, token: 120, api: 120, register: 10, login: 20}   # 
 # The admin API (/admin/api/v1/...). Create a token with `gatehouse secret`.
 admin:
   token_hash: ${GATEHOUSE_ADMIN_TOKEN_HASH}   # or token_file: secrets/admin-token
+  # runtime_config: true       # clients, resources and roles added at runtime (API, CLI, console)
+  # The admin console at <issuer>/admin/: users sign in with their own account and get the
+  # level of the first rule that matches them. See docs/admin.md#admin-console.
+  # console:
+  #   access: {emails: [you@example.com]}    # admin: everything
+  #   operators: {groups: [support]}         # support work: disable, unlock, resets, sessions
+  #   viewers: {domains: [example.com]}      # read-only
+  #   require_mfa: true                      # default: a second factor or a passkey
+  #   reauth_window: 10m                     # sensitive changes need a sign-in this recent
+  #   impersonation:                         # sign in as a user, for support (off without it)
+  #     access: {groups: [support]}
+  #     ttl: 15m                             # 1m to 1h
+  #     notify_user: true                    # email the user when it starts
 
 # Several tenants from one server: move issuer, clients, resources and roles into a list of
 # realms. Everything else above is inherited by each realm, which can override it (mappings

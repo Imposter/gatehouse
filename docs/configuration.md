@@ -1390,7 +1390,34 @@ telemetry:
 |---|---|
 | `admin.token_hash` | `sha256:<hex>` of the admin bearer token, from `gatehouse secret`. |
 | `admin.token_file` | Or the plaintext token, in a file. |
+| `admin.runtime_config` | Clients, resources and roles defined at runtime, in the database ([how](admin.md#clients-resources-and-roles)). Default `true`; `false` refuses changes and ignores the ones stored. |
+| `admin.console.access` | An [access rule](#roles-and-access-rules): who gets the [admin console](admin.md#admin-console) at the admin level. |
+| `admin.console.operators` | Who gets it at the operator level (support work). |
+| `admin.console.viewers` | Who gets it read-only. |
+| `admin.console.require_mfa` | Only sessions signed in with a second factor or a passkey. Default `true`. |
+| `admin.console.reauth_window` | How recent a sign-in the console's sensitive changes need. Default `account.reauth_window`. |
+| `admin.console.impersonation.access` | Who may [sign in as a user](admin.md#impersonation) (console users only). Impersonation is off without it. |
+| `admin.console.impersonation.ttl` | How long it lasts: `1m` to `1h`, default `15m`. |
+| `admin.console.impersonation.notify_user` | Email the user when it starts. Default `true`. |
+| `admin.console.impersonation.allow_admins` | Allow impersonating users who have console access. Default `false`. |
 
-Without either, the admin API is off. The CLI works regardless. With [realms](#realms), the
-top-level `admin` is a token for every realm's admin API, and a realm's own `admin` is a
-token for that realm only.
+Without a token, the admin API takes only console sessions; without a token or a console
+rule, it is off. The CLI works regardless. With [realms](#realms), the top-level `admin` is
+a token (and a console) for every realm's admin API, and a realm's own `admin` is a token
+for that realm only; a realm's `admin.console` replaces the top-level one in that realm,
+and `admin.runtime_config` is read from the realm, then the top level.
+
+```yaml
+admin:
+  token_hash: ${GATEHOUSE_ADMIN_TOKEN_HASH}
+  console:
+    access: {emails: [you@example.com]}
+    operators: {groups: [support]}
+    viewers: {domains: [example.com]}
+    impersonation:
+      access: {groups: [support]}
+      ttl: 15m
+```
+
+The console rules can't be `any_user`, and each needs at least one of `emails`,
+`subjects`, `domains` or `groups`.

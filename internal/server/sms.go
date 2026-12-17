@@ -227,7 +227,7 @@ func (h *smsWebhook) send(ctx context.Context, phone, text, code, locale string)
 
 // smsSecondFactor reports whether u can take a second step by text message.
 func (s *Server) smsSecondFactor(u *store.User) bool {
-	return s.cfg.SMSSecondFactor() && s.sms != nil && u.PhoneVerified && u.Phone != "" && s.cfg.SMS.PhoneAllowed(u.Phone)
+	return s.cfg().SMSSecondFactor() && s.sms != nil && u.PhoneVerified && u.Phone != "" && s.cfg().SMS.PhoneAllowed(u.Phone)
 }
 
 func userPhone(u *store.User) string { return u.Phone }
@@ -255,7 +255,7 @@ func maskPhone(p string) string {
 // answer itself and returns false if nothing was sent. purpose names the message
 // (mail.sms.<purpose>).
 func (s *Server) sendSMSCode(w http.ResponseWriter, r *http.Request, key string, u *store.User, phone, purpose string) bool {
-	cfg := &s.cfg.SMS
+	cfg := &s.cfg().SMS
 	if s.sms == nil {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return false
@@ -272,7 +272,7 @@ func (s *Server) sendSMSCode(w http.ResponseWriter, r *http.Request, key string,
 		window: time.Hour,
 	}
 	day := quotaWindow{
-		keys:   []string{"num:" + phone, "acct:" + s.cfg.RealmID() + ":" + u.ID, "realm:" + s.cfg.RealmID()},
+		keys:   []string{"num:" + phone, "acct:" + s.cfg().RealmID() + ":" + u.ID, "realm:" + s.cfg().RealmID()},
 		limits: []int{l.PerNumberPerDay, l.PerAccountPerDay, l.DailyCap},
 		window: 24 * time.Hour,
 	}
@@ -320,7 +320,7 @@ func (s *Server) checkCode(ctx context.Context, key, userID, typed string) (*sto
 	if strings.HasPrefix(c.Target, "+") && s.sms != nil && s.sms.ownCodes() {
 		typed = strings.NewReplacer(" ", "", "-", "").Replace(typed)
 		if len(typed) >= 4 && len(typed) <= 10 && strings.Trim(typed, "0123456789") == "" {
-			cctx, cancel := context.WithTimeout(ctx, s.cfg.SMS.Timeout.D())
+			cctx, cancel := context.WithTimeout(ctx, s.cfg().SMS.Timeout.D())
 			ok, err = s.sms.check(cctx, c.Target, typed)
 			cancel()
 			if err != nil {

@@ -36,7 +36,7 @@ type Group struct {
 // the database and users with a role that includes it.
 type Role struct {
 	Access   `yaml:",inline"`
-	Includes []string `yaml:"includes"`
+	Includes []string `yaml:"includes" json:"includes,omitempty"`
 }
 
 // RoleSet is a set of roles by name: the realm's, a client's or a resource's.
@@ -47,24 +47,45 @@ var roleNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$`)
 // finish normalizes the roles' rules and checks that every included role exists and that
 // no role includes itself, directly or through others.
 func (rs RoleSet) finish() error {
+	for _, name := range rs.names() {
+		r, err := finishRole(name, rs[name])
+		if err != nil {
+			return err
+		}
+		rs[name] = r
+	}
+	return rs.checkIncludes()
+}
+
+func (rs RoleSet) names() []string {
 	names := make([]string, 0, len(rs))
 	for name := range rs {
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	return names
+}
+
+// finishRole checks one role's name and normalizes its rule (nil is a role without one).
+func finishRole(name string, r *Role) (*Role, error) {
+	if !roleNameRe.MatchString(name) {
+		return nil, fmt.Errorf("role %q: use letters, digits and _ . : - (up to 64)", name)
+	}
+	if r == nil {
+		r = &Role{}
+	}
+	if err := r.Access.normalize(); err != nil {
+		return nil, fmt.Errorf("role %s: %w", name, err)
+	}
+	return r, nil
+}
+
+// checkIncludes checks that every included role exists and that no role includes itself,
+// directly or through others. It changes nothing.
+func (rs RoleSet) checkIncludes() error {
+	names := rs.names()
 	for _, name := range names {
-		r := rs[name]
-		if !roleNameRe.MatchString(name) {
-			return fmt.Errorf("role %q: use letters, digits and _ . : - (up to 64)", name)
-		}
-		if r == nil {
-			r = &Role{}
-			rs[name] = r
-		}
-		if err := r.Access.normalize(); err != nil {
-			return fmt.Errorf("role %s: %w", name, err)
-		}
-		for _, inc := range r.Includes {
+		for _, inc := range rs[name].Includes {
 			if _, ok := rs[inc]; !ok {
 				return fmt.Errorf("role %s: includes %q, which is not defined", name, inc)
 			}
@@ -350,21 +371,21 @@ const (
 // attribute, the user's groups, a claim the upstream provider sent at the last sign-in, or
 // a constant. Exactly one of Attribute, Groups, UpstreamClaim and Value is set.
 type ClaimMapper struct {
-	Claim     string `yaml:"claim"`
-	Attribute string `yaml:"attribute"`
+	Claim     string `yaml:"claim" json:"claim,omitempty"`
+	Attribute string `yaml:"attribute" json:"attribute,omitempty"`
 	// Groups is "names" or "paths".
-	Groups string `yaml:"groups"`
+	Groups string `yaml:"groups" json:"groups,omitempty"`
 	// UpstreamClaim is a claim of the provider's ID token (or user info) at the user's
 	// last sign-in through it; Upstream limits it to one provider.
-	UpstreamClaim string `yaml:"upstream_claim"`
-	Upstream      string `yaml:"upstream"`
+	UpstreamClaim string `yaml:"upstream_claim" json:"upstream_claim,omitempty"`
+	Upstream      string `yaml:"upstream" json:"upstream,omitempty"`
 	// Value is a constant: a string, number, boolean or list of strings.
-	Value any `yaml:"value"`
+	Value any `yaml:"value" json:"value,omitempty"`
 	// Scope adds the claim only to tokens with this scope granted.
-	Scope string `yaml:"scope"`
+	Scope string `yaml:"scope" json:"scope,omitempty"`
 	// Tokens are where the claim goes: id_token, access_token and userinfo. Default: all
 	// three for a client, access_token for a resource.
-	Tokens []string `yaml:"tokens"`
+	Tokens []string `yaml:"tokens" json:"tokens,omitempty"`
 
 	constant json.RawMessage
 }
@@ -537,43 +558,60 @@ func (c *Config) finishAuthz() error {
 		return err
 	}
 	for _, r := range c.Resources {
-		if r.Roles == nil {
-			r.Roles = RoleSet{}
-		}
-		if err := r.Roles.finish(); err != nil {
-			return fmt.Errorf("resource %s: %w", r.URL, err)
-		}
-		if err := c.finishClaimMappers(r.Claims, true); err != nil {
-			return fmt.Errorf("resource %s: %w", r.URL, err)
+		if err := c.finishResourceAuthz(r); err != nil {
+			return err
 		}
 	}
 	for _, cl := range c.Clients {
-		if cl.Roles == nil {
-			cl.Roles = RoleSet{}
+		if err := c.finishClientAuthz(cl); err != nil {
+			return err
 		}
-		if err := cl.Roles.finish(); err != nil {
-			return fmt.Errorf("client %s: %w", cl.ID, err)
+	}
+	return nil
+}
+
+// finishResourceAuthz checks a resource's own roles and claim mappers.
+func (c *Config) finishResourceAuthz(r *Resource) error {
+	if r.Roles == nil {
+		r.Roles = RoleSet{}
+	}
+	if err := r.Roles.finish(); err != nil {
+		return fmt.Errorf("resource %s: %w", r.URL, err)
+	}
+	if err := c.finishClaimMappers(r.Claims, true); err != nil {
+		return fmt.Errorf("resource %s: %w", r.URL, err)
+	}
+	return nil
+}
+
+// finishClientAuthz checks a client's own roles, claim mappers, groups claim and
+// organization setting.
+func (c *Config) finishClientAuthz(cl *Client) error {
+	if cl.Roles == nil {
+		cl.Roles = RoleSet{}
+	}
+	if err := cl.Roles.finish(); err != nil {
+		return fmt.Errorf("client %s: %w", cl.ID, err)
+	}
+	if err := c.finishClaimMappers(cl.Claims, false); err != nil {
+		return fmt.Errorf("client %s: %w", cl.ID, err)
+	}
+	switch cl.GroupsClaim {
+	case "", "names", "paths":
+	default:
+		return fmt.Errorf("client %s: groups_claim is names or paths", cl.ID)
+	}
+	switch cl.Organization {
+	case "":
+	case OrgRequired, OrgOptional:
+		if !c.Organizations.Enabled {
+			return fmt.Errorf("client %s: organization needs organizations.enabled", cl.ID)
 		}
-		if err := c.finishClaimMappers(cl.Claims, false); err != nil {
-			return fmt.Errorf("client %s: %w", cl.ID, err)
+		if !cl.AllowsGrant(GrantAuthCode) || cl.AllowsGrant(GrantDeviceCode) || cl.AllowsGrant(GrantCIBA) {
+			return fmt.Errorf("client %s: organization is for clients that sign people in with the authorization_code grant only (not the device or CIBA grants)", cl.ID)
 		}
-		switch cl.GroupsClaim {
-		case "", "names", "paths":
-		default:
-			return fmt.Errorf("client %s: groups_claim is names or paths", cl.ID)
-		}
-		switch cl.Organization {
-		case "":
-		case OrgRequired, OrgOptional:
-			if !c.Organizations.Enabled {
-				return fmt.Errorf("client %s: organization needs organizations.enabled", cl.ID)
-			}
-			if !cl.AllowsGrant(GrantAuthCode) || cl.AllowsGrant(GrantDeviceCode) || cl.AllowsGrant(GrantCIBA) {
-				return fmt.Errorf("client %s: organization is for clients that sign people in with the authorization_code grant only (not the device or CIBA grants)", cl.ID)
-			}
-		default:
-			return fmt.Errorf("client %s: organization is required or optional", cl.ID)
-		}
+	default:
+		return fmt.Errorf("client %s: organization is required or optional", cl.ID)
 	}
 	return nil
 }

@@ -19,6 +19,8 @@
 //	gatehouse audit  [--event NAME] [--limit N] [--json]
 //	gatehouse webhooks list | deliveries ID [--status S] [--limit N] [--json] | redeliver ID DELIVERY
 //	                 | test ID | secret
+//	gatehouse clients|resources list | show KEY | create FILE | update KEY FILE | delete KEY | rotate-secret KEY
+//	gatehouse roles  list | show NAME | create NAME FILE | update NAME FILE | delete NAME
 //	gatehouse health                 exit 0 if the local server answers /healthz
 //
 // Every command reads --config (default $GATEHOUSE_CONFIG, else gatehouse.yaml). With several
@@ -136,7 +138,7 @@ func pickRealm(cfg *config.Config, id string) (*config.Config, error) {
 }
 
 func usage() error {
-	return errors.New("usage: gatehouse [serve|check-config|health|keygen|secret|users|groups|orgs|grants|audit|webhooks|version] [--config FILE] ...")
+	return errors.New("usage: gatehouse [serve|check-config|health|keygen|secret|users|groups|orgs|grants|audit|webhooks|clients|resources|roles|version] [--config FILE] ...")
 }
 
 func run(args []string) error {
@@ -202,6 +204,12 @@ func run(args []string) error {
 		return audit(rest)
 	case "webhooks":
 		return webhooksCmd(rest)
+	case "clients":
+		return entitiesCmd(config.KindClient, "clients")(rest)
+	case "resources":
+		return entitiesCmd(config.KindResource, "resources")(rest)
+	case "roles":
+		return entitiesCmd(config.KindRole, "roles")(rest)
 	case "health":
 		// For container health checks (the image has no shell or curl).
 		cfg, err := loadConfig(rest)

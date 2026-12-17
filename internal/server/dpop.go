@@ -35,16 +35,16 @@ func (s *Server) checkDPoP(r *http.Request, path, accessToken string) (*dpop.Pro
 		return nil, &dpopError{"invalid_dpop_proof", "send one DPoP proof"}
 	}
 	p, err := dpop.Check(vals[0], dpop.Options{
-		Method: r.Method, URL: s.cfg.URL(path), AccessToken: accessToken, MaxAge: s.cfg.DPoP.ProofMaxAge.D(),
+		Method: r.Method, URL: s.cfg().URL(path), AccessToken: accessToken, MaxAge: s.cfg().DPoP.ProofMaxAge.D(),
 	})
 	if err != nil {
 		return nil, &dpopError{"invalid_dpop_proof", err.Error()}
 	}
-	if s.cfg.DPoP.RequireNonce && !s.dpopNonceValid(p.Nonce) {
+	if s.cfg().DPoP.RequireNonce && !s.dpopNonceValid(p.Nonce) {
 		return nil, &dpopError{"use_dpop_nonce", "use the nonce in the DPoP-Nonce header"}
 	}
 	// Each proof is used once: remembered for as long as its iat would be accepted.
-	exp := p.IssuedAt.Add(s.cfg.DPoP.ProofMaxAge.D() + time.Minute).Unix()
+	exp := p.IssuedAt.Add(s.cfg().DPoP.ProofMaxAge.D() + time.Minute).Unix()
 	fresh, err := s.store.UseJTI(r.Context(), store.JTIDPoP, p.JKT, p.JTI, exp)
 	if err != nil {
 		return nil, &dpopError{"server_error", ""}
@@ -63,7 +63,7 @@ func (s *Server) dpopNonce() string {
 	return base64.RawURLEncoding.EncodeToString(s.box.seal(t[:], s.dpopNonceContext()))
 }
 
-func (s *Server) dpopNonceContext() string { return "dpop-nonce\x00" + s.cfg.Issuer }
+func (s *Server) dpopNonceContext() string { return "dpop-nonce\x00" + s.cfg().Issuer }
 
 func (s *Server) dpopNonceValid(n string) bool {
 	if n == "" || len(n) > 128 {
@@ -79,12 +79,12 @@ func (s *Server) dpopNonceValid(n string) bool {
 	}
 	issued := time.Unix(int64(binary.BigEndian.Uint64(plain)), 0)
 	now := time.Now()
-	return !issued.After(now.Add(time.Minute)) && now.Sub(issued) <= s.cfg.DPoP.NonceTTL.D()
+	return !issued.After(now.Add(time.Minute)) && now.Sub(issued) <= s.cfg().DPoP.NonceTTL.D()
 }
 
 // setDPoPNonce gives the client a fresh nonce, when nonces are required.
 func (s *Server) setDPoPNonce(w http.ResponseWriter) {
-	if s.cfg.DPoP.RequireNonce {
+	if s.cfg().DPoP.RequireNonce {
 		w.Header().Set(dpop.NonceHeader, s.dpopNonce())
 	}
 }

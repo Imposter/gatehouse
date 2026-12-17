@@ -31,7 +31,7 @@ func (s *Server) compose(l letter) mail.Message {
 	if l.text.cat == nil {
 		l.text = s.mailText(nil, nil)
 	}
-	name := s.cfg.Passkeys.RPName
+	name := s.cfg().Passkeys.RPName
 	text := l.Intro + "\n\n"
 	if l.Link != "" {
 		text += l.Link + "\n\n"
@@ -39,14 +39,14 @@ func (s *Server) compose(l letter) mail.Message {
 	if l.Note != "" {
 		text += l.Note + "\n\n"
 	}
-	text += "-- \n" + name + " · " + s.cfg.Issuer + "\n"
+	text += "-- \n" + name + " · " + s.cfg().Issuer + "\n"
 	var b bytes.Buffer
 	err := letterHTML.Execute(&b, struct {
 		letter
 		Name, Issuer        string
 		Lang, Dir, LinkHelp string
 		Style               mailStyle
-	}{l, name, s.cfg.Issuer, l.text.cat.Tag, l.text.cat.Dir, l.text.T("mail.footer_link"), s.mailStyle()})
+	}{l, name, s.cfg().Issuer, l.text.cat.Tag, l.text.cat.Dir, l.text.T("mail.footer_link"), s.mailStyle()})
 	html := b.String()
 	if err != nil {
 		html = "" // plain text still goes out
@@ -75,7 +75,7 @@ func (s *Server) mailStyle() mailStyle {
 		Font:    `-apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`,
 		Heading: `"Iowan Old Style", Charter, Georgia, serif`,
 	}
-	t := s.themeByName(s.cfg.UI.Theme)
+	t := s.themeByName(s.cfg().UI.Theme)
 	if t == nil {
 		return st
 	}

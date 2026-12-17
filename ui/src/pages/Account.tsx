@@ -91,12 +91,16 @@ export function Account() {
       <Profile data={data} reload={load} />
       <AccountAttributes data={data} reload={load} />
       <Organizations data={data} />
-      <h2 className="gh-section-title">{t("account.security")}</h2>
-      <Password data={data} reload={load} />
-      <TwoStep data={data} reload={load} />
-      <Phone data={data} reload={load} />
-      <Passkeys data={data} reload={load} />
-      <Linked data={data} reload={load} />
+      {!data.impersonation && (
+        <>
+          <h2 className="gh-section-title">{t("account.security")}</h2>
+          <Password data={data} reload={load} />
+          <TwoStep data={data} reload={load} />
+          <Phone data={data} reload={load} />
+          <Passkeys data={data} reload={load} />
+          <Linked data={data} reload={load} />
+        </>
+      )}
 
       <Section title={t("account.apps")}>
       {data.apps.length === 0 ? (
@@ -150,7 +154,7 @@ export function Account() {
       </ul>
       </Section>
 
-      <DeleteAccount data={data} />
+      {!data.impersonation && <DeleteAccount data={data} />}
     </Card>
   );
 }

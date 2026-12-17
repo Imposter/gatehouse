@@ -289,7 +289,7 @@ func TestHostCookiePrefix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := &Server{cfg: cfg}
+		s := withConfig(&Server{}, cfg)
 		if got := s.cookieName(cookieSession); got != want {
 			t.Errorf("%s: cookie %q, want %q", issuer, got, want)
 		}

@@ -75,7 +75,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 	if id == "" {
 		return nil, errUnknownClient
 	}
-	if c := s.cfg.Client(id); c != nil {
+	if c := s.cfg().Client(id); c != nil {
 		cl := &client{
 			ID: c.ID, Name: c.Name, Kind: kindConfig,
 			RedirectURIs: c.RedirectURIs, PostLogoutRedirectURIs: c.PostLogoutRedirectURIs,
@@ -102,11 +102,11 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			s.log.Warn("refused client metadata document", "client_id", id, "reason", "id_token_signed_response_alg is not enabled: "+doc.IDTokenAlg)
 			return nil, errUnknownClient
 		}
-		return &client{ID: id, Name: doc.ClientName, Kind: kindCIMD, Host: doc.Host, RedirectURIs: doc.RedirectURIs, Theme: s.cfg.CIMD.Theme, SigningAlg: doc.IDTokenAlg,
+		return &client{ID: id, Name: doc.ClientName, Kind: kindCIMD, Host: doc.Host, RedirectURIs: doc.RedirectURIs, Theme: s.cfg().CIMD.Theme, SigningAlg: doc.IDTokenAlg,
 			GrantTypes: defaultGrants, AuthMethods: []string{doc.AuthMethod}, JWKS: doc.JWKS, JWKSURI: doc.JWKSURI, public: doc.AuthMethod == config.AuthNone,
 			BackchannelLogoutURI: doc.BackchannelLogoutURI, BackchannelLogoutSessionRequired: doc.BackchannelLogoutSessionRequired}, nil
 	}
-	if s.cfg.DCR.Enabled {
+	if s.cfg().DCR.Enabled {
 		d, err := s.store.DCRClient(ctx, id)
 		if err != nil {
 			return nil, errUnknownClient
@@ -205,7 +205,7 @@ func (s *Server) skipsConsent(c *client, redirectURI string) bool {
 	case kindConfig:
 		return c.FirstParty
 	case kindCIMD:
-		return slices.Contains(s.cfg.CIMD.ConsentSkipHosts, c.Host)
+		return slices.Contains(s.cfg().CIMD.ConsentSkipHosts, c.Host)
 	}
 	return false
 }
@@ -217,7 +217,7 @@ func (s *Server) themeFor(c *client, res *config.Resource) string {
 	case res != nil && res.Theme != "":
 		return res.Theme
 	}
-	return s.cfg.UI.Theme
+	return s.cfg().UI.Theme
 }
 
 func truncate(s string, n int) string {

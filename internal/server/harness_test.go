@@ -295,13 +295,14 @@ resources:
 #roles+
 admin:
   token_hash: %s
+#admin+
 rate_limits: {authorize: 1000, token: 1000, api: 1000, register: 1000, login: 1000}
 signing: {algorithms: [ES256, RS256, EdDSA]}
 cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 `, e.issuer, dir, e.idp.srv.URL, resourceURL, otherRes, "%s", config.HashSecret(e.webCSec), webRedirect, resourceURL, "%s", config.HashSecret(adminToken))
-	// Entries starting "upstreams+:", "resources+:" or "clients+:" add to those lists, and
-	// "roles+:" to the roles.
-	var moreUpstreams, moreResources, moreClients, moreRoles string
+	// Entries starting "upstreams+:", "resources+:" or "clients+:" add to those lists,
+	// "roles+:" to the roles and "admin+:" to the admin settings (indented two spaces).
+	var moreUpstreams, moreResources, moreClients, moreRoles, moreAdmin string
 	var rest []string
 	for _, x := range extraYAML {
 		if u, ok := strings.CutPrefix(x, "upstreams+:\n"); ok {
@@ -312,12 +313,15 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 			moreClients += c
 		} else if r, ok := strings.CutPrefix(x, "roles+:\n"); ok {
 			moreRoles += r
+		} else if a, ok := strings.CutPrefix(x, "admin+:\n"); ok {
+			moreAdmin += a
 		} else {
 			rest = append(rest, x)
 		}
 	}
 	yaml = strings.Replace(yaml, "#upstreams+\n", moreUpstreams, 1)
 	yaml = strings.Replace(yaml, "#roles+\n", moreRoles, 1)
+	yaml = strings.Replace(yaml, "#admin+\n", moreAdmin, 1)
 	yaml = strings.Replace(yaml, "%s", moreResources, 1)
 	yaml = strings.Replace(yaml, "%s", moreClients, 1)
 	extraYAML = rest

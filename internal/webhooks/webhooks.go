@@ -96,10 +96,28 @@ var eventTypes = map[string]string{
 	"org_invitation_revoked":  "org.invitation_revoked",
 
 	"client_registered": "client.registered",
-	"device_approved":   "device.approved",
-	"device_denied":     "device.denied",
-	"ciba_approved":     "ciba.approved",
-	"ciba_denied":       "ciba.denied",
+
+	// Runtime-managed configuration.
+	"client_created":          "client.created",
+	"client_updated":          "client.updated",
+	"client_deleted":          "client.deleted",
+	"client_secret_rotated":   "client.secret_rotated",
+	"resource_created":        "resource.created",
+	"resource_updated":        "resource.updated",
+	"resource_deleted":        "resource.deleted",
+	"resource_secret_rotated": "resource.secret_rotated",
+	"role_created":            "role.created",
+	"role_updated":            "role.updated",
+	"role_deleted":            "role.deleted",
+
+	"impersonation_started":      "impersonation.started",
+	"impersonation_ended":        "impersonation.ended",
+	"impersonation_token_issued": "impersonation.token_issued",
+
+	"device_approved": "device.approved",
+	"device_denied":   "device.denied",
+	"ciba_approved":   "ciba.approved",
+	"ciba_denied":     "ciba.denied",
 
 	"many_failed_logins": "security.many_failed_logins",
 	"captcha_failed":     "security.captcha_failed",

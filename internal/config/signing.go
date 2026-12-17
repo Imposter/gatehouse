@@ -80,36 +80,41 @@ func (c *Config) finishSigning(baseDir string) error {
 		}
 		s.previous = append(s.previous, p)
 	}
-	check := func(where, name string) error {
-		if name == "" {
-			return nil
-		}
-		a, err := keys.ParseAlg(name)
-		if err != nil {
-			return fmt.Errorf("%s: %w", where, err)
-		}
-		if !slices.Contains(s.algs, a) {
-			return fmt.Errorf("%s: %s is not in signing.algorithms", where, a)
-		}
-		return nil
-	}
 	for _, cl := range c.Clients {
-		if err := check("client "+cl.ID+" signing_alg", cl.SigningAlg); err != nil {
+		if err := c.normalizeClientAlg(cl); err != nil {
 			return err
-		}
-		if cl.SigningAlg != "" {
-			a, _ := keys.ParseAlg(cl.SigningAlg)
-			cl.SigningAlg = string(a)
 		}
 	}
 	for _, r := range c.Resources {
-		if err := check("resource "+r.URL+" signing_alg", r.SigningAlg); err != nil {
+		if err := c.normalizeResourceAlg(r); err != nil {
 			return err
-		}
-		if r.SigningAlg != "" {
-			a, _ := keys.ParseAlg(r.SigningAlg)
-			r.SigningAlg = string(a)
 		}
 	}
 	return nil
+}
+
+// checkAlg checks that a signing_alg names an enabled algorithm, and returns its canonical
+// name ("" stays "").
+func (s *Signing) checkAlg(where, name string) (string, error) {
+	if name == "" {
+		return "", nil
+	}
+	a, err := keys.ParseAlg(name)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", where, err)
+	}
+	if !slices.Contains(s.algs, a) {
+		return "", fmt.Errorf("%s: %s is not in signing.algorithms", where, a)
+	}
+	return string(a), nil
+}
+
+func (c *Config) normalizeClientAlg(cl *Client) (err error) {
+	cl.SigningAlg, err = c.Signing.checkAlg("client "+cl.ID+" signing_alg", cl.SigningAlg)
+	return err
+}
+
+func (c *Config) normalizeResourceAlg(r *Resource) (err error) {
+	r.SigningAlg, err = c.Signing.checkAlg("resource "+r.URL+" signing_alg", r.SigningAlg)
+	return err
 }

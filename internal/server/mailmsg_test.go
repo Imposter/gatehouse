@@ -21,7 +21,7 @@ func composer(tokens map[string]string) *Server {
 	cfg := &config.Config{Issuer: "https://id.example.com"}
 	cfg.Passkeys.RPName = `Acme <b>"ID"</b>`
 	cfg.UI.Theme = "default"
-	return &Server{cfg: cfg, themes: &themeSet{themes: map[string]*theme{"default": th}}}
+	return withConfig(&Server{themes: &themeSet{themes: map[string]*theme{"default": th}}}, cfg)
 }
 
 func TestLetterEscapes(t *testing.T) {
@@ -41,7 +41,7 @@ func TestLetterEscapes(t *testing.T) {
 	if !strings.Contains(m.Text, "https://id.example.com/ui/reset#token=") || !strings.Contains(m.HTML, `href="https://id.example.com/ui/reset#token=`) {
 		t.Fatalf("link missing:\n%s\n%s", m.Text, m.HTML)
 	}
-	if !strings.HasSuffix(m.Subject, " – "+s.cfg.Passkeys.RPName) {
+	if !strings.HasSuffix(m.Subject, " – "+s.cfg().Passkeys.RPName) {
 		t.Fatalf("subject %q", m.Subject)
 	}
 }

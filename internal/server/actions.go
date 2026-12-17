@@ -45,11 +45,11 @@ func (s *Server) pendingActions(ctx context.Context, u *store.User) []string {
 	}
 	left := func(a string) bool { return stored(a) && !slices.Contains(done, a) }
 	need(config.ActionVerifyEmail, left(config.ActionVerifyEmail) && s.mailer != nil)
-	need(config.ActionUpdatePassword, left(config.ActionUpdatePassword) && s.cfg.LocalEnabled())
-	need(config.ActionConfigureTOTP, left(config.ActionConfigureTOTP) && s.cfg.LocalEnabled())
+	need(config.ActionUpdatePassword, left(config.ActionUpdatePassword) && s.cfg().LocalEnabled())
+	need(config.ActionConfigureTOTP, left(config.ActionConfigureTOTP) && s.cfg().LocalEnabled())
 	need(config.ActionConfigureMFA, (left(config.ActionConfigureMFA) || s.mfaRequired(ctx, u)) && s.canEnrollFactor(ctx, u) && !s.hasEnrolledFactor(ctx, u.ID))
 	need(config.ActionUpdateProfile, left(config.ActionUpdateProfile) || s.missingAttributes(ctx, u))
-	need(config.ActionAcceptTerms, s.cfg.TermsRequired() && u.TermsVersion != s.cfg.Terms.Version)
+	need(config.ActionAcceptTerms, s.cfg().TermsRequired() && u.TermsVersion != s.cfg().Terms.Version)
 	return pending
 }
 
@@ -60,7 +60,7 @@ func (s *Server) hasTOTP(ctx context.Context, userID string) bool {
 
 // mfaRequired reports whether mfa.required_for names u.
 func (s *Server) mfaRequired(ctx context.Context, u *store.User) bool {
-	rule := s.cfg.MFA.RequiredFor
+	rule := s.cfg().MFA.RequiredFor
 	return rule != nil && rule.Allows(&s.principalOf(ctx, u).sub)
 }
 
@@ -68,18 +68,18 @@ func (s *Server) mfaRequired(ctx context.Context, u *store.User) bool {
 // (it goes with a password), a passkey, or a phone number. Accounts that sign in only with a
 // provider rely on the provider's own second factor, so policy doesn't stop them.
 func (s *Server) canEnrollFactor(ctx context.Context, u *store.User) bool {
-	if s.cfg.PasskeysEnabled() || s.cfg.SMSSecondFactor() {
+	if s.cfg().PasskeysEnabled() || s.cfg().SMSSecondFactor() {
 		return true
 	}
 	_, err := s.store.PasswordHash(ctx, u.ID)
-	return err == nil && s.cfg.LocalEnabled()
+	return err == nil && s.cfg().LocalEnabled()
 }
 
 // missingAttributes reports whether u lacks an attribute required at sign-up (one added to
 // the configuration after they signed up, say).
 func (s *Server) missingAttributes(ctx context.Context, u *store.User) bool {
 	var required []string
-	for _, a := range s.cfg.Attributes {
+	for _, a := range s.cfg().Attributes {
 		if a.RequiredAtSignup {
 			required = append(required, a.Name)
 		}
@@ -133,7 +133,7 @@ func (s *Server) proceedActions(w http.ResponseWriter, r *http.Request, interact
 	}
 	if needsRecentSignIn(actions) && !s.recentAuth(sess) {
 		// Setting up a factor needs a recent sign-in: sign in again first.
-		nid, _, err := s.store.CreateInteraction(ctx, ix.Kind, *p, ix.BrowserHash, s.cfg.Tokens.InteractionTTL.D())
+		nid, _, err := s.store.CreateInteraction(ctx, ix.Kind, *p, ix.BrowserHash, s.cfg().Tokens.InteractionTTL.D())
 		if err != nil {
 			s.errorPage(w, r, "server_error")
 			return false
@@ -187,8 +187,8 @@ func (s *Server) apiGetActions(w http.ResponseWriter, r *http.Request) {
 	if out.Actions == nil {
 		out.Actions = []string{}
 	}
-	if s.cfg.TermsRequired() {
-		out.Terms = &apiTerms{Version: s.cfg.Terms.Version, URL: s.cfg.Terms.URL}
+	if s.cfg().TermsRequired() {
+		out.Terms = &apiTerms{Version: s.cfg().Terms.Version, URL: s.cfg().Terms.URL}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -205,7 +205,7 @@ func (s *Server) apiAcceptTerms(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	if !s.cfg.TermsRequired() || body.Version != s.cfg.Terms.Version {
+	if !s.cfg().TermsRequired() || body.Version != s.cfg().Terms.Version {
 		writeJSON(w, http.StatusConflict, apiError{Error: "terms_changed"})
 		return
 	}
@@ -228,7 +228,7 @@ func (s *Server) apiActionsContinue(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiActionsPending{Error: "actions_pending", Actions: left})
 		return
 	}
-	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg.URL("/resume?" + url.Values{"interaction": {r.PathValue("id")}}.Encode())})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg().URL("/resume?" + url.Values{"interaction": {r.PathValue("id")}}.Encode())})
 }
 
 type apiActionsPending struct {
@@ -251,7 +251,7 @@ func (s *Server) SetRequiredActions(ctx context.Context, userID string, actions 
 		}
 		switch {
 		case a == config.ActionAcceptTerms:
-			if !s.cfg.TermsRequired() {
+			if !s.cfg().TermsRequired() {
 				return refused(http.StatusBadRequest, "invalid_action", "accept_terms needs terms with required: true")
 			}
 			if err := s.store.AcceptTerms(ctx, u.ID, "", 0); err != nil {

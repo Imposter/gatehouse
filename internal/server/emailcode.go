@@ -37,7 +37,7 @@ type apiEmailCodeStep struct {
 
 // apiEmailCode sends a sign-in code (and link) to the address, if it has an account.
 func (s *Server) apiEmailCode(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.EmailSignIn() || s.mailer == nil {
+	if !s.cfg().EmailSignIn() || s.mailer == nil {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -69,7 +69,7 @@ func (s *Server) apiEmailCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := codeKeyEmail + ix.IDHash
-	ec, ml := &s.cfg.Local.EmailCode, &s.cfg.Local.MagicLink
+	ec, ml := &s.cfg().Local.EmailCode, &s.cfg().Local.MagicLink
 	code := newDigits(ec.Length)
 	c := &store.LoginCode{Key: key, Target: email, CodeHash: s.codeHash(key, code)}
 	link := ""
@@ -113,7 +113,7 @@ func (s *Server) apiEmailCode(w http.ResponseWriter, r *http.Request) {
 
 // apiEmailCodeVerify signs in with the code from the email.
 func (s *Server) apiEmailCodeVerify(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.EmailSignIn() {
+	if !s.cfg().EmailSignIn() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -177,7 +177,7 @@ func (s *Server) emailSignedIn(w http.ResponseWriter, r *http.Request, ix *store
 		methods = without(methods, factorEmail)
 		pending, ixID := ix, ""
 		if r.PathValue("id") == "" { // a link: carry on in a new interaction this page can name
-			nid, nix, err := s.store.CreateInteraction(ctx, ix.Kind, ix.Params, ix.BrowserHash, s.cfg.Tokens.InteractionTTL.D())
+			nid, nix, err := s.store.CreateInteraction(ctx, ix.Kind, ix.Params, ix.BrowserHash, s.cfg().Tokens.InteractionTTL.D())
 			if err != nil {
 				writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 				return
@@ -221,7 +221,7 @@ func (s *Server) apiEmailLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.publicPOST(w, r) {
 		return
 	}
-	if !s.cfg.EmailSignIn() || !s.cfg.Local.MagicLink.Enabled {
+	if !s.cfg().EmailSignIn() || !s.cfg().Local.MagicLink.Enabled {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -290,12 +290,12 @@ func (s *Server) apiMFASend(w http.ResponseWriter, r *http.Request) {
 	key := codeKeyMFA + body.Method + ":" + ix.IDHash
 	switch body.Method {
 	case factorEmail:
-		ttl := s.cfg.Local.EmailCode.TTL.D()
+		ttl := s.cfg().Local.EmailCode.TTL.D()
 		if !s.reserveMail(r, mailRequested, u.Email, u.ID) {
 			writeJSON(w, http.StatusTooManyRequests, apiError{Error: "rate_limited"})
 			return
 		}
-		code := newDigits(s.cfg.Local.EmailCode.Length)
+		code := newDigits(s.cfg().Local.EmailCode.Length)
 		if err := s.store.PutLoginCode(ctx, &store.LoginCode{Key: key, UserID: u.ID, Target: u.Email, CodeHash: s.codeHash(key, code)}, ttl, 0); err != nil {
 			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 			return

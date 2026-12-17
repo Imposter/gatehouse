@@ -31,7 +31,7 @@ func (s *Server) upstream(ctx context.Context, id string) (*upstreamClient, erro
 	if u, ok := s.upstreams[id]; ok {
 		return u, nil
 	}
-	uc := s.cfg.Upstream(id)
+	uc := s.cfg().Upstream(id)
 	if uc == nil {
 		return nil, errors.New("unknown upstream")
 	}
@@ -51,7 +51,7 @@ func (s *Server) upstream(ctx context.Context, id string) (*upstreamClient, erro
 			ClientID:     uc.ClientID,
 			ClientSecret: uc.ClientSecret,
 			Endpoint:     provider.Endpoint(),
-			RedirectURL:  s.cfg.URL("/callback/" + uc.ID),
+			RedirectURL:  s.cfg().URL("/callback/" + uc.ID),
 			Scopes:       uc.Scopes,
 		},
 		verifier: provider.Verifier(&oidc.Config{ClientID: uc.ClientID}),
@@ -258,7 +258,7 @@ func (s *Server) oidcProfile(ctx context.Context, w http.ResponseWriter, r *http
 		Name: claims.Name, Picture: claims.Picture,
 	}
 	// The claims claim mappers use, kept with the sign-in.
-	if keep := s.cfg.KeptUpstreamClaims(); len(keep) > 0 {
+	if keep := s.cfg().KeptUpstreamClaims(); len(keep) > 0 {
 		var raw json.RawMessage
 		if idt.Claims(&raw) == nil {
 			p.Claims = store.KeepClaims(raw, keep)
@@ -281,7 +281,7 @@ func (s *Server) handleAccountEntry(w http.ResponseWriter, r *http.Request) {
 	if reauth {
 		p.Prompt = "login"
 	}
-	id, _, err := s.store.CreateInteraction(r.Context(), "account", p, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, _, err := s.store.CreateInteraction(r.Context(), "account", p, store.Hash(browser), s.cfg().Tokens.InteractionTTL.D())
 	if err != nil {
 		s.errorPage(w, r, "server_error")
 		return

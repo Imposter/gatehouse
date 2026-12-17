@@ -14,7 +14,8 @@ import { DeviceApprove, DeviceEntry } from "./pages/Device";
 import { OrganizationPicker } from "./pages/Organization";
 import { EmailLogin } from "./pages/EmailLogin";
 import { ActionsPage } from "./pages/Actions";
-import { api, ApiError, type Interaction } from "./api";
+import { api, ApiError, go, isConsole, type Impersonation, type Interaction, type Redirect, type UIConfig } from "./api";
+import { Console } from "./admin/Console";
 
 interface Ctx {
   theme?: Theme;
@@ -68,7 +69,14 @@ export function App() {
   if (catalog === undefined) return null;
   return (
     <ThemeCtx.Provider value={{ theme, t, setTheme, locale, boot, fmt }}>
-      <Router />
+      {isConsole ? (
+        <Console />
+      ) : (
+        <>
+          <ImpersonationBanner />
+          <Router />
+        </>
+      )}
     </ThemeCtx.Provider>
   );
 }
@@ -87,6 +95,27 @@ export function LanguagePicker() {
           </option>
         ))}
       </select>
+    </div>
+  );
+}
+
+/** While someone from the admin console is signed in as the user: who, until when, and the way back. */
+function ImpersonationBanner() {
+  const { t, fmt } = useUI();
+  const [imp, setImp] = useState<Impersonation>();
+  useEffect(() => {
+    api.get<UIConfig>("/api/v1/config").then((c) => setImp(c.impersonation), () => {});
+  }, []);
+  if (!imp) return null;
+  return (
+    <div className="gh-impersonation" role="status">
+      <span>{t("impersonation.banner", { admin: imp.admin, time: fmt.dateTime(imp.expires_at) })}</span>
+      <button
+        className="gh-button gh-button-small"
+        onClick={() => api.post<Redirect>("/api/v1/account/impersonation/end", imp.csrf).then((r) => go(r.redirect), () => go(`${window.location.pathname}`))}
+      >
+        {t("impersonation.end")}
+      </button>
     </div>
   );
 }

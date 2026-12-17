@@ -88,7 +88,7 @@ func (s *Server) Groups(ctx context.Context) ([]GroupInfo, error) {
 		return nil, err
 	}
 	out := []GroupInfo{}
-	for _, g := range s.cfg.Groups {
+	for _, g := range s.cfg().Groups {
 		out = append(out, GroupInfo{Name: g.Name, Description: g.Description, Parent: g.Parent, Path: groupPath(tree, g.Name), Source: "config"})
 	}
 	for _, g := range dbGroups {
@@ -101,7 +101,7 @@ func (s *Server) Groups(ctx context.Context) ([]GroupInfo, error) {
 }
 
 func (s *Server) notConfigured(name string) error {
-	if s.cfg.ConfigGroup(name) != nil {
+	if s.cfg().ConfigGroup(name) != nil {
 		return refused(http.StatusConflict, "configured_group", "group "+name+" is defined in the config: change it there")
 	}
 	return nil
@@ -118,7 +118,7 @@ func (s *Server) CreateGroup(ctx context.Context, name, description, parent, by 
 	if err := s.notConfigured(name); err != nil {
 		return nil, err
 	}
-	if parent != "" && s.cfg.ConfigGroup(parent) != nil {
+	if parent != "" && s.cfg().ConfigGroup(parent) != nil {
 		return nil, refused(http.StatusBadRequest, "configured_parent", "a database group can't be nested under a configured group")
 	}
 	g, err := s.store.CreateGroup(ctx, name, description, parent, config.MaxGroupDepth)
@@ -137,7 +137,7 @@ func (s *Server) UpdateGroup(ctx context.Context, name string, c store.GroupChan
 	if c.Description != nil && len(*c.Description) > 512 {
 		return nil, refused(http.StatusBadRequest, "invalid_request", "the description is longer than 512 characters")
 	}
-	if c.Parent != nil && *c.Parent != "" && s.cfg.ConfigGroup(*c.Parent) != nil {
+	if c.Parent != nil && *c.Parent != "" && s.cfg().ConfigGroup(*c.Parent) != nil {
 		return nil, refused(http.StatusBadRequest, "configured_parent", "a database group can't be nested under a configured group")
 	}
 	g, err := s.store.UpdateGroup(ctx, name, c, config.MaxGroupDepth)
@@ -194,7 +194,7 @@ func (s *Server) RemoveGroupMember(ctx context.Context, name, userID, by string)
 
 // GroupMembers lists a database group's direct members.
 func (s *Server) GroupMembers(ctx context.Context, name string) ([]*store.User, error) {
-	if s.cfg.ConfigGroup(name) != nil {
+	if s.cfg().ConfigGroup(name) != nil {
 		return nil, refused(http.StatusConflict, "configured_group", "group "+name+"'s members are the users its rule in the config matches")
 	}
 	return s.store.GroupMembers(ctx, name)
@@ -230,17 +230,17 @@ func (s *Server) UserAuthz(ctx context.Context, userID string) (*UserAuthz, erro
 	if out.Assigned == nil {
 		out.Assigned = []*store.RoleAssignment{}
 	}
-	for _, c := range s.cfg.Clients {
+	for _, c := range s.cfg().Clients {
 		if roles := c.Roles.Granted(&p.sub, p.assignedTo(clientTarget(c.ID))); len(roles) > 0 {
 			out.Clients = append(out.Clients, AudienceRoles{ClientID: c.ID, Roles: roles})
 		}
 	}
-	for _, r := range s.cfg.Resources {
+	for _, r := range s.cfg().Resources {
 		if roles := r.Roles.Granted(&p.sub, p.assignedTo(resourceTarget(r.URL))); len(roles) > 0 {
 			out.Clients = append(out.Clients, AudienceRoles{Resource: r.URL, Roles: roles})
 		}
 	}
-	if s.cfg.Organizations.Enabled {
+	if s.cfg().Organizations.Enabled {
 		orgs, err := s.store.UserOrgs(ctx, userID)
 		if err != nil {
 			return nil, err
@@ -266,7 +266,7 @@ func (s *Server) roleTarget(role, clientID, resource string) (string, error) {
 	case clientID != "" && resource != "":
 		return "", refused(http.StatusBadRequest, "invalid_request", "name a client or a resource, not both")
 	case clientID != "":
-		c := s.cfg.Client(clientID)
+		c := s.cfg().Client(clientID)
 		if c == nil {
 			return "", refused(http.StatusBadRequest, "unknown_client", "client "+clientID+" is not configured")
 		}
@@ -275,7 +275,7 @@ func (s *Server) roleTarget(role, clientID, resource string) (string, error) {
 		}
 		return clientTarget(c.ID), nil
 	case resource != "":
-		r := s.cfg.Resource(resource)
+		r := s.cfg().Resource(resource)
 		if r == nil {
 			return "", refused(http.StatusBadRequest, "unknown_resource", "resource "+resource+" is not configured")
 		}
@@ -284,7 +284,7 @@ func (s *Server) roleTarget(role, clientID, resource string) (string, error) {
 		}
 		return resourceTarget(r.URL), nil
 	}
-	if !s.cfg.Roles.Has(role) {
+	if !s.cfg().Roles.Has(role) {
 		return "", refused(http.StatusBadRequest, "unknown_role", "no realm role "+role+" is configured")
 	}
 	return "", nil
@@ -312,7 +312,7 @@ func (s *Server) UnassignRole(ctx context.Context, userID, role, clientID, resou
 	case clientID != "":
 		target = clientTarget(clientID)
 	case resource != "":
-		if r := s.cfg.Resource(resource); r != nil {
+		if r := s.cfg().Resource(resource); r != nil {
 			resource = r.URL
 		}
 		target = resourceTarget(resource)
@@ -345,7 +345,7 @@ func (s *Server) UserAttributes(ctx context.Context, userID string) (Attributes,
 	}
 	out := Attributes{}
 	for _, a := range list {
-		if s.cfg.Attribute(a.Name) != nil {
+		if s.cfg().Attribute(a.Name) != nil {
 			out[a.Name] = a.Value
 		}
 	}
@@ -383,7 +383,7 @@ func (s *Server) checkAttributes(values Attributes, userOnly bool) (set []*store
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		a := s.cfg.Attribute(name)
+		a := s.cfg().Attribute(name)
 		if a == nil || (userOnly && !a.UserEditable) {
 			return nil, nil, refused(http.StatusBadRequest, "unknown_attribute", "no attribute "+name+" can be set")
 		}
@@ -426,7 +426,7 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	g, err := s.CreateGroup(r.Context(), body.Name, deref(body.Description), deref(body.Parent), "admin")
+	g, err := s.CreateGroup(r.Context(), body.Name, deref(body.Description), deref(body.Parent), adminBy(r))
 	if err != nil {
 		writeDirectoryError(w, err)
 		return
@@ -484,7 +484,7 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	g, err := s.UpdateGroup(r.Context(), r.PathValue("name"), store.GroupChange{Description: body.Description, Parent: body.Parent}, "admin")
+	g, err := s.UpdateGroup(r.Context(), r.PathValue("name"), store.GroupChange{Description: body.Description, Parent: body.Parent}, adminBy(r))
 	if err != nil {
 		writeDirectoryError(w, err)
 		return
@@ -493,7 +493,7 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminDeleteGroup(w http.ResponseWriter, r *http.Request) {
-	if err := s.DeleteGroup(r.Context(), r.PathValue("name"), "admin"); err != nil {
+	if err := s.DeleteGroup(r.Context(), r.PathValue("name"), adminBy(r)); err != nil {
 		writeDirectoryError(w, err)
 		return
 	}
@@ -510,7 +510,7 @@ func (s *Server) adminAddGroupMember(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	if err := s.AddGroupMember(r.Context(), r.PathValue("name"), body.UserID, "admin"); err != nil {
+	if err := s.AddGroupMember(r.Context(), r.PathValue("name"), body.UserID, adminBy(r)); err != nil {
 		writeDirectoryError(w, err)
 		return
 	}
@@ -518,7 +518,7 @@ func (s *Server) adminAddGroupMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminRemoveGroupMember(w http.ResponseWriter, r *http.Request) {
-	if err := s.RemoveGroupMember(r.Context(), r.PathValue("name"), r.PathValue("user"), "admin"); err != nil {
+	if err := s.RemoveGroupMember(r.Context(), r.PathValue("name"), r.PathValue("user"), adminBy(r)); err != nil {
 		writeDirectoryError(w, err)
 		return
 	}
@@ -546,7 +546,7 @@ func (s *Server) adminAssignRole(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	if err := s.AssignRole(r.Context(), r.PathValue("id"), body.Role, body.ClientID, body.Resource, "admin"); err != nil {
+	if err := s.AssignRole(r.Context(), r.PathValue("id"), body.Role, body.ClientID, body.Resource, adminBy(r)); err != nil {
 		writeDirectoryError(w, err)
 		return
 	}
@@ -555,7 +555,7 @@ func (s *Server) adminAssignRole(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminUnassignRole(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if err := s.UnassignRole(r.Context(), r.PathValue("id"), r.PathValue("role"), q.Get("client_id"), q.Get("resource"), "admin"); err != nil {
+	if err := s.UnassignRole(r.Context(), r.PathValue("id"), r.PathValue("role"), q.Get("client_id"), q.Get("resource"), adminBy(r)); err != nil {
 		writeDirectoryError(w, err)
 		return
 	}
@@ -582,7 +582,7 @@ func (s *Server) adminSetAttributes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if err := s.SetUserAttributes(r.Context(), id, body.Attributes, false, "admin"); err != nil {
+	if err := s.SetUserAttributes(r.Context(), id, body.Attributes, false, adminBy(r)); err != nil {
 		writeDirectoryError(w, err)
 		return
 	}
@@ -615,7 +615,7 @@ type apiAttribute struct {
 // with the user's value.
 func (s *Server) editableAttributes(values Attributes) []apiAttribute {
 	out := []apiAttribute{}
-	for _, a := range s.cfg.Attributes {
+	for _, a := range s.cfg().Attributes {
 		if !a.UserEditable {
 			continue
 		}
@@ -657,7 +657,7 @@ func (s *Server) signupAttributes(values Attributes) ([]*store.UserAttribute, er
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range s.cfg.Attributes {
+	for _, a := range s.cfg().Attributes {
 		if a.RequiredAtSignup && !slices.ContainsFunc(set, func(x *store.UserAttribute) bool { return x.Name == a.Name }) {
 			return nil, refused(http.StatusBadRequest, "attribute_required", "attribute "+a.Name+" is required")
 		}
@@ -668,7 +668,7 @@ func (s *Server) signupAttributes(values Attributes) ([]*store.UserAttribute, er
 // AttributeArg turns a command-line value into an attribute value: JSON as it is, or for a
 // string_list comma-separated items, or else a string.
 func (s *Server) AttributeArg(name, arg string) (json.RawMessage, error) {
-	a := s.cfg.Attribute(name)
+	a := s.cfg().Attribute(name)
 	if a == nil {
 		return nil, refused(http.StatusBadRequest, "unknown_attribute", "no attribute "+name+" is configured")
 	}
