@@ -14,7 +14,18 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
   one.
 - Until the client and redirect URI are verified, errors appear on Gatehouse's own error
   page and are never redirected.
-- `request` and `request_uri` are refused, and so are repeated parameters.
+- Repeated parameters are refused.
+- Request objects (`request`, RFC 9101) must be signed with an asymmetric algorithm by one of
+  the client's registered keys (`jwks`, `jwks_uri`); unsigned (`none`) and encrypted ones are
+  refused. `iss` is the `client_id`, `aud` the issuer and nothing else, `exp` at most 10
+  minutes away, and a `jti`, if present, is accepted once. Only the request object's
+  parameters count.
+- `request_uri` takes only the URNs the PAR endpoint (RFC 9126) hands out: Gatehouse never
+  fetches a request object from a URL. A pushed request is stored hashed, works once, for 60
+  seconds by default, and only for the client that pushed it (which authenticated to push
+  it). `par.required` and the per-client settings turn plain requests away.
+- With `response_mode=jwt` (JARM), the response, errors included, is a JWT signed with the
+  client's ID token algorithm, for the client (`aud`), valid for 2 minutes.
 
 ## Tokens
 
@@ -28,6 +39,14 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
 - On every refresh, Gatehouse checks again that the user is enabled and that the access
   rules still allow them.
 - Tokens are signed with asymmetric keys only. HS\* and `none` are never used.
+- DPoP (RFC 9449): with a proof at the token endpoint, the access token is bound to the
+  proof's key (`cnf.jkt`, `token_type: DPoP`), and a public client's refresh tokens are bound
+  to it too. Proofs must be `dpop+jwt`, asymmetric, with a public `jwk` (RSA at least 2048
+  bits), match the method and the URL under the issuer, be at most 5 minutes old, and each
+  `jti` is accepted once per key. A code requested with `dpop_jkt` (or pushed with a proof)
+  needs a proof from that key. Server nonces (`dpop.require_nonce`) are sealed with the
+  secret key and expire after 5 minutes. Userinfo takes a bound token only with the `DPoP`
+  scheme and a proof with its `ath`.
 
 ## Client authentication
 

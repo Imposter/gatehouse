@@ -171,9 +171,9 @@ func (s *Store) PollDevice(ctx context.Context, deviceHash string) (slowDown boo
 
 // RedeemDevice atomically marks an approved device authorization used and creates the
 // grant and first refresh token. It returns ErrNotFound if it was already used.
-func (s *Store) RedeemDevice(ctx context.Context, d *DeviceCode, absolute, sliding time.Duration) (*Grant, string, error) {
+func (s *Store) RedeemDevice(ctx context.Context, d *DeviceCode, dpopJKT string, absolute, sliding time.Duration) (*Grant, string, error) {
 	t := now()
-	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: d.ClientID, UserID: d.UserID, Resource: d.Resource, Scopes: d.Scopes, AuthTime: d.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds())}
+	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: d.ClientID, UserID: d.UserID, Resource: d.Resource, Scopes: d.Scopes, AuthTime: d.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT}
 	refresh := NewSecret()
 	err := s.tx(ctx, func(tx *gorm.DB) error {
 		res := tx.Model(&DeviceCode{}).Where("device_hash = ? AND realm = ? AND status = ? AND used_at IS NULL", d.DeviceHash, s.realm, DeviceApproved).

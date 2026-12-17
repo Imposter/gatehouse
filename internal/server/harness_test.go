@@ -370,7 +370,39 @@ func (b *browser) follow(u string) *url.URL {
 	return nil
 }
 
-func (b *browser) api(method, path, csrf string, body any) (int, map[string]any) {
+// reply is a JSON response body. Error and Redirect, which most tests check, are decoded;
+// a test decodes the body into the response's own type for the rest (into).
+type reply struct {
+	Error    string `json:"error"`
+	Redirect string `json:"redirect"`
+	t        testing.TB
+	body     []byte
+}
+
+func readReply(t testing.TB, res *http.Response) reply {
+	t.Helper()
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := reply{t: t, body: body}
+	json.Unmarshal(body, &r) // not every body is a JSON object; into reports what it needs
+	return r
+}
+
+// into decodes the body into v, failing the test if it doesn't fit.
+func (r reply) into(v any) {
+	r.t.Helper()
+	if err := json.Unmarshal(r.body, v); err != nil {
+		r.t.Fatalf("decoding %s: %v", r.body, err)
+	}
+}
+
+func (r reply) String() string { return strings.TrimSpace(string(r.body)) }
+
+// call sends a JSON API request the way the UI does.
+func (b *browser) call(method, path, csrf string, body any) (int, reply) {
 	b.e.t.Helper()
 	var r io.Reader
 	if body != nil {
@@ -386,10 +418,148 @@ func (b *browser) api(method, path, csrf string, body any) (int, map[string]any)
 	if err != nil {
 		b.e.t.Fatal(err)
 	}
-	defer res.Body.Close()
+	return res.StatusCode, readReply(b.e.t, res)
+}
+
+// send posts to an unauthenticated endpoint the way the UI does.
+func (b *browser) send(path string, body any) (int, reply) {
+	b.e.t.Helper()
+	raw, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", b.e.issuer+path, strings.NewReader(string(raw)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Gatehouse", "1")
+	res, err := b.c.Do(req)
+	if err != nil {
+		b.e.t.Fatal(err)
+	}
+	return res.StatusCode, readReply(b.e.t, res)
+}
+
+// postForm posts a form to an OAuth endpoint, with HTTP Basic client authentication when
+// user is set, and any extra headers.
+func (e *env) postForm(path string, form url.Values, user, pass string, hdr map[string]string) (int, reply) {
+	e.t.Helper()
+	req, _ := http.NewRequest("POST", e.issuer+path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if user != "" {
+		req.SetBasicAuth(url.QueryEscape(user), url.QueryEscape(pass))
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return res.StatusCode, readReply(e.t, res)
+}
+
+// fetchJSON GETs a JSON document, with a bearer token when one is given.
+func fetchJSON(t *testing.T, u, bearer string) (int, reply) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", u, nil)
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.StatusCode, readReply(t, res)
+}
+
+// interactionView is what GET /api/v1/interactions/{id} tells the UI, all stages together.
+type interactionView struct {
+	Stage        string         `json:"stage"`
+	CSRF         string         `json:"csrf"`
+	Theme        string         `json:"theme"`
+	Client       *apiClient     `json:"client"`
+	User         *apiUser       `json:"user"`
+	Scopes       []string       `json:"scopes"`
+	Resource     *apiResource   `json:"resource"`
+	RedirectHost string         `json:"redirect_host"`
+	Loopback     bool           `json:"loopback"`
+	Methods      []string       `json:"methods"`
+	Providers    []apiProvider  `json:"providers"`
+	Reauth       bool           `json:"reauth"`
+	Passkeys     bool           `json:"passkeys"`
+	Local        *localSettings `json:"local"`
+}
+
+type localSettings struct {
+	Enabled           bool     `json:"enabled"`
+	Signup            bool     `json:"signup"`
+	SignupDomains     []string `json:"signup_domains"`
+	Forgot            bool     `json:"forgot"`
+	PasswordMinLength int      `json:"password_min_length"`
+}
+
+// interaction loads the interaction the browser is at.
+func (b *browser) interaction(id string) (int, interactionView) {
+	b.e.t.Helper()
+	st, out := b.call("GET", "/api/v1/interactions/"+id, "", nil)
+	var ix interactionView
+	if st == 200 {
+		out.into(&ix)
+	}
+	return st, ix
+}
+
+// metadata is the part of the discovery documents the tests check.
+type metadata struct {
+	Issuer                            string   `json:"issuer"`
+	AuthorizationEndpoint             string   `json:"authorization_endpoint"`
+	TokenEndpoint                     string   `json:"token_endpoint"`
+	DeviceAuthorizationEndpoint       string   `json:"device_authorization_endpoint"`
+	IntrospectionEndpoint             string   `json:"introspection_endpoint"`
+	RevocationEndpoint                string   `json:"revocation_endpoint"`
+	RegistrationEndpoint              string   `json:"registration_endpoint"`
+	UserinfoEndpoint                  string   `json:"userinfo_endpoint"`
+	EndSessionEndpoint                string   `json:"end_session_endpoint"`
+	JWKSURI                           string   `json:"jwks_uri"`
+	ScopesSupported                   []string `json:"scopes_supported"`
+	GrantTypesSupported               []string `json:"grant_types_supported"`
+	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported"`
+	CertificateBoundAccessTokens      *bool    `json:"tls_client_certificate_bound_access_tokens"`
+	MTLSEndpointAliases               *struct {
+		TokenEndpoint string `json:"token_endpoint"`
+	} `json:"mtls_endpoint_aliases"`
+}
+
+// introspection is an introspection response (RFC 7662).
+type introspection struct {
+	Active    bool     `json:"active"`
+	ClientID  string   `json:"client_id"`
+	Subject   string   `json:"sub"`
+	Audience  string   `json:"aud"`
+	Scope     string   `json:"scope"`
+	TokenType string   `json:"token_type"`
+	Expiry    int64    `json:"exp"`
+	Username  string   `json:"username"`
+	Roles     []string `json:"roles"`
+	Cnf       *cnf     `json:"cnf"`
+	Act       *actor   `json:"act"`
+}
+
+// introspect asks the introspection endpoint about a token.
+func (e *env) introspect(token, user, pass string) (int, introspection) {
+	e.t.Helper()
+	st, out := e.postForm("/introspect", url.Values{"token": {token}}, user, pass, nil)
+	var in introspection
+	if st == 200 {
+		out.into(&in)
+	}
+	return st, in
+}
+
+// Map-based forms of the helpers above, for the tests that still decode into maps.
+
+func (b *browser) api(method, path, csrf string, body any) (int, map[string]any) {
+	b.e.t.Helper()
+	st, r := b.call(method, path, csrf, body)
 	var out map[string]any
-	json.NewDecoder(res.Body).Decode(&out)
-	return res.StatusCode, out
+	json.Unmarshal(r.body, &out)
+	return st, out
 }
 
 // ---- OAuth client helpers -----------------------------------------------------------------
@@ -465,6 +635,105 @@ func (e *env) codeFrom(u *url.URL, a *authReq) string {
 	return q.Get("code")
 }
 
+// tokenReply is a token endpoint response: the tokens, or the error.
+type tokenReply struct {
+	tokenResponse
+	oauthError
+}
+
+func (e *env) requestToken(form url.Values, basicUser, basicPass string) (int, tokenReply) {
+	e.t.Helper()
+	req, _ := http.NewRequest("POST", e.issuer+"/token", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if basicUser != "" {
+		req.SetBasicAuth(url.QueryEscape(basicUser), url.QueryEscape(basicPass))
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if res.Header.Get("Cache-Control") != "no-store" {
+		e.t.Errorf("token response Cache-Control = %q", res.Header.Get("Cache-Control"))
+	}
+	var out tokenReply
+	readReply(e.t, res).into(&out)
+	return res.StatusCode, out
+}
+
+// redeemCode exchanges an authorization code for tokens.
+func (e *env) redeemCode(a *authReq, code string) (int, tokenReply) {
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {a.redirect}, "code_verifier": {a.verifier}}
+	if a.resource != "" {
+		form.Set("resource", a.resource)
+	}
+	if a.clientID == "web" {
+		return e.requestToken(form, "web", e.webCSec)
+	}
+	form.Set("client_id", a.clientID)
+	return e.requestToken(form, "", "")
+}
+
+func (e *env) refreshTokens(clientID, rt, resource string) (int, tokenReply) {
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}}
+	if resource != "" {
+		form.Set("resource", resource)
+	}
+	if clientID == "web" {
+		return e.requestToken(form, "web", e.webCSec)
+	}
+	form.Set("client_id", clientID)
+	return e.requestToken(form, "", "")
+}
+
+// jwtPayload decodes a JWT's payload into v without verifying it (tests verify separately).
+func jwtPayload(t *testing.T, tok string, v any) {
+	t.Helper()
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatalf("not a JWT: %q", tok)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		t.Fatalf("JWT payload %s: %v", raw, err)
+	}
+}
+
+// atClaims are an access token's claims, idtClaims an ID token's.
+func atClaims(t *testing.T, tok string) (c AccessClaims) {
+	t.Helper()
+	jwtPayload(t, tok, &c)
+	return c
+}
+
+func idtClaims(t *testing.T, tok string) (c idClaims) {
+	t.Helper()
+	jwtPayload(t, tok, &c)
+	return c
+}
+
+func (e *env) ctx() context.Context { return context.Background() }
+
+// loginTokens runs the authorization request through login (and consent, when shown) and
+// returns the tokens.
+func (b *browser) loginTokens(a *authReq) tokenReply {
+	b.e.t.Helper()
+	u := b.follow(b.e.authorizeURL(a))
+	if u.Path == "/ui/consent" {
+		u = b.consent(u, "allow", false)
+	}
+	code := b.e.codeFrom(u, a)
+	st, tok := b.e.redeemCode(a, code)
+	if st != 200 {
+		b.e.t.Fatalf("token: %d %v", st, tok)
+	}
+	return tok
+}
+
+// Map-based forms of the helpers above, for the tests that still decode into maps.
+
 func (e *env) token(form url.Values, basicUser, basicPass string) (int, map[string]any) {
 	e.t.Helper()
 	req, _ := http.NewRequest("POST", e.issuer+"/token", strings.NewReader(form.Encode()))
@@ -525,10 +794,6 @@ func claims(t *testing.T, tok string) map[string]any {
 	return out
 }
 
-func (e *env) ctx() context.Context { return context.Background() }
-
-// fullLogin runs the authorization request through login (and consent, when shown) and
-// returns the tokens.
 func (b *browser) fullLogin(a *authReq) map[string]any {
 	b.e.t.Helper()
 	u := b.follow(b.e.authorizeURL(a))

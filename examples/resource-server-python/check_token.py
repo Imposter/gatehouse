@@ -57,6 +57,10 @@ class GatehouseVerifier:
             raise InvalidToken("a client's own token, without a user")
         # A token with cnf is bound to a TLS client certificate (RFC 8705): compare
         # claims["cnf"]["x5t#S256"] with the base64url SHA-256 of the certificate presented.
+        if (claims.get("cnf") or {}).get("jkt"):
+            # Bound to a DPoP key (RFC 9449): only good with a DPoP proof of that key, which
+            # this example doesn't check (the Go verifier does), so it refuses the token.
+            raise InvalidToken("a DPoP-bound token, and DPoP proofs aren't checked here")
         return claims
 
 

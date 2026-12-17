@@ -46,6 +46,9 @@ type client struct {
 	TLSKind, TLSValue      string                // the certificate identity of a tls_client_auth client
 	BoundTokens            bool                  // access tokens bound to its certificate (RFC 8705)
 	Exchange               *config.TokenExchange // its token exchange policy (RFC 8693), or nil
+	RequirePAR             bool                  // authorization requests only through PAR (RFC 9126)
+	RequireSigned          bool                  // authorization requests only as signed request objects (RFC 9101)
+	DPoPBound              bool                  // every token request must carry a DPoP proof (RFC 9449)
 	public                 bool
 	checkSecret            func(string) bool
 }
@@ -70,6 +73,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			FirstParty: c.FirstParty, Theme: c.Theme, SigningAlg: c.SigningAlg,
 			GrantTypes: c.GrantTypes, AuthMethods: c.AuthMethods(), JWKS: c.KeySet(), JWKSURI: c.JWKSURI,
 			BoundTokens: c.CertificateBoundTokens, Exchange: c.TokenExchange,
+			RequirePAR: c.RequirePAR, RequireSigned: c.RequireSignedRequestObject, DPoPBound: c.DPoPBoundAccessTokens,
 			public: c.Public(), checkSecret: c.CheckSecret,
 		}
 		cl.TLSKind, cl.TLSValue = c.TLSIdentity()

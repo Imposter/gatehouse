@@ -20,6 +20,11 @@ type apiError struct {
 	LoginURL string `json:"login_url,omitempty"`
 }
 
+// apiRedirect tells the UI where to go next.
+type apiRedirect struct {
+	Redirect string `json:"redirect"`
+}
+
 func (s *Server) checkCSRF(r *http.Request, expected string) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
 		return false
@@ -214,7 +219,7 @@ func (s *Server) apiConsent(w http.ResponseWriter, r *http.Request) {
 	if body.Decision != "allow" {
 		s.store.CompleteInteraction(r.Context(), ix.IDHash)
 		s.audit(r, store.AuditEvent{Event: "consent_denied", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
-		writeJSON(w, http.StatusOK, map[string]string{"redirect": s.clientRedirectURL(p.RedirectURI, p.State, authErrorParams("access_denied", ""))})
+		writeJSON(w, http.StatusOK, map[string]string{"redirect": s.clientRedirectURL(p, authErrorParams("access_denied", ""))})
 		return
 	}
 	if !s.mayUse(cl, s.cfg.Resource(p.Resource), u) {
