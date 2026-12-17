@@ -243,7 +243,7 @@ func (s *Server) apiEmailLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ix, err := s.store.PendingInteractionByHash(ctx, strings.TrimPrefix(c.Key, codeKeyEmail))
-	if err != nil || ix.UserID != "" || ix.PendingUserID != "" || (ix.Kind != "authorize" && ix.Kind != "account" && ix.Kind != "device") {
+	if err != nil || ix.UserID != "" || ix.PendingUserID != "" || (ix.Kind != "authorize" && ix.Kind != "account" && ix.Kind != "device" && ix.Kind != "saml") {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}

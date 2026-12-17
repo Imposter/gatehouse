@@ -74,6 +74,9 @@ type Options struct {
 	// ConfigSyncInterval is how often the runtime configuration's version is read.
 	// Default 2s.
 	ConfigSyncInterval time.Duration
+	// SAMLMetadataTransport fetches SAML metadata documents (metadata_url). nil: the
+	// address-guarded transport.
+	SAMLMetadataTransport http.RoundTripper
 }
 
 type Server struct {
@@ -124,6 +127,7 @@ type Server struct {
 	ldapMu   sync.Mutex
 	ldapDirs map[string]*directory
 	ldapDial func(*directory) (*ldap.Conn, error)
+	saml     *samlState
 }
 
 // cfg is the realm's configuration in use. A request that reads it more than once may see
@@ -212,6 +216,18 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		if rs.Theme != "" && !themes.has(rs.Theme) {
 			return nil, errors.New("resource " + rs.URL + ": theme " + rs.Theme + " is not defined")
 		}
+	}
+	for _, sp := range cfg.SAMLServiceProviders {
+		if sp.Theme != "" && !themes.has(sp.Theme) {
+			return nil, errors.New("saml service provider " + sp.EntityID + ": theme " + sp.Theme + " is not defined")
+		}
+	}
+	samlRT := opts.SAMLMetadataTransport
+	if samlRT == nil {
+		samlRT = cimd.GuardedTransport(10 * time.Second)
+	}
+	if err := s.initSAML(cfg, telemetry.Transport(samlRT, tp, "saml_metadata")); err != nil {
+		return nil, err
 	}
 	s.mailQuota = &mailQuota{}
 	s.smsQuota = newSMSQuota()
@@ -340,6 +356,16 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	}
 	handle("GET "+p+"/login/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamLogin)))
 	handle("GET "+p+"/callback/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamCallback)))
+	// SAML: the identity provider (saml_idp.go) and SAML upstreams (saml_sp.go).
+	handle("GET "+p+"/saml/metadata", http.HandlerFunc(s.handleSAMLMetadata))
+	handle(p+"/saml/sso", s.limit("authorize", http.HandlerFunc(s.handleSAMLSSO)))
+	handle("GET "+p+"/saml/sso/continue", s.limit("authorize", http.HandlerFunc(s.handleSAMLSSOContinue)))
+	handle("GET "+p+"/saml/sso/start", s.limit("authorize", http.HandlerFunc(s.handleSAMLIdPInitiated)))
+	handle(p+"/saml/slo", s.limit("authorize", http.HandlerFunc(s.handleSAMLSLO)))
+	handle("GET "+p+"/saml/post.js", http.HandlerFunc(s.handleSAMLPostJS))
+	handle("GET "+p+"/saml/sp/{upstream}", http.HandlerFunc(s.handleSAMLSPMetadata))
+	handle("POST "+p+"/saml/acs/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleSAMLACS)))
+	handle("GET "+p+"/saml/acs/{upstream}/continue", s.limit("authorize", http.HandlerFunc(s.handleSAMLACSContinue)))
 	handle("GET "+p+"/account", s.limit("authorize", http.HandlerFunc(s.handleAccountEntry)))
 
 	api := func(pattern string, h http.HandlerFunc) { handle(pattern, s.limit("api", h)) }
@@ -480,6 +506,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("POST "+p+"/admin/api/v1/organizations/{org}/invitations", needAdmin, s.adminInviteToOrg)
 		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/invitations/{id}", needAdmin, s.adminRevokeOrgInvite)
 		admin("GET "+p+"/admin/api/v1/webhooks", needView, s.adminWebhooks)
+		admin("GET "+p+"/admin/api/v1/saml", needView, s.adminSAML)
 		admin("GET "+p+"/admin/api/v1/webhooks/{id}/deliveries", needView, s.adminWebhookDeliveries)
 		admin("POST "+p+"/admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver", needOperate, s.adminRedeliverWebhook)
 		admin("POST "+p+"/admin/api/v1/webhooks/{id}/test", needOperate, s.adminTestWebhook)

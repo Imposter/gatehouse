@@ -37,6 +37,7 @@ var WebhookEventTypes = []string{
 	"device.approved", "device.denied", "ciba.approved", "ciba.denied",
 	"directory.synced", "directory.sync_failed",
 	"security.many_failed_logins", "security.captcha_failed", "security.scim_auth_failed",
+	"security.saml_rejected",
 	"webhook.test",
 }
 

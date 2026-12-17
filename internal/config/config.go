@@ -450,6 +450,10 @@ type Config struct {
 	LDAP []*LDAP `yaml:"ldap"`
 	// SCIM is the provisioning service at /scim/v2 (directory.go).
 	SCIM SCIM `yaml:"scim"`
+	// SAML is SAML 2.0 identity provider support (saml.go), for the service providers in
+	// SAMLServiceProviders.
+	SAML                 SAML                   `yaml:"saml"`
+	SAMLServiceProviders []*SAMLServiceProvider `yaml:"saml_service_providers"`
 	// SecretKeyFile holds the key that encrypts TOTP secrets; generated if missing.
 	SecretKeyFile string `yaml:"secret_key_file"`
 
@@ -462,6 +466,7 @@ type Config struct {
 	upstreams     map[string]*Upstream
 	introspectors map[string]string // introspection client_id -> resource URL
 	groups        map[string]*Group
+	samlSPs       map[string]*SAMLServiceProvider
 	// keptUpstreamClaims are the upstream claims claim mappers use.
 	keptUpstreamClaims []string
 	trustedProxies     []*net.IPNet
@@ -801,6 +806,9 @@ func (c *Config) finish(baseDir string) error {
 		return err
 	}
 	if err := c.finishSCIM(baseDir); err != nil {
+		return err
+	}
+	if err := c.finishSAML(baseDir); err != nil {
 		return err
 	}
 

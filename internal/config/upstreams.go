@@ -14,7 +14,7 @@ import (
 type Upstream struct {
 	ID               string   `yaml:"id"`
 	Name             string   `yaml:"name"`
-	Type             string   `yaml:"type"`   // oidc (default) | oauth2
+	Type             string   `yaml:"type"`   // oidc (default) | oauth2 | saml
 	Preset           string   `yaml:"preset"` // github | gitlab | discord | facebook | x
 	Issuer           string   `yaml:"issuer"` // oidc
 	ClientID         string   `yaml:"client_id"`
@@ -42,6 +42,8 @@ type Upstream struct {
 	// they have confirmed: an unverified address taken as verified lets whoever controls it
 	// at the provider claim it here.
 	TrustEmail bool `yaml:"trust_email"`
+	// SAML holds the settings of type saml: an external SAML 2.0 identity provider.
+	SAML *UpstreamSAML `yaml:"saml"`
 }
 
 // UpstreamClaims maps user info fields to the profile, for type oauth2. Each is a field name,
@@ -125,8 +127,8 @@ var (
 
 // finishUpstream applies the preset and defaults and checks one upstream.
 func finishUpstream(up *Upstream, baseDir string) error {
-	if up.ID == "" || up.ClientID == "" {
-		return errors.New("each upstream needs id and client_id")
+	if up.ID == "" || (up.ClientID == "" && up.Type != UpstreamSAMLType) {
+		return errors.New("each upstream needs id and client_id (or type: saml)")
 	}
 	if !upstreamIDRe.MatchString(up.ID) {
 		return fmt.Errorf("upstream id %q: use lowercase letters, digits, - and _", up.ID)
@@ -156,8 +158,10 @@ func finishUpstream(up *Upstream, baseDir string) error {
 		err = up.finishOIDC()
 	case UpstreamOAuth2:
 		err = up.finishOAuth2()
+	case UpstreamSAMLType:
+		err = up.finishSAML(baseDir)
 	default:
-		err = fmt.Errorf("type %q: use oidc or oauth2", up.Type)
+		err = fmt.Errorf("type %q: use oidc, oauth2 or saml", up.Type)
 	}
 	if err != nil {
 		return fmt.Errorf("upstream %s: %w", up.ID, err)
@@ -187,6 +191,9 @@ func applyPreset(up, p *Upstream) {
 }
 
 func (up *Upstream) finishOIDC() error {
+	if up.SAML != nil {
+		return errors.New("saml: is for type: saml")
+	}
 	if up.Issuer == "" {
 		return errors.New("needs an issuer (or type: oauth2 with its endpoints)")
 	}
@@ -201,6 +208,9 @@ func (up *Upstream) finishOIDC() error {
 }
 
 func (up *Upstream) finishOAuth2() error {
+	if up.SAML != nil {
+		return errors.New("saml: is for type: saml")
+	}
 	if up.Issuer != "" {
 		return errors.New("issuer is for type: oidc; an oauth2 upstream has authorization_endpoint, token_endpoint and userinfo_endpoint")
 	}

@@ -103,7 +103,7 @@ other token settings), and anything else, a list or a value, is replaced (a real
 | | |
 |---|---|
 | Top level only | `listen`, `data_dir`, `database`, `secret_key_file`, `trusted_proxies`, `mtls`, `rate_limits`, `redis`, `metrics`, `telemetry`, `ui.dir`, `ui.themes_dir`. |
-| Realms only | `issuer`, `clients`, `resources`, `roles`, `signing.keys_dir`, `signing.previous_keys`. With `realms`, these are refused at the top level. |
+| Realms only | `issuer`, `clients`, `resources`, `roles`, `saml`, `saml_service_providers`, `signing.keys_dir`, `signing.previous_keys`. With `realms`, these are refused at the top level. |
 | `admin` | At the top level, a token for the admin API of every realm. In a realm, a token for that realm only. |
 | Everything else | Inherited, and can be set per realm: `upstreams`, `signing.algorithms`, `signing.default`, `local`, `passkeys`, `account`, `smtp`, `cimd`, `dcr`, `tokens`, `ui.theme`. |
 
@@ -239,6 +239,26 @@ upstreams:
 - **Sign in with Apple** isn't supported: it returns the email and name only with
   `response_mode=form_post`, a cross-site POST that can't carry Gatehouse's browser cookie,
   and its client secret is a JWT you would have to re-sign every six months.
+
+### SAML identity providers
+
+`type: saml` signs people in at an external SAML 2.0 identity provider (ADFS, Okta, Entra ID,
+Shibboleth), with Gatehouse as the service provider: its entity ID and metadata are at
+`<issuer>/saml/sp/<id>` and its assertion consumer service is `<issuer>/saml/acs/<id>`.
+
+```yaml
+upstreams:
+  - id: corp
+    type: saml
+    saml:
+      metadata_url: https://idp.corp.example/metadata   # or metadata_file
+      subject: employeeID        # a stable ID attribute; default the NameID
+      email: mail                # verified only with trust_email
+      name: displayName
+      groups: memberOf
+```
+
+The settings, and the checks every response must pass, are in [SAML](saml.md#gatehouse-as-a-service-provider-saml-upstreams).
 
 ## LDAP and SCIM
 
@@ -770,6 +790,26 @@ resources:
   org_id org_name org_slug org_roles _claim_names _claim_sources` (in any letter case).
 
 Mapped claims are not in introspection responses.
+
+## SAML
+
+Gatehouse is a SAML 2.0 identity provider for the service providers listed in
+`saml_service_providers`, once `saml.idp.enabled` is set:
+
+```yaml
+saml:
+  idp:
+    enabled: true
+saml_service_providers:
+  - entity_id: https://wiki.example.com/saml/metadata
+    metadata_url: https://wiki.example.com/saml/metadata
+    acs_urls: [https://wiki.example.com/saml/acs]
+    access: {groups: [staff]}
+```
+
+Every key (signing keys, NameID formats, attributes, encryption, signed requests,
+IdP-initiated sign-in, logout) is described in [SAML](saml.md#gatehouse-as-an-identity-provider).
+With `realms`, `saml` and `saml_service_providers` are set in each realm, not at the top level.
 
 ## Organizations
 
