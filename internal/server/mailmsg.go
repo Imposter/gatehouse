@@ -13,6 +13,9 @@ import (
 // letter is the content of an account email: a line saying why it was sent, then optionally a
 // button with its link and a note (when the link expires, what to do if it wasn't you).
 type letter struct {
+	// text is the language the letter is written in (its messages come from it); unset, the
+	// realm's default.
+	text    mailText
 	Subject string
 	Intro   string
 	Action  string // the button's label
@@ -25,6 +28,9 @@ type letter struct {
 
 // compose renders a letter as plain text and as HTML in the default theme's colours.
 func (s *Server) compose(l letter) mail.Message {
+	if l.text.cat == nil {
+		l.text = s.mailText(nil, nil)
+	}
 	name := s.cfg.Passkeys.RPName
 	text := l.Intro + "\n\n"
 	if l.Link != "" {
@@ -37,9 +43,10 @@ func (s *Server) compose(l letter) mail.Message {
 	var b bytes.Buffer
 	err := letterHTML.Execute(&b, struct {
 		letter
-		Name, Issuer string
-		Style        mailStyle
-	}{l, name, s.cfg.Issuer, s.mailStyle()})
+		Name, Issuer        string
+		Lang, Dir, LinkHelp string
+		Style               mailStyle
+	}{l, name, s.cfg.Issuer, l.text.cat.Tag, l.text.cat.Dir, l.text.T("mail.footer_link"), s.mailStyle()})
 	html := b.String()
 	if err != nil {
 		html = "" // plain text still goes out
@@ -105,9 +112,9 @@ func validFontList(v string) bool {
 // Tables and inline styles, because that is what mail clients render. The template escapes
 // every value for where it lands (text, attribute, URL or CSS).
 var letterHTML = template.Must(template.New("letter").Parse(`<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>{{.Subject}}</title></head>
-<body style="margin:0;padding:0;background:{{.Style.Bg}};">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{{.Style.Bg}};"><tr><td align="center" style="padding:40px 16px;">
+<html lang="{{.Lang}}" dir="{{.Dir}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>{{.Subject}}</title></head>
+<body dir="{{.Dir}}" style="margin:0;padding:0;background:{{.Style.Bg}};">
+<table role="presentation" dir="{{.Dir}}" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{{.Style.Bg}};"><tr><td align="center" style="padding:40px 16px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;background:{{.Style.Surface}};border:1px solid {{.Style.Border}};border-radius:16px;">
 <tr><td style="padding:36px 36px 8px;font-family:{{.Style.Heading}};font-size:18px;color:{{.Style.Text}};">{{.Name}}</td></tr>
 <tr><td style="padding:16px 36px 0;font-family:{{.Style.Heading}};font-size:26px;line-height:1.25;color:{{.Style.Text}};">{{.Subject}}</td></tr>
@@ -116,7 +123,7 @@ var letterHTML = template.Must(template.New("letter").Parse(`<!DOCTYPE html>
 <a href="{{.Link}}" style="display:inline-block;padding:13px 22px;font-family:{{.Style.Font}};font-size:16px;font-weight:600;color:{{.Style.PrimaryText}};text-decoration:none;border-radius:10px;">{{.Action}}</a>
 </td></tr></table></td></tr>{{end}}
 {{if .Note}}<tr><td style="padding:28px 36px 0;font-family:{{.Style.Font}};font-size:14px;line-height:1.55;color:{{.Style.Muted}};">{{.Note}}</td></tr>{{end}}
-{{if .Link}}<tr><td style="padding:20px 36px 0;font-family:{{.Style.Font}};font-size:13px;line-height:1.5;color:{{.Style.Muted}};">If the button doesn't work, paste this link into your browser:<br><a href="{{.Link}}" style="color:{{.Style.Primary}};word-break:break-all;">{{.Link}}</a></td></tr>{{end}}
+{{if .Link}}<tr><td style="padding:20px 36px 0;font-family:{{.Style.Font}};font-size:13px;line-height:1.5;color:{{.Style.Muted}};">{{.LinkHelp}}<br><a href="{{.Link}}" style="color:{{.Style.Primary}};word-break:break-all;">{{.Link}}</a></td></tr>{{end}}
 <tr><td style="padding:0 0 36px;"></td></tr>
 </table>
 <p style="margin:20px 0 0;font-family:{{.Style.Font}};font-size:12px;color:{{.Style.Muted}};">{{.Name}} · {{.Issuer}}</p>

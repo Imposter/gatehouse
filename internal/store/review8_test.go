@@ -90,6 +90,10 @@ func r8OldStore(t *testing.T) (database string, users []*User) {
 			t.Fatal(err)
 		}
 	}
+	// And migration 017's user locale.
+	if err := old.db.Exec(`ALTER TABLE users ADD COLUMN locale TEXT NOT NULL DEFAULT ''`).Error; err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
 		u, _ := r7Seed(t, old)

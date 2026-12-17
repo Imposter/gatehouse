@@ -294,6 +294,16 @@ var migrations = []*gormigrate.Migration{
 			return tx.Table("ciba_requests").AutoMigrate(&ciba015{})
 		},
 	},
+	{
+		// A user's chosen language for the UI and account emails.
+		ID: "017_user_locale",
+		Migrate: func(tx *gorm.DB) error {
+			if tx.Migrator().HasColumn("users", "locale") {
+				return nil
+			}
+			return tx.Exec(`ALTER TABLE users ADD COLUMN locale TEXT NOT NULL DEFAULT ''`).Error
+		},
+	},
 }
 
 // addUserReferences is migration 007. The tables are listed here, not taken from the

@@ -102,7 +102,9 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
 - An SSO session cookie (`gh_session`, HttpOnly, SameSite=Lax, Secure on https) lets people
   skip sign-in for later apps. A new sign-in always starts a new session. On https with the
   issuer at the root of its host, the cookies are named `__Host-gh_session` and
-  `__Host-gh_browser`, so a sibling subdomain can't plant one.
+  `__Host-gh_browser`, so a sibling subdomain can't plant one. The language picker's
+  cookie (`gh_locale`) holds only a language tag Gatehouse offers, and is set by a
+  same-origin call like the other unauthenticated ones.
 - One strict Content-Security-Policy covers every page: `script-src 'self'; style-src 'self'`,
   no inline code, `frame-ancestors 'none'`. With a captcha configured, the pages that show
   its widget also allow the provider's script, frame and connection origins, and nothing

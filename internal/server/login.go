@@ -432,12 +432,16 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrConflict) {
 		if s.mailer != nil {
 			// Don't reveal that the address has an account: tell its owner instead.
+			// The page's language, not the account's: looking the account up would make this
+			// path slower than the one for a new address.
+			m := s.mailText(r, nil)
 			s.sendMail(r, mailUnsolicited, email, letter{
-				Subject: "You already have an account",
-				Intro:   "Someone (hopefully you) tried to create an account with this address, but you already have one. Sign in, or reset your password here.",
-				Action:  "Reset your password",
+				text:    m,
+				Subject: m.T("mail.account_exists.subject"),
+				Intro:   m.T("mail.account_exists.intro"),
+				Action:  m.T("mail.account_exists.action"),
 				Link:    s.cfg.URL("/ui/forgot"),
-				Note:    "If this wasn't you, you can ignore this email.",
+				Note:    m.T("mail.account_exists.note"),
 			})
 			writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email"})
 			return

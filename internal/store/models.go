@@ -37,6 +37,8 @@ type User struct {
 	Disabled      bool   `gorm:"column:disabled;not null;default:false" json:"disabled"`
 	// ProfileLocked: the user edited their profile, so upstream sign-ins don't overwrite it.
 	ProfileLocked bool `gorm:"column:profile_locked;not null;default:false" json:"-"`
+	// Locale is the user's chosen language for pages and email (a BCP 47 tag), or "".
+	Locale string `gorm:"column:locale;not null;default:''" json:"locale,omitempty"`
 }
 
 func (User) TableName() string { return "users" }

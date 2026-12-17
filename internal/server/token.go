@@ -95,6 +95,7 @@ type idClaims struct {
 	EmailVerified *bool    `json:"email_verified,omitempty"`
 	Name          string   `json:"name,omitempty"`
 	Picture       string   `json:"picture,omitempty"`
+	Locale        string   `json:"locale,omitempty"`
 	Roles         []string `json:"roles,omitempty"`
 }
 
@@ -419,7 +420,7 @@ func (s *Server) profileClaims(c *idClaims, u *store.User, scopes []string, role
 		c.Email, c.EmailVerified = u.Email, &v
 	}
 	if slices.Contains(scopes, "profile") {
-		c.Name, c.Picture = u.Name, u.Picture
+		c.Name, c.Picture, c.Locale = u.Name, u.Picture, u.Locale
 	}
 	if slices.Contains(scopes, "roles") {
 		c.Roles = roles
@@ -523,7 +524,7 @@ func (s *Server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 	var out idClaims
 	s.profileClaims(&out, u, scopes, s.rolesFor(u))
 	writeJSON(w, http.StatusOK, userinfo{
-		Subject: u.ID, Email: out.Email, EmailVerified: out.EmailVerified, Name: out.Name, Picture: out.Picture, Roles: out.Roles,
+		Subject: u.ID, Email: out.Email, EmailVerified: out.EmailVerified, Name: out.Name, Picture: out.Picture, Locale: out.Locale, Roles: out.Roles,
 	})
 }
 
@@ -535,6 +536,7 @@ type userinfo struct {
 	EmailVerified *bool    `json:"email_verified"`
 	Name          string   `json:"name"`
 	Picture       string   `json:"picture"`
+	Locale        string   `json:"locale"`
 	Roles         []string `json:"roles"`
 }
 
