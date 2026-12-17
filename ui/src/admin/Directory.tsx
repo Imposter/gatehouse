@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { useUI } from "../App";
 import { ActionError, Input, link, Panel, Pending, SourceBadge, Table, useAction, useConsole, useLoad } from "./Console";
+import { PageHeader } from "./components";
+import { usePage } from "./context";
 
 const splitList = (s: string) =>
   s
@@ -29,7 +31,7 @@ export function Groups() {
   };
   return (
     <>
-      <h1>{t("admin.nav.groups")}</h1>
+      <PageHeader title={t("admin.nav.groups")} />
       {!data ? (
         <Pending err={err} />
       ) : (
@@ -71,6 +73,7 @@ export function Groups() {
 export function GroupDetail({ name }: { name: string }) {
   const { t } = useUI();
   const { api, can } = useConsole();
+  usePage({ title: name, crumbs: [{ label: t("admin.nav.groups"), href: link("groups") }, { label: name }] });
   const { data, err, reload } = useLoad(() =>
     api.group(name).then((g) => {
       setDesc(g.description);
@@ -85,13 +88,7 @@ export function GroupDetail({ name }: { name: string }) {
   const doit = (f: () => Promise<unknown>) => act.run(async () => (await f(), await reload()));
   return (
     <>
-      <p>
-        <a href={link("groups")}>{t("admin.back_groups")}</a>
-      </p>
-      <h1>
-        {data.name} <SourceBadge source={data.source} />
-      </h1>
-      <p className="gh-muted">{data.path}</p>
+      <PageHeader title={data.name} badges={<SourceBadge source={data.source} />} subtitle={data.path} />
       {!editable && <p className="gh-alert gh-alert-info">{t("admin.config_read_only")}</p>}
       <ActionError err={act.err} />
       {editable && can("admin") && (
@@ -162,7 +159,7 @@ export function Orgs() {
   };
   return (
     <>
-      <h1>{t("admin.nav.organizations")}</h1>
+      <PageHeader title={t("admin.nav.organizations")} />
       {!data ? (
         <Pending err={err} />
       ) : (
@@ -206,18 +203,21 @@ export function OrgDetail({ id }: { id: string }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
   const act = useAction();
+  const title = data?.name ?? id;
+  usePage({ title, crumbs: [{ label: t("admin.nav.organizations"), href: link("organizations") }, { label: title }] });
   if (!data) return <Pending err={err} />;
   const admin = can("admin");
   const doit = (f: () => Promise<unknown>) => act.run(async () => (await f(), await reload()));
   return (
     <>
-      <p>
-        <a href={link("organizations")}>{t("admin.back_orgs")}</a>
-      </p>
-      <h1>{data.name}</h1>
-      <p className="gh-muted gh-admin-mono">
-        {data.slug} · {data.id}
-      </p>
+      <PageHeader
+        title={data.name}
+        subtitle={
+          <span className="gh-admin-mono">
+            {data.slug} · {data.id}
+          </span>
+        }
+      />
       <ActionError err={act.err} />
       {admin && (
         <div className="gh-admin-filter">

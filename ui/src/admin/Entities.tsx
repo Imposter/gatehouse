@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useUI } from "../App";
 import type { Entity, EntityChange, EntityKind } from "./adminApi";
 import { ActionError, Input, Panel, Pending, SourceBadge, Table, useAction, useConsole, useLoad } from "./Console";
+import { PageHeader } from "./components";
 
 // Clients, resources and roles. The configuration file's are read-only here; the
 // database's (when admin.runtime_config is on) are defined as JSON in the configuration
@@ -21,7 +22,8 @@ export function Entities({ kind }: { kind: EntityKind }) {
   const { t, fmt } = useUI();
   const { api, can, session } = useConsole();
   const list = useLoad(() =>
-    kind === "client" ? api.clients().then((r) => r.clients) : kind === "resource" ? api.resources().then((r) => r.resources) : api.roles().then((r) => r.roles),
+    // A client's entity name is its display name in the list; its ID is client_id.
+    kind === "client" ? api.clients().then((r) => r.clients.map((c) => ({ ...c, name: c.client_id }))) : kind === "resource" ? api.resources().then((r) => r.resources) : api.roles().then((r) => r.roles),
   );
   const [open, setOpen] = useState<string>(); // an entity's name, or "" for a new one
   const [secret, setSecret] = useState<EntityChange>();
@@ -34,8 +36,7 @@ export function Entities({ kind }: { kind: EntityKind }) {
   const ents = list.data;
   return (
     <>
-      <h1>{t(nav[kind])}</h1>
-      <p className="gh-muted">{t(session.runtime_config ? "admin.entities.body" : "admin.entities.body_off")}</p>
+      <PageHeader title={t(nav[kind])} subtitle={t(session.runtime_config ? "admin.entities.body" : "admin.entities.body_off")} />
       {secret?.secret && (
         <div className="gh-alert gh-alert-info" role="status">
           <p>{t("admin.entities.secret_once", { name: secret.entity.name })}</p>

@@ -232,6 +232,9 @@ func TestConsolePageAndSettings(t *testing.T) {
 	if res, _ := http.Get(e.issuer + "/admin/assets/app-1.js"); res.StatusCode != 200 {
 		t.Errorf("console asset %d", res.StatusCode)
 	}
+	if res, _ := http.Get(e.issuer + "/admin/assets/inter-1.woff2"); res.StatusCode != 200 || res.Header.Get("Content-Type") != "font/woff2" {
+		t.Errorf("console font %d %q", res.StatusCode, res.Header.Get("Content-Type"))
+	}
 	out := e.mustAdmin(200, "GET", "/settings", nil)
 	var s struct {
 		YAML string `json:"yaml"`
