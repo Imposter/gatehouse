@@ -481,3 +481,38 @@ func TestMetricsListener(t *testing.T) {
 		t.Errorf("the metrics listener serves the provider: %d", rec.Code)
 	}
 }
+
+func TestRuntimeCommands(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "gh.yaml")
+	os.WriteFile(cfgPath, []byte("issuer: http://localhost:8080\nlisten: 127.0.0.1:8080\ndata_dir: "+filepath.Join(dir, "data")+
+		"\nlocal: {signup: invite}\nroles: {support: {}}\n"), 0o600)
+	def := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte(body), 0o600)
+		return p
+	}
+	res := def("res.json", `{"url": "https://api.example.com", "access": {"any_user": true}}`)
+	cl := def("cl.json", `{"client_id": "svc", "token_endpoint_auth_method": "client_secret_post", "grant_types": ["client_credentials"], "resources": ["https://api.example.com"]}`)
+	role := def("role.json", `{"includes": ["support"]}`)
+	quiet(t)
+	for _, args := range [][]string{
+		{"resources", "create", res},
+		{"clients", "create", cl},
+		{"clients", "rotate-secret", "svc"},
+		{"clients", "list"},
+		{"clients", "show", "svc"},
+		{"roles", "create", "lead", role},
+		{"roles", "list"},
+		{"roles", "delete", "lead"},
+		{"clients", "delete", "svc"},
+	} {
+		if err := run(append(args, "--config", cfgPath)); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	// The config file's own are read-only here.
+	if err := run([]string{"roles", "delete", "support", "--config", cfgPath}); err == nil || !strings.Contains(err.Error(), "config file") {
+		t.Errorf("deleting a configured role: %v", err)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -69,10 +70,17 @@ type Options struct {
 	// TracerProvider records spans: outbound HTTP and Redis here, requests in Instrument.
 	// nil: no tracing (nothing is instrumented).
 	TracerProvider trace.TracerProvider
+	// ConfigSyncInterval is how often the runtime configuration's version is read.
+	// Default 2s.
+	ConfigSyncInterval time.Duration
 }
 
 type Server struct {
-	cfg        *config.Config
+	// base is the realm's configuration as loaded from the file; conf is the snapshot in
+	// use: base with the runtime-defined clients, resources and roles (runtime.go).
+	base       *config.Config
+	conf       atomic.Pointer[config.Config]
+	runtime    runtimeState
 	store      *store.Store
 	keys       *keys.Set
 	cimd       *cimd.Fetcher
@@ -112,9 +120,20 @@ type Server struct {
 	metrics       *metrics.Metrics
 }
 
+// cfg is the realm's configuration in use. A request that reads it more than once may see
+// two snapshots when the runtime configuration changes meanwhile; each is whole.
+func (s *Server) cfg() *config.Config { return s.conf.Load() }
+
+// withConfig sets a server's configuration (for New, and tests that build a bare Server).
+func withConfig(s *Server, cfg *config.Config) *Server {
+	s.base = cfg
+	s.conf.Store(cfg)
+	return s
+}
+
 func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Server, error) {
 	s := &Server{
-		cfg:       cfg,
+		base:      cfg,
 		store:     st,
 		keys:      ks,
 		log:       opts.Logger,
@@ -122,6 +141,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		upstreams: map[string]*upstreamClient{},
 		metrics:   opts.Metrics,
 	}
+	s.conf.Store(cfg)
 	// Every audited action can go on to the realm's webhooks: the store queues it with
 	// the audit row.
 	if r := webhooks.NewRouter(cfg); r != nil {
@@ -226,6 +246,14 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 			s.log.Warn("redis not reachable at start; limits are per instance until it is", "err", err)
 		}
 	}
+	if opts.ConfigSyncInterval > 0 {
+		s.runtime.every = opts.ConfigSyncInterval
+	}
+	// The runtime-defined clients, resources and roles, before the first request. A
+	// database that can't be read now is read again by RunConfigSync.
+	if err := s.reloadRuntime(context.Background(), true); err != nil {
+		s.log.Warn("runtime configuration not read at start", "err", err)
+	}
 	s.mux = http.NewServeMux()
 	s.routes(s.mux, "")
 	return s, nil
@@ -258,7 +286,7 @@ func (s *Server) prepare(w http.ResponseWriter, r *http.Request) *http.Request {
 }
 
 func (s *Server) setHSTS(w http.ResponseWriter) {
-	if strings.HasPrefix(s.cfg.Issuer, "https://") {
+	if strings.HasPrefix(s.cfg().Issuer, "https://") {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	}
 }
@@ -273,12 +301,12 @@ func (s *Server) wrap(h http.Handler) http.Handler {
 }
 
 // Realm is the realm this server is for.
-func (s *Server) Realm() string { return s.cfg.RealmID() }
+func (s *Server) Realm() string { return s.cfg().RealmID() }
 
 // routes registers the realm's routes on m. With host set, every pattern is for that host
 // only (realms on different hosts share one mux).
 func (s *Server) routes(m *http.ServeMux, host string) {
-	p := s.cfg.IssuerPath()
+	p := s.cfg().IssuerPath()
 	handle := func(pattern string, h http.Handler) { m.Handle(withHost(pattern, host), s.wrap(h)) }
 	handleFunc := func(pattern string, h http.HandlerFunc) { handle(pattern, h) }
 
@@ -300,7 +328,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	handle(p+"/bc-authorize", s.limit("token", http.HandlerFunc(s.handleBackchannelAuthorize)))
 	handle(p+"/userinfo", cors(s.limit("api", http.HandlerFunc(s.handleUserinfo))))
 	handle(p+"/logout", s.limit("api", http.HandlerFunc(s.handleEndSession)))
-	if s.cfg.DCR.Enabled {
+	if s.cfg().DCR.Enabled {
 		handle(p+"/register", cors(s.limit("register", http.HandlerFunc(s.handleRegister))))
 	}
 	handle("GET "+p+"/login/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamLogin)))
@@ -382,47 +410,81 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	handleFunc("GET "+p+"/ui/{page}", s.handleUIPage)
 	handleFunc("GET "+p+"/ui/{$}", s.handleUIPage)
 
-	if s.cfg.AdminEnabled() {
-		admin := func(pattern string, h http.HandlerFunc) { handle(pattern, s.limit("api", s.requireAdmin(h))) }
-		admin("GET "+p+"/admin/api/v1/users", s.adminUsers)
-		admin("POST "+p+"/admin/api/v1/users", s.adminInvite)
-		admin("DELETE "+p+"/admin/api/v1/users/{id}", s.adminDeleteUser)
-		admin("POST "+p+"/admin/api/v1/users/{id}/reset-link", s.adminResetLink)
-		admin("POST "+p+"/admin/api/v1/users/{id}/reset-mfa", s.adminResetMFA)
-		admin("POST "+p+"/admin/api/v1/users/{id}/disable", s.adminSetDisabled(true))
-		admin("POST "+p+"/admin/api/v1/users/{id}/enable", s.adminSetDisabled(false))
-		admin("POST "+p+"/admin/api/v1/users/{id}/unlock", s.adminUnlock)
-		admin("PUT "+p+"/admin/api/v1/users/{id}/required-actions", s.adminSetRequiredActions)
-		admin("GET "+p+"/admin/api/v1/grants", s.adminGrants)
-		admin("POST "+p+"/admin/api/v1/grants/{id}/revoke", s.adminRevokeGrant)
-		admin("GET "+p+"/admin/api/v1/audit", s.adminAudit)
-		admin("GET "+p+"/admin/api/v1/clients", s.adminClients)
-		admin("GET "+p+"/admin/api/v1/groups", s.adminGroups)
-		admin("POST "+p+"/admin/api/v1/groups", s.adminCreateGroup)
-		admin("GET "+p+"/admin/api/v1/groups/{name}", s.adminGetGroup)
-		admin("PATCH "+p+"/admin/api/v1/groups/{name}", s.adminUpdateGroup)
-		admin("DELETE "+p+"/admin/api/v1/groups/{name}", s.adminDeleteGroup)
-		admin("POST "+p+"/admin/api/v1/groups/{name}/members", s.adminAddGroupMember)
-		admin("DELETE "+p+"/admin/api/v1/groups/{name}/members/{user}", s.adminRemoveGroupMember)
-		admin("GET "+p+"/admin/api/v1/users/{id}/access", s.adminUserAuthz)
-		admin("POST "+p+"/admin/api/v1/users/{id}/roles", s.adminAssignRole)
-		admin("DELETE "+p+"/admin/api/v1/users/{id}/roles/{role}", s.adminUnassignRole)
-		admin("GET "+p+"/admin/api/v1/users/{id}/attributes", s.adminUserAttributes)
-		admin("PATCH "+p+"/admin/api/v1/users/{id}/attributes", s.adminSetAttributes)
-		admin("GET "+p+"/admin/api/v1/organizations", s.adminOrgs)
-		admin("POST "+p+"/admin/api/v1/organizations", s.adminCreateOrg)
-		admin("GET "+p+"/admin/api/v1/organizations/{org}", s.adminGetOrg)
-		admin("PATCH "+p+"/admin/api/v1/organizations/{org}", s.adminUpdateOrg)
-		admin("DELETE "+p+"/admin/api/v1/organizations/{org}", s.adminDeleteOrg)
-		admin("PUT "+p+"/admin/api/v1/organizations/{org}/members/{user}", s.adminSetOrgMember)
-		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/members/{user}", s.adminRemoveOrgMember)
-		admin("POST "+p+"/admin/api/v1/organizations/{org}/invitations", s.adminInviteToOrg)
-		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/invitations/{id}", s.adminRevokeOrgInvite)
-		admin("GET "+p+"/admin/api/v1/webhooks", s.adminWebhooks)
-		admin("GET "+p+"/admin/api/v1/webhooks/{id}/deliveries", s.adminWebhookDeliveries)
-		admin("POST "+p+"/admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver", s.adminRedeliverWebhook)
-		admin("POST "+p+"/admin/api/v1/webhooks/{id}/test", s.adminTestWebhook)
+	if s.cfg().AdminEnabled() || s.cfg().Console() != nil {
+		// The admin API: the admin token, or the console's session (console.go).
+		admin := func(pattern string, need adminNeed, h http.HandlerFunc) {
+			handle(pattern, s.limit("api", s.adminRoute(need, h)))
+		}
+		admin("GET "+p+"/admin/api/v1/users", needView, s.adminUsers)
+		admin("POST "+p+"/admin/api/v1/users", needOperate, s.adminInvite)
+		admin("GET "+p+"/admin/api/v1/users/{id}", needView, s.adminGetUser)
+		admin("DELETE "+p+"/admin/api/v1/users/{id}", needAdminFresh, s.adminDeleteUser)
+		admin("POST "+p+"/admin/api/v1/users/{id}/reset-link", needOperateFresh, s.adminResetLink)
+		admin("POST "+p+"/admin/api/v1/users/{id}/reset-mfa", needOperateFresh, s.adminResetMFA)
+		admin("POST "+p+"/admin/api/v1/users/{id}/disable", needOperate, s.adminSetDisabled(true))
+		admin("POST "+p+"/admin/api/v1/users/{id}/enable", needOperate, s.adminSetDisabled(false))
+		admin("POST "+p+"/admin/api/v1/users/{id}/unlock", needOperate, s.adminUnlock)
+		admin("PUT "+p+"/admin/api/v1/users/{id}/required-actions", needOperate, s.adminSetRequiredActions)
+		admin("DELETE "+p+"/admin/api/v1/users/{id}/sessions/{session}", needOperate, s.adminRevokeUserSession)
+		admin("POST "+p+"/admin/api/v1/users/{id}/impersonate", needOperateFresh, s.adminImpersonate)
+		admin("GET "+p+"/admin/api/v1/grants", needView, s.adminGrants)
+		admin("POST "+p+"/admin/api/v1/grants/{id}/revoke", needOperate, s.adminRevokeGrant)
+		admin("GET "+p+"/admin/api/v1/audit", needView, s.adminAuditPage)
+		admin("GET "+p+"/admin/api/v1/stats", needView, s.adminStats)
+		admin("GET "+p+"/admin/api/v1/settings", needView, s.adminSettings)
+		admin("GET "+p+"/admin/api/v1/clients", needView, s.adminClients)
+		admin("POST "+p+"/admin/api/v1/clients", needAdminFresh, s.adminPutEntity(config.KindClient, true))
+		admin("GET "+p+"/admin/api/v1/clients/{id}", needView, s.adminGetEntity(config.KindClient))
+		admin("PUT "+p+"/admin/api/v1/clients/{id}", needAdminFresh, s.adminPutEntity(config.KindClient, false))
+		admin("DELETE "+p+"/admin/api/v1/clients/{id}", needAdminFresh, s.adminDeleteEntity(config.KindClient))
+		admin("POST "+p+"/admin/api/v1/clients/{id}/secret", needAdminFresh, s.adminRotateSecret(config.KindClient))
+		admin("GET "+p+"/admin/api/v1/resources", needView, s.adminEntities(config.KindResource, "resources"))
+		admin("POST "+p+"/admin/api/v1/resources", needAdminFresh, s.adminPutEntity(config.KindResource, true))
+		admin("GET "+p+"/admin/api/v1/resource", needView, s.adminGetEntity(config.KindResource))
+		admin("PUT "+p+"/admin/api/v1/resource", needAdminFresh, s.adminPutEntity(config.KindResource, false))
+		admin("DELETE "+p+"/admin/api/v1/resource", needAdminFresh, s.adminDeleteEntity(config.KindResource))
+		admin("POST "+p+"/admin/api/v1/resource/secret", needAdminFresh, s.adminRotateSecret(config.KindResource))
+		admin("GET "+p+"/admin/api/v1/roles", needView, s.adminEntities(config.KindRole, "roles"))
+		admin("GET "+p+"/admin/api/v1/roles/{name}", needView, s.adminGetEntity(config.KindRole))
+		admin("POST "+p+"/admin/api/v1/roles/{name}", needAdminFresh, s.adminPutEntity(config.KindRole, true))
+		admin("PUT "+p+"/admin/api/v1/roles/{name}", needAdminFresh, s.adminPutEntity(config.KindRole, false))
+		admin("DELETE "+p+"/admin/api/v1/roles/{name}", needAdminFresh, s.adminDeleteEntity(config.KindRole))
+		admin("GET "+p+"/admin/api/v1/groups", needView, s.adminGroups)
+		admin("POST "+p+"/admin/api/v1/groups", needAdmin, s.adminCreateGroup)
+		admin("GET "+p+"/admin/api/v1/groups/{name}", needView, s.adminGetGroup)
+		admin("PATCH "+p+"/admin/api/v1/groups/{name}", needAdmin, s.adminUpdateGroup)
+		admin("DELETE "+p+"/admin/api/v1/groups/{name}", needAdmin, s.adminDeleteGroup)
+		admin("POST "+p+"/admin/api/v1/groups/{name}/members", needOperate, s.adminAddGroupMember)
+		admin("DELETE "+p+"/admin/api/v1/groups/{name}/members/{user}", needOperate, s.adminRemoveGroupMember)
+		admin("GET "+p+"/admin/api/v1/users/{id}/access", needView, s.adminUserAuthz)
+		admin("POST "+p+"/admin/api/v1/users/{id}/roles", needAdminFresh, s.adminAssignRole)
+		admin("DELETE "+p+"/admin/api/v1/users/{id}/roles/{role}", needAdminFresh, s.adminUnassignRole)
+		admin("GET "+p+"/admin/api/v1/users/{id}/attributes", needView, s.adminUserAttributes)
+		admin("PATCH "+p+"/admin/api/v1/users/{id}/attributes", needAdmin, s.adminSetAttributes)
+		admin("GET "+p+"/admin/api/v1/organizations", needView, s.adminOrgs)
+		admin("POST "+p+"/admin/api/v1/organizations", needAdmin, s.adminCreateOrg)
+		admin("GET "+p+"/admin/api/v1/organizations/{org}", needView, s.adminGetOrg)
+		admin("PATCH "+p+"/admin/api/v1/organizations/{org}", needAdmin, s.adminUpdateOrg)
+		admin("DELETE "+p+"/admin/api/v1/organizations/{org}", needAdminFresh, s.adminDeleteOrg)
+		admin("PUT "+p+"/admin/api/v1/organizations/{org}/members/{user}", needAdmin, s.adminSetOrgMember)
+		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/members/{user}", needAdmin, s.adminRemoveOrgMember)
+		admin("POST "+p+"/admin/api/v1/organizations/{org}/invitations", needAdmin, s.adminInviteToOrg)
+		admin("DELETE "+p+"/admin/api/v1/organizations/{org}/invitations/{id}", needAdmin, s.adminRevokeOrgInvite)
+		admin("GET "+p+"/admin/api/v1/webhooks", needView, s.adminWebhooks)
+		admin("GET "+p+"/admin/api/v1/webhooks/{id}/deliveries", needView, s.adminWebhookDeliveries)
+		admin("POST "+p+"/admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver", needOperate, s.adminRedeliverWebhook)
+		admin("POST "+p+"/admin/api/v1/webhooks/{id}/test", needOperate, s.adminTestWebhook)
 	}
+	if s.cfg().Console() != nil {
+		api("GET "+p+"/admin/api/v1/console/session", s.adminConsoleSession)
+		handle("GET "+p+"/admin/login", s.limit("authorize", http.HandlerFunc(s.handleConsoleLogin)))
+		handleFunc("GET "+p+"/admin/{$}", s.handleConsolePage)
+		handleFunc("GET "+p+"/admin/assets/{file...}", s.handleUIAsset)
+		handleFunc("GET "+p+"/admin", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, s.cfg().URL("/admin/"), http.StatusSeeOther)
+		})
+	}
+	api("POST "+p+"/api/v1/account/impersonation/end", s.apiEndImpersonation)
 	handleFunc("GET "+p+"/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, healthOK)
 	})
@@ -454,7 +516,7 @@ func (s *Server) clientIP(r *http.Request) string {
 		host = r.RemoteAddr
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !s.cfg.TrustedProxy(ip) {
+	if ip == nil || !s.cfg().TrustedProxy(ip) {
 		return host
 	}
 	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
@@ -463,7 +525,7 @@ func (s *Server) clientIP(r *http.Request) string {
 		if cand == nil {
 			break
 		}
-		if !s.cfg.TrustedProxy(cand) {
+		if !s.cfg().TrustedProxy(cand) {
 			return cand.String()
 		}
 		host = cand.String()
@@ -534,10 +596,10 @@ func single(v url.Values, key string) (string, bool) {
 	return vals[0], true
 }
 
-func (s *Server) secureCookies() bool { return strings.HasPrefix(s.cfg.Issuer, "https://") }
+func (s *Server) secureCookies() bool { return strings.HasPrefix(s.cfg().Issuer, "https://") }
 
 func (s *Server) cookiePath() string {
-	if p := s.cfg.IssuerPath(); p != "" {
+	if p := s.cfg().IssuerPath(); p != "" {
 		return p + "/"
 	}
 	return "/"
@@ -550,7 +612,7 @@ func (s *Server) cookiePath() string {
 // A realm other than the default one has cookies of its own name, so realms that share a
 // host never read each other's (a browser sends the cookies of every path above the page's).
 func (s *Server) cookieName(name string) string {
-	if id := s.cfg.RealmID(); id != "" && id != config.DefaultRealm {
+	if id := s.cfg().RealmID(); id != "" && id != config.DefaultRealm {
 		name += "-" + id
 	}
 	if s.secureCookies() && s.cookiePath() == "/" {
@@ -595,7 +657,7 @@ func (s *Server) browserID(w http.ResponseWriter, r *http.Request) string {
 }
 
 func (s *Server) currentSession(r *http.Request) (*store.Session, *store.User) {
-	sess, user, err := s.store.ActiveSession(r.Context(), s.cookieValue(r, cookieSession), s.cfg.Tokens.SessionIdle.D())
+	sess, user, err := s.store.ActiveSession(r.Context(), s.cookieValue(r, cookieSession), s.cfg().Tokens.SessionIdle.D())
 	if err != nil {
 		return nil, nil
 	}
@@ -613,7 +675,7 @@ func (s *Server) audit(r *http.Request, e store.AuditEvent) {
 
 // uiURL builds a link to a UI page with query parameters.
 func (s *Server) uiURL(page string, q url.Values) string {
-	u := s.cfg.URL("/ui/" + page)
+	u := s.cfg().URL("/ui/" + page)
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
@@ -634,9 +696,9 @@ func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, code string) 
 }
 
 func (s *Server) Prune(ctx context.Context) error {
-	o := store.PruneOptions{DCRIdle: max(90*24*time.Hour, s.cfg.Tokens.RefreshAbsolute.D())}
-	if s.cfg.RequireVerifiedEmail() {
-		o.UnverifiedAfter = max(s.cfg.Local.LinkTTL.D(), s.cfg.Local.InviteTTL.D()) + 24*time.Hour
+	o := store.PruneOptions{DCRIdle: max(90*24*time.Hour, s.cfg().Tokens.RefreshAbsolute.D())}
+	if s.cfg().RequireVerifiedEmail() {
+		o.UnverifiedAfter = max(s.cfg().Local.LinkTTL.D(), s.cfg().Local.InviteTTL.D()) + 24*time.Hour
 	}
 	return s.store.Prune(ctx, o)
 }

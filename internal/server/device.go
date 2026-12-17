@@ -43,7 +43,7 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	cl, ok := s.authenticateClient(w, r, form, s.cfg.URL("/device_authorization"))
+	cl, ok := s.authenticateClient(w, r, form, s.cfg().URL("/device_authorization"))
 	if !ok {
 		return
 	}
@@ -57,7 +57,7 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "only one resource per request is supported")
 		return
 	case len(vals) == 1:
-		if res = s.cfg.Resource(vals[0]); res == nil || !cl.mayUseResource(res) {
+		if res = s.cfg().Resource(vals[0]); res == nil || !cl.mayUseResource(res) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_target", "unknown resource")
 			return
 		}
@@ -74,7 +74,7 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 	if res != nil {
 		d.Resource = res.URL
 	}
-	ttl := s.cfg.Tokens.DeviceCodeTTL.D()
+	ttl := s.cfg().Tokens.DeviceCodeTTL.D()
 	deviceCode, userCode, err := s.store.CreateDeviceCode(r.Context(), d, ttl)
 	if err != nil {
 		s.log.Error("create device code", "err", err)
@@ -86,8 +86,8 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, deviceAuthorization{
 		DeviceCode:              deviceCode,
 		UserCode:                shown,
-		VerificationURI:         s.cfg.URL("/device"),
-		VerificationURIComplete: s.cfg.URL("/device?" + url.Values{"user_code": {shown}}.Encode()),
+		VerificationURI:         s.cfg().URL("/device"),
+		VerificationURIComplete: s.cfg().URL("/device?" + url.Values{"user_code": {shown}}.Encode()),
 		ExpiresIn:               int64(ttl.Seconds()),
 		Interval:                devicePollInterval,
 	})
@@ -182,7 +182,7 @@ func (s *Server) apiDeviceCode(w http.ResponseWriter, r *http.Request) {
 	}
 	browser := s.browserID(w, r)
 	p := store.AuthParams{ClientID: cl.ID, Scopes: d.Scopes, Resource: d.Resource, DeviceCode: d.DeviceHash}
-	id, ix, err := s.store.CreateInteraction(ctx, "device", p, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, ix, err := s.store.CreateInteraction(ctx, "device", p, store.Hash(browser), s.cfg().Tokens.InteractionTTL.D())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
@@ -193,7 +193,7 @@ func (s *Server) apiDeviceCode(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 			return
 		}
-		out.Redirect = s.cfg.URL("/resume?" + url.Values{"interaction": {id}}.Encode())
+		out.Redirect = s.cfg().URL("/resume?" + url.Values{"interaction": {id}}.Encode())
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -207,7 +207,7 @@ func (s *Server) proceedDevice(w http.ResponseWriter, r *http.Request, interacti
 		s.errorPage(w, r, "expired")
 		return
 	}
-	if !s.mayUse(cl, s.cfg.Resource(ix.Params.Resource), u) {
+	if !s.mayUse(cl, s.cfg().Resource(ix.Params.Resource), u) {
 		s.store.CompleteInteraction(ctx, ix.IDHash)
 		s.store.DecideDevice(ctx, ix.Params.DeviceCode, store.DeviceDecision{UserID: u.ID})
 		s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: cl.ID, UserID: u.ID, Resource: ix.Params.Resource})
@@ -256,6 +256,10 @@ func (s *Server) apiDeviceDecision(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// An impersonation approves nothing for the user (consent, a device).
+	if sess, _ := s.currentSession(r); s.impersonating(w, sess) {
+		return
+	}
 	if !s.checkCSRF(r, ix.CSRF) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "csrf"})
 		return
@@ -291,7 +295,7 @@ func (s *Server) apiDeviceDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.uiURL("device", url.Values{"done": {"denied"}})})
 		return
 	}
-	if !s.mayUse(cl, s.cfg.Resource(p.Resource), u) {
+	if !s.mayUse(cl, s.cfg().Resource(p.Resource), u) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
 		return
 	}
@@ -323,7 +327,7 @@ func (s *Server) tokenFromDeviceCode(w http.ResponseWriter, r *http.Request, for
 		return
 	}
 	user, err := s.store.User(ctx, d.UserID)
-	if err != nil || !s.mayUse(cl, s.cfg.Resource(d.Resource), user) || (d.Resource != "" && s.cfg.Resource(d.Resource) == nil) {
+	if err != nil || !s.mayUse(cl, s.cfg().Resource(d.Resource), user) || (d.Resource != "" && s.cfg().Resource(d.Resource) == nil) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "access is not allowed")
 		return
 	}
@@ -332,7 +336,7 @@ func (s *Server) tokenFromDeviceCode(w http.ResponseWriter, r *http.Request, for
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the sign-in that approved this device has ended")
 		return
 	}
-	grant, refresh, err := s.store.RedeemDevice(ctx, d, refreshBinding(cl, bind), s.cfg.Tokens.RefreshAbsolute.D(), s.cfg.Tokens.RefreshSliding.D())
+	grant, refresh, err := s.store.RedeemDevice(ctx, d, refreshBinding(cl, bind), s.cfg().Tokens.RefreshAbsolute.D(), s.cfg().Tokens.RefreshSliding.D())
 	if errors.Is(err, store.ErrNotFound) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid device code")
 		return

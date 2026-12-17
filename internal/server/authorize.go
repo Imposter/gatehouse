@@ -22,36 +22,36 @@ var pkceChallenge = regexp.MustCompile(`^[A-Za-z0-9_-]{43,128}$`)
 
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 	authMethods := []string{config.AuthNone, config.AuthSecretBasic, config.AuthSecretPost, config.AuthPrivateKeyJWT}
-	if s.cfg.MTLS.Enabled() {
-		if s.cfg.MTLS.Roots() != nil {
+	if s.cfg().MTLS.Enabled() {
+		if s.cfg().MTLS.Roots() != nil {
 			authMethods = append(authMethods, config.AuthTLS)
 		}
 		authMethods = append(authMethods, config.AuthSelfSignedTLS)
 	}
 	assertionAlgs := keys.AssertionAlgorithms()
 	doc := providerMetadata{
-		Issuer:                                 s.cfg.Issuer,
-		AuthorizationEndpoint:                  s.cfg.URL("/authorize"),
-		TokenEndpoint:                          s.cfg.URL("/token"),
-		UserinfoEndpoint:                       s.cfg.URL("/userinfo"),
-		JWKSURI:                                s.cfg.URL("/jwks.json"),
-		RevocationEndpoint:                     s.cfg.URL("/revoke"),
-		EndSessionEndpoint:                     s.cfg.URL("/logout"),
-		ScopesSupported:                        s.cfg.AllScopes(),
+		Issuer:                                 s.cfg().Issuer,
+		AuthorizationEndpoint:                  s.cfg().URL("/authorize"),
+		TokenEndpoint:                          s.cfg().URL("/token"),
+		UserinfoEndpoint:                       s.cfg().URL("/userinfo"),
+		JWKSURI:                                s.cfg().URL("/jwks.json"),
+		RevocationEndpoint:                     s.cfg().URL("/revoke"),
+		EndSessionEndpoint:                     s.cfg().URL("/logout"),
+		ScopesSupported:                        s.cfg().AllScopes(),
 		ResponseTypesSupported:                 []string{"code"},
 		ResponseModesSupported:                 []string{"query", "query.jwt", "jwt"},
 		AuthorizationSigningAlgs:               s.keys.Algorithms(),
-		PAREndpoint:                            s.cfg.URL("/par"),
-		RequirePAR:                             s.cfg.PAR.Required,
+		PAREndpoint:                            s.cfg().URL("/par"),
+		RequirePAR:                             s.cfg().PAR.Required,
 		RequestObjectSigningAlgs:               assertionAlgs,
 		DPoPSigningAlgs:                        dpopAlgs(),
 		GrantTypesSupported:                    []string{config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds, config.GrantTokenExchange, config.GrantDeviceCode, config.GrantCIBA},
-		DeviceAuthorizationEndpoint:            s.cfg.URL("/device_authorization"),
+		DeviceAuthorizationEndpoint:            s.cfg().URL("/device_authorization"),
 		SubjectTypesSupported:                  []string{"public"},
 		IDTokenSigningAlgs:                     s.keys.Algorithms(),
 		TokenAuthMethods:                       authMethods,
 		RevocationAuthMethods:                  authMethods,
-		IntrospectionEndpoint:                  s.cfg.URL("/introspect"),
+		IntrospectionEndpoint:                  s.cfg().URL("/introspect"),
 		IntrospectionAuthMethods:               authMethods[1:], // not none
 		TokenAuthSigningAlgs:                   assertionAlgs,
 		RevocationAuthSigningAlgs:              assertionAlgs,
@@ -60,22 +60,22 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		PromptValuesSupported:                  []string{"none", "login", "consent"},
 		UILocalesSupported:                     s.offeredLocales(),
 		ClaimsSupported:                        s.claimsSupported(),
-		ClaimsParameterSupported:               s.cfg.ACREnabled(), // for acr only
-		ACRValuesSupported:                     s.cfg.ACRValues(),
+		ClaimsParameterSupported:               s.cfg().ACREnabled(), // for acr only
+		ACRValuesSupported:                     s.cfg().ACRValues(),
 		RequestParameterSupported:              true,  // signed request objects only
 		RequestURIParameterSupported:           false, // only PAR's URNs: request objects are never fetched
-		ClientIDMetadataDocumentSupported:      *s.cfg.CIMD.Enabled,
+		ClientIDMetadataDocumentSupported:      *s.cfg().CIMD.Enabled,
 		AuthorizationResponseISSParamSupported: true,
-		CertificateBoundAccessTokens:           s.cfg.MTLS.Enabled(),
+		CertificateBoundAccessTokens:           s.cfg().MTLS.Enabled(),
 		BackchannelLogoutSupported:             true,
 		BackchannelLogoutSessionSupported:      true,
-		BackchannelAuthenticationEndpoint:      s.cfg.URL("/bc-authorize"),
+		BackchannelAuthenticationEndpoint:      s.cfg().URL("/bc-authorize"),
 		BackchannelTokenDeliveryModes:          []string{store.CIBAPoll, store.CIBAPing},
 		BackchannelUserCodeParameterSupported:  false,
 		BackchannelAuthenticationRequestAlgs:   assertionAlgs,
 	}
-	if s.cfg.DCR.Enabled {
-		doc.RegistrationEndpoint = s.cfg.URL("/register")
+	if s.cfg().DCR.Enabled {
+		doc.RegistrationEndpoint = s.cfg().URL("/register")
 	}
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("Content-Type", "application/json")
@@ -167,7 +167,7 @@ func (s *Server) clientRedirectURL(p *store.AuthParams, params url.Values) strin
 	if p.State != "" {
 		q.Set("state", p.State)
 	}
-	q.Set("iss", s.cfg.Issuer)
+	q.Set("iss", s.cfg().Issuer)
 	u.RawQuery = q.Encode()
 	return u.String()
 }
@@ -253,7 +253,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		if s.cfg.PAR.Required || cl.RequirePAR {
+		if s.cfg().PAR.Required || cl.RequirePAR {
 			s.authError(w, r, p, "invalid_request", "authorization requests must be pushed (PAR, RFC 9126)")
 			return
 		}
@@ -265,7 +265,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	fail := func(code, desc string) { s.authError(w, r, p, code, desc) }
 
 	browser := s.browserID(w, r)
-	id, ix, err := s.store.CreateInteraction(r.Context(), "authorize", *p, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, ix, err := s.store.CreateInteraction(r.Context(), "authorize", *p, store.Hash(browser), s.cfg().Tokens.InteractionTTL.D())
 	if err != nil {
 		s.log.Error("create interaction", "err", err)
 		fail("server_error", "")
@@ -356,7 +356,7 @@ func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthPa
 	}
 	var res *config.Resource
 	if len(resources) == 1 {
-		if res = s.cfg.Resource(resources[0]); res == nil || !cl.mayUseResource(res) {
+		if res = s.cfg().Resource(resources[0]); res == nil || !cl.mayUseResource(res) {
 			return fail("invalid_target", "unknown resource")
 		}
 		p.Resource = res.URL
@@ -420,8 +420,8 @@ func (s *Server) startLogin(w http.ResponseWriter, r *http.Request, interactionI
 // loginURL is where a sign-in for the interaction starts: straight at the provider when
 // it's the only way to sign in, else the sign-in page.
 func (s *Server) loginURL(interactionID string) string {
-	if len(s.cfg.Upstreams) == 1 && !s.cfg.LocalEnabled() && !s.cfg.PasskeysEnabled() {
-		return s.cfg.URL("/login/" + s.cfg.Upstreams[0].ID + "?" + url.Values{"interaction": {interactionID}}.Encode())
+	if len(s.cfg().Upstreams) == 1 && !s.cfg().LocalEnabled() && !s.cfg().PasskeysEnabled() {
+		return s.cfg().URL("/login/" + s.cfg().Upstreams[0].ID + "?" + url.Values{"interaction": {interactionID}}.Encode())
 	}
 	return s.uiURL("login", url.Values{"i": {interactionID}})
 }
@@ -470,7 +470,7 @@ func (s *Server) mayUse(cl *client, res *config.Resource, u *store.User) bool {
 // proceed runs once the user is known: policy, then consent, then the code.
 func (s *Server) proceed(w http.ResponseWriter, r *http.Request, interactionID string, ix *store.Interaction, cl *client, u *store.User, sess *store.Session) {
 	p := &ix.Params
-	res := s.cfg.Resource(p.Resource)
+	res := s.cfg().Resource(p.Resource)
 	if !s.mayUse(cl, res, u) {
 		s.store.CompleteInteraction(r.Context(), ix.IDHash)
 		s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
@@ -529,7 +529,7 @@ func (s *Server) codeRedirect(r *http.Request, ix *store.Interaction, cl *client
 		ClientID: cl.ID, UserID: u.ID, SessionHash: sess.IDHash, RedirectURI: p.RedirectURI,
 		CodeChallenge: p.CodeChallenge, Scopes: p.Scopes, Resource: p.Resource, Nonce: p.Nonce, AuthTime: sess.AuthTime, AMR: sess.AMR,
 		DPoPJKT: p.DPoPJKT, OrgID: p.OrgID,
-	}, s.cfg.Tokens.CodeTTL.D())
+	}, s.cfg().Tokens.CodeTTL.D())
 	if err != nil {
 		return s.clientRedirectURL(p, authErrorParams("server_error", "")), nil
 	}

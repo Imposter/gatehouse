@@ -19,10 +19,19 @@ func osDirFS(dir string) fs.FS { return os.DirFS(dir) }
 func (s *Server) handleUIPage(w http.ResponseWriter, r *http.Request) {
 	page := r.PathValue("page")
 	if page == "" {
-		http.Redirect(w, r, s.cfg.URL("/account"), http.StatusSeeOther)
+		http.Redirect(w, r, s.cfg().URL("/account"), http.StatusSeeOther)
 		return
 	}
-	if !slices.Contains(uiPages, page) || s.ui == nil {
+	if !slices.Contains(uiPages, page) {
+		http.NotFound(w, r)
+		return
+	}
+	s.handleUIPageNamed(w, r, page)
+}
+
+// handleUIPageNamed serves the UI's index.html for a page.
+func (s *Server) handleUIPageNamed(w http.ResponseWriter, r *http.Request, page string) {
+	if s.ui == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -35,7 +44,7 @@ func (s *Server) handleUIPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if s.captcha != nil && slices.Contains(captchaPages, page) {
 		// Only the pages that may show the widget allow the provider's origins.
-		w.Header().Set("Content-Security-Policy", captchaCSP(&s.cfg.Captcha))
+		w.Header().Set("Content-Security-Policy", captchaCSP(&s.cfg().Captcha))
 	}
 	w.Write(s.localizePage(w, r, b))
 }

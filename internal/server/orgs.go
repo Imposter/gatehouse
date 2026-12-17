@@ -22,7 +22,7 @@ var orgSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 var domainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$`)
 
 func (s *Server) orgsOn() error {
-	if !s.cfg.Organizations.Enabled {
+	if !s.cfg().Organizations.Enabled {
 		return refused(http.StatusNotFound, "not_found", "organizations are not enabled (organizations.enabled)")
 	}
 	return nil
@@ -44,7 +44,7 @@ func cleanDomains(in []string) ([]string, error) {
 }
 
 func (s *Server) checkOrgUpstream(up string) error {
-	if up != "" && s.cfg.Upstream(up) == nil {
+	if up != "" && s.cfg().Upstream(up) == nil {
 		return refused(http.StatusBadRequest, "unknown_upstream", "upstream "+up+" is not configured")
 	}
 	return nil
@@ -57,7 +57,7 @@ func (s *Server) checkOrgRoles(role string, roles []string) ([]string, error) {
 	}
 	out := []string{}
 	for _, r := range roles {
-		if r == config.OrgOwner || r == config.OrgAdmin || r == config.OrgMember || !s.cfg.OrgRole(r) {
+		if r == config.OrgOwner || r == config.OrgAdmin || r == config.OrgMember || !s.cfg().OrgRole(r) {
 			return nil, refused(http.StatusBadRequest, "invalid_role", "no custom organization role "+r+" is configured")
 		}
 		if !slices.Contains(out, r) {
@@ -259,12 +259,12 @@ func (s *Server) InviteToOrg(ctx context.Context, r *http.Request, idOrSlug, ema
 		return nil, err
 	}
 	inv := &store.OrgInvite{OrgID: o.ID, Email: email, Role: role, Roles: roles, InvitedBy: invitedBy}
-	ttl := s.cfg.Local.InviteTTL.D()
+	ttl := s.cfg().Local.InviteTTL.D()
 	if err := s.store.CreateOrgInvite(ctx, inv, ttl); err != nil {
 		return nil, err
 	}
 	s.auditCtx(ctx, store.AuditEvent{Event: "org_invited", UserID: invitedBy, Detail: map[string]any{"by": by, "org": o.ID, "invitation": inv.ID, "role": role}})
-	out := &OrgInvitation{Invite: inv, Link: s.cfg.URL("/account")}
+	out := &OrgInvitation{Invite: inv, Link: s.cfg().URL("/account")}
 	if s.mailer != nil && (r == nil || s.reserveMail(r, mailRequested, email, "")) {
 		m := s.mailText(nil, nil) // the realm's default language: the invitee's isn't known
 		err := s.queueMail(ctx, email, letter{
@@ -343,7 +343,7 @@ func orgMembershipView(o *store.UserOrg) OrgMembershipView {
 // any when the client requires one).
 func (s *Server) chooseOrg(ctx context.Context, cl *client, p *store.AuthParams, u *store.User) (orgID string, pick bool, denied string) {
 	mode := cl.orgMode()
-	if mode == "" || !s.cfg.Organizations.Enabled {
+	if mode == "" || !s.cfg().Organizations.Enabled {
 		return "", false, ""
 	}
 	if p.Organization != "" {
@@ -425,7 +425,7 @@ func (s *Server) proceedOrg(w http.ResponseWriter, r *http.Request, interactionI
 		return deny("this account is not a member of that organization")
 	}
 	// The organization's members sign in through its provider: anyone else signs in again.
-	if o.Upstream != "" && sess.Upstream != o.Upstream && s.cfg.Upstream(o.Upstream) != nil {
+	if o.Upstream != "" && sess.Upstream != o.Upstream && s.cfg().Upstream(o.Upstream) != nil {
 		if hasPrompt(p, "none") {
 			s.store.CompleteInteraction(ctx, ix.IDHash)
 			s.authError(w, r, p, "login_required", "")
@@ -433,13 +433,13 @@ func (s *Server) proceedOrg(w http.ResponseWriter, r *http.Request, interactionI
 		}
 		np := *p
 		np.OrgID, np.PickOrg = "", false
-		nid, _, err := s.store.CreateInteraction(ctx, ix.Kind, np, ix.BrowserHash, s.cfg.Tokens.InteractionTTL.D())
+		nid, _, err := s.store.CreateInteraction(ctx, ix.Kind, np, ix.BrowserHash, s.cfg().Tokens.InteractionTTL.D())
 		if err != nil {
 			s.authError(w, r, p, "server_error", "")
 			return false
 		}
 		s.store.CompleteInteraction(ctx, ix.IDHash)
-		http.Redirect(w, r, s.cfg.URL("/login/"+o.Upstream+"?"+url.Values{"interaction": {nid}}.Encode()), http.StatusSeeOther)
+		http.Redirect(w, r, s.cfg().URL("/login/"+o.Upstream+"?"+url.Values{"interaction": {nid}}.Encode()), http.StatusSeeOther)
 		return false
 	}
 	return true
@@ -481,13 +481,13 @@ func (s *Server) apiChooseOrg(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg.URL("/resume?" + url.Values{"interaction": {r.PathValue("id")}}.Encode())})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg().URL("/resume?" + url.Values{"interaction": {r.PathValue("id")}}.Encode())})
 }
 
 // homeRealm is where a sign-in with this email address goes instead of a password: the
 // provider of the organization its domain belongs to, if that organization has one.
 func (s *Server) homeRealm(ctx context.Context, email, interactionID string) string {
-	if !s.cfg.Organizations.Enabled {
+	if !s.cfg().Organizations.Enabled {
 		return ""
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
@@ -496,10 +496,10 @@ func (s *Server) homeRealm(ctx context.Context, email, interactionID string) str
 		return ""
 	}
 	o, err := s.store.OrgByDomain(ctx, email[at+1:])
-	if err != nil || o.Upstream == "" || s.cfg.Upstream(o.Upstream) == nil {
+	if err != nil || o.Upstream == "" || s.cfg().Upstream(o.Upstream) == nil {
 		return ""
 	}
-	return s.cfg.URL("/login/" + o.Upstream + "?" + url.Values{"interaction": {interactionID}}.Encode())
+	return s.cfg().URL("/login/" + o.Upstream + "?" + url.Values{"interaction": {interactionID}}.Encode())
 }
 
 // ---- the account page --------------------------------------------------------------------
@@ -535,7 +535,7 @@ func (s *Server) apiAccountOrgs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.cfg.Organizations.Enabled {
+	if !s.cfg().Organizations.Enabled {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -545,7 +545,7 @@ func (s *Server) apiAccountOrgs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	out := apiAccountOrgs{Memberships: []OrgMembershipView{}, Invitations: []apiOrgInvite{}, CustomRoles: nonNil(s.cfg.Organizations.Roles)}
+	out := apiAccountOrgs{Memberships: []OrgMembershipView{}, Invitations: []apiOrgInvite{}, CustomRoles: nonNil(s.cfg().Organizations.Roles)}
 	for _, o := range orgs {
 		out.Memberships = append(out.Memberships, orgMembershipView(o))
 	}
@@ -571,7 +571,7 @@ func (s *Server) apiAcceptInvite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.cfg.Organizations.Enabled || !user.EmailVerified {
+	if !s.cfg().Organizations.Enabled || !user.EmailVerified {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -590,7 +590,7 @@ func (s *Server) apiDeclineInvite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.cfg.Organizations.Enabled || !user.EmailVerified {
+	if !s.cfg().Organizations.Enabled || !user.EmailVerified {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -627,7 +627,7 @@ func (s *Server) orgActor(w http.ResponseWriter, r *http.Request, read bool) (*s
 	if !ok {
 		return nil, nil, nil, false
 	}
-	if !s.cfg.Organizations.Enabled {
+	if !s.cfg().Organizations.Enabled {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return nil, nil, nil, false
 	}
@@ -828,7 +828,7 @@ func (s *Server) adminCreateOrg(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	o, err := s.CreateOrg(r.Context(), body, "admin")
+	o, err := s.CreateOrg(r.Context(), body, adminBy(r))
 	if err != nil {
 		writeDirectoryError(w, err)
 		return
@@ -861,7 +861,7 @@ func (s *Server) adminUpdateOrg(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	o, err := s.UpdateOrg(r.Context(), r.PathValue("org"), body, "admin")
+	o, err := s.UpdateOrg(r.Context(), r.PathValue("org"), body, adminBy(r))
 	if err != nil {
 		writeDirectoryError(w, err)
 		return
@@ -870,7 +870,7 @@ func (s *Server) adminUpdateOrg(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminDeleteOrg(w http.ResponseWriter, r *http.Request) {
-	if err := s.DeleteOrg(r.Context(), r.PathValue("org"), "admin"); err != nil {
+	if err := s.DeleteOrg(r.Context(), r.PathValue("org"), adminBy(r)); err != nil {
 		writeDirectoryError(w, err)
 		return
 	}
@@ -885,7 +885,7 @@ func (s *Server) adminSetOrgMember(w http.ResponseWriter, r *http.Request) {
 	if body.Role == "" {
 		body.Role = config.OrgMember
 	}
-	if err := s.SetOrgMember(r.Context(), r.PathValue("org"), r.PathValue("user"), body.Role, body.Roles, "admin"); err != nil {
+	if err := s.SetOrgMember(r.Context(), r.PathValue("org"), r.PathValue("user"), body.Role, body.Roles, adminBy(r)); err != nil {
 		writeDirectoryError(w, err)
 		return
 	}
@@ -893,7 +893,7 @@ func (s *Server) adminSetOrgMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminRemoveOrgMember(w http.ResponseWriter, r *http.Request) {
-	if err := s.RemoveOrgMember(r.Context(), r.PathValue("org"), r.PathValue("user"), "admin"); err != nil {
+	if err := s.RemoveOrgMember(r.Context(), r.PathValue("org"), r.PathValue("user"), adminBy(r)); err != nil {
 		writeDirectoryError(w, err)
 		return
 	}
@@ -908,7 +908,7 @@ func (s *Server) adminInviteToOrg(w http.ResponseWriter, r *http.Request) {
 	if body.Role == "" {
 		body.Role = config.OrgMember
 	}
-	inv, err := s.InviteToOrg(r.Context(), nil, r.PathValue("org"), body.Email, body.Role, body.Roles, "", "admin")
+	inv, err := s.InviteToOrg(r.Context(), nil, r.PathValue("org"), body.Email, body.Role, body.Roles, "", adminBy(r))
 	if err != nil {
 		writeDirectoryError(w, err)
 		return
@@ -917,7 +917,7 @@ func (s *Server) adminInviteToOrg(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminRevokeOrgInvite(w http.ResponseWriter, r *http.Request) {
-	if err := s.RevokeOrgInvite(r.Context(), r.PathValue("org"), r.PathValue("id"), "admin"); err != nil {
+	if err := s.RevokeOrgInvite(r.Context(), r.PathValue("org"), r.PathValue("id"), adminBy(r)); err != nil {
 		writeDirectoryError(w, err)
 		return
 	}

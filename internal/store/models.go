@@ -67,6 +67,8 @@ type Session struct {
 	IP         string `gorm:"column:ip;not null;default:''" json:"ip"`
 	RevokedAt  *int64 `gorm:"column:revoked_at" json:"-"`
 	AMR        string `gorm:"column:amr;not null;default:''" json:"amr"` // space-separated RFC 8176 methods: pwd otp hwk fed ...
+	// ImpersonatorID is the console user who signed in as the user (impersonation), or "".
+	ImpersonatorID string `gorm:"column:impersonator_id;not null;default:''" json:"impersonator_id,omitempty"`
 	OwnedByUser
 }
 
@@ -484,5 +486,5 @@ var models = []any{
 	&passkeyRow{}, &emailToken{}, &challenge{}, &loginThrottle{}, &loginSource{},
 	&usedJTI{}, &mailOutbox{}, &DeviceCode{}, &rpSession{}, &outboxRow{}, &CIBARequest{},
 	&Group{}, &groupMember{}, &RoleAssignment{}, &UserAttribute{},
-	&Organization{}, &OrgMember{}, &OrgInvite{}, &LoginCode{}, &webhookDelivery{},
+	&Organization{}, &OrgMember{}, &OrgInvite{}, &LoginCode{}, &webhookDelivery{}, &ConfigEntity{}, &configVersion{},
 }

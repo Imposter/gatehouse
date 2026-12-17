@@ -92,9 +92,9 @@ func (m *MTLS) finish(baseDir string, trusted int) error {
 // Credentials let a resource server authenticate to Gatehouse (to the introspection
 // endpoint) with HTTP Basic or client_secret_post.
 type Credentials struct {
-	ClientID   string `yaml:"client_id"`
-	SecretHash string `yaml:"secret_hash"`
-	SecretFile string `yaml:"secret_file"`
+	ClientID   string `yaml:"client_id" json:"client_id,omitempty"`
+	SecretHash string `yaml:"secret_hash" json:"-"`
+	SecretFile string `yaml:"secret_file" json:"-"`
 
 	digest []byte
 }
@@ -329,12 +329,12 @@ func (c *Config) finishClientAuth(cl *Client) error {
 // listed here.
 type TokenExchange struct {
 	// FromClients are the clients whose users' tokens this client may exchange.
-	FromClients []string `yaml:"from_clients"`
+	FromClients []string `yaml:"from_clients" json:"from_clients,omitempty"`
 	// Resources are the resources it may get the new tokens for.
-	Resources []string `yaml:"resources"`
+	Resources []string `yaml:"resources" json:"resources,omitempty"`
 	// Impersonation allows an exchange without an actor_token: the new token is the
 	// user's own, with no act claim saying this client acts for them.
-	Impersonation bool `yaml:"impersonation"`
+	Impersonation bool `yaml:"impersonation" json:"impersonation,omitempty"`
 }
 
 // finishTokenExchange checks a client's token_exchange policy, once every client and
@@ -370,32 +370,40 @@ func (c *Config) finishTokenExchange(cl *Client) error {
 
 // finishIntrospection checks the resources' introspection credentials.
 func (c *Config) finishIntrospection(baseDir string) error {
-	ids := map[string]string{}
+	c.introspectors = map[string]string{}
 	for _, r := range c.Resources {
-		cr := r.Introspection
-		if cr == nil {
-			continue
+		if err := c.finishIntrospector(r, baseDir); err != nil {
+			return err
 		}
-		if cr.ClientID == "" {
-			return fmt.Errorf("resource %s: introspection needs a client_id", r.URL)
-		}
-		if strings.Contains(cr.ClientID, "://") || c.clients[cr.ClientID] != nil {
-			return fmt.Errorf("resource %s: introspection client_id %q must not be a URL or a client's ID", r.URL, cr.ClientID)
-		}
-		if other, dup := ids[cr.ClientID]; dup {
-			return fmt.Errorf("resources %s and %s have the same introspection client_id", other, r.URL)
-		}
-		ids[cr.ClientID] = r.URL
-		d, err := readDigest(baseDir, cr.SecretHash, cr.SecretFile)
-		if err != nil {
-			return fmt.Errorf("resource %s: introspection: %w", r.URL, err)
-		}
-		if d == nil {
-			return fmt.Errorf("resource %s: introspection needs secret_hash or secret_file", r.URL)
-		}
-		cr.digest = d
 	}
-	c.introspectors = ids
+	return nil
+}
+
+// finishIntrospector checks one resource's introspection credentials and records its
+// client_id, which must be unique and no client's.
+func (c *Config) finishIntrospector(r *Resource, baseDir string) error {
+	cr := r.Introspection
+	if cr == nil {
+		return nil
+	}
+	if cr.ClientID == "" {
+		return fmt.Errorf("resource %s: introspection needs a client_id", r.URL)
+	}
+	if strings.Contains(cr.ClientID, "://") || c.clients[cr.ClientID] != nil {
+		return fmt.Errorf("resource %s: introspection client_id %q must not be a URL or a client's ID", r.URL, cr.ClientID)
+	}
+	if other, dup := c.introspectors[cr.ClientID]; dup {
+		return fmt.Errorf("resources %s and %s have the same introspection client_id", other, r.URL)
+	}
+	d, err := readDigest(baseDir, cr.SecretHash, cr.SecretFile)
+	if err != nil {
+		return fmt.Errorf("resource %s: introspection: %w", r.URL, err)
+	}
+	if d == nil {
+		return fmt.Errorf("resource %s: introspection needs secret_hash or secret_file", r.URL)
+	}
+	cr.digest = d
+	c.introspectors[cr.ClientID] = r.URL
 	return nil
 }
 

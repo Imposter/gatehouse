@@ -53,8 +53,8 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 	if s.lockedOut(r, userID) {
 		return false
 	}
-	max := s.cfg.Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, s.cfg.Local.Lockout.D())
+	max := s.cfg().Local.MaxFailedLogins
+	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, s.cfg().Local.Lockout.D())
 	if err != nil {
 		// Refused, so a database problem can't open the door to unlimited guesses; logged,
 		// so a refusal that isn't a lock is visible.
@@ -65,7 +65,7 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 		s.audit(r, store.AuditEvent{Event: "account_locked", UserID: userID})
 		u, _ := s.store.User(r.Context(), userID) // for the language; nil is the default's
 		m := s.mailText(r, u)
-		s.sendMail(r, mailSecurity, email, letter{text: m, Subject: m.T("mail.throttled.subject"), Intro: m.T("mail.throttled.intro", "duration", m.duration(s.cfg.Local.Lockout.D()))})
+		s.sendMail(r, mailSecurity, email, letter{text: m, Subject: m.T("mail.throttled.subject"), Intro: m.T("mail.throttled.intro", "duration", m.duration(s.cfg().Local.Lockout.D()))})
 	}
 	return a.Allowed
 }
@@ -77,8 +77,8 @@ func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
 	if s.lockedOut(r, u.ID) {
 		return false
 	}
-	max := s.cfg.Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg.Local.Lockout.D())
+	max := s.cfg().Local.MaxFailedLogins
+	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg().Local.Lockout.D())
 	if err != nil {
 		s.dbWarn("second-factor attempt not reserved", err)
 		return false
@@ -94,7 +94,7 @@ func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
 // second step, at most once a lock period per account, so whoever is guessing can't use it
 // to fill the owner's inbox or the security mail allowance.
 func (s *Server) passwordKnown(r *http.Request, u *store.User) {
-	if u.Email == "" || !s.allowNotice(r.Context(), "password_known:"+u.ID, s.cfg.Local.Lockout.D()) {
+	if u.Email == "" || !s.allowNotice(r.Context(), "password_known:"+u.ID, s.cfg().Local.Lockout.D()) {
 		return
 	}
 	m := s.mailText(r, u)
@@ -105,9 +105,9 @@ func (s *Server) passwordKnown(r *http.Request, u *store.User) {
 // owner the first time in a day the count reaches the alert level: guessing slow enough
 // never to lock is still noticed. Only checked guesses that were wrong count.
 func (s *Server) failed(r *http.Request, u *store.User, kind string) {
-	alertAt := 10 * s.cfg.Local.MaxFailedLogins
+	alertAt := 10 * s.cfg().Local.MaxFailedLogins
 	if kind == store.ThrottleCode {
-		alertAt = 2 * s.cfg.Local.MaxFailedLogins
+		alertAt = 2 * s.cfg().Local.MaxFailedLogins
 	}
 	s.countTowardLockout(r, u)
 	alert, err := s.store.RecordFailure(context.WithoutCancel(r.Context()), u.ID, kind, alertAt)
@@ -132,7 +132,7 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) {
 // the lock doesn't reveal that the account exists. A database error counts as locked: the
 // guess counting fails closed the same way.
 func (s *Server) lockedOut(r *http.Request, userID string) bool {
-	if !s.cfg.Lockout.Enabled() {
+	if !s.cfg().Lockout.Enabled() {
 		return false
 	}
 	until, err := s.store.LockedOut(r.Context(), userID)
@@ -147,7 +147,7 @@ func (s *Server) lockedOut(r *http.Request, userID string) bool {
 // when it locks the account, records it and (with notify_user) emails the owner: the lock
 // is temporary, and nobody but an admin or the owner's own reset link lifts it sooner.
 func (s *Server) countTowardLockout(r *http.Request, u *store.User) {
-	l := &s.cfg.Lockout
+	l := &s.cfg().Lockout
 	if !l.Enabled() {
 		return
 	}
@@ -164,8 +164,8 @@ func (s *Server) countTowardLockout(r *http.Request, u *store.User) {
 		return
 	}
 	link := ""
-	if s.cfg.LocalEnabled() && s.mailer != nil {
-		link = s.cfg.URL("/ui/forgot")
+	if s.cfg().LocalEnabled() && s.mailer != nil {
+		link = s.cfg().URL("/ui/forgot")
 	}
 	m := s.mailText(r, u)
 	l2 := letter{text: m, Subject: m.T("mail.locked_out.subject"), Intro: m.T("mail.locked_out.intro", "duration", m.duration(l.Duration.D()))}

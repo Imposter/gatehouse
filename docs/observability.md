@@ -110,6 +110,10 @@ Without it an event names a user only by their Gatehouse ID (their `sub`).
 | `org.member_added` | `org_member_set` (also when a member's roles change) |
 | `org.invitation_created`, `org.invitation_accepted`, `org.invitation_declined`, `org.invitation_revoked` | `org_invited`, `org_invitation_*` |
 | `client.registered` | `client_registered` (dynamic client registration) |
+| `client.created`, `client.updated`, `client.deleted`, `client.secret_rotated` | the `client_*` events of [runtime clients](admin.md#clients-resources-and-roles) |
+| `resource.created`, `resource.updated`, `resource.deleted`, `resource.secret_rotated` | the `resource_*` events |
+| `role.created`, `role.updated`, `role.deleted` | `role_created`, `role_updated`, `role_deleted` (runtime roles) |
+| `impersonation.started`, `impersonation.ended`, `impersonation.token_issued` | the `impersonation_*` events ([impersonation](admin.md#impersonation)) |
 | `device.approved`, `device.denied` | `device_approved`, `device_denied` |
 | `ciba.approved`, `ciba.denied` | `ciba_approved`, `ciba_denied` |
 | `security.many_failed_logins`, `security.captcha_failed` | `many_failed_logins`, `captcha_failed` |

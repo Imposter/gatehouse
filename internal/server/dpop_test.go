@@ -397,7 +397,7 @@ func TestDPoPNonces(t *testing.T) {
 		t.Errorf("userinfo with the nonce: %d", st)
 	}
 	// An expired nonce.
-	e.gh.cfg.DPoP.NonceTTL = config.Duration(time.Nanosecond)
+	e.gh.cfg().DPoP.NonceTTL = config.Duration(time.Nanosecond)
 	time.Sleep(1100 * time.Millisecond)
 	h.Set("Dpop", k.proof(t, "GET", ui, func(c *proofClaims) { c.ATH, c.Nonce = ath, hdr.Get("DPoP-Nonce") }))
 	if st, _, _ := e.call("GET", "/userinfo", nil, "", "", h); st != 401 {

@@ -13,7 +13,7 @@ import (
 
 // apiPhoneStart texts a code to the number the user wants to add.
 func (s *Server) apiPhoneStart(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.SMSEnabled() {
+	if !s.cfg().SMSEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -40,7 +40,7 @@ func (s *Server) apiPhoneStart(w http.ResponseWriter, r *http.Request) {
 
 // apiPhoneVerify saves the number once the code texted to it comes back.
 func (s *Server) apiPhoneVerify(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.SMSEnabled() {
+	if !s.cfg().SMSEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -72,7 +72,7 @@ func (s *Server) apiPhoneVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, store.AuditEvent{Event: "phone_verified", UserID: user.ID, Detail: map[string]any{"phone": maskPhone(c.Target)}})
 	var out apiRecoveryCodes
-	if s.cfg.SMSSecondFactor() {
+	if s.cfg().SMSSecondFactor() {
 		s.audit(r, store.AuditEvent{Event: "mfa_added", UserID: user.ID, Detail: map[string]any{"method": "sms"}})
 		s.notifySignInAdded(r, user, func(m mailText) string { return m.T("mail.sign_in_added.sms", "phone", maskPhone(c.Target)) })
 		if n, _ := s.store.RecoveryCodesLeft(ctx, user.ID); n == 0 && !hadFactor {

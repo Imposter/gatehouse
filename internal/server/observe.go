@@ -26,7 +26,7 @@ import (
 // webhook worker is woken, and sign-in and MFA metrics are counted, so that every audited
 // action is observed in one place.
 func (s *Server) audited(e *store.AuditEvent) {
-	if len(s.cfg.Webhooks) > 0 {
+	if len(s.cfg().Webhooks) > 0 {
 		s.webhookWorker.poke()
 	}
 	if s.metrics == nil {
@@ -95,7 +95,7 @@ func (s *Server) methodLabel(m string) string {
 	case "local", "passkey", "totp", "recovery", "sms", "email", "email_code", "magic_link":
 		return m
 	}
-	if m != "" && s.cfg.Upstream(m) != nil {
+	if m != "" && s.cfg().Upstream(m) != nil {
 		return m
 	}
 	return "other"
@@ -107,7 +107,7 @@ func (s *Server) clientLabel(id string) string {
 	if id == "" {
 		return "none"
 	}
-	if s.cfg.Client(id) != nil {
+	if s.cfg().Client(id) != nil {
 		return id
 	}
 	return "dynamic"
