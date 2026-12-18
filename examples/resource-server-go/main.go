@@ -31,7 +31,7 @@ func main() {
 	mux.Handle(u.Path, v.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c := verifier.FromContext(r.Context())
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"hello": c.Subject, "scopes": c.Scopes(), "roles": c.Roles})
+		json.NewEncoder(w).Encode(greeting{Hello: c.Subject, Scopes: c.Scopes(), Roles: c.Roles})
 	})))
 	addr := os.Getenv("LISTEN")
 	if addr == "" {
@@ -39,4 +39,11 @@ func main() {
 	}
 	log.Printf("listening on %s, protecting %s", addr, resource)
 	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+// greeting is what the example API answers: who called, with which scopes and roles.
+type greeting struct {
+	Hello  string   `json:"hello"`
+	Scopes []string `json:"scopes"`
+	Roles  []string `json:"roles"`
 }

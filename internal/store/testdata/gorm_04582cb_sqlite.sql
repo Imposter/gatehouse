@@ -1,0 +1,34 @@
+-- The schema Gatehouse 04582cb (the first GORM version) created on a fresh sqlite database:
+-- no foreign keys to users. Used to test the 007_user_references migration that repairs it.
+CREATE TABLE `gatehouse_migrations` (`id` text,PRIMARY KEY (`id`));
+CREATE TABLE `users` (`id` text,`upstream` text NOT NULL,`upstream_sub` text NOT NULL,`email` text NOT NULL DEFAULT "",`email_verified` numeric NOT NULL DEFAULT false,`name` text NOT NULL DEFAULT "",`picture` text NOT NULL DEFAULT "",`created_at` integer NOT NULL,`last_login_at` integer NOT NULL,`disabled` numeric NOT NULL DEFAULT false,`profile_locked` numeric NOT NULL DEFAULT false,PRIMARY KEY (`id`));
+CREATE TABLE `sessions` (`id_hash` text,`user_id` text NOT NULL,`csrf` text NOT NULL,`upstream` text NOT NULL,`auth_time` integer NOT NULL,`created_at` integer NOT NULL,`last_seen_at` integer NOT NULL,`expires_at` integer NOT NULL,`user_agent` text NOT NULL DEFAULT "",`ip` text NOT NULL DEFAULT "",`revoked_at` integer,`amr` text NOT NULL DEFAULT "",PRIMARY KEY (`id_hash`));
+CREATE TABLE `interactions` (`id_hash` text,`kind` text NOT NULL,`params` text NOT NULL,`browser_hash` text NOT NULL,`csrf` text NOT NULL,`upstream_id` text NOT NULL DEFAULT "",`upstream_state_hash` text NOT NULL DEFAULT "",`upstream_nonce` text NOT NULL DEFAULT "",`upstream_verifier` text NOT NULL DEFAULT "",`user_id` text NOT NULL DEFAULT "",`session_hash` text NOT NULL DEFAULT "",`pending_user_id` text NOT NULL DEFAULT "",`pending_amr` text NOT NULL DEFAULT "",`created_at` integer NOT NULL,`expires_at` integer NOT NULL,`completed_at` integer,PRIMARY KEY (`id_hash`));
+CREATE TABLE `auth_codes` (`code_hash` text,`client_id` text NOT NULL,`user_id` text NOT NULL,`session_hash` text NOT NULL,`redirect_uri` text NOT NULL,`code_challenge` text NOT NULL,`scopes` text NOT NULL,`resource` text NOT NULL,`nonce` text NOT NULL,`auth_time` integer NOT NULL,`amr` text NOT NULL DEFAULT "",`created_at` integer NOT NULL,`expires_at` integer NOT NULL,`used_at` integer,`grant_id` text NOT NULL DEFAULT "",PRIMARY KEY (`code_hash`));
+CREATE TABLE `grants` (`id` text,`client_id` text NOT NULL,`user_id` text NOT NULL,`resource` text NOT NULL,`scopes` text NOT NULL,`auth_time` integer NOT NULL,`created_at` integer NOT NULL,`last_used_at` integer NOT NULL,`absolute_expires_at` integer NOT NULL,`revoked_at` integer,`revoked_reason` text NOT NULL DEFAULT "",PRIMARY KEY (`id`));
+CREATE TABLE `refresh_tokens` (`token_hash` text,`grant_id` text NOT NULL,`created_at` integer NOT NULL,`expires_at` integer NOT NULL,`used_at` integer,PRIMARY KEY (`token_hash`),CONSTRAINT `fk_refresh_tokens_grant` FOREIGN KEY (`grant_id`) REFERENCES `grants`(`id`) ON DELETE CASCADE);
+CREATE TABLE `consents` (`user_id` text,`client_id` text,`resource` text,`scopes` text NOT NULL,`granted_at` integer NOT NULL,PRIMARY KEY (`user_id`,`client_id`,`resource`));
+CREATE TABLE `dcr_clients` (`client_id` text,`secret_hash` text NOT NULL DEFAULT "",`metadata` text NOT NULL,`created_at` integer NOT NULL,`used_at` integer,`source` text NOT NULL DEFAULT "",`source_wide` text NOT NULL DEFAULT "",PRIMARY KEY (`client_id`));
+CREATE TABLE `cimd_cache` (`client_id` text,`document` text NOT NULL,`fetched_at` integer NOT NULL,`expires_at` integer NOT NULL,PRIMARY KEY (`client_id`));
+CREATE TABLE `audit` (`id` integer PRIMARY KEY AUTOINCREMENT,`ts` integer NOT NULL,`event` text NOT NULL,`client_id` text NOT NULL DEFAULT "",`user_id` text NOT NULL DEFAULT "",`resource` text NOT NULL DEFAULT "",`grant_id` text NOT NULL DEFAULT "",`ip` text NOT NULL DEFAULT "",`detail` text NOT NULL DEFAULT "");
+CREATE TABLE `identities` (`id` text,`user_id` text NOT NULL,`upstream` text NOT NULL,`upstream_sub` text NOT NULL,`email` text NOT NULL DEFAULT "",`created_at` integer NOT NULL,`last_login_at` integer NOT NULL,PRIMARY KEY (`id`));
+CREATE TABLE `passwords` (`user_id` text,`hash` text NOT NULL,`changed_at` integer NOT NULL,`failed_count` integer NOT NULL DEFAULT 0,`locked_until` integer NOT NULL DEFAULT 0,PRIMARY KEY (`user_id`));
+CREATE TABLE `totp` (`user_id` text,`secret` blob NOT NULL,`created_at` integer NOT NULL,`last_step` integer NOT NULL DEFAULT 0,PRIMARY KEY (`user_id`));
+CREATE TABLE `recovery_codes` (`user_id` text,`code_hash` text,`created_at` integer NOT NULL,`used_at` integer,PRIMARY KEY (`user_id`,`code_hash`));
+CREATE TABLE `passkeys` (`id` text,`user_id` text NOT NULL,`name` text NOT NULL,`credential` text NOT NULL,`created_at` integer NOT NULL,`last_used_at` integer NOT NULL DEFAULT 0,PRIMARY KEY (`id`));
+CREATE TABLE `email_tokens` (`token_hash` text,`user_id` text NOT NULL,`kind` text NOT NULL,`email` text NOT NULL DEFAULT "",`created_at` integer NOT NULL,`expires_at` integer NOT NULL,`used_at` integer,PRIMARY KEY (`token_hash`));
+CREATE TABLE `challenges` (`key` text,`user_id` text NOT NULL DEFAULT "",`kind` text NOT NULL,`data` blob NOT NULL,`expires_at` integer NOT NULL,PRIMARY KEY (`key`));
+CREATE TABLE `login_throttle` (`user_id` text,`source` text,`failed_count` integer NOT NULL DEFAULT 0,`locked_until` integer NOT NULL DEFAULT 0,`updated_at` integer NOT NULL,`alerted` numeric NOT NULL DEFAULT false,PRIMARY KEY (`user_id`,`source`));
+CREATE TABLE `login_sources` (`user_id` text,`source` text,`last_ok_at` integer NOT NULL,PRIMARY KEY (`user_id`,`source`));
+CREATE INDEX `users_email` ON `users`(`email`);
+CREATE UNIQUE INDEX `users_upstream_upstream_sub` ON `users`(`upstream`,`upstream_sub`);
+CREATE INDEX `sessions_user` ON `sessions`(`user_id`);
+CREATE INDEX `interactions_state` ON `interactions`(`upstream_state_hash`);
+CREATE INDEX `grants_user` ON `grants`(`user_id`);
+CREATE INDEX `grants_client` ON `grants`(`client_id`);
+CREATE INDEX `refresh_tokens_grant` ON `refresh_tokens`(`grant_id`);
+CREATE INDEX `audit_ts` ON `audit`(`ts`);
+CREATE UNIQUE INDEX `identities_upstream_upstream_sub` ON `identities`(`upstream`,`upstream_sub`);
+CREATE INDEX `identities_user` ON `identities`(`user_id`);
+CREATE INDEX `passkeys_user` ON `passkeys`(`user_id`);
+INSERT INTO gatehouse_migrations (id) VALUES ('SCHEMA_INIT');

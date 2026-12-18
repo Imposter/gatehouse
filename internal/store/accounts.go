@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"time"
@@ -20,6 +21,9 @@ var ErrConflict = errors.New("conflict")
 type Profile struct {
 	Upstream, Subject, Email, Name, Picture string
 	EmailVerified                           bool
+	// Claims are the provider's claims the configuration keeps (see KeepClaims), a JSON
+	// object or "": they replace the identity's at each sign-in.
+	Claims string
 }
 
 // LoginIdentity records a sign-in through an upstream provider and returns the user it
@@ -29,61 +33,123 @@ type Profile struct {
 // explicit (LinkIdentity), so an address someone controls at one provider can't take over
 // an account created elsewhere.
 func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
+	u, _, err := s.LoginIdentityCreated(ctx, p)
+	return u, err
+}
+
+// LoginIdentityCreated is LoginIdentity, and also reports whether the sign-in created the
+// user.
+//
+// On PostgreSQL a sign-in runs at READ COMMITTED, not SERIALIZABLE: every sign-in reads and
+// then writes the same few index pages of identities and users, so under SERIALIZABLE
+// sign-ins of different users beside each other keep failing as serialization conflicts
+// (PostgreSQL's predicate locks on an index are per page), most of all on a busy server.
+// Nothing it decides needs more than that: a first sign-in creates the user and identity,
+// which the unique indexes keep to one (txInsert runs it again to find the winner's), and
+// a later one changes its own identity and user, which it holds locked from the read to
+// the commit. Only an email changed at the provider reads other accounts (whether one has
+// confirmed the new address); that sign-in runs again at SERIALIZABLE.
+func (s *Store) LoginIdentityCreated(ctx context.Context, p *Profile) (*User, bool, error) {
 	var userID string
-	err := s.tx(ctx, func(tx *gorm.DB) error {
-		t := now()
-		var id Identity
-		err := tx.Take(&id, "upstream = ? AND upstream_sub = ?", p.Upstream, p.Subject).Error
-		switch {
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			userID = NewID()
-			u := &User{ID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, EmailVerified: p.EmailVerified, Name: p.Name, Picture: p.Picture, CreatedAt: t, LastLoginAt: t}
-			if err := tx.Create(u).Error; err != nil {
-				return err
-			}
-			return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, CreatedAt: t, LastLoginAt: t}).Error
-		case err != nil:
-			return err
-		}
-		userID = id.UserID
-		if err := tx.Model(&Identity{}).Where("upstream = ? AND upstream_sub = ?", p.Upstream, p.Subject).
-			Updates(map[string]any{"email": p.Email, "last_login_at": t}).Error; err != nil {
-			return err
-		}
-		var u User
-		if err := tx.Take(&u, "id = ?", userID).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&User{}).Where("id = ?", userID).Update("last_login_at", t).Error; err != nil {
-			return err
-		}
-		// The email follows the provider unless another account has confirmed the address.
-		// Then the account keeps its old address, but no longer as verified: the provider
-		// has stopped vouching for it.
-		email, verified := p.Email, p.EmailVerified
-		if normEmail(email) == normEmail(u.Email) {
-			// Unchanged at the provider: follow the provider, as at the first sign-in. That
-			// another account has confirmed the same address since changes nothing here.
-		} else if taken, err := emailVerifiedElsewhere(tx, normEmail(email), userID); err != nil {
-			return err
-		} else if taken {
-			email, verified = u.Email, false
-		}
-		return tx.Model(&User{}).Where("id = ? AND upstream = ? AND upstream_sub = ? AND profile_locked = ?", userID, p.Upstream, p.Subject, false).
-			Updates(map[string]any{"email": email, "email_verified": verified, "name": p.Name, "picture": p.Picture}).Error
+	var created bool
+	serializable := s.kind != Postgres // (SQLite runs one transaction at a time)
+	err := s.txInsertAt(ctx, sql.LevelReadCommitted, func(tx *gorm.DB) error {
+		return s.loginIdentity(tx, p, serializable, &userID, &created)
 	})
-	if err != nil {
-		return nil, err
+	if errors.Is(err, errNeedsSerializable) {
+		err = s.txInsert(ctx, func(tx *gorm.DB) error {
+			return s.loginIdentity(tx, p, true, &userID, &created)
+		})
 	}
-	return s.User(ctx, userID)
+	if err != nil {
+		return nil, false, err
+	}
+	u, err := s.User(ctx, userID)
+	return u, created, err
+}
+
+// errNeedsSerializable stops a READ COMMITTED sign-in that has to read other accounts.
+var errNeedsSerializable = errors.New("store: the sign-in needs a serializable transaction")
+
+// loginIdentity is LoginIdentityCreated's transaction. Unless serializable, it locks the
+// rows it reads and then writes, and returns errNeedsSerializable before it would decide
+// anything from other rows.
+func (s *Store) loginIdentity(tx *gorm.DB, p *Profile, serializable bool, userID *string, created *bool) error {
+	t := now()
+	*created = false
+	lock := func(db *gorm.DB) *gorm.DB {
+		if serializable {
+			return db
+		}
+		// The row stays as read until the commit: a sign-in beside this one, or an
+		// unlink or deletion, waits for it or is waited for.
+		return db.Clauses(clause.Locking{Strength: "NO KEY UPDATE"})
+	}
+	var id Identity
+	err := lock(tx).Take(&id, "realm = ? AND upstream = ? AND upstream_sub = ?", s.realm, p.Upstream, p.Subject).Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		*userID, *created = NewID(), true
+		u := &User{ID: *userID, Realm: s.realm, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, EmailVerified: p.EmailVerified, Name: p.Name, Picture: p.Picture, CreatedAt: t, LastLoginAt: t}
+		if err := tx.Create(u).Error; err != nil {
+			return err
+		}
+		return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: *userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, Claims: p.Claims, CreatedAt: t, LastLoginAt: t}).Error
+	case err != nil:
+		return err
+	}
+	*userID = id.UserID
+	var u User
+	if err := lock(tx).Take(&u, "id = ?", *userID).Error; err != nil {
+		return err
+	}
+	// The profile follows only the provider the account was created with, until the user
+	// edits it.
+	follows := u.Upstream == p.Upstream && u.UpstreamSub == p.Subject && !u.ProfileLocked
+	// The email follows the provider unless another account has confirmed the address.
+	// Then the account keeps its old address, but no longer as verified: the provider
+	// has stopped vouching for it.
+	email, verified := p.Email, p.EmailVerified
+	if !follows {
+		// The profile stays as it is (below), whatever the address.
+	} else if normEmail(email) == normEmail(u.Email) {
+		// Unchanged at the provider: follow the provider, as at the first sign-in. That
+		// another account has confirmed the same address since changes nothing here.
+	} else if !serializable {
+		return errNeedsSerializable
+	} else if taken, err := emailVerifiedElsewhere(tx, s.realm, normEmail(email), *userID); err != nil {
+		return err
+	} else if taken {
+		email, verified = u.Email, false
+	}
+	// Only what changed is written: rewriting indexed columns with the same values makes
+	// concurrent sign-ins of different users conflict on PostgreSQL.
+	idUpdate := map[string]any{"last_login_at": t}
+	if id.Email != p.Email {
+		idUpdate["email"] = p.Email
+	}
+	if id.Claims != p.Claims {
+		idUpdate["claims"] = p.Claims
+	}
+	if err := tx.Model(&Identity{}).Where("id = ?", id.ID).Updates(idUpdate).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&User{}).Where("id = ?", *userID).Update("last_login_at", t).Error; err != nil {
+		return err
+	}
+	if !follows || u.Email == email && u.EmailVerified == verified && u.Name == p.Name && u.Picture == p.Picture {
+		return nil // the profile doesn't follow this provider, or nothing changed
+	}
+	return tx.Model(&User{}).Where("id = ? AND profile_locked = ?", *userID, false).
+		Updates(map[string]any{"email": email, "email_verified": verified, "name": p.Name, "picture": p.Picture}).Error
 }
 
 // LinkIdentity adds an upstream sign-in to an existing user. ErrConflict if that provider
 // account already signs in to another user.
 func (s *Store) LinkIdentity(ctx context.Context, userID string, p *Profile) error {
-	return s.tx(ctx, func(tx *gorm.DB) error {
+	return s.txInsert(ctx, func(tx *gorm.DB) error {
 		var id Identity
-		err := tx.Take(&id, "upstream = ? AND upstream_sub = ?", p.Upstream, p.Subject).Error
+		err := tx.Take(&id, "realm = ? AND upstream = ? AND upstream_sub = ?", s.realm, p.Upstream, p.Subject).Error
 		if err == nil {
 			if id.UserID == userID {
 				return nil
@@ -93,8 +159,14 @@ func (s *Store) LinkIdentity(ctx context.Context, userID string, p *Profile) err
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
+		if ok, err := exists(tx.Model(&User{}).Where("id = ? AND realm = ?", userID, s.realm)); err != nil || !ok {
+			if err == nil {
+				err = ErrNotFound
+			}
+			return err
+		}
 		t := now()
-		return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, CreatedAt: t, LastLoginAt: t}).Error
+		return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, Claims: p.Claims, CreatedAt: t, LastLoginAt: t}).Error
 	})
 }
 
@@ -105,10 +177,17 @@ func (s *Store) Identities(ctx context.Context, userID string) ([]*Identity, err
 
 func (s *Store) UnlinkIdentity(ctx context.Context, userID, idID string) (bool, error) {
 	found := false
-	err := s.tx(ctx, func(tx *gorm.DB) error {
+	// At READ COMMITTED with the identity locked, like a sign-in (see LoginIdentityCreated):
+	// under SERIALIZABLE, sign-ins with the identity beside it would make it fail again and
+	// again, each changing the identity after its snapshot.
+	err := s.txAt(ctx, sql.LevelReadCommitted, func(tx *gorm.DB) error {
 		found = false
+		q := tx
+		if s.kind == Postgres {
+			q = tx.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
 		var id Identity
-		err := tx.Take(&id, "id = ? AND user_id = ?", idID, userID).Error
+		err := q.Take(&id, "id = ? AND user_id = ?", idID, userID).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
@@ -153,20 +232,20 @@ func exists(q *gorm.DB) (bool, error) {
 
 // emailTaken reports whether another account already owns this address: one that signs in
 // with it (has a password) or has it verified.
-func emailTaken(tx *gorm.DB, email, exceptUser string) (bool, error) {
-	return exists(tx.Model(&User{}).Where(`email = ? AND id <> ? AND (email_verified = ? OR EXISTS (SELECT 1 FROM passwords p WHERE p.user_id = users.id))`, email, exceptUser, true))
+func emailTaken(tx *gorm.DB, realm, email, exceptUser string) (bool, error) {
+	return exists(tx.Model(&User{}).Where(`realm = ? AND email = ? AND id <> ? AND (email_verified = ? OR EXISTS (SELECT 1 FROM passwords p WHERE p.user_id = users.id))`, realm, email, exceptUser, true))
 }
 
 // emailVerifiedElsewhere reports whether another account has confirmed this address. Only
 // that blocks a provider's address from following the provider: an unconfirmed sign-up
 // for the address proves nothing.
-func emailVerifiedElsewhere(tx *gorm.DB, email, exceptUser string) (bool, error) {
-	return exists(tx.Model(&User{}).Where("email = ? AND id <> ? AND email_verified = ?", email, exceptUser, true))
+func emailVerifiedElsewhere(tx *gorm.DB, realm, email, exceptUser string) (bool, error) {
+	return exists(tx.Model(&User{}).Where("realm = ? AND email = ? AND id <> ? AND email_verified = ?", realm, email, exceptUser, true))
 }
 
 // passwordElsewhere reports whether another account signs in with a password at this address.
-func passwordElsewhere(tx *gorm.DB, email, exceptUser string) (bool, error) {
-	return exists(tx.Model(&password{}).Joins("JOIN users u ON u.id = passwords.user_id").Where("u.email = ? AND u.id <> ?", email, exceptUser))
+func passwordElsewhere(tx *gorm.DB, realm, email, exceptUser string) (bool, error) {
+	return exists(tx.Model(&password{}).Joins("JOIN users u ON u.id = passwords.user_id").Where("u.realm = ? AND u.email = ? AND u.id <> ?", realm, email, exceptUser))
 }
 
 // CreateLocalUser creates a password account (the password is set separately, by the
@@ -175,13 +254,13 @@ func (s *Store) CreateLocalUser(ctx context.Context, email, name string, verifie
 	email = normEmail(email)
 	id := NewID()
 	err := s.tx(ctx, func(tx *gorm.DB) error {
-		if taken, err := emailTaken(tx, email, ""); err != nil || taken {
+		if taken, err := emailTaken(tx, s.realm, email, ""); err != nil || taken {
 			if err == nil {
 				err = ErrConflict
 			}
 			return err
 		}
-		return tx.Create(&User{ID: id, Upstream: "local", UpstreamSub: id, Email: email, EmailVerified: verified, Name: name, CreatedAt: now(), ProfileLocked: true}).Error
+		return tx.Create(&User{ID: id, Realm: s.realm, Upstream: "local", UpstreamSub: id, Email: email, EmailVerified: verified, Name: name, CreatedAt: now(), ProfileLocked: true}).Error
 	})
 	if err != nil {
 		return nil, err
@@ -199,7 +278,7 @@ type LocalLogin struct {
 // PasswordLogin finds the account that signs in with this email and a password.
 func (s *Store) PasswordLogin(ctx context.Context, email string) (*LocalLogin, error) {
 	var p password
-	err := s.q(ctx).Joins("JOIN users u ON u.id = passwords.user_id").Where("u.email = ?", normEmail(email)).
+	err := s.q(ctx).Joins("JOIN users u ON u.id = passwords.user_id").Where("u.realm = ? AND u.email = ?", s.realm, normEmail(email)).
 		Order("u.email_verified DESC").Take(&p).Error
 	if err != nil {
 		return nil, notFound(err)
@@ -221,13 +300,13 @@ func (s *Store) PasswordHash(ctx context.Context, userID string) (string, error)
 func (s *Store) SetPassword(ctx context.Context, userID, hash string) error {
 	return s.tx(ctx, func(tx *gorm.DB) error {
 		var u User
-		if err := tx.Take(&u, "id = ?", userID).Error; err != nil {
+		if err := tx.Take(&u, "id = ? AND realm = ?", userID, s.realm).Error; err != nil {
 			return notFound(err)
 		}
 		if u.Email == "" {
 			return ErrConflict // a password needs an email to sign in with
 		}
-		if taken, err := passwordElsewhere(tx, u.Email, userID); err != nil || taken {
+		if taken, err := passwordElsewhere(tx, s.realm, u.Email, userID); err != nil || taken {
 			if err == nil {
 				err = ErrConflict
 			}
@@ -252,12 +331,17 @@ func (s *Store) UpdateName(ctx context.Context, userID, name string) error {
 	return s.q(ctx).Model(&User{}).Where("id = ?", userID).Updates(map[string]any{"name": name, "profile_locked": true}).Error
 }
 
+// SetLocale saves a user's chosen language ("" for none: the browser's).
+func (s *Store) SetLocale(ctx context.Context, userID, locale string) error {
+	return s.q(ctx).Model(&User{}).Where("id = ?", userID).Update("locale", locale).Error
+}
+
 // SetEmail changes a user's email. ErrConflict if another account owns it.
 func (s *Store) SetEmail(ctx context.Context, userID, email string, verified bool) error {
 	email = normEmail(email)
 	return s.tx(ctx, func(tx *gorm.DB) error {
-		for _, check := range []func(*gorm.DB, string, string) (bool, error){emailTaken, passwordElsewhere} {
-			if taken, err := check(tx, email, userID); err != nil || taken {
+		for _, check := range []func(*gorm.DB, string, string, string) (bool, error){emailTaken, passwordElsewhere} {
+			if taken, err := check(tx, s.realm, email, userID); err != nil || taken {
 				if err == nil {
 					err = ErrConflict
 				}
@@ -273,10 +357,25 @@ func (s *Store) SetEmailVerified(ctx context.Context, userID string) error {
 }
 
 // DeleteUser removes a user and everything that belongs to them (sessions, grants and
-// refresh tokens, consents, sign-ins, factors).
+// refresh tokens, consents, sign-ins, factors, links, guess counters). The rows are deleted
+// here, not left to the schema's cascades, so nothing stays even in a database without them.
+//
+// It holds the account's lock (txAccount), so guesses at the account wait for it instead of
+// making the delete fail; guesses after it fail on the missing user and are refused.
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
-	return s.tx(ctx, func(tx *gorm.DB) error {
-		if err := tx.Where("user_id = ?", userID).Delete(&AuthCode{}).Error; err != nil {
+	return s.txAccount(ctx, userID, func(tx *gorm.DB) error {
+		// Only a user of this realm: an ID from another realm is not found here.
+		if ok, err := exists(tx.Model(&User{}).Where("id = ? AND realm = ?", userID, s.realm)); err != nil || !ok {
+			if err == nil {
+				err = ErrNotFound
+			}
+			return err
+		}
+		// The clients hear that the user's sessions and grants ended.
+		if err := s.logoutUser(tx, userID, ""); err != nil {
+			return err
+		}
+		if err := deleteUserRows(tx, userID); err != nil {
 			return err
 		}
 		res := tx.Where("id = ?", userID).Delete(&User{})
@@ -288,6 +387,31 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 		}
 		return nil
 	})
+}
+
+// deleteUserRows deletes every row that belongs to userID, except the users row itself.
+func deleteUserRows(tx *gorm.DB, userID string) error {
+	if err := tx.Where("grant_id IN (?)", tx.Model(&Grant{}).Select("id").Where("user_id = ?", userID)).Delete(&refreshToken{}).Error; err != nil {
+		return err
+	}
+	for _, t := range append([]string{"auth_codes", "challenges", "device_codes", "ciba_requests", "rp_sessions", "login_codes"}, userTables...) {
+		if err := tx.Exec(`DELETE FROM `+t+` WHERE user_id = ?`, userID).Error; err != nil {
+			return err
+		}
+	}
+	// Sign-ins in progress for the user, or waiting for their second step.
+	return tx.Where("user_id = ? OR pending_user_id = ?", userID, userID).Delete(&Interaction{}).Error
+}
+
+// deleteOrphans deletes rows whose user (or, for refresh tokens, whose grant) no longer
+// exists: what a delete leaves behind in a database without cascading references.
+func deleteOrphans(tx *gorm.DB) error {
+	for _, t := range append([]string{"auth_codes"}, userTables...) {
+		if err := tx.Exec(`DELETE FROM ` + t + ` WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = ` + t + `.user_id)`).Error; err != nil {
+			return err
+		}
+	}
+	return tx.Exec(`DELETE FROM refresh_tokens WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.id = refresh_tokens.grant_id)`).Error
 }
 
 // ---- TOTP and recovery codes ---------------------------------------------------------------
@@ -386,16 +510,29 @@ func (s *Store) DeletePasskey(ctx context.Context, userID, id string) (bool, err
 	return res.RowsAffected > 0, res.Error
 }
 
-// DeleteFactors removes a user's TOTP, recovery codes and passkeys (an admin MFA reset).
+// DeleteFactors removes a user's TOTP, recovery codes, passkeys and phone number (an admin
+// MFA reset).
 func (s *Store) DeleteFactors(ctx context.Context, userID string) error {
 	return s.tx(ctx, func(tx *gorm.DB) error {
+		if ok, err := exists(tx.Model(&User{}).Where("id = ? AND realm = ?", userID, s.realm)); err != nil || !ok {
+			if err == nil {
+				err = ErrNotFound
+			}
+			return err
+		}
 		for _, m := range []any{&totp{}, &recoveryCode{}, &passkeyRow{}} {
 			if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {
 				return err
 			}
 		}
-		return nil
+		return tx.Model(&User{}).Where("id = ?", userID).Updates(map[string]any{"phone": "", "phone_verified": false}).Error
 	})
+}
+
+// SetPhone saves a user's phone number ("" removes it).
+func (s *Store) SetPhone(ctx context.Context, userID, phone string, verified bool) error {
+	return s.q(ctx).Model(&User{}).Where("id = ? AND realm = ?", userID, s.realm).
+		Updates(map[string]any{"phone": phone, "phone_verified": verified && phone != ""}).Error
 }
 
 // ---- email links ---------------------------------------------------------------------------
@@ -411,11 +548,14 @@ type EmailToken struct {
 func (s *Store) CreateEmailToken(ctx context.Context, userID, kind, email string, ttl time.Duration) (string, error) {
 	token := NewSecret()
 	t := now()
-	err := s.tx(ctx, func(tx *gorm.DB) error {
+	// Under the account's lock (txAccount), not SERIALIZABLE: links for different users
+	// share the pages of email_tokens' index, so serializable ones beside each other keep
+	// conflicting. The lock keeps two links of a kind from being made at once.
+	err := s.txAccount(ctx, userID, func(tx *gorm.DB) error {
 		if err := tx.Model(&emailToken{}).Where("user_id = ? AND kind = ? AND used_at IS NULL", userID, kind).Update("used_at", t).Error; err != nil {
 			return err
 		}
-		return tx.Omit(clause.Associations).Create(&emailToken{TokenHash: Hash(token), UserID: userID, Kind: kind, Email: email, CreatedAt: t, ExpiresAt: t + int64(ttl.Seconds())}).Error
+		return tx.Omit(clause.Associations).Create(&emailToken{TokenHash: Hash(token), Realm: s.realm, UserID: userID, Kind: kind, Email: email, CreatedAt: t, ExpiresAt: t + int64(ttl.Seconds())}).Error
 	})
 	return token, err
 }
@@ -431,7 +571,7 @@ func (s *Store) UseEmailTokenHash(ctx context.Context, tokenHash string, kinds .
 	var e EmailToken
 	err := s.tx(ctx, func(tx *gorm.DB) error {
 		var row emailToken
-		if err := tx.Take(&row, "token_hash = ? AND used_at IS NULL AND expires_at > ?", tokenHash, now()).Error; err != nil {
+		if err := tx.Take(&row, "token_hash = ? AND realm = ? AND used_at IS NULL AND expires_at > ?", tokenHash, s.realm, now()).Error; err != nil {
 			return notFound(err)
 		}
 		ok := false
@@ -466,7 +606,7 @@ func (s *Store) PeekEmailToken(ctx context.Context, token string) (*EmailToken, 
 // PeekEmailTokenHash is PeekEmailToken by the token's stored hash.
 func (s *Store) PeekEmailTokenHash(ctx context.Context, tokenHash string) (*EmailToken, error) {
 	var row emailToken
-	if err := s.q(ctx).Take(&row, "token_hash = ? AND used_at IS NULL AND expires_at > ?", tokenHash, now()).Error; err != nil {
+	if err := s.q(ctx).Take(&row, "token_hash = ? AND realm = ? AND used_at IS NULL AND expires_at > ?", tokenHash, s.realm, now()).Error; err != nil {
 		return nil, notFound(err)
 	}
 	return &EmailToken{UserID: row.UserID, Kind: row.Kind, Email: row.Email}, nil
@@ -478,15 +618,15 @@ func (s *Store) PutChallenge(ctx context.Context, key, userID, kind string, data
 	if data == nil {
 		data = []byte{}
 	}
-	return s.q(ctx).Clauses(upsert([]string{"key"}, "user_id", "kind", "data", "expires_at")).
-		Create(&challenge{Key: Hash(key), UserID: userID, Kind: kind, Data: data, ExpiresAt: now() + int64(ttl.Seconds())}).Error
+	return s.q(ctx).Clauses(upsert([]string{"key"}, "realm", "user_id", "kind", "data", "expires_at")).
+		Create(&challenge{Key: Hash(key), Realm: s.realm, UserID: userID, Kind: kind, Data: data, ExpiresAt: now() + int64(ttl.Seconds())}).Error
 }
 
 // TakeChallenge returns and deletes a challenge, so each can be answered once.
 func (s *Store) TakeChallenge(ctx context.Context, key, kind string) (userID string, data []byte, err error) {
 	err = s.tx(ctx, func(tx *gorm.DB) error {
 		var c challenge
-		if err := tx.Take(&c, "key = ? AND kind = ? AND expires_at > ?", Hash(key), kind, now()).Error; err != nil {
+		if err := tx.Take(&c, "key = ? AND realm = ? AND kind = ? AND expires_at > ?", Hash(key), s.realm, kind, now()).Error; err != nil {
 			return notFound(err)
 		}
 		res := tx.Where("key = ?", Hash(key)).Delete(&challenge{})
@@ -505,7 +645,7 @@ func (s *Store) TakeChallenge(ctx context.Context, key, kind string) (userID str
 // PeekChallenge returns a challenge's user and data, without using it up.
 func (s *Store) PeekChallenge(ctx context.Context, key, kind string) (userID string, data []byte, err error) {
 	var c challenge
-	if err := s.q(ctx).Take(&c, "key = ? AND kind = ? AND expires_at > ?", Hash(key), kind, now()).Error; err != nil {
+	if err := s.q(ctx).Take(&c, "key = ? AND realm = ? AND kind = ? AND expires_at > ?", Hash(key), s.realm, kind, now()).Error; err != nil {
 		return "", nil, notFound(err)
 	}
 	return c.UserID, c.Data, nil

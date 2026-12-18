@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Card, Loading, useUI } from "../App";
-import { api, ApiError, basePath, go, linkToken, type Redirect } from "../api";
-import { Field, Form } from "../ui";
+import { api, ApiError, basePath, go, linkToken, type PasswordPolicy, type Redirect, type UIConfig } from "../api";
+import { useCaptcha, withCaptcha } from "../captcha";
+import { Btn, CardActions, Field, Form, Muted, passwordHint } from "../ui";
 import { ErrorPage } from "./ErrorPage";
 
 /** Pages reached from email links and the forgot-password form. */
@@ -10,33 +11,33 @@ export function Forgot() {
   const { t, setTheme } = useUI();
   const [email, setEmail] = useState("");
   const [result, setResult] = useState<"sent" | "no_email">();
-  useEffect(() => setTheme("default"), []);
+  const [cfg, setCfg] = useState<UIConfig>();
+  const captcha = useCaptcha(cfg?.captcha, "password_forgot");
+  useEffect(() => {
+    setTheme("default");
+    api.get<UIConfig>("/api/v1/config").then(setCfg, () => {});
+  }, []);
   if (result)
     return (
-      <Card>
-        <h1>{t("forgot.title")}</h1>
-        <p className="gh-muted" role="status">
-          {t(result === "sent" ? "forgot.sent" : "forgot.no_email")}
-        </p>
-        <div className="gh-actions">
-          <a className="gh-button gh-button-secondary" href={`${basePath}/account`}>
-            {t("logged_out.account")}
-          </a>
-        </div>
+      <Card title={t("forgot.title")} description={<span role="status">{t(result === "sent" ? "forgot.sent" : "forgot.no_email")}</span>}>
+        <CardActions>
+          <Btn asChild>
+            <a href={`${basePath}/account`}>{t("logged_out.account")}</a>
+          </Btn>
+        </CardActions>
       </Card>
     );
   return (
-    <Card>
-      <h1>{t("forgot.title")}</h1>
-      <p className="gh-muted">{t("forgot.body")}</p>
+    <Card title={t("forgot.title")} description={t("forgot.body")}>
       <Form
         submit={t("forgot.submit")}
         onSubmit={async () => {
-          const r = await api.public<{ email: boolean }>("/api/v1/password/forgot", { email });
+          const r = await withCaptcha(captcha, (token) => api.public<{ email: boolean }>("/api/v1/password/forgot", { email, captcha: token || undefined }));
           setResult(r.email ? "sent" : "no_email");
         }}
       >
         <Field label={t("login.email")} type="email" value={email} onChange={setEmail} autoComplete="email" autoFocus inputMode="email" />
+        {captcha.element}
       </Form>
     </Card>
   );
@@ -47,6 +48,7 @@ interface LinkInfo {
   email: string;
   name?: string;
   password_min_length: number;
+  password_policy: PasswordPolicy;
 }
 
 export function Reset() {
@@ -70,9 +72,7 @@ export function Reset() {
   if (!info) return <Loading />;
   const invite = info.kind === "invite";
   return (
-    <Card>
-      <h1>{t(invite ? "invite.title" : "reset.title")}</h1>
-      <p className="gh-muted">{info.email}</p>
+    <Card title={t(invite ? "invite.title" : "reset.title")} description={info.email}>
       <Form
         submit={t("reset.submit")}
         onSubmit={async () => {
@@ -81,7 +81,7 @@ export function Reset() {
         }}
       >
         {/* A hidden username field lets password managers save the new password correctly. */}
-        <input className="gh-hidden" type="email" autoComplete="username" value={info.email} readOnly tabIndex={-1} aria-hidden="true" />
+        <input className="gh-hidden sr-only" type="email" autoComplete="username" value={info.email} readOnly tabIndex={-1} aria-hidden="true" />
         {invite && <Field label={t("signup.name")} value={name} onChange={setName} autoComplete="name" required={false} />}
         <Field
           label={t("account.password_new")}
@@ -89,8 +89,9 @@ export function Reset() {
           value={password}
           onChange={setPassword}
           autoComplete="new-password"
-          minLength={info.password_min_length}
-          hint={t("password.hint", { n: String(info.password_min_length) })}
+          minLength={info.password_policy.min_length}
+          maxLength={info.password_policy.max_length}
+          hint={passwordHint(t, info.password_policy)}
           autoFocus
         />
       </Form>
@@ -126,30 +127,30 @@ export function Verify() {
   if (!info) return <Loading />;
   if (target)
     return (
-      <Card>
-        <h1>{t("verify.done")}</h1>
-        <div className="gh-actions">
-          <a className="gh-button gh-button-primary" href={target}>
-            {t("continue")}
-          </a>
-        </div>
+      <Card title={t("verify.done")}>
+        <CardActions>
+          <Btn tone="primary" asChild>
+            <a href={target}>{t("continue")}</a>
+          </Btn>
+        </CardActions>
       </Card>
     );
   const change = info.kind === "email_change";
   if (info.confirm === "login")
     return (
-      <Card>
-        <h1>{t(change ? "verify.change_title" : "verify.title")}</h1>
-        <p className="gh-muted">{t(change ? "verify.sign_in_first_change" : "verify.sign_in_first", { email: info.email })}</p>
-        <div className="gh-actions">
+      <Card
+        title={t(change ? "verify.change_title" : "verify.title")}
+        description={t(change ? "verify.sign_in_first_change" : "verify.sign_in_first", { email: info.email })}
+      >
+        <CardActions>
           {change ? (
-            <a className="gh-button gh-button-primary" href={`${basePath}/account`}>
-              {t("login.submit")}
-            </a>
+            <Btn tone="primary" asChild>
+              <a href={`${basePath}/account`}>{t("login.submit")}</a>
+            </Btn>
           ) : (
             // Sign in from the link, then come back here to confirm.
-            <button
-              className="gh-button gh-button-primary"
+            <Btn
+              tone="primary"
               onClick={() =>
                 api.public<Redirect>("/api/v1/email/verify/login", { token }).then(
                   (r) => {
@@ -161,18 +162,14 @@ export function Verify() {
               }
             >
               {t("login.submit")}
-            </button>
+            </Btn>
           )}
-        </div>
+        </CardActions>
       </Card>
     );
   return (
-    <Card>
-      <h1>{t(change ? "verify.change_title" : "verify.title")}</h1>
-      <p className="gh-muted">{t(change ? "verify.change_body" : "verify.body", { email: info.email })}</p>
-      {info.account && (
-        <p className="gh-muted gh-small">{t(change ? "verify.change_account" : "verify.signed_in_as", { account: info.account })}</p>
-      )}
+    <Card title={t(change ? "verify.change_title" : "verify.title")} description={t(change ? "verify.change_body" : "verify.body", { email: info.email })}>
+      {info.account && <Muted>{t(change ? "verify.change_account" : "verify.signed_in_as", { account: info.account })}</Muted>}
       <Form
         submit={t("verify.confirm")}
         onSubmit={async () => {
@@ -183,7 +180,7 @@ export function Verify() {
       >
         {info.confirm === "password" && (
           <>
-            <p className="gh-muted gh-small">{t("verify.password")}</p>
+            <Muted>{t("verify.password")}</Muted>
             <Field label={t("login.password")} type="password" value={password} onChange={setPassword} autoComplete="current-password" autoFocus />
           </>
         )}

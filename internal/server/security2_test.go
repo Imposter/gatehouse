@@ -39,9 +39,9 @@ func (b *browser) via(ip string) *browser {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-func (b *browser) tryPassword(email, pw string) (int, map[string]any) {
+func (b *browser) tryPassword(email, pw string) (int, reply) {
 	id, csrf := b.loginPage(webReq())
-	return b.api("POST", "/api/v1/interactions/"+id+"/password", csrf, map[string]any{"email": email, "password": pw})
+	return b.call("POST", "/api/v1/interactions/"+id+"/password", csrf, map[string]any{"email": email, "password": pw})
 }
 
 // N3: guesses from many networks pause password sign-in for new networks, but not for
@@ -75,22 +75,22 @@ func TestCodeGuessesLimitedAcrossNetworks(t *testing.T) {
 	e := newEnv(t, accountsYAML, proxyYAML)
 	b := e.from("198.51.100.1")
 	b.signup("mfa@example.com")
-	csrf := account(t, b)["csrf"].(string)
-	_, setup := b.api("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(setup["secret"].(string))
-	if st, _ := b.api("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	csrf := account(t, b).CSRF
+	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
+	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
+	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
 		t.Fatal("confirm")
 	}
 	atk := e.from("192.0.2.1")
 	id, icsrf := atk.loginPage(webReq())
-	if _, out := atk.api("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "mfa@example.com", "password": strongPW}); out["stage"] != "mfa" {
+	if _, out := atk.call("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "mfa@example.com", "password": strongPW}); out.Stage != "mfa" {
 		t.Fatal(out)
 	}
 	checked := 0
 	for n := range 20 {
 		v := atk.via(fmt.Sprintf("192.0.%d.1", n+10))
 		for i := range 5 {
-			if st, _ := v.api("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": fmt.Sprintf("%06d", n*5+i)}); st == 401 {
+			if st, _ := v.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": fmt.Sprintf("%06d", n*5+i)}); st == 401 {
 				checked++
 			}
 		}
@@ -165,12 +165,12 @@ func TestCodeDiesWithReset(t *testing.T) {
 	}
 	code := e.codeFrom(u, a)
 	owner := e.browser()
-	owner.public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
+	owner.send("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
 	reset := e.mail.waitFor(t, "victim@example.com", "Reset your password")
-	if st, _ := owner.public("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the owner's new password"}); st != 200 {
+	if st, _ := owner.send("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the owner's new password"}); st != 200 {
 		t.Fatal("reset")
 	}
-	if st, _ := e.exchange(a, code); st == 200 {
+	if st, _ := e.redeemCode(a, code); st == 200 {
 		t.Error("code issued before the reset was redeemed after it")
 	}
 }
@@ -188,11 +188,11 @@ func TestCodeDiesWithPasswordChange(t *testing.T) {
 		u = attacker.consent(u, "allow", false)
 	}
 	code := e.codeFrom(u, a)
-	csrf := account(t, victim)["csrf"].(string)
-	if st, out := victim.api("POST", "/api/v1/account/password", csrf, map[string]any{"current": strongPW, "new": "a brand new password 1"}); st != 204 {
+	csrf := account(t, victim).CSRF
+	if st, out := victim.call("POST", "/api/v1/account/password", csrf, map[string]any{"current": strongPW, "new": "a brand new password 1"}); st != 204 {
 		t.Fatalf("change %d %v", st, out)
 	}
-	if st, _ := e.exchange(a, code); st == 200 {
+	if st, _ := e.redeemCode(a, code); st == 200 {
 		t.Error("code issued before the password change was redeemed after it")
 	}
 }
@@ -205,30 +205,30 @@ func TestSecondFactorNeedsConfirmedAddress(t *testing.T) {
 	b := e.browser()
 	a := webReq()
 	id, csrf := b.loginPage(a)
-	_, out := b.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "user@example.com", "password": strongPW})
+	_, out := b.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "user@example.com", "password": strongPW})
 	b.finish(out, a)
-	acsrf := account(t, b)["csrf"].(string)
-	if st, out := b.api("POST", "/api/v1/account/totp", acsrf, nil); st != 403 || out["error"] != "email_unverified" {
+	acsrf := account(t, b).CSRF
+	if st, out := b.call("POST", "/api/v1/account/totp", acsrf, nil); st != 403 || out.Error != "email_unverified" {
 		t.Fatalf("TOTP before confirming: %d %v", st, out)
 	}
-	if st, _ := b.api("POST", "/api/v1/account/email/resend", acsrf, nil); st != 204 {
+	if st, _ := b.call("POST", "/api/v1/account/email/resend", acsrf, nil); st != 204 {
 		t.Fatal("resend")
 	}
 	m := e.mail.waitFor(t, "user@example.com", "Confirm your email")
-	if st, _ := b.public("/api/v1/email/verify", map[string]any{"token": linkToken(t, m.Body), "password": strongPW}); st != 200 {
+	if st, _ := b.send("/api/v1/email/verify", map[string]any{"token": linkToken(t, m.Body), "password": strongPW}); st != 200 {
 		t.Fatal("verify")
 	}
-	_, setup := b.api("POST", "/api/v1/account/totp", acsrf, nil)
-	secret, _ := b32.DecodeString(setup["secret"].(string))
-	if st, _ := b.api("POST", "/api/v1/account/totp/confirm", acsrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	_, setup := b.call("POST", "/api/v1/account/totp", acsrf, nil)
+	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
+	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", acsrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
 		t.Fatal("confirm")
 	}
 	// A reset (now of a confirmed account) keeps the second factor.
 	m2 := e.browser()
-	m2.public("/api/v1/password/forgot", map[string]any{"email": "user@example.com"})
+	m2.send("/api/v1/password/forgot", map[string]any{"email": "user@example.com"})
 	reset := e.mail.waitFor(t, "user@example.com", "Reset your password")
-	m2.public("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "a new password here"})
-	if _, out := e.browser().tryPassword("user@example.com", "a new password here"); out["stage"] != "mfa" {
+	m2.send("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "a new password here"})
+	if _, out := e.browser().tryPassword("user@example.com", "a new password here"); out.Stage != "mfa" {
 		t.Errorf("second factor gone after the reset: %v", out)
 	}
 }
@@ -241,14 +241,14 @@ func TestSquatterDoesNotBlockUpstreamEmail(t *testing.T) {
 		b := e.browser()
 		a := webReq()
 		id, _ := b.loginPage(a)
-		_, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
-		e.codeFrom(b.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string)), a)
+		_, ix := b.interaction(id)
+		e.codeFrom(b.follow(ix.Providers[0].LoginURL), a)
 	}
 	e.idp.setUser(fakeUser{Sub: "bob-sub", Email: "bob.old@example.com", Verified: true})
 	signIn()
 	sq := e.browser()
 	id, csrf := sq.loginPage(webReq())
-	if st, out := sq.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "bob.new@example.com", "password": strongPW}); st != 200 {
+	if st, out := sq.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "bob.new@example.com", "password": strongPW}); st != 200 {
 		t.Fatalf("signup %d %v", st, out)
 	}
 	e.idp.setUser(fakeUser{Sub: "bob-sub", Email: "bob.new@example.com", Verified: true})
@@ -264,7 +264,7 @@ func TestResetForgetsConsents(t *testing.T) {
 	e := newEnv(t, accountsYAML)
 	b := e.browser()
 	b.signup("c@example.com")
-	uid := account(t, b)["user"].(map[string]any)["id"].(string)
+	uid := account(t, b).User.ID
 	ctx := context.Background()
 	if err := e.store.SaveConsent(ctx, uid, "some-client", "", []string{"openid"}); err != nil {
 		t.Fatal(err)
@@ -285,13 +285,13 @@ func TestVerifyLinkNeedsPasswordEvenWithSession(t *testing.T) {
 	b := e.browser()
 	a := webReq()
 	id, csrf := b.loginPage(a)
-	_, out := b.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "n@example.com", "password": strongPW})
+	_, out := b.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "n@example.com", "password": strongPW})
 	b.finish(out, a)
 	tok := linkToken(t, e.mail.waitFor(t, "n@example.com", "Confirm your email").Body)
-	if _, info := b.public("/api/v1/links/inspect", map[string]any{"token": tok}); info["confirm"] != "password" {
-		t.Errorf("confirm mode %v", info["confirm"])
+	if _, info := b.send("/api/v1/links/inspect", map[string]any{"token": tok}); as[apiLinkInfo](info).Confirm != "password" {
+		t.Errorf("confirm mode %v", as[apiLinkInfo](info).Confirm)
 	}
-	if st, _ := b.public("/api/v1/email/verify", map[string]any{"token": tok}); st != 401 {
+	if st, _ := b.send("/api/v1/email/verify", map[string]any{"token": tok}); st != 401 {
 		t.Errorf("verified by session alone: %d", st)
 	}
 }

@@ -55,7 +55,7 @@ func saveThrottle(tx *gorm.DB, r *loginThrottle, update ...string) error {
 // forgotten; RecordFailure keeps the day's count for alerts.
 func (s *Store) ReserveAttempt(ctx context.Context, userID, kind, source string, perSource, perAccount int, lock time.Duration) (Attempt, error) {
 	var a Attempt
-	err := s.tx(ctx, func(tx *gorm.DB) error {
+	err := s.txAccount(ctx, userID, func(tx *gorm.DB) error {
 		a = Attempt{}
 		t := now()
 		knownSource := false
@@ -132,7 +132,7 @@ func (s *Store) ReserveAttempt(ctx context.Context, userID, kind, source string,
 // first failure) and reports whether this one reached alertAt for the first time in the
 // window: guessing slow enough never to lock still gets the owner told, once a day.
 func (s *Store) RecordFailure(ctx context.Context, userID, kind string, alertAt int) (alert bool, err error) {
-	err = s.tx(ctx, func(tx *gorm.DB) error {
+	err = s.txAccount(ctx, userID, func(tx *gorm.DB) error {
 		alert = false
 		t := now()
 		var r loginThrottle
@@ -159,7 +159,72 @@ func (s *Store) RecordFailure(ctx context.Context, userID, kind string, alertAt 
 // AttemptSucceeded clears all of a user's guess counters, after something only the owner
 // can do (a reset from their inbox, a password change, an email confirmation).
 func (s *Store) AttemptSucceeded(ctx context.Context, userID string) error {
-	return s.q(ctx).Where("user_id = ?", userID).Delete(&loginThrottle{}).Error
+	return s.txAccount(ctx, userID, func(tx *gorm.DB) error {
+		return tx.Where("user_id = ?", userID).Delete(&loginThrottle{}).Error
+	})
+}
+
+// ---- account lockout ----------------------------------------------------------------------
+
+// lockoutRow is the login_throttle row of the account lockout (lockout.max_failures): its
+// failed_count counts wrong passwords and codes in the window; locked_until is the window's
+// end while counting, and the lock's end once the account is locked (alerted set).
+const lockoutRow = "lockout"
+
+// LockedOut returns when the account's lockout ends, or 0 when it isn't locked.
+func (s *Store) LockedOut(ctx context.Context, userID string) (int64, error) {
+	var r loginThrottle
+	err := s.q(ctx).Take(&r, "user_id = ? AND source = ?", userID, lockoutRow).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if r.Alerted && r.LockedUntil > now() {
+		return r.LockedUntil, nil
+	}
+	return 0, nil
+}
+
+// RecordLockoutFailure counts a wrong password or code toward the lockout. The window starts
+// at the first failure; the failure that makes max within it locks the account for lock,
+// and lockedUntil (otherwise 0) says so, once. Failures while locked aren't counted: they
+// were refused before being checked.
+func (s *Store) RecordLockoutFailure(ctx context.Context, userID string, max int, window, lock time.Duration) (lockedUntil int64, err error) {
+	err = s.txAccount(ctx, userID, func(tx *gorm.DB) error {
+		lockedUntil = 0
+		t := now()
+		var r loginThrottle
+		err := tx.Take(&r, "user_id = ? AND source = ?", userID, lockoutRow).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		r.UserID, r.Source = userID, lockoutRow
+		switch {
+		case r.Alerted && r.LockedUntil > t:
+			return nil // locked already
+		case r.Alerted || r.LockedUntil <= t:
+			r.FailedCount, r.LockedUntil, r.Alerted = 0, t+int64(window.Seconds()), false // a new window
+		}
+		r.FailedCount++
+		if r.FailedCount >= max {
+			r.FailedCount, r.LockedUntil, r.Alerted = 0, t+int64(lock.Seconds()), true
+			lockedUntil = r.LockedUntil
+		}
+		r.UpdatedAt = t
+		return saveThrottle(tx, &r, "failed_count", "locked_until", "updated_at", "alerted")
+	})
+	return lockedUntil, err
+}
+
+// UnlockAccount ends the account's lockout and clears every guess counter (the per-network
+// pauses too), for an admin. ErrNotFound when the realm has no such user.
+func (s *Store) UnlockAccount(ctx context.Context, userID string) error {
+	if _, err := s.User(ctx, userID); err != nil {
+		return err
+	}
+	return s.AttemptSucceeded(ctx, userID)
 }
 
 // SignedInFrom records a completed sign-in from source: its own guess counters are cleared
@@ -168,7 +233,7 @@ func (s *Store) AttemptSucceeded(ctx context.Context, userID string) error {
 // the account-wide counts; other counters stay, so an attacker's guesses aren't forgiven
 // whenever the owner signs in.
 func (s *Store) SignedInFrom(ctx context.Context, userID, source string, usedPassword, usedCode bool) error {
-	return s.tx(ctx, func(tx *gorm.DB) error {
+	return s.txAccount(ctx, userID, func(tx *gorm.DB) error {
 		t := now()
 		if err := tx.Where("user_id = ? AND source IN ?", userID, []string{ThrottlePassword + source, ThrottleCode + source}).Delete(&loginThrottle{}).Error; err != nil {
 			return err
@@ -200,8 +265,13 @@ func (s *Store) SignedInFrom(ctx context.Context, userID, source string, usedPas
 // refresh tokens stop working), authorization codes not yet redeemed are spent, and
 // remembered consents are forgotten, so the next authorization asks again. Known networks
 // are forgotten too (see ReserveAttempt), and sign-ins waiting for their second step end.
+//
+// Every client the user had a grant or a session with is sent a back-channel logout.
 func (s *Store) RevokeUserGrants(ctx context.Context, userID, reason string) error {
 	return s.tx(ctx, func(tx *gorm.DB) error {
+		if err := s.logoutUser(tx, userID, ""); err != nil {
+			return err
+		}
 		t := now()
 		for _, err := range []func() error{
 			func() error {
@@ -270,7 +340,7 @@ func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit i
 		t := now()
 		count := func(where string, args ...any) (int, error) {
 			var n int64
-			q := tx.Model(&DCRClient{})
+			q := tx.Model(&DCRClient{}).Where("realm = ?", s.realm)
 			if where != "" {
 				q = q.Where(where, args...)
 			}
@@ -279,14 +349,18 @@ func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit i
 		}
 		// evict removes the first unused client past its grace that matches, in order.
 		evict := func(where string, args []any, first *clause.Expr) (bool, error) {
-			oldest := tx.Model(&DCRClient{}).Select("client_id").Where("used_at IS NULL AND created_at < ?", t-dcrGrace)
+			oldest := tx.Model(&DCRClient{}).Select("client_id").Where("realm = ? AND used_at IS NULL AND created_at < ?", s.realm, t-dcrGrace)
 			if where != "" {
 				oldest = oldest.Where(where, args...)
 			}
 			if first != nil {
-				oldest = oldest.Order(*first)
+				// The whole ordering as one clause.OrderBy expression: Order drops a bare
+				// clause.Expr without an error, and a later Order call replaces an expression.
+				oldest = oldest.Order(clause.OrderBy{Expression: clause.Expr{SQL: first.SQL + ", created_at, client_id", Vars: first.Vars}})
+			} else {
+				oldest = oldest.Order("created_at").Order("client_id")
 			}
-			oldest = oldest.Order("created_at").Order("client_id").Limit(1)
+			oldest = oldest.Limit(1)
 			var id string
 			if err := oldest.Scan(&id).Error; err != nil {
 				return false, err
@@ -294,7 +368,7 @@ func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit i
 			if id == "" {
 				return false, nil
 			}
-			res := tx.Where("client_id = ?", id).Delete(&DCRClient{})
+			res := tx.Where("client_id = ? AND realm = ?", id, s.realm).Delete(&DCRClient{})
 			return res.RowsAffected > 0, res.Error
 		}
 		for _, lim := range []struct {
@@ -334,7 +408,7 @@ func (s *Store) CreateDCRClientCapped(ctx context.Context, c *DCRClient, limit i
 			}
 		}
 		row := *c
-		row.CreatedAt, row.UsedAt, row.Source, row.SourceWide = t, nil, source, wide
+		row.Realm, row.CreatedAt, row.UsedAt, row.Source, row.SourceWide = s.realm, t, nil, source, wide
 		return tx.Create(&row).Error
 	})
 }
