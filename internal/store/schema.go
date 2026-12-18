@@ -575,6 +575,27 @@ var migrations = []*gormigrate.Migration{
 			return nil
 		},
 	},
+	{
+		// The admin console: users paged by creation, the audit log filtered by event (and
+		// counted over a time range), user and client, and what a directory sync last did.
+		ID: "030_admin_console",
+		Migrate: func(tx *gorm.DB) error {
+			for _, q := range []string{
+				`CREATE INDEX IF NOT EXISTS users_realm_created ON users (realm, created_at, id)`,
+				`CREATE INDEX IF NOT EXISTS audit_realm_event ON audit (realm, event, ts)`,
+				`CREATE INDEX IF NOT EXISTS audit_realm_user ON audit (realm, user_id)`,
+				`CREATE INDEX IF NOT EXISTS audit_realm_client ON audit (realm, client_id)`,
+			} {
+				if err := tx.Exec(q).Error; err != nil {
+					return err
+				}
+			}
+			if tx.Migrator().HasColumn("directory_jobs", "last_output") {
+				return nil
+			}
+			return tx.Exec(`ALTER TABLE directory_jobs ADD COLUMN last_output TEXT NOT NULL DEFAULT ''`).Error
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references
@@ -909,10 +930,17 @@ func adoptLegacy(db *gorm.DB) error {
 // a time, and it is retried when PostgreSQL reports a serialization conflict. fn may run more
 // than once, so it must set its results afresh each time.
 func (s *Store) tx(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	return s.txAt(ctx, sql.LevelSerializable, fn)
+}
+
+// txAt is tx at the given isolation level on PostgreSQL (READ COMMITTED for a transaction
+// that orders itself with row locks, see LoginIdentity), retried on serialization conflicts
+// and deadlocks like tx. On SQLite it is tx.
+func (s *Store) txAt(ctx context.Context, level sql.IsolationLevel, fn func(tx *gorm.DB) error) error {
 	if s.kind != Postgres {
 		return s.db.WithContext(ctx).Transaction(fn)
 	}
-	opts := &sql.TxOptions{Isolation: sql.LevelSerializable}
+	opts := &sql.TxOptions{Isolation: level}
 	var err error
 	for attempt := 0; attempt < txAttempts; attempt++ {
 		err = s.db.WithContext(ctx).Transaction(fn, opts)
@@ -936,8 +964,8 @@ func (s *Store) tx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 // burst of guesses from many networks queues, and the owner's own sign-in still goes
 // through. With that lock the transaction needs no more than READ COMMITTED (SERIALIZABLE
 // would take its snapshot before the wait). Every read-then-write of login_throttle and
-// login_sources runs in one of these; the other changes there are plain deletes. So does
-// CreateEmailToken, which spends the account's earlier links before adding one.
+// login_sources runs in one of these; the other changes there are plain deletes. Email
+// links use it too (CreateEmailToken): a user has at most one live link of each kind.
 //
 // Calls for one account also queue in the process before taking a connection, so a burst
 // at one account holds at most one of the pool's connections per instance, and the
@@ -970,11 +998,20 @@ func (s *Store) txReadCommitted(ctx context.Context, fn func(tx *gorm.DB) error)
 
 // txInsert is tx for a transaction that creates a row another request may create at the
 // same moment, such as the user and identity of a first sign-in with a provider account.
-// When the other request wins (a unique violation), it runs once more and finds that row.
+// When the other request wins (a unique violation), it runs again and finds that row. That
+// row may be gone again by then (deleted beside it) and made anew by yet another request,
+// so it runs again as often as tx would. (Beside a serializable request PostgreSQL reports
+// most of these as serialization conflicts, which tx retries; beside one at READ COMMITTED,
+// such as a sign-in, always as unique violations.)
 func (s *Store) txInsert(ctx context.Context, fn func(tx *gorm.DB) error) error {
-	err := s.tx(ctx, fn)
-	if s.kind == Postgres && isUnique(err) { // (SQLite runs one transaction at a time)
-		err = s.tx(ctx, fn)
+	return s.txInsertAt(ctx, sql.LevelSerializable, fn)
+}
+
+// txInsertAt is txInsert at the given isolation level (see txAt).
+func (s *Store) txInsertAt(ctx context.Context, level sql.IsolationLevel, fn func(tx *gorm.DB) error) error {
+	err := s.txAt(ctx, level, fn)
+	for i := 1; i < txAttempts && s.kind == Postgres && isUnique(err); i++ { // (SQLite runs one transaction at a time)
+		err = s.txAt(ctx, level, fn)
 	}
 	return err
 }

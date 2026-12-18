@@ -21,6 +21,12 @@ func TestPasswordsAndLockout(t *testing.T) {
 	if c.Lockout.Enabled() || !c.Lockout.Notify() {
 		t.Errorf("lockout defaults: %+v", c.Lockout)
 	}
+	if !c.Local.Notify() {
+		t.Error("local.notify_user should default to true")
+	}
+	if w := p.WrongPassword; w.NotifyUser || w.NotifyEvery.D() != time.Hour {
+		t.Errorf("wrong password defaults: %+v", w)
+	}
 	// The legacy local.password_min_length still sets the minimum.
 	c, err = Parse([]byte(base+"local: {password_min_length: 14}\n"), t.TempDir())
 	if err != nil || c.Passwords.MinLength != 14 {
@@ -35,17 +41,19 @@ func TestPasswordsAndLockout(t *testing.T) {
 		t.Errorf("lockout: %v %+v", err, c.Lockout)
 	}
 	for name, raw := range map[string]string{
-		"lengths disagree":  "local: {password_min_length: 14}\npasswords: {min_length: 12}\n",
-		"min too short":     "passwords: {min_length: 6}\n",
-		"max too short":     "passwords: {max_length: 32}\n",
-		"classes":           "passwords: {require_classes: 5}\n",
-		"breach min count":  "passwords: {breach_check: {enabled: true, min_count: -1}}\n",
-		"lockout too low":   "lockout: {max_failures: 2}\n",
-		"lockout permanent": "lockout: {max_failures: 5, duration: 48h}\n",
-		"lockout tiny":      "lockout: {max_failures: 5, window: 1s}\n",
-		"unknown password":  "passwords: {composition: true}\n",
-		"lockout negative":  "lockout: {max_failures: -1}\n",
-		"breach slow":       "passwords: {breach_check: {enabled: true, timeout: 1m}}\n",
+		"lengths disagree":   "local: {password_min_length: 14}\npasswords: {min_length: 12}\n",
+		"min too short":      "passwords: {min_length: 6}\n",
+		"max too short":      "passwords: {max_length: 32}\n",
+		"classes":            "passwords: {require_classes: 5}\n",
+		"breach min count":   "passwords: {breach_check: {enabled: true, min_count: -1}}\n",
+		"lockout too low":    "lockout: {max_failures: 2}\n",
+		"lockout permanent":  "lockout: {max_failures: 5, duration: 48h}\n",
+		"lockout tiny":       "lockout: {max_failures: 5, window: 1s}\n",
+		"unknown password":   "passwords: {composition: true}\n",
+		"lockout negative":   "lockout: {max_failures: -1}\n",
+		"notices too often":  "passwords: {wrong_password: {notify_user: true, notify_every: 1m}}\n",
+		"notices too rarely": "passwords: {wrong_password: {notify_user: true, notify_every: 48h}}\n",
+		"breach slow":        "passwords: {breach_check: {enabled: true, timeout: 1m}}\n",
 	} {
 		if _, err := Parse([]byte(base+raw), t.TempDir()); err == nil {
 			t.Errorf("%s: accepted", name)

@@ -196,6 +196,14 @@ export interface Entity {
   problem?: string;
 }
 
+/** A client in the list: its ID and display name besides the entity (whose name is the ID's display name). */
+export interface ClientItem extends Entity {
+  client_id: string;
+  public: boolean;
+  redirect_uris: string[];
+  first_party: boolean;
+}
+
 export interface EntityChange {
   entity: Entity;
   /** A new secret: shown once, never stored in the clear. */
@@ -287,6 +295,8 @@ export function adminApi(csrf: string) {
     attributes: (id: string) => call<{ attributes: Attributes }>("GET", `${base}/users/${e(id)}/attributes`),
     setAttributes: (id: string, attributes: Attributes) =>
       call<{ attributes: Attributes }>("PATCH", `${base}/users/${e(id)}/attributes`, { attributes }),
+    grants: (f: { user_id?: string; client_id?: string; all?: boolean } = {}) =>
+      call<{ grants: Grant[] }>("GET", `${base}/grants${q({ user_id: f.user_id, client_id: f.client_id, all: f.all ? "true" : undefined })}`),
     revokeGrant: (id: string) => call<void>("POST", `${base}/grants/${e(id)}/revoke`, {}),
 
     groups: () => call<{ groups: Group[] }>("GET", `${base}/groups`),
@@ -308,7 +318,7 @@ export function adminApi(csrf: string) {
     inviteToOrg: (id: string, email: string, role: string) => call<OrgInvite>("POST", `${base}/organizations/${e(id)}/invitations`, { email, role }),
     revokeOrgInvite: (id: string, inv: string) => call<void>("DELETE", `${base}/organizations/${e(id)}/invitations/${e(inv)}`),
 
-    clients: () => call<{ clients: Entity[] }>("GET", entityPath("client")),
+    clients: () => call<{ clients: ClientItem[] }>("GET", entityPath("client")),
     resources: () => call<{ resources: Entity[] }>("GET", entityPath("resource")),
     roles: () => call<{ roles: Entity[] }>("GET", entityPath("role")),
     /** Creates an entity. A role's name is its path; a client's and a resource's are in the spec. */

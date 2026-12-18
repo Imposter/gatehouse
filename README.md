@@ -42,29 +42,30 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 <td width="50%" valign="top">
 
 ### 🔑 Sign-in your way
-**Upstream OpenID Connect providers** (Google or any issuer) and **OAuth 2.0 providers**
-(GitHub, Discord, Facebook, X presets, or any with a user info API), **SAML 2.0 identity
-providers** (ADFS, Okta, Entra ID, Shibboleth), **local password accounts**,
-**passkeys**, and optional **emailed codes and sign-in links** that only work in the browser
-that asked. TOTP and passkeys work as second factors, with recovery codes; **SMS codes**
-(Twilio Verify, Twilio or your own webhook, with toll-fraud limits) are an opt-in one.
-**LDAP and Active Directory** sign-in with group mapping and sync, and **SCIM 2.0**
-provisioning from Entra ID or Okta.
+
+- **Upstream OpenID Connect** providers: Google or any issuer
+- **OAuth 2.0 providers**: GitHub, Discord, Facebook and X presets, or any with a user info API
+- **SAML 2.0 identity providers**: ADFS, Okta, Entra ID, Shibboleth
+- **Local passwords** and **passkeys**
+- **Emailed codes and sign-in links**, which only work in the browser that asked
+- **Second factors**: TOTP and passkeys, with recovery codes; opt-in **SMS codes** (Twilio Verify, Twilio or your own webhook, with toll-fraud limits)
+- **LDAP and Active Directory** sign-in, with group mapping and sync
+- **SCIM 2.0** provisioning from Entra ID or Okta
 
 </td>
 <td width="50%" valign="top">
 
 ### 🧩 Standards first
-**OAuth 2.1, OpenID Connect**, resource indicators (**RFC 8707**), client metadata documents,
-dynamic registration and protected resource metadata (**RFC 9728**) for your APIs. For
-services: **client credentials**, **`private_key_jwt`**, **mTLS** client auth and bound tokens
-(**RFC 8705**), **introspection** (**RFC 7662**) and **token exchange** (**RFC 8693**). For
-TVs and CLIs: **device authorization** (**RFC 8628**); for call centers and tills: **CIBA**
-(poll and ping), approved on the account page. **Back-channel logout**. Hardening: **PAR** (**RFC 9126**),
-signed request objects (**RFC 9101**), **JARM** and **DPoP** (**RFC 9449**). **ACR levels**
-with `acr_values`, essential `acr` claims and **step-up** (**RFC 9470** helpers in the Go
-verifier). **SAML 2.0 identity provider** for apps that only speak SAML: pairwise NameIDs,
-signed and encrypted assertions, single logout.
+
+- **OAuth 2.1** and **OpenID Connect**, with discovery, dynamic registration and client metadata documents
+- **APIs**: resource indicators (RFC 8707), protected resource metadata (RFC 9728), **introspection** (RFC 7662)
+- **Services**: **client credentials**, **`private_key_jwt`**, **mTLS** client auth and bound tokens (RFC 8705), **token exchange** (RFC 8693)
+- **TVs and CLIs**: **device authorization** (RFC 8628)
+- **Call centers and tills**: **CIBA** (poll and ping), approved on the account page
+- **Hardening**: **PAR** (RFC 9126), signed request objects (RFC 9101), **JARM**, **DPoP** (RFC 9449)
+- **ACR levels** with `acr_values`, essential `acr` claims and **step-up** (RFC 9470 helpers in the Go verifier)
+- **Back-channel logout**
+- **SAML 2.0 identity provider** for apps that only speak SAML: pairwise NameIDs, signed and encrypted assertions, single logout
 
 </td>
 </tr>
@@ -72,19 +73,24 @@ signed and encrypted assertions, single logout.
 <td width="50%" valign="top">
 
 ### 🛡 Strict by default
-**PKCE S256 for every client**, exact redirect URIs, **rotating refresh tokens** with reuse
-detection, asymmetric signing only and a **strict CSP** with no inline code. A NIST-style
-**password policy** with an optional breached-password check, **captchas** (Cloudflare
-Turnstile, Google reCAPTCHA) and an optional account **lockout**.
+
+- **PKCE S256** for every client, and exact redirect URIs
+- **Rotating refresh tokens** with reuse detection
+- Asymmetric signing only
+- A **strict CSP**, with no inline code
+- A NIST-style **password policy**, with an optional breached-password check
+- **Captchas**: Cloudflare Turnstile or Google reCAPTCHA
+- An optional account **lockout**, and optional **wrong-password emails** to the owner
 
 </td>
 <td width="50%" valign="top">
 
 ### 🎨 Easy theming, in your language
-A theme is a folder with a `theme.json`: **colours, logo, dark mode tokens, UI text** and
-extra CSS. Pick a theme per client or per resource, or replace the UI. Pages and emails are
-**localized** (English, German, Spanish, French, Brazilian Portuguese, Japanese, Simplified
-Chinese and right-to-left Arabic), chosen by `ui_locales`, the user or the browser.
+
+- A theme is a folder with a `theme.json`: **colours, logo, dark mode tokens, UI text** and extra CSS
+- Pick a theme per client or per resource, or replace the UI entirely
+- Pages and emails are **localized**: English, German, Spanish, French, Brazilian Portuguese, Japanese, Simplified Chinese and right-to-left Arabic
+- The language comes from `ui_locales`, the user's choice or the browser
 
 </td>
 </tr>
@@ -92,20 +98,26 @@ Chinese and right-to-left Arabic), chosen by `ui_locales`, the user or the brows
 <td width="50%" valign="top">
 
 ### 👤 Self-service accounts
-An **account page** for profile, email, password, MFA, passkeys, linked sign-ins, sessions
-and connected apps. Invites, sign-up and password reset by email. **Required actions** after
-sign-in (verify email, new password, set up MFA, versioned **terms of service**, complete the
-profile), set by admins or by policy such as `mfa.required_for`.
-Nested **groups**, composite and per-app **roles**, typed **user attributes** and **claim
-mappers** decide what tokens say. **Organizations** for B2B apps: members with roles, invitations, an organization picker and
-sign-in through each organization's own provider.
+
+- An **account page**: profile, email, password, MFA, passkeys, linked sign-ins, sessions and connected apps
+- Invites, sign-up and password reset by email (SMTP, Twilio SendGrid or the Twilio Email API)
+- **Required actions** after sign-in: verify email, new password, set up MFA, versioned **terms of service**, complete the profile; set by admins or by policy such as `mfa.required_for`
+- Nested **groups**, composite and per-app **roles**, typed **user attributes** and **claim mappers** decide what tokens say
+- **Organizations** for B2B apps: members with roles, invitations, an organization picker, and sign-in through each organization's own provider
 
 </td>
 <td width="50%" valign="top">
 
 ### 📦 Small to run
-**One static binary** or a distroless image for amd64 and arm64. **SQLite** by default,
-**PostgreSQL** for several instances. **Realms** serve several tenants from one server. A CLI, an admin API and an **admin console** (at `/admin`, with viewer, operator and admin levels) manage users, groups, organizations, grants and the **audit log**; clients, resources and roles can also be added at runtime, without a restart, and support staff can **sign in as a user** (off by default, time-limited, audited, and the user is told). **Webhooks** push every audited event (signed, retried, Standard Webhooks), with **OpenTelemetry** metrics (Prometheus `/metrics` or OTLP), **traces** and `/readyz` for operations.
+
+- **One static binary**, or a distroless image for amd64 and arm64
+- **SQLite** by default, **PostgreSQL** for several instances
+- **Realms** serve several tenants from one server
+- A CLI, an admin API and an **admin console** at `/admin`, with viewer, operator and admin levels
+- Clients, resources and roles can be added at runtime, without a restart
+- Support staff can **sign in as a user**: off by default, time-limited, audited, and the user is told
+- **Webhooks** for every audited event: signed, retried, Standard Webhooks
+- **OpenTelemetry** metrics (Prometheus `/metrics` or OTLP), **traces**, and `/readyz`
 
 </td>
 </tr>
@@ -247,7 +259,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 
 | Guide | What it covers |
 |---|---|
-| [Configuration](docs/configuration.md) | Every key: realms, upstreams, LDAP and SCIM, local accounts, passkeys, SMS, SMTP, roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits, webhooks, metrics, telemetry |
+| [Configuration](docs/configuration.md) | Every key: realms, upstreams, LDAP and SCIM, local accounts, passkeys, SMS, email (SMTP, SendGrid or Twilio Email), roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits, webhooks, metrics, telemetry |
 | [Directories](docs/directory.md) | LDAP and Active Directory sign-in, group mapping and sync; SCIM 2.0 provisioning from Entra ID and Okta |
 | [Organizations](docs/organizations.md) | B2B organizations: members and roles, invitations, the organization picker, org claims, home realm discovery |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |
@@ -286,7 +298,7 @@ docker build -t gatehouse .         # the image
 | `internal/jwks` | Fetching the keys clients publish at a `jwks_uri` |
 | `verifier` | The Go package for resource servers |
 | `ui` | The React UI, with its build in `ui/dist` |
-| `examples` | Resource servers in Go and Python |
+| `examples` | Resource servers and back-channel logout receivers in Go and Python |
 | `scripts/screenshots` | Renders the screenshots above |
 
 </details>

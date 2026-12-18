@@ -325,7 +325,7 @@ func TestLDAPSync(t *testing.T) {
 	if st, out := e.admin("POST", "/directories/corp/sync", nil); st != 409 {
 		t.Errorf("sync while running: %d %v", st, out)
 	}
-	e.store.FinishJob(e.ctx(), run, nil)
+	e.store.FinishJob(e.ctx(), run, nil, nil)
 
 	// Bob leaves, Alice is disabled in the directory, and changes groups.
 	f.remove(bobDN)
@@ -360,6 +360,18 @@ func TestLDAPSync(t *testing.T) {
 	if u, _ := e.store.User(e.ctx(), bob.ID); !u.Disabled {
 		t.Error("the sync enabled an account an admin disabled")
 	}
+	// The directory list shows what the last sync did.
+	var synced []DirectoryInfo
+	e.mustAdmin(200, "GET", "/directories", nil).into(&synced)
+	if len(synced) != 1 || synced[0].Sync.LastResult != "ok" || synced[0].Sync.Running || synced[0].Sync.Last == nil ||
+		*synced[0].Sync.Last != (SyncResult{Entries: 2, Users: 2}) || synced[0].SyncSeconds != 3600 ||
+		synced[0].Sync.NextRunAt != synced[0].Sync.LastRunAt+3600 {
+		t.Errorf("directories after a sync %+v", synced)
+	}
+	if d := as[adminUserDetail](e.mustAdmin(200, "GET", "/users/"+alice.ID, nil)); d.Directory == nil || d.Directory.Kind != "ldap" || d.Directory.ID != "corp" ||
+		len(d.Identities) != 1 || !d.Identities[0].Directory || d.Security.PasswordOwner != "directory_account" {
+		t.Errorf("directory user %+v %+v %+v", d.Directory, d.Identities, d.Security)
+	}
 
 	// A search that finds nobody changes nothing.
 	f.remove(aliceDN)
@@ -375,7 +387,7 @@ func TestLDAPSync(t *testing.T) {
 	}
 	var dirs []DirectoryInfo
 	e.mustAdmin(200, "GET", "/directories", nil).into(&dirs)
-	if len(dirs) != 1 || dirs[0].Users != 2 || dirs[0].Sync.LastResult != "failed" || dirs[0].SyncInterval != "1h0m0s" {
+	if len(dirs) != 1 || dirs[0].Users != 2 || dirs[0].Sync.LastResult != "failed" || dirs[0].Sync.LastError == "" || dirs[0].Sync.Last != nil || dirs[0].SyncInterval != "1h0m0s" {
 		t.Errorf("directories %+v", dirs)
 	}
 }

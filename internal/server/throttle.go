@@ -63,6 +63,8 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 	}
 	if a.AccountLocked && email != "" {
 		s.audit(r, store.AuditEvent{Event: "account_locked", UserID: userID})
+	}
+	if a.AccountLocked && email != "" && s.cfg().Local.Notify() {
 		u, _ := s.store.User(r.Context(), userID) // for the language; nil is the default's
 		m := s.mailText(r, u)
 		s.sendMail(r, mailSecurity, email, letter{text: m, Subject: m.T("mail.throttled.subject"), Intro: m.T("mail.throttled.intro", "duration", m.duration(s.cfg().Local.Lockout.D()))})
@@ -103,28 +105,60 @@ func (s *Server) passwordKnown(r *http.Request, u *store.User) {
 
 // failed records a wrong password or code in the account's day window, and emails the
 // owner the first time in a day the count reaches the alert level: guessing slow enough
-// never to lock is still noticed. Only checked guesses that were wrong count.
-func (s *Server) failed(r *http.Request, u *store.User, kind string) {
+// never to lock is still noticed. Only checked guesses that were wrong count. It says
+// whether this failure set off an alert (the lockout or the day's) whose email the owner
+// is sent, or was sent lately.
+func (s *Server) failed(r *http.Request, u *store.User, kind string) bool {
 	alertAt := 10 * s.cfg().Local.MaxFailedLogins
 	if kind == store.ThrottleCode {
 		alertAt = 2 * s.cfg().Local.MaxFailedLogins
 	}
-	s.countTowardLockout(r, u)
+	locked := s.countTowardLockout(r, u)
 	alert, err := s.store.RecordFailure(context.WithoutCancel(r.Context()), u.ID, kind, alertAt)
 	if err != nil {
 		s.dbWarn("failed sign-in not recorded", err)
-		return
+		return locked
 	}
 	if !alert || u.Email == "" {
-		return
+		return locked
 	}
 	s.audit(r, store.AuditEvent{Event: "many_failed_logins", UserID: u.ID})
 	if kind == store.ThrottleCode {
 		s.passwordKnown(r, u) // only someone with the password gets to guess codes
-		return
+		return true
+	}
+	if !s.cfg().Local.Notify() {
+		return locked
 	}
 	m := s.mailText(r, u)
 	s.sendMail(r, mailSecurity, u.Email, letter{text: m, Subject: m.T("mail.many_failures.subject"), Intro: m.T("mail.many_failures.intro")})
+	return true
+}
+
+// wrongPassword records a wrong password (see failed) and, with
+// passwords.wrong_password.notify_user, emails the owner that one was entered and from which
+// network, at most once every notify_every per account. A failure that locked the account or set off the
+// day's alert sends no second email: that one already says so.
+func (s *Server) wrongPassword(r *http.Request, u *store.User) {
+	if s.failed(r, u, store.ThrottlePassword) {
+		return
+	}
+	wp := &s.cfg().Passwords.WrongPassword
+	if !wp.NotifyUser || u.Email == "" || !s.allowNotice(r.Context(), "wrong_password:"+u.ID, wp.NotifyEvery.D()) {
+		return
+	}
+	s.audit(r, store.AuditEvent{Event: "wrong_password_notified", UserID: u.ID})
+	m := s.mailText(r, u)
+	l := letter{
+		text:    m,
+		Subject: m.T("mail.wrong_password.subject"),
+		Intro:   m.T("mail.wrong_password.intro", "ip", ipFrom(r.Context())),
+		Note:    m.T("mail.wrong_password.note"),
+	}
+	if s.cfg().LocalEnabled() && s.mailer != nil {
+		l.Action, l.Link = m.T("mail.wrong_password.action"), s.cfg().URL("/ui/forgot")
+	}
+	s.sendMail(r, mailSecurity, u.Email, l)
 }
 
 // lockedOut reports whether the account is locked (lockout.max_failures). A locked account
@@ -145,23 +179,27 @@ func (s *Server) lockedOut(r *http.Request, userID string) bool {
 
 // countTowardLockout counts a wrong password or code toward the account's lockout, and
 // when it locks the account, records it and (with notify_user) emails the owner: the lock
-// is temporary, and nobody but an admin or the owner's own reset link lifts it sooner.
-func (s *Server) countTowardLockout(r *http.Request, u *store.User) {
+// is temporary, and nobody but an admin or the owner's own reset link lifts it sooner. It
+// says whether this failure locked the account.
+func (s *Server) countTowardLockout(r *http.Request, u *store.User) bool {
 	l := &s.cfg().Lockout
 	if !l.Enabled() {
-		return
+		return false
 	}
 	until, err := s.store.RecordLockoutFailure(context.WithoutCancel(r.Context()), u.ID, l.MaxFailures, l.Window.D(), l.Duration.D())
 	if err != nil {
 		s.dbWarn("failure not counted toward the lockout", err)
-		return
+		return false
 	}
 	if until == 0 {
-		return
+		return false
 	}
 	s.audit(r, store.AuditEvent{Event: "account_locked_out", UserID: u.ID, Detail: map[string]any{"until": until, "failures": l.MaxFailures}})
-	if !l.Notify() || u.Email == "" || !s.allowNotice(r.Context(), "lockout:"+u.ID, l.Duration.D()) {
-		return
+	if !l.Notify() || u.Email == "" {
+		return false // no lock email: a wrong-password email may still go
+	}
+	if !s.allowNotice(r.Context(), "lockout:"+u.ID, l.Duration.D()) {
+		return true
 	}
 	link := ""
 	if s.cfg().LocalEnabled() && s.mailer != nil {
@@ -173,6 +211,7 @@ func (s *Server) countTowardLockout(r *http.Request, u *store.User) {
 		l2.Action, l2.Link, l2.Note = m.T("mail.locked_out.action"), link, m.T("mail.locked_out.note")
 	}
 	s.sendMail(r, mailSecurity, u.Email, l2)
+	return true
 }
 
 // onceEvery lets an event through at most once per period per key (in memory).

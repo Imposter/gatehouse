@@ -10,7 +10,8 @@ import (
 // Passwords is the policy for new passwords (sign-up, change, reset, invitation). It
 // follows NIST SP 800-63B rev. 4: a minimum length, a generous maximum, a check against
 // commonly used, expected and breached passwords, and no composition rules unless an
-// operator insists (require_classes).
+// operator insists (require_classes). WrongPassword is what happens when one is guessed
+// wrong.
 type Passwords struct {
 	// MinLength in characters. Default: local.password_min_length, which defaults to 10.
 	// At least 8.
@@ -31,6 +32,19 @@ type Passwords struct {
 	DenyWords []string `yaml:"deny_words"`
 	// BreachCheck refuses passwords known from data breaches (Have I Been Pwned).
 	BreachCheck BreachCheck `yaml:"breach_check"`
+	// WrongPassword: what a wrong password for an account does besides failing.
+	WrongPassword WrongPassword `yaml:"wrong_password"`
+}
+
+// WrongPassword can email an account's owner when a wrong password is entered for it, so
+// they hear of a guess long before it adds up to a lockout or the day's many-failures alert.
+type WrongPassword struct {
+	// NotifyUser emails the owner, with the network the password came from. Default false:
+	// a typo of the owner's own is a wrong password too.
+	NotifyUser bool `yaml:"notify_user"`
+	// NotifyEvery is the least time between two of these emails to one account: whoever is
+	// guessing can't use them to fill the owner's inbox. Default 1h; between 5m and 24h.
+	NotifyEvery Duration `yaml:"notify_every"`
 }
 
 // BreachCheck asks the Have I Been Pwned range API whether a password appears in known
@@ -116,6 +130,12 @@ func (c *Config) finishPasswords() error {
 	}
 	if b.Timeout.D() > 30*time.Second {
 		return errors.New("passwords.breach_check.timeout must be at most 30s")
+	}
+
+	w := &p.WrongPassword
+	def(&w.NotifyEvery, Duration(time.Hour))
+	if w.NotifyEvery.D() < 5*time.Minute || w.NotifyEvery.D() > 24*time.Hour {
+		return errors.New("passwords.wrong_password.notify_every must be between 5m and 24h")
 	}
 
 	l := &c.Lockout

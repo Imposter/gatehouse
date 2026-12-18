@@ -1,5 +1,10 @@
 import { useUI } from "./App";
 import type { AttributeField, AttributeValue } from "./api";
+import { useCard } from "./App";
+import { Check } from "./ui";
+import { cn } from "@/lib/utils";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 
 // Custom user attributes as form fields: the fields come from the realm's attribute schema
 // (their labels are configured), and the server checks every value again.
@@ -53,6 +58,7 @@ export function AttributeInputs({
   signup?: boolean;
 }) {
   const { t } = useUI();
+  const { wide } = useCard();
   return (
     <>
       {fields.map((f) => {
@@ -63,17 +69,16 @@ export function AttributeInputs({
           .join(" ");
         if (f.type === "bool")
           return (
-            <label key={f.name} className="gh-check">
-              <input type="checkbox" checked={drafts[f.name] === true} onChange={(e) => set(e.target.checked)} />
+            <Check key={f.name} id={id} checked={drafts[f.name] === true} onChange={set}>
               {f.label}
-            </label>
+            </Check>
           );
         return (
-          <div key={f.name} className="gh-field">
-            <label htmlFor={id}>{f.label}</label>
-            <input
+          <Field key={f.name} className="gh-field gap-1.5">
+            <FieldLabel htmlFor={id}>{f.label}</FieldLabel>
+            <Input
               id={id}
-              className="gh-input"
+              className={cn("gh-input bg-input-background dark:bg-input-background", wide ? "h-10" : "h-11 text-base md:text-base")}
               type={f.type === "int" ? "number" : "text"}
               inputMode={f.type === "int" ? "numeric" : "text"}
               step={f.type === "int" ? 1 : undefined}
@@ -84,11 +89,11 @@ export function AttributeInputs({
               aria-describedby={hint ? id + "-hint" : undefined}
             />
             {hint && (
-              <p id={id + "-hint"} className="gh-muted gh-small">
+              <FieldDescription id={id + "-hint"} className="gh-muted text-[0.8125rem]">
                 {hint}
-              </p>
+              </FieldDescription>
             )}
-          </div>
+          </Field>
         );
       })}
     </>

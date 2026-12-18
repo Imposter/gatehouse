@@ -347,7 +347,7 @@ func (s *Server) handleEndSession(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, "invalid_request")
 		return
 	}
-	hint, postLogout, state, clientID := form.Get("id_token_hint"), form.Get("post_logout_redirect_uri"), form.Get("state"), form.Get("client_id")
+	hint, requestedLogout, state, clientID := form.Get("id_token_hint"), form.Get("post_logout_redirect_uri"), form.Get("state"), form.Get("client_id")
 	var hinted *idClaims
 	if hint != "" {
 		var c idClaims
@@ -361,12 +361,20 @@ func (s *Server) handleEndSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if postLogout != "" {
+	// Where to go after logout: a registered URI that the request names exactly, as the
+	// registration spells it; never the request's own text.
+	postLogout := ""
+	if requestedLogout != "" {
 		cl, err := s.resolveClient(r.Context(), clientID)
-		if err != nil || !slices.Contains(cl.PostLogoutRedirectURIs, postLogout) {
+		i := -1
+		if err == nil {
+			i = slices.Index(cl.PostLogoutRedirectURIs, requestedLogout)
+		}
+		if i < 0 {
 			s.errorPage(w, r, "invalid_redirect_uri")
 			return
 		}
+		postLogout = cl.PostLogoutRedirectURIs[i]
 	}
 	sess, user := s.currentSession(r)
 	if hinted != nil && (sess == nil || (hinted.SessionID != "" && store.SID(sess.IDHash) == hinted.SessionID)) {

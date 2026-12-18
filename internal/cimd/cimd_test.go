@@ -83,6 +83,23 @@ func TestCheckURL(t *testing.T) {
 	}
 }
 
+// The document is fetched from the allowlisted host as configured, with the checked path.
+func TestDocumentURL(t *testing.T) {
+	f := New(cimdConfig(t), &memCache{m: map[string][]byte{}}, rt(func(*http.Request) *http.Response { return nil }))
+	for in, want := range map[string]string{
+		"https://claude.ai/meta":             "https://claude.ai/meta",
+		"https://CLAUDE.ai:443/oauth/x.json": "https://claude.ai/oauth/x.json",
+		"https://tools.example.com/a/b.json": "https://tools.example.com/a/b.json",
+	} {
+		if got, err := f.documentURL(in); err != nil || got != want {
+			t.Errorf("documentURL(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := f.documentURL("https://evil.example.com/m"); err == nil {
+		t.Error("a host off the allowlist got a URL")
+	}
+}
+
 func TestFetchAndValidate(t *testing.T) {
 	cases := []struct {
 		name string

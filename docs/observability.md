@@ -86,15 +86,15 @@ Without it an event names a user only by their Gatehouse ID (their `sub`).
 | Type | Audit events |
 |---|---|
 | `user.created` | `signup`, `user_invited`, `user_created` (first sign-in with a provider) |
-| `user.updated` | `profile_updated`, `attributes_changed` |
+| `user.updated` | `profile_updated`, `user_updated` (an admin's edit), `attributes_changed` |
 | `user.deleted` | `account_deleted` (by the user, an admin or the CLI) |
 | `user.disabled`, `user.enabled` | `user_disabled`, `user_enabled` |
 | `user.locked`, `user.unlocked` | `account_locked`, `account_locked_out`, `second_factor_locked`; `account_unlocked` |
 | `user.required_actions_set`, `user.terms_accepted` | `required_actions_set`, `terms_accepted` |
 | `login.succeeded`, `login.failed`, `login.denied` | `login`, `login_failed`, `login_denied` (any method: password, passkey, emailed code or link, provider) |
 | `login.stepped_up` | `step_up` (a session sent to sign in again for a stronger ACR level) |
-| `session.ended` | `logout`, `session_revoked` |
-| `grant.created`, `grant.revoked`, `consent.denied` | `grant_created`, `grant_revoked`, `consent_denied` |
+| `session.ended` | `logout`, `session_revoked`, `sessions_revoked` (an admin ended all of a user's) |
+| `grant.created`, `grant.revoked`, `consent.denied` | `grant_created`, `grant_revoked`, `grants_revoked` (an admin revoked all of a user's), `consent_denied` |
 | `token.revoked` | `token_revoked` |
 | `token.reuse_detected` | `refresh_reuse_detected`, `code_reuse_detected`, `device_code_reuse_detected`, `ciba_reuse_detected` |
 | `password.changed`, `password.removed`, `password.reset_requested` | `password_changed`, `password_set`; `password_removed`; `password_reset_requested` |

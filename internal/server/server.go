@@ -64,6 +64,10 @@ type Options struct {
 	CaptchaVerifyURL string
 	// SMSBaseURL replaces https://api.twilio.com and https://verify.twilio.com (for tests).
 	SMSBaseURL string
+	// SendGridBaseURL replaces https://api.sendgrid.com (for tests).
+	SendGridBaseURL string
+	// TwilioEmailBaseURL replaces https://comms.twilio.com (for tests).
+	TwilioEmailBaseURL string
 	// WebhookTransport delivers webhook messages. nil: http.DefaultTransport.
 	WebhookTransport http.RoundTripper
 	// Metrics records the server's metrics. nil: none.
@@ -235,6 +239,18 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	s.mailer = opts.Mailer
 	if s.mailer == nil && cfg.SMTP.Enabled() {
 		s.mailer = mail.NewSMTP(&cfg.SMTP)
+	}
+	if s.mailer == nil && cfg.SendGrid.Enabled() {
+		client := telemetry.Client(&http.Client{Timeout: cfg.SendGrid.Timeout.D(), CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}, tp, "sendgrid")
+		s.mailer = mail.NewSendGrid(&cfg.SendGrid, opts.SendGridBaseURL, client)
+	}
+	if s.mailer == nil && cfg.TwilioEmail.Enabled() {
+		client := telemetry.Client(&http.Client{Timeout: cfg.TwilioEmail.Timeout.D(), CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}, tp, "twilio_email")
+		s.mailer = mail.NewTwilioEmail(&cfg.TwilioEmail, opts.TwilioEmailBaseURL, client)
 	}
 	if s.box, err = loadSecretBox(cfg.SecretKeyFile); err != nil {
 		return nil, err
@@ -453,6 +469,10 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("GET "+p+"/admin/api/v1/users", needView, s.adminUsers)
 		admin("POST "+p+"/admin/api/v1/users", needOperate, s.adminInvite)
 		admin("GET "+p+"/admin/api/v1/users/{id}", needView, s.adminGetUser)
+		admin("PATCH "+p+"/admin/api/v1/users/{id}", needAdmin, s.adminUpdateUser)
+		admin("DELETE "+p+"/admin/api/v1/users/{id}/passkeys/{pk}", needOperateFresh, s.adminDeletePasskey)
+		admin("DELETE "+p+"/admin/api/v1/users/{id}/identities/{identity}", needOperateFresh, s.adminUnlinkIdentity)
+		admin("POST "+p+"/admin/api/v1/users/{id}/sessions/revoke", needOperate, s.adminRevokeUserSessions)
 		admin("DELETE "+p+"/admin/api/v1/users/{id}", needAdminFresh, s.adminDeleteUser)
 		admin("POST "+p+"/admin/api/v1/users/{id}/reset-link", needOperateFresh, s.adminResetLink)
 		admin("POST "+p+"/admin/api/v1/users/{id}/reset-mfa", needOperateFresh, s.adminResetMFA)
@@ -465,11 +485,13 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("GET "+p+"/admin/api/v1/grants", needView, s.adminGrants)
 		admin("POST "+p+"/admin/api/v1/grants/{id}/revoke", needOperate, s.adminRevokeGrant)
 		admin("GET "+p+"/admin/api/v1/audit", needView, s.adminAuditPage)
+		admin("GET "+p+"/admin/api/v1/audit/events", needView, s.adminAuditEvents)
+		admin("GET "+p+"/admin/api/v1/attributes", needView, s.adminAttributes)
 		admin("GET "+p+"/admin/api/v1/stats", needView, s.adminStats)
 		admin("GET "+p+"/admin/api/v1/settings", needView, s.adminSettings)
 		admin("GET "+p+"/admin/api/v1/clients", needView, s.adminClients)
 		admin("POST "+p+"/admin/api/v1/clients", needAdminFresh, s.adminPutEntity(config.KindClient, true))
-		admin("GET "+p+"/admin/api/v1/clients/{id}", needView, s.adminGetEntity(config.KindClient))
+		admin("GET "+p+"/admin/api/v1/clients/{id}", needView, s.adminGetClient)
 		admin("PUT "+p+"/admin/api/v1/clients/{id}", needAdminFresh, s.adminPutEntity(config.KindClient, false))
 		admin("DELETE "+p+"/admin/api/v1/clients/{id}", needAdminFresh, s.adminDeleteEntity(config.KindClient))
 		admin("POST "+p+"/admin/api/v1/clients/{id}/secret", needAdminFresh, s.adminRotateSecret(config.KindClient))

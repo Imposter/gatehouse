@@ -229,6 +229,8 @@ type env struct {
 	captcha *fakeCaptcha
 	// sms is the fake text message provider (Twilio's APIs, and a webhook at {sms}/hook).
 	sms *fakeSMS
+	// sendgrid is the fake SendGrid API; it hands mail to mail.
+	sendgrid *fakeSendGrid
 	// metrics are the server's (every test env records them, as a server with metrics on),
 	// read by prom (the Prometheus exposition).
 	metrics *metrics.Metrics
@@ -353,11 +355,13 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	}
 	e.keys = ks
 	ui := fstest.MapFS{
-		"index.html":      {Data: []byte(`<!doctype html><html lang="en"><title>ui</title><noscript>This page needs JavaScript.</noscript></html>`)},
-		"assets/app-1.js": {Data: []byte("console.log(1)")},
+		"index.html":           {Data: []byte(`<!doctype html><html lang="en"><title>ui</title><noscript>This page needs JavaScript.</noscript></html>`)},
+		"assets/app-1.js":      {Data: []byte("console.log(1)")},
+		"assets/inter-1.woff2": {Data: []byte("wOF2\x00\x01\x00\x00")},
 	}
 	e.mail = &fakeMailer{}
-	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", SMSBaseURL: e.sms.srv.URL, UI: ui, Logger: slog.New(slog.DiscardHandler)}
+	e.sendgrid = newFakeSendGrid(t, e.mail)
+	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", SMSBaseURL: e.sms.srv.URL, SendGridBaseURL: e.sendgrid.srv.URL, TwilioEmailBaseURL: newFakeTwilioEmail(t, e.mail).URL, UI: ui, Logger: slog.New(slog.DiscardHandler)}
 	reader, prom, err := telemetry.PrometheusReader()
 	if err != nil {
 		t.Fatal(err)

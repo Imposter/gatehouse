@@ -5,8 +5,10 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	jose "github.com/go-jose/go-jose/v4"
@@ -161,32 +163,66 @@ func (c *client) mayUseResource(r *config.Resource) bool {
 }
 
 // matchRedirect: exact string match, except that loopback http URIs may use any port
-// (RFC 8252 §7.3). It returns the URI as the client sent it.
+// (RFC 8252 §7.3).
 func (c *client) matchRedirect(requested string) bool {
+	_, ok := c.registeredRedirect(requested)
+	return ok
+}
+
+// registeredRedirect returns the registered redirect URI that requested matches, for the
+// response to be sent to: the registered string itself, or for a loopback URI on another
+// port, the registered URI with that port. Only the port, a number, comes from the request.
+func (c *client) registeredRedirect(requested string) (string, bool) {
 	for _, reg := range c.RedirectURIs {
-		if redirectMatches(requested, reg) {
-			return true
+		if requested == reg {
+			return reg, true
 		}
 	}
-	return false
+	for _, reg := range c.RedirectURIs {
+		if u, ok := loopbackRedirect(requested, reg); ok {
+			return u, true
+		}
+	}
+	return "", false
 }
 
 func redirectMatches(requested, registered string) bool {
 	if requested == registered {
 		return true
 	}
+	_, ok := loopbackRedirect(requested, registered)
+	return ok
+}
+
+// loopbackRedirect matches a loopback http redirect URI that differs from the registered one
+// only in its port, and returns the registered URI with the requested port.
+func loopbackRedirect(requested, registered string) (string, bool) {
 	ru, err1 := url.Parse(requested)
 	gu, err2 := url.Parse(registered)
 	if err1 != nil || err2 != nil {
-		return false
+		return "", false
 	}
 	if ru.Scheme != "http" || gu.Scheme != "http" || !config.IsLoopbackHost(ru.Hostname()) {
-		return false
+		return "", false
 	}
 	if strings.Contains(requested, "#") || ru.User != nil {
-		return false
+		return "", false
 	}
-	return ru.Hostname() == gu.Hostname() && ru.EscapedPath() == gu.EscapedPath() && ru.RawQuery == gu.RawQuery
+	if ru.Hostname() != gu.Hostname() || ru.EscapedPath() != gu.EscapedPath() || ru.RawQuery != gu.RawQuery {
+		return "", false
+	}
+	out := *gu
+	out.Host = gu.Hostname()
+	if p := ru.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return "", false
+		}
+		out.Host = net.JoinHostPort(gu.Hostname(), strconv.Itoa(n))
+	} else if strings.Contains(gu.Hostname(), ":") {
+		out.Host = "[" + gu.Hostname() + "]"
+	}
+	return out.String(), true
 }
 
 func isLoopbackRedirect(uri string) bool {

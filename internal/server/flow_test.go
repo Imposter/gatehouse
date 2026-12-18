@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -539,6 +541,18 @@ func TestSecurityHeadersAndUI(t *testing.T) {
 	if strings.Contains(csp, "unsafe-inline") {
 		t.Error("CSP allows inline code")
 	}
+	// The page gets a fresh style nonce, in its header and its <meta>, and a new one each time.
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	m := regexp.MustCompile(`<meta name="gh-style-nonce" content="([A-Za-z0-9+/=]{24})">`).FindSubmatch(body)
+	if m == nil || !strings.Contains(csp, "style-src 'self' 'nonce-"+string(m[1])+"';") {
+		t.Errorf("style nonce: CSP %q, page %q", csp, body)
+	}
+	if again, _ := http.Get(e.issuer + "/ui/consent"); again.Header.Get("Content-Security-Policy") == csp {
+		t.Error("style nonce reused")
+	} else {
+		again.Body.Close()
+	}
 	if res.Header.Get("X-Frame-Options") != "DENY" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Error("frame/nosniff headers")
 	}
@@ -551,6 +565,11 @@ func TestSecurityHeadersAndUI(t *testing.T) {
 	res, _ = http.Get(e.issuer + "/ui/assets/app-1.js")
 	if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
 		t.Errorf("asset %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
+	}
+	// The bundled font: served from 'self' (the CSP's font-src) as a font.
+	res, _ = http.Get(e.issuer + "/ui/assets/inter-1.woff2")
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "font/woff2" {
+		t.Errorf("font %d %q", res.StatusCode, res.Header.Get("Content-Type"))
 	}
 }
 
