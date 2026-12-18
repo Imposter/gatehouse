@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Card, Loading, useUI } from "../App";
 import { api, ApiError, basePath, go, type Interaction, type LoginStep } from "../api";
-import { Field, Form, passwordHint } from "../ui";
+import { Field, Form, passwordHint, TextLink } from "../ui";
 import { useCaptcha, withCaptcha } from "../captcha";
 import { ErrorPage } from "./ErrorPage";
 import { AttributeInputs, attributeValues, type AttributeDrafts } from "../attributes";
@@ -38,16 +38,11 @@ export function Signup() {
   if (!ix.local?.signup) return <ErrorPage code="signup_closed" />;
   if (done)
     return (
-      <Card>
-        <h1>{t("check_email.title")}</h1>
-        <p className="gh-muted">{t("check_email.body")}</p>
-      </Card>
+      <Card title={t("check_email.title")} description={t("check_email.body")} />
     );
   const domains = ix.local.signup_domains ?? [];
   return (
-    <Card>
-      <h1>{t("signup.title")}</h1>
-      {domains.length > 0 && <p className="gh-muted">{t("signup.domains", { domains: domains.join(", ") })}</p>}
+    <Card title={t("signup.title")} description={domains.length > 0 && t("signup.domains", { domains: domains.join(", ") })}>
       <Form
         submit={t("signup.submit")}
         onSubmit={async () => {
@@ -79,8 +74,8 @@ export function Signup() {
         <AttributeInputs fields={ix.signup_attributes ?? []} drafts={attrs} onChange={setAttrs} signup />
         {captcha.element}
       </Form>
-      <p className="gh-center gh-small">
-        <a href={`${basePath}/ui/login?i=${encodeURIComponent(id)}`}>{t("signup.have_account")}</a>
+      <p className="gh-center text-center text-sm">
+        <TextLink href={`${basePath}/ui/login?i=${encodeURIComponent(id)}`}>{t("signup.have_account")}</TextLink>
       </p>
     </Card>
   );

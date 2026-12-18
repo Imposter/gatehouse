@@ -3,7 +3,7 @@ import { Card, useUI } from "../App";
 import { api, ApiError, go, type Client, type Interaction, type Redirect, type UIConfig } from "../api";
 import { useCaptcha, withCaptcha } from "../captcha";
 import { ErrorPage } from "./ErrorPage";
-import { Alert, errorCode, Field, Form } from "../ui";
+import { Alert, Btn, CardActions, errorCode, Field, Form, scopeAsk, ScopeList, Warning } from "../ui";
 
 interface DeviceCodeResult extends Redirect {
   client: Client;
@@ -49,25 +49,16 @@ export function DeviceEntry() {
   }, []);
   if (done === "approved" || done === "denied")
     return (
-      <Card>
-        <h1>{t(`device.${done}_title`)}</h1>
-        <p className="gh-muted" role="status">
-          {t(`device.${done}_body`)}
-        </p>
-      </Card>
+      <Card title={t(`device.${done}_title`)} description={<span role="status">{t(`device.${done}_body`)}</span>} />
     );
   const shown = found && found.code === code ? found.result : undefined;
   return (
-    <Card>
-      <h1>{t("device.title")}</h1>
-      <p className="gh-muted">{t("device.body")}</p>
+    <Card title={t("device.title")} description={t("device.body")}>
       {lookupErr && !shown && code === prefilled && <Alert code={lookupErr} />}
       {shown && (
         <>
-          <p className="gh-resource">{t("device.connects", { client: shown.client.name })}</p>
-          <p className="gh-warning" role="note">
-            {t("device.link_warning")}
-          </p>
+          <p className="gh-resource text-center font-medium">{t("device.connects", { client: shown.client.name })}</p>
+          <Warning>{t("device.link_warning")}</Warning>
         </>
       )}
       <Form
@@ -107,31 +98,20 @@ export function DeviceApprove({ ix, id }: { ix: Interaction; id: string }) {
   if (err) return <ErrorPage code={err} />;
 
   return (
-    <Card>
-      <h1>{t("device.approve_title", { client: client.name })}</h1>
-      <p className="gh-muted">{t("consent.signed_in_as", { name: user.email || user.name || user.id })}</p>
-      {ix.resource && <p className="gh-resource">{t("consent.resource", { resource: ix.resource.name })}</p>}
-      {scopes.length > 0 && (
-        <>
-          <h2>{t("consent.scopes_heading")}</h2>
-          <ul className="gh-scopes">
-            {scopes.map((s) => (
-              <li key={s}>{t(`scope.${s}`) === `scope.${s}` ? s : t(`scope.${s}`)}</li>
-            ))}
-          </ul>
-        </>
-      )}
-      <p className="gh-warning" role="note">
-        {t("device.warning", { client: client.name })}
-      </p>
-      <div className="gh-actions">
-        <button className="gh-button gh-button-secondary" disabled={busy} onClick={() => decide("deny")}>
+    <Card title={t("device.approve_title", { client: client.name })} description={t("consent.signed_in_as", { name: user.email || user.name || user.id })}>
+      <ScopeList
+        heading={t("consent.scopes_heading")}
+        items={[...scopes.map((s) => scopeAsk(t, s)), ...(ix.resource ? [{ text: t("consent.resource", { resource: ix.resource.name }) }] : [])]}
+      />
+      <Warning>{t("device.warning", { client: client.name })}</Warning>
+      <CardActions>
+        <Btn disabled={busy} onClick={() => decide("deny")}>
           {t("device.deny")}
-        </button>
-        <button className="gh-button gh-button-primary" disabled={busy} onClick={() => decide("allow")}>
+        </Btn>
+        <Btn tone="primary" disabled={busy} onClick={() => decide("allow")}>
           {t("device.allow")}
-        </button>
-      </div>
+        </Btn>
+      </CardActions>
     </Card>
   );
 }
