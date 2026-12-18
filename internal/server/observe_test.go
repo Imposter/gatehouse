@@ -41,6 +41,8 @@ func TestMetricsContent(t *testing.T) {
 		`gatehouse_outbox_pending{queue="webhook",realm="default"} 0`,
 		`gatehouse_outbox_oldest_age_seconds{queue="mail",realm="default"} 0`,
 		`gatehouse_database_up 1`,
+		`gatehouse_instances_live 0`,
+		`gatehouse_instances_config_hashes 0`,
 		`db_client_connection_count{db_client_connection_pool_name="gatehouse",db_client_connection_state="idle"}`,
 		`db_client_connection_max{db_client_connection_pool_name="gatehouse"}`,
 	} {

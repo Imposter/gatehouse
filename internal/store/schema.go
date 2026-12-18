@@ -596,6 +596,21 @@ var migrations = []*gormigrate.Migration{
 			return tx.Exec(`ALTER TABLE directory_jobs ADD COLUMN last_output TEXT NOT NULL DEFAULT ''`).Error
 		},
 	},
+	{
+		// The running servers, each with the configuration it runs (see instances.go).
+		ID: "031_instances",
+		Migrate: func(tx *gorm.DB) error {
+			type instance031 struct {
+				ID         string `gorm:"column:id;primaryKey"`
+				Hostname   string `gorm:"column:hostname;not null;default:''"`
+				Version    string `gorm:"column:version;not null;default:''"`
+				ConfigHash string `gorm:"column:config_hash;not null;default:''"`
+				StartedAt  int64  `gorm:"column:started_at;not null"`
+				SeenAt     int64  `gorm:"column:seen_at;not null;index:instances_seen"`
+			}
+			return tx.Table("instances").Migrator().CreateTable(&instance031{})
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references

@@ -84,6 +84,9 @@ type Options struct {
 	// admin.runtime_config is true), and Reload applies the file once written.
 	ConfigFile string
 	Reload     func() error
+	// InstanceID is the ID this process records itself as in the database's instances
+	// (serve's heartbeat): the console marks it as the instance answering. "": none.
+	InstanceID string
 	// SAMLMetadataTransport fetches SAML metadata documents (metadata_url). nil: the
 	// address-guarded transport.
 	SAMLMetadataTransport http.RoundTripper
@@ -141,6 +144,7 @@ type Server struct {
 	// The config file that entity changes are written to, and how the change is applied.
 	configFile   string
 	reloadConfig func() error
+	instanceID   string
 }
 
 // cfg is the realm's configuration in use. A request that reads it more than once may see
@@ -166,6 +170,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 
 		configFile:   opts.ConfigFile,
 		reloadConfig: opts.Reload,
+		instanceID:   opts.InstanceID,
 	}
 	s.conf.Store(cfg)
 	// Every audited action can go on to the realm's webhooks: the store queues it with
@@ -505,6 +510,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("GET "+p+"/admin/api/v1/audit/events", needView, s.adminAuditEvents)
 		admin("GET "+p+"/admin/api/v1/attributes", needView, s.adminAttributes)
 		admin("GET "+p+"/admin/api/v1/stats", needView, s.adminStats)
+		admin("GET "+p+"/admin/api/v1/instances", needView, s.adminInstances)
 		admin("GET "+p+"/admin/api/v1/settings", needView, s.adminSettings)
 		admin("POST "+p+"/admin/api/v1/settings/preview", needAdminFresh, s.adminPreviewSetting)
 		admin("PUT "+p+"/admin/api/v1/settings", needAdminFresh, s.adminPutSetting)

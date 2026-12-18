@@ -63,6 +63,12 @@ type reloader struct {
 	cur     atomic.Pointer[generation]
 	workers sync.WaitGroup // every generation's
 
+	// applied is the hash of the config file the running configuration was loaded from
+	// (hash below is the file's last looked at, which may not have loaded); changed is
+	// signalled when it changes.
+	applied atomic.Pointer[[32]byte]
+	changed chan struct{}
+
 	mu      sync.Mutex // one reload at a time; guards what follows
 	cfg     *config.Config
 	hash    [32]byte
@@ -87,10 +93,16 @@ func newReloader(ctx context.Context, path string, cfg *config.Config, hash [32]
 	if err != nil {
 		return nil, err
 	}
-	r := &reloader{path: path, log: log, build: build, ctx: ctx, cfg: cfg, hash: hash}
+	r := &reloader{path: path, log: log, build: build, ctx: ctx, cfg: cfg, hash: hash, changed: make(chan struct{}, 1)}
 	r.cur.Store(&generation{h: h, unregister: unregister})
+	r.applied.Store(&hash)
 	return r, nil
 }
+
+// Applied is the SHA-256 of the config file's bytes the running configuration was loaded
+// from. Changed is signalled after a reload that applied another file.
+func (r *reloader) Applied() [32]byte        { return *r.applied.Load() }
+func (r *reloader) Changed() <-chan struct{} { return r.changed }
 
 func (r *reloader) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.cur.Load().h.ServeHTTP(w, req)
@@ -160,6 +172,12 @@ func (r *reloader) Reload(force bool) (bool, error) {
 	r.start(g)
 	old := r.cur.Swap(g)
 	r.cfg = cfg
+	if *r.applied.Swap(&hash) != hash {
+		select {
+		case r.changed <- struct{}{}:
+		default:
+		}
+	}
 	r.retire(old)
 	return true, nil
 }

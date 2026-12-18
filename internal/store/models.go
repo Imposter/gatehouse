@@ -487,5 +487,5 @@ var models = []any{
 	&usedJTI{}, &mailOutbox{}, &DeviceCode{}, &rpSession{}, &outboxRow{}, &CIBARequest{},
 	&Group{}, &groupMember{}, &RoleAssignment{}, &UserAttribute{},
 	&Organization{}, &OrgMember{}, &OrgInvite{}, &LoginCode{}, &webhookDelivery{}, &ConfigEntity{}, &configVersion{},
-	&directoryJob{}, &directoryDisabled{}, &SCIMUser{}, &SCIMGroup{},
+	&directoryJob{}, &directoryDisabled{}, &SCIMUser{}, &SCIMGroup{}, &Instance{},
 }

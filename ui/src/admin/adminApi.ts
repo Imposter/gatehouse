@@ -147,6 +147,39 @@ export interface Dashboard {
   webhooks: { id: string; pending: number; failed: number }[];
   recent_audit: AuditEvent[];
   problems: { kind: string; name: string; problem: string }[];
+  /** The instances sharing the database (seen in the last 2 minutes). */
+  instances: InstanceSummary;
+}
+
+/** The live instances with one config hash, or one version. */
+export interface InstanceGroup {
+  /** The config file's SHA-256 (hex), or the version. */
+  value: string;
+  instances: number;
+  hostnames: string[];
+  /** The instance that answered is one of them. */
+  current: boolean;
+}
+
+/** The live instances, and whether they run more than one configuration or version. */
+export interface InstanceSummary {
+  live: number;
+  config_drift: boolean;
+  version_drift: boolean;
+  /** Most instances first. */
+  configs: InstanceGroup[];
+  versions: InstanceGroup[];
+}
+
+/** GET /instances: one running instance. */
+export interface Instance {
+  id: string;
+  hostname: string;
+  version: string;
+  config_hash: string;
+  started_at: number;
+  seen_at: number;
+  current: boolean;
 }
 
 export interface Group {

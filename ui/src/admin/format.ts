@@ -187,3 +187,21 @@ const nameIdIds: Record<string, string> = {
 export function nameIdLabel(t: Translate, format: string): string {
   return label(t, "name_id", nameIdIds[format] ?? plainId(format), format);
 }
+
+// ---- instances ------------------------------------------------------------------------------
+
+/** A config file's SHA-256 (hex), short enough to tell instances' configurations apart. */
+export function shortHash(hash: string): string {
+  return hash.slice(0, 12);
+}
+
+/** Host names as a list in the language ("web-1, web-2 and web-3"). */
+export function hostList(hosts: string[], locale: string): string {
+  const named = hosts.filter((h) => h !== "");
+  if (named.length === 0) return "?";
+  try {
+    return new Intl.ListFormat(locale, { type: "conjunction" }).format(named);
+  } catch {
+    return named.join(", ");
+  }
+}

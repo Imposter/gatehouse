@@ -67,9 +67,21 @@ func TestReload(t *testing.T) {
 	if changed, err := r.Reload(false); changed || err != nil {
 		t.Errorf("unchanged file: %v %v", changed, err)
 	}
+	if r.Applied() != hash {
+		t.Error("the applied hash isn't the file's")
+	}
 	write("issuer: http://localhost:8080/auth\n")
 	if changed, err := r.Reload(false); !changed || err != nil {
 		t.Fatalf("reload: %v %v", changed, err)
+	}
+	applied := r.Applied()
+	if applied == hash {
+		t.Error("the applied hash didn't change")
+	}
+	select {
+	case <-r.Changed():
+	default:
+		t.Error("the change wasn't signalled")
 	}
 	if status("/auth/.well-known/openid-configuration") != 200 || status("/.well-known/openid-configuration") == 200 {
 		t.Error("the new issuer isn't served")
@@ -91,6 +103,9 @@ func TestReload(t *testing.T) {
 		if status("/auth/.well-known/openid-configuration") != 200 {
 			t.Errorf("%q: the running configuration changed", src)
 		}
+		if r.Applied() != applied {
+			t.Errorf("%q: the applied hash is the file's that didn't apply", src)
+		}
 	}
 
 	// SIGHUP reloads even when the file is the same.
@@ -99,6 +114,11 @@ func TestReload(t *testing.T) {
 	n := builds
 	if changed, err := r.Reload(true); !changed || err != nil || builds != n+1 {
 		t.Errorf("forced: %v %v", changed, err)
+	}
+	select {
+	case <-r.Changed():
+		t.Error("a reload of the same file was signalled as a change")
+	default:
 	}
 
 	// The watcher notices a change by itself, and reloads on SIGHUP.
