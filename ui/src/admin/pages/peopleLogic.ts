@@ -1,5 +1,5 @@
-// The People pages' pure parts: list filters <-> the hash query, a user's status, when
-// something happened in words, and typed attribute values. No imports, so the tests run
+// The People pages' pure parts: list filters <-> the hash query, a user's status, how a
+// session signed in, short resource names, and typed attribute values. No imports, so the tests run
 // this as it is.
 
 /** The user list's statuses (the API's status filter); "" is all. */
@@ -71,34 +71,26 @@ export function mfaKind(m: { totp: boolean; passkeys: number; phone: boolean } |
 }
 
 /**
- * When something happened, in words: "never", today or yesterday (with the time), a few
- * days ago (2 to 6), or a date. Days are calendar days in the browser's time zone. In the
- * future: "today", "tomorrow", in a few days, or a date (for expiry times).
+ * How a session was signed in, from its AMR ("pwd otp", "hwk", "fed"): the methods as
+ * label ids (admin.people.amr.<id>), known ones only and each once, in the order given.
  */
-export type When =
-  | { kind: "never" }
-  | { kind: "today" | "yesterday" | "tomorrow" }
-  | { kind: "days_ago" | "in_days"; days: number }
-  | { kind: "date" };
+export const amrIds = ["pwd", "otp", "hwk", "user", "mfa", "sms", "email", "fed"] as const;
+export type AMRId = (typeof amrIds)[number];
 
-/** Calendar days from a to b (positive when b is later), in local time. */
-export function dayDiff(aUnix: number, bUnix: number): number {
-  const day = (u: number) => {
-    const d = new Date(u * 1000);
-    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
-  };
-  return Math.round(day(bUnix) - day(aUnix));
+export function amrMethods(amr: string | undefined): AMRId[] {
+  const out: AMRId[] = [];
+  for (const m of (amr ?? "").split(/[\s,]+/)) {
+    if ((amrIds as readonly string[]).includes(m) && !out.includes(m as AMRId)) out.push(m as AMRId);
+  }
+  return out;
 }
 
-export function whenOf(unix: number | undefined, now: number): When {
-  if (!unix) return { kind: "never" };
-  const d = dayDiff(unix, now); // > 0: in the past
-  if (d === 0) return { kind: "today" };
-  if (d === 1) return { kind: "yesterday" };
-  if (d === -1) return { kind: "tomorrow" };
-  if (d >= 2 && d <= 6) return { kind: "days_ago", days: d };
-  if (d <= -2 && d >= -6) return { kind: "in_days", days: -d };
-  return { kind: "date" };
+/** A resource URL's short form for a table: its host and path ("api.acme.com", "api.acme.com/notes"). */
+export function resourceShort(url: string): string {
+  const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)([^?#]*)/i.exec(url);
+  if (!m) return url;
+  const path = m[2].replace(/\/+$/, "");
+  return m[1] + path;
 }
 
 /** The required actions an operator can set, in the order the form lists them. */

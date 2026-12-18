@@ -4,19 +4,19 @@ import { test } from "node:test";
 import {
   attrInput,
   attrValue,
-  dayDiff,
+  amrMethods,
   deviceOf,
   grantFiltersFrom,
   grantFiltersQuery,
   grantMatches,
   mfaKind,
+  resourceShort,
   roleTarget,
   sameInput,
   slugify,
   userFiltersFrom,
   userFiltersQuery,
   userState,
-  whenOf,
 } from "../src/admin/pages/peopleLogic.ts";
 import { linkWith, parseRoute } from "../src/admin/route.ts";
 
@@ -64,19 +64,13 @@ test("the strongest second factor", () => {
   assert.equal(mfaKind({ totp: false, passkeys: 0, phone: true }), "phone");
 });
 
-test("when something happened, in calendar days", () => {
-  const at = (y: number, m: number, d: number, h = 12) => Math.floor(new Date(y, m - 1, d, h).getTime() / 1000);
-  const now = at(2026, 12, 17, 10);
-  assert.deepEqual(whenOf(0, now), { kind: "never" });
-  assert.deepEqual(whenOf(at(2026, 12, 17, 1), now), { kind: "today" });
-  assert.deepEqual(whenOf(at(2026, 12, 16, 23), now), { kind: "yesterday" });
-  assert.deepEqual(whenOf(at(2026, 12, 14), now), { kind: "days_ago", days: 3 });
-  assert.deepEqual(whenOf(at(2026, 12, 10), now), { kind: "date" });
-  assert.deepEqual(whenOf(at(2026, 12, 18), now), { kind: "tomorrow" });
-  assert.deepEqual(whenOf(at(2026, 12, 22), now), { kind: "in_days", days: 5 });
-  assert.deepEqual(whenOf(at(2027, 1, 30), now), { kind: "date" });
-  // Across a month and a year.
-  assert.equal(dayDiff(at(2026, 12, 31), at(2027, 1, 1)), 1);
+test("how a session signed in, and short resource names", () => {
+  assert.deepEqual(amrMethods("pwd otp"), ["pwd", "otp"]);
+  assert.deepEqual(amrMethods("hwk hwk  fed,x-custom"), ["hwk", "fed"]);
+  assert.deepEqual(amrMethods(undefined), []);
+  assert.equal(resourceShort("https://api.acme.com"), "api.acme.com");
+  assert.equal(resourceShort("https://api.acme.com/notes/"), "api.acme.com/notes");
+  assert.equal(resourceShort("urn:acme:billing"), "urn:acme:billing");
 });
 
 test("attribute values: form text in, API values out", () => {
