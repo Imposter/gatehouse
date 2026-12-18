@@ -361,7 +361,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	}
 	e.mail = &fakeMailer{}
 	e.sendgrid = newFakeSendGrid(t, e.mail)
-	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", SMSBaseURL: e.sms.srv.URL, SendGridBaseURL: e.sendgrid.srv.URL, UI: ui, Logger: slog.New(slog.DiscardHandler)}
+	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", SMSBaseURL: e.sms.srv.URL, SendGridBaseURL: e.sendgrid.srv.URL, TwilioEmailBaseURL: newFakeTwilioEmail(t, e.mail).URL, UI: ui, Logger: slog.New(slog.DiscardHandler)}
 	reader, prom, err := telemetry.PrometheusReader()
 	if err != nil {
 		t.Fatal(err)

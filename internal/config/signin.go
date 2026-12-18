@@ -55,7 +55,7 @@ func (c *Config) finishEmailSignIn() error {
 		return errors.New("local.email_code.length must be between 6 and 8")
 	}
 	if (ec.Enabled || ml.Enabled || ec.SecondFactor) && !c.MailEnabled() {
-		return errors.New("local.email_code and local.magic_link need smtp or sendgrid")
+		return errors.New("local.email_code and local.magic_link need email (smtp, sendgrid or twilio_email)")
 	}
 	if (ec.Enabled || ml.Enabled || ec.SecondFactor) && !c.LocalEnabled() {
 		return errors.New("local.email_code and local.magic_link need local accounts (local.enabled)")
