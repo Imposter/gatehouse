@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Card, Loading, useUI } from "../App";
 import { api, ApiError, go, type Account, type Redirect } from "../api";
-import { Alert, errorCode } from "../ui";
+import { Alert, Btn, Check, errorCode, Muted, Section, TextLink } from "../ui";
 import { ErrorPage } from "./ErrorPage";
 import { AccountAttributes } from "./AccountOrgs";
 import { Passkeys, Password, Phone, Profile, TwoStep } from "./Security";
@@ -66,39 +66,31 @@ export function ActionsPage() {
       }
     });
   return (
-    <Card wide>
-      <h1>{t("actions.title")}</h1>
-      <p className="gh-muted">{t("actions.body")}</p>
+    <Card wide title={t("actions.title")} description={t("actions.body")}>
+      <div className="flex flex-col">
       {has("verify_email") && (
-        <section className="gh-section">
-          <h2>{t("account.email")}</h2>
-          <div className="gh-section-body">
-            <p>{t("actions.verify_email", { email: acc.profile.email ?? "" })}</p>
-            <button
-              className="gh-button gh-button-small gh-button-secondary"
-              disabled={busy}
-              onClick={() => run(() => api.post("/api/v1/account/email/resend", acc.csrf, {}))}
-            >
-              {t("account.verify_resend")}
-            </button>
-          </div>
-        </section>
+        <Section title={t("account.email")}>
+          <p className="text-sm">{t("actions.verify_email", { email: acc.profile.email ?? "" })}</p>
+          <Btn disabled={busy} onClick={() => run(() => api.post("/api/v1/account/email/resend", acc.csrf, {}))}>
+            {t("account.verify_resend")}
+          </Btn>
+        </Section>
       )}
       {has("update_password") && (
         <>
-          <p>{t("actions.update_password")}</p>
+          <Muted className="pt-4">{t("actions.update_password")}</Muted>
           <Password data={acc} reload={load} />
         </>
       )}
       {has("configure_totp") && (
         <>
-          <p>{t("actions.configure_totp")}</p>
+          <Muted className="pt-4">{t("actions.configure_totp")}</Muted>
           <TwoStep data={acc} reload={load} />
         </>
       )}
       {has("configure_mfa") && (
         <>
-          <p>{t("actions.configure_mfa")}</p>
+          <Muted className="pt-4">{t("actions.configure_mfa")}</Muted>
           <TwoStep data={acc} reload={load} />
           <Passkeys data={acc} reload={load} />
           <Phone data={acc} reload={load} />
@@ -106,32 +98,29 @@ export function ActionsPage() {
       )}
       {has("update_profile") && (
         <>
-          <p>{t("actions.update_profile")}</p>
+          <Muted className="pt-4">{t("actions.update_profile")}</Muted>
           <Profile data={acc} reload={load} />
           <AccountAttributes data={acc} reload={load} />
         </>
       )}
       {has("accept_terms") && acts.terms && (
-        <section className="gh-section">
-          <h2>{t("actions.terms")}</h2>
-          <div className="gh-section-body">
-            <p>
-              <a href={acts.terms.url} target="_blank" rel="noopener noreferrer">
-                {t("actions.terms_link", { version: acts.terms.version })}
-              </a>
-            </p>
-            <label className="gh-check">
-              <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
-              {t("actions.terms_accept")}
-            </label>
-          </div>
-        </section>
+        <Section title={t("actions.terms")}>
+          <p className="text-sm">
+            <TextLink href={acts.terms.url} target="_blank" rel="noopener noreferrer">
+              {t("actions.terms_link", { version: acts.terms.version })}
+            </TextLink>
+          </p>
+          <Check id="gh-terms" checked={accepted} onChange={setAccepted}>
+            {t("actions.terms_accept")}
+          </Check>
+        </Section>
       )}
+      </div>
       <Alert code={err} />
-      <div className="gh-actions">
-        <button className="gh-button gh-button-primary" disabled={busy} onClick={next}>
+      <div className="gh-actions flex justify-end border-t border-border pt-6">
+        <Btn tone="primary" disabled={busy} onClick={next}>
           {t("continue")}
-        </button>
+        </Btn>
       </div>
     </Card>
   );
