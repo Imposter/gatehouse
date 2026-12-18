@@ -25,7 +25,7 @@ test("counts are pluralized and formatted", () => {
 });
 
 test("labels, falling back to the raw value", () => {
-  assert.equal(authMethodLabel(t, "client_secret_basic"), "Client secret (Basic)");
+  assert.equal(authMethodLabel(t, "client_secret_basic"), "Secret (basic)");
   assert.equal(authMethodLabel(t, "something_new"), "something_new");
   assert.equal(grantTypeLabel(t, "client_credentials"), "Client credentials");
   assert.equal(grantTypeLabel(t, "urn:ietf:params:oauth:grant-type:device_code"), "Device code");
