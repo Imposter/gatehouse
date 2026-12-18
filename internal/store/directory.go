@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -27,6 +28,8 @@ type directoryJob struct {
 	LastRunAt    int64  `gorm:"column:last_run_at;not null;default:0"`
 	LastResult   string `gorm:"column:last_result;not null;default:''"`
 	LastError    string `gorm:"column:last_error;not null;default:''"`
+	// LastOutput is what the last run reported (JSON, the job's own shape), or "".
+	LastOutput string `gorm:"column:last_output;not null;default:''"`
 }
 
 func (directoryJob) TableName() string { return "directory_jobs" }
@@ -44,6 +47,8 @@ type JobStatus struct {
 	LastResult string `json:"last_result,omitempty"` // ok | failed
 	LastError  string `json:"last_error,omitempty"`
 	Running    bool   `json:"running"`
+	// LastOutput is what the last run reported (JSON, in the job's own shape), or empty.
+	LastOutput json.RawMessage `json:"-"`
 }
 
 // ClaimJob claims the job if its last run is at least every ago (or force) and nobody holds
@@ -66,9 +71,10 @@ func (s *Store) ClaimJob(ctx context.Context, name string, every, lease time.Dur
 	return &JobRun{Name: name, Claim: claim}, nil
 }
 
-// FinishJob records a run's outcome, if the claim is still the caller's.
-func (s *Store) FinishJob(ctx context.Context, run *JobRun, runErr error) error {
-	set := map[string]any{"claimed_until": 0, "claim": "", "last_run_at": now(), "last_result": "ok", "last_error": ""}
+// FinishJob records a run's outcome, if the claim is still the caller's: its error, and
+// what it reported (JSON, or nil).
+func (s *Store) FinishJob(ctx context.Context, run *JobRun, runErr error, output []byte) error {
+	set := map[string]any{"claimed_until": 0, "claim": "", "last_run_at": now(), "last_result": "ok", "last_error": "", "last_output": string(output)}
 	if runErr != nil {
 		msg := runErr.Error()
 		if len(msg) > 500 {
@@ -89,7 +95,11 @@ func (s *Store) Job(ctx context.Context, name string) (*JobStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &JobStatus{Name: name, LastRunAt: j.LastRunAt, LastResult: j.LastResult, LastError: j.LastError, Running: j.ClaimedUntil > now()}, nil
+	st := &JobStatus{Name: name, LastRunAt: j.LastRunAt, LastResult: j.LastResult, LastError: j.LastError, Running: j.ClaimedUntil > now()}
+	if j.LastOutput != "" {
+		st.LastOutput = json.RawMessage(j.LastOutput)
+	}
+	return st, nil
 }
 
 // ---- directory accounts ------------------------------------------------------------------

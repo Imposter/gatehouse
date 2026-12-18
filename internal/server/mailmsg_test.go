@@ -75,7 +75,7 @@ func TestLetterStyleFromTheme(t *testing.T) {
 			t.Fatalf("unsafe theme value %q reached the HTML", bad)
 		}
 	}
-	if !strings.Contains(m.HTML, "background:#f4f1ea") {
+	if !strings.Contains(m.HTML, "background:#f6f7f9") {
 		t.Fatal("refused colour should fall back to the default")
 	}
 }

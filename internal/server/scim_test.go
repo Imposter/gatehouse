@@ -545,11 +545,17 @@ func TestSCIMLinkUpstream(t *testing.T) {
 func TestSCIMAdmin(t *testing.T) {
 	t.Parallel()
 	e := scimEnv(t, "")
-	scim[scimUser](e, 201, oktaToken, "POST", "/Users", `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"ann@example.com"}`)
+	ann := scim[scimUser](e, 201, oktaToken, "POST", "/Users", `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"ann@example.com"}`)
 	scim[scimGroup](e, 201, entraToken, "POST", "/Groups", `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"displayName":"G"}`)
 	out := as[SCIMInfo](e.mustAdmin(200, "GET", "/scim", nil))
-	if out.Delete != "disable" || len(out.Clients) != 2 || out.Clients[0].ID != "entra" || out.Clients[0].Groups != 1 || out.Clients[1].Users != 1 {
+	if out.Delete != "disable" || len(out.Clients) != 2 || out.Clients[0].ID != "entra" || out.Clients[0].Groups != 1 || out.Clients[1].Users != 1 ||
+		out.Clients[1].LastActivityAt == 0 || out.Clients[1].DisabledUsers != 0 || out.Attributes == nil {
 		t.Errorf("admin view %+v", out)
+	}
+	// A provisioned user's page says where the account is managed.
+	if d := as[adminUserDetail](e.mustAdmin(200, "GET", "/users/"+ann.ID, nil)); d.Directory == nil || d.Directory.Kind != "scim" || d.Directory.ID != "okta" ||
+		d.Security.PasswordOwner != "provisioned_account" {
+		t.Errorf("provisioned user %+v %+v", d.Directory, d.Security)
 	}
 	if strings.Contains(e.mustAdmin(200, "GET", "/scim", nil).String(), "sha256") {
 		t.Error("token hashes shown")

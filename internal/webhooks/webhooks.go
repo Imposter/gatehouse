@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ var eventTypes = map[string]string{
 	"user_created": "user.created",
 
 	"profile_updated":      "user.updated",
+	"user_updated":         "user.updated",
 	"attributes_changed":   "user.updated",
 	"account_deleted":      "user.deleted",
 	"user_disabled":        "user.disabled",
@@ -43,11 +45,13 @@ var eventTypes = map[string]string{
 	"login_denied": "login.denied",
 	"step_up":      "login.stepped_up",
 
-	"logout":          "session.ended",
-	"session_revoked": "session.ended",
+	"logout":           "session.ended",
+	"session_revoked":  "session.ended",
+	"sessions_revoked": "session.ended",
 
 	"grant_created":  "grant.created",
 	"grant_revoked":  "grant.revoked",
+	"grants_revoked": "grant.revoked",
 	"consent_denied": "consent.denied",
 
 	"token_revoked":              "token.revoked",
@@ -141,6 +145,18 @@ var notSent = []string{
 	"backchannel_logout_delivered", "backchannel_logout_failed", "ciba_ping_delivered", "ciba_ping_failed",
 	"email_code_sent", "email_change_requested", "password_reset_link",
 	"saml_assertion_issued",
+}
+
+// AuditEvents are the names of every audit event Gatehouse writes (those sent to webhooks
+// and those that aren't), sorted.
+func AuditEvents() []string {
+	out := make([]string, 0, len(eventTypes)+len(notSent))
+	for ev := range eventTypes {
+		out = append(out, ev)
+	}
+	out = append(out, notSent...)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // EventType is the webhook event type of an audit event, or "".
