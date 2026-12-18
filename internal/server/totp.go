@@ -53,7 +53,7 @@ func totpMatch(secret []byte, code string, now time.Time) int64 {
 }
 
 func (s *Server) totpURI(secret []byte, account string) string {
-	issuer := s.cfg.Passkeys.RPName
+	issuer := s.cfg().Passkeys.RPName
 	q := url.Values{"secret": {b32.EncodeToString(secret)}, "issuer": {issuer}, "algorithm": {"SHA1"}, "digits": {"6"}, "period": {"30"}}
 	return "otpauth://totp/" + url.PathEscape(issuer+":"+account) + "?" + q.Encode()
 }

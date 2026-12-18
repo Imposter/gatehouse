@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Card, Loading, useUI } from "../App";
 import { api, ApiError, basePath, go, type Interaction, type LoginStep } from "../api";
-import { Field, Form } from "../ui";
+import { Field, Form, passwordHint, TextLink } from "../ui";
+import { useCaptcha, withCaptcha } from "../captcha";
 import { ErrorPage } from "./ErrorPage";
+import { AttributeInputs, attributeValues, type AttributeDrafts } from "../attributes";
 
 export function Signup() {
   const { t, setTheme } = useUI();
@@ -13,6 +15,8 @@ export function Signup() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [attrs, setAttrs] = useState<AttributeDrafts>({});
+  const captcha = useCaptcha(ix?.captcha, "signup");
   useEffect(() => {
     if (!id) {
       go(`${basePath}/account?signup=1`);
@@ -34,20 +38,23 @@ export function Signup() {
   if (!ix.local?.signup) return <ErrorPage code="signup_closed" />;
   if (done)
     return (
-      <Card>
-        <h1>{t("check_email.title")}</h1>
-        <p className="gh-muted">{t("check_email.body")}</p>
-      </Card>
+      <Card title={t("check_email.title")} description={t("check_email.body")} />
     );
   const domains = ix.local.signup_domains ?? [];
   return (
-    <Card>
-      <h1>{t("signup.title")}</h1>
-      {domains.length > 0 && <p className="gh-muted">{t("signup.domains", { domains: domains.join(", ") })}</p>}
+    <Card title={t("signup.title")} description={domains.length > 0 && t("signup.domains", { domains: domains.join(", ") })}>
       <Form
         submit={t("signup.submit")}
         onSubmit={async () => {
-          const r = await api.post<LoginStep>(`/api/v1/interactions/${encodeURIComponent(id)}/signup`, ix.csrf!, { name, email, password });
+          const r = await withCaptcha(captcha, (token) =>
+            api.post<LoginStep>(`/api/v1/interactions/${encodeURIComponent(id)}/signup`, ix.csrf!, {
+              name,
+              email,
+              password,
+              attributes: attributeValues(ix.signup_attributes ?? [], attrs),
+              captcha: token || undefined,
+            }),
+          );
           if (r.redirect) go(r.redirect);
           else setDone(true);
         }}
@@ -60,12 +67,15 @@ export function Signup() {
           value={password}
           onChange={setPassword}
           autoComplete="new-password"
-          minLength={ix.local.password_min_length}
-          hint={t("password.hint", { n: String(ix.local.password_min_length) })}
+          minLength={ix.local.password_policy.min_length}
+          maxLength={ix.local.password_policy.max_length}
+          hint={passwordHint(t, ix.local.password_policy)}
         />
+        <AttributeInputs fields={ix.signup_attributes ?? []} drafts={attrs} onChange={setAttrs} signup />
+        {captcha.element}
       </Form>
-      <p className="gh-center gh-small">
-        <a href={`${basePath}/ui/login?i=${encodeURIComponent(id)}`}>{t("signup.have_account")}</a>
+      <p className="gh-center text-center text-sm">
+        <TextLink href={`${basePath}/ui/login?i=${encodeURIComponent(id)}`}>{t("signup.have_account")}</TextLink>
       </p>
     </Card>
   );

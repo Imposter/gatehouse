@@ -34,9 +34,59 @@ func newSoftAuthenticator(t *testing.T, origin, rpID string) *softAuthenticator 
 
 var b64u = base64.RawURLEncoding
 
+// clientData is the CollectedClientData the browser signs (WebAuthn §5.8.1).
+type clientData struct {
+	Type        string `json:"type"`
+	Challenge   string `json:"challenge"`
+	Origin      string `json:"origin"`
+	CrossOrigin bool   `json:"crossOrigin"`
+}
+
 func (a *softAuthenticator) clientData(typ, challenge string) []byte {
-	b, _ := json.Marshal(map[string]any{"type": typ, "challenge": challenge, "origin": a.origin, "crossOrigin": false})
+	b, _ := json.Marshal(clientData{Type: typ, Challenge: challenge, Origin: a.origin})
 	return b
+}
+
+// credentialOptions is the part of the options for navigator.credentials.create() or get()
+// the authenticator reads.
+type credentialOptions struct {
+	PublicKey struct {
+		Challenge string `json:"challenge"`
+		User      struct {
+			ID string `json:"id"`
+		} `json:"user"`
+	} `json:"publicKey"`
+}
+
+// publicKeyCredential is the browser's answer: a registration (attestation) or a sign-in
+// (assertion) response.
+type publicKeyCredential struct {
+	ID                      string   `json:"id"`
+	RawID                   string   `json:"rawId"`
+	Type                    string   `json:"type"`
+	Response                any      `json:"response"`
+	ClientExtensionResults  struct{} `json:"clientExtensionResults"`
+	AuthenticatorAttachment string   `json:"authenticatorAttachment"`
+}
+
+type attestationResponse struct {
+	ClientDataJSON    string   `json:"clientDataJSON"`
+	AttestationObject string   `json:"attestationObject"`
+	Transports        []string `json:"transports"`
+}
+
+type assertionResponse struct {
+	ClientDataJSON    string `json:"clientDataJSON"`
+	AuthenticatorData string `json:"authenticatorData"`
+	Signature         string `json:"signature"`
+	UserHandle        string `json:"userHandle"`
+}
+
+// attestationObject is the CBOR attestation object, with "none" attestation.
+type attestationObject struct {
+	Fmt      string   `cbor:"fmt"`
+	AttStmt  struct{} `cbor:"attStmt"`
+	AuthData []byte   `cbor:"authData"`
 }
 
 func (a *softAuthenticator) authData(attested bool) []byte {
@@ -54,6 +104,7 @@ func (a *softAuthenticator) authData(attested bool) []byte {
 		out = binary.BigEndian.AppendUint16(out, uint16(len(a.credID)))
 		out = append(out, a.credID...)
 		pad := func(b []byte) []byte { return append(make([]byte, 32-len(b)), b...) }
+		// A COSE_Key (RFC 9052 §7): a map with integer labels. kty EC2, alg ES256, crv P-256.
 		cose, _ := cbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: pad(a.key.X.Bytes()), -3: pad(a.key.Y.Bytes())})
 		out = append(out, cose...)
 	}
@@ -61,28 +112,25 @@ func (a *softAuthenticator) authData(attested bool) []byte {
 }
 
 // create answers navigator.credentials.create() options with a registration response.
-func (a *softAuthenticator) create(options map[string]any) json.RawMessage {
-	pk := options["publicKey"].(map[string]any)
-	user := pk["user"].(map[string]any)
-	a.user, _ = b64u.DecodeString(user["id"].(string))
-	att, _ := cbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": a.authData(true)})
-	resp, _ := json.Marshal(map[string]any{
-		"id": b64u.EncodeToString(a.credID), "rawId": b64u.EncodeToString(a.credID), "type": "public-key",
-		"response": map[string]any{
-			"clientDataJSON":    b64u.EncodeToString(a.clientData("webauthn.create", pk["challenge"].(string))),
-			"attestationObject": b64u.EncodeToString(att),
-			"transports":        []string{"internal"},
+func (a *softAuthenticator) create(options reply) json.RawMessage {
+	pk := as[credentialOptions](options).PublicKey
+	a.user, _ = b64u.DecodeString(pk.User.ID)
+	att, _ := cbor.Marshal(attestationObject{Fmt: "none", AuthData: a.authData(true)})
+	resp, _ := json.Marshal(publicKeyCredential{
+		ID: b64u.EncodeToString(a.credID), RawID: b64u.EncodeToString(a.credID), Type: "public-key",
+		Response: attestationResponse{
+			ClientDataJSON:    b64u.EncodeToString(a.clientData("webauthn.create", pk.Challenge)),
+			AttestationObject: b64u.EncodeToString(att),
+			Transports:        []string{"internal"},
 		},
-		"clientExtensionResults":  map[string]any{},
-		"authenticatorAttachment": "platform",
+		AuthenticatorAttachment: "platform",
 	})
 	return resp
 }
 
 // get answers navigator.credentials.get() options with an assertion.
-func (a *softAuthenticator) get(options map[string]any) json.RawMessage {
-	pk := options["publicKey"].(map[string]any)
-	cd := a.clientData("webauthn.get", pk["challenge"].(string))
+func (a *softAuthenticator) get(options reply) json.RawMessage {
+	cd := a.clientData("webauthn.get", as[credentialOptions](options).PublicKey.Challenge)
 	ad := a.authData(false)
 	h := sha256.Sum256(cd)
 	digest := sha256.Sum256(append(append([]byte{}, ad...), h[:]...))
@@ -90,16 +138,15 @@ func (a *softAuthenticator) get(options map[string]any) json.RawMessage {
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	resp, _ := json.Marshal(map[string]any{
-		"id": b64u.EncodeToString(a.credID), "rawId": b64u.EncodeToString(a.credID), "type": "public-key",
-		"response": map[string]any{
-			"clientDataJSON":    b64u.EncodeToString(cd),
-			"authenticatorData": b64u.EncodeToString(ad),
-			"signature":         b64u.EncodeToString(sig),
-			"userHandle":        b64u.EncodeToString(a.user),
+	resp, _ := json.Marshal(publicKeyCredential{
+		ID: b64u.EncodeToString(a.credID), RawID: b64u.EncodeToString(a.credID), Type: "public-key",
+		Response: assertionResponse{
+			ClientDataJSON:    b64u.EncodeToString(cd),
+			AuthenticatorData: b64u.EncodeToString(ad),
+			Signature:         b64u.EncodeToString(sig),
+			UserHandle:        b64u.EncodeToString(a.user),
 		},
-		"clientExtensionResults":  map[string]any{},
-		"authenticatorAttachment": "platform",
+		AuthenticatorAttachment: "platform",
 	})
 	return resp
 }

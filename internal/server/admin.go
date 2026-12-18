@@ -4,41 +4,17 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
-// The admin API: a bearer token whose SHA-256 is in the config (admin.token_hash).
-
-func (s *Server) requireAdmin(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || !s.cfg.Admin.Check(token) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="gatehouse-admin"`)
-			writeJSON(w, http.StatusUnauthorized, apiError{Error: "unauthorized"})
-			return
-		}
-		h(w, r)
-	}
-}
-
-func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
-	users, err := s.store.Users(r.Context(), r.URL.Query().Get("q"))
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return
-	}
-	if users == nil {
-		users = []*store.User{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"users": users})
-}
+// The admin API's handlers. Who may call each is in routes (server.go) and console.go.
 
 func (s *Server) adminSetDisabled(disabled bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		err := s.store.SetUserDisabled(r.Context(), id, disabled)
+		s.deliveries.poke()
 		if errors.Is(err, store.ErrNotFound) {
 			writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 			return
@@ -51,9 +27,17 @@ func (s *Server) adminSetDisabled(disabled bool) http.HandlerFunc {
 		if disabled {
 			event = "user_disabled"
 		}
-		s.audit(r, store.AuditEvent{Event: event, UserID: id, Detail: map[string]any{"by": "admin"}})
+		s.audit(r, store.AuditEvent{Event: event, UserID: id, Detail: map[string]any{"by": adminBy(r)}})
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// adminInvitation answers an invitation: the new account, and the link that sets its
+// password (also emailed when mail is configured).
+type adminInvitation struct {
+	User    *store.User `json:"user"`
+	Link    string      `json:"link"`
+	Emailed bool        `json:"emailed"`
 }
 
 func (s *Server) adminInvite(w http.ResponseWriter, r *http.Request) {
@@ -73,16 +57,23 @@ func (s *Server) adminInvite(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_request"})
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"user": u, "link": link, "emailed": emailed})
+	writeJSON(w, http.StatusCreated, adminInvitation{User: u, Link: link, Emailed: emailed})
 }
 
 func (s *Server) adminResetLink(w http.ResponseWriter, r *http.Request) {
 	link, err := s.ResetLink(r.Context(), r.PathValue("id"))
+	var re *ErrRefused
+	if errors.As(err, &re) {
+		writeDirectoryError(w, err)
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"link": link})
+	writeJSON(w, http.StatusOK, struct {
+		Link string `json:"link"`
+	}{link})
 }
 
 func (s *Server) adminResetMFA(w http.ResponseWriter, r *http.Request) {
@@ -93,32 +84,37 @@ func (s *Server) adminResetMFA(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
+// adminUnlock ends an account's lockout and clears its guess counters.
+func (s *Server) adminUnlock(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if err := s.store.DeleteUser(r.Context(), id); err != nil {
+	err := s.store.UnlockAccount(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
-	s.audit(r, store.AuditEvent{Event: "account_deleted", UserID: id, Detail: map[string]any{"by": "admin"}})
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) adminGrants(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	grants, err := s.store.Grants(r.Context(), store.GrantFilter{UserID: q.Get("user_id"), ClientID: q.Get("client_id"), All: q.Get("all") == "true"})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	if grants == nil {
-		grants = []*store.Grant{}
+	s.audit(r, store.AuditEvent{Event: "account_unlocked", UserID: id, Detail: map[string]any{"by": adminBy(r)}})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	defer s.deliveries.poke()
+	if err := s.store.DeleteUser(r.Context(), id); err != nil {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"grants": grants})
+	s.audit(r, store.AuditEvent{Event: "account_deleted", UserID: id, Detail: map[string]any{"by": adminBy(r)}})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) adminRevokeGrant(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	changed, err := s.store.RevokeGrant(r.Context(), id, "", "revoked_by_admin")
+	s.deliveries.poke()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
@@ -127,7 +123,7 @@ func (s *Server) adminRevokeGrant(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
-	s.audit(r, store.AuditEvent{Event: "grant_revoked", GrantID: id, Detail: map[string]any{"by": "admin"}})
+	s.audit(r, store.AuditEvent{Event: "grant_revoked", GrantID: id, Detail: map[string]any{"by": adminBy(r)}})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -144,20 +140,7 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []*store.AuditEvent{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"events": events})
-}
-
-func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
-	type out struct {
-		ID           string   `json:"client_id"`
-		Name         string   `json:"name"`
-		Public       bool     `json:"public"`
-		RedirectURIs []string `json:"redirect_uris"`
-		FirstParty   bool     `json:"first_party"`
-	}
-	list := []out{}
-	for _, c := range s.cfg.Clients {
-		list = append(list, out{c.ID, c.Name, c.Public(), c.RedirectURIs, c.FirstParty})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"clients": list})
+	writeJSON(w, http.StatusOK, struct {
+		Events []*store.AuditEvent `json:"events"`
+	}{events})
 }
