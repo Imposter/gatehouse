@@ -122,6 +122,8 @@ export interface Option<V extends string = string> {
   value: V;
   label: string;
   description?: string;
+  /** The raw value behind the label (client_secret_basic), as small mono text under it (RadioCards). */
+  code?: string;
   disabled?: boolean;
 }
 
@@ -242,6 +244,11 @@ export function RadioCards<V extends string>(p: { legend: string; value: V; onCh
               <RadioGroupItem id={oid} value={o.value} disabled={o.disabled} className="mt-0.5" aria-describedby={o.description ? oid + "-d" : undefined} />
               <span className="flex min-w-0 flex-col">
                 <span className="font-semibold">{o.label}</span>
+                {o.code && (
+                  <span className="truncate font-mono text-xs text-muted-foreground" title={o.code}>
+                    {o.code}
+                  </span>
+                )}
                 {o.description && <Hint id={oid + "-d"}>{o.description}</Hint>}
               </span>
             </label>

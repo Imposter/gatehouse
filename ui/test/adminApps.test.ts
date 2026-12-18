@@ -15,7 +15,10 @@ import {
   matchesFilters,
   newClient,
   parseSpec,
+  CLIENT_SECTIONS,
+  problemSummary,
   queryFromFilters,
+  ROLE_SECTIONS,
   redirectURIProblem,
   resourceProblems,
   roleProblems,
@@ -183,4 +186,16 @@ test("grant short names and the JSON view", () => {
   assert.deepEqual(parseSpec('{"a":1}').spec, { a: 1 });
   assert.equal(parseSpec("[1]").error, "not_object");
   assert.ok(parseSpec("{").error);
+});
+
+test("a left-out definition's problem reads as a short sentence", () => {
+  const web = { grant_types: [GRANT.code], token_endpoint_auth_method: "client_secret_basic", access: { any_user: true } };
+  const bad = { ...web, redirect_uris: ["https://a.example.com/cb", "http://staging.acme.com/cb"] };
+  assert.deepEqual(problemSummary('client x: redirect URI "http://staging.acme.com/cb": http is allowed for loopback addresses only', clientProblems(bad), CLIENT_SECTIONS), { key: "redirect_https", n: 2 });
+  assert.deepEqual(problemSummary("client x: theme acme is not defined", {}, CLIENT_SECTIONS), { key: "theme" });
+  assert.deepEqual(problemSummary("client x: something new", {}, CLIENT_SECTIONS), { key: "other" });
+  assert.deepEqual(problemSummary("", clientProblems({ ...web, redirect_uris: ["https://a.example.com/cb"], require_signed_request_object: true }), CLIENT_SECTIONS), { key: "keys" });
+  assert.deepEqual(problemSummary("", clientProblems({ ...web, redirect_uris: ["https://a.example.com/cb"], groups_claim: "x" }), CLIENT_SECTIONS), { key: "section", section: "advanced" });
+  assert.deepEqual(problemSummary('role a: includes "b", which is not defined', {}, ROLE_SECTIONS), { key: "role_missing" });
+  assert.deepEqual(problemSummary("", roleProblems({ emails: ["nope"] }), ROLE_SECTIONS), { key: "section", section: "members" });
 });

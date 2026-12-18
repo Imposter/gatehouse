@@ -49,7 +49,6 @@
 .gh-admin-code { font-family: var(--gh-font-mono, ui-monospace, monospace); font-size: 0.8125rem; white-space: pre; overflow: auto; width: 100%; max-height: 40rem; margin: 0; padding: 0.75rem; background: var(--gh-color-surface-sunken); border: 1px solid var(--gh-color-border); border-radius: var(--gh-radius-control); color: var(--gh-color-text); }
 textarea.gh-admin-code { min-height: 10rem; resize: vertical; white-space: pre; }
 .gh-admin-hint { font-size: 0.8125rem; color: var(--gh-color-muted); font-weight: 400; }
-.gh-admin-field-error { font-size: 0.8125rem; color: var(--gh-color-danger); }
 :target, [id] > h2[tabindex="-1"]:focus { scroll-margin-top: 5rem; }
 
 /* A label and a raw gh-input or gh-select the page builds itself (Audit's filters). */
