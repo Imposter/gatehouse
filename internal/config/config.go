@@ -353,6 +353,11 @@ type Local struct {
 	PasswordMinLength    int      `yaml:"password_min_length"` // default 10
 	MaxFailedLogins      int      `yaml:"max_failed_logins"`   // default 5
 	Lockout              Duration `yaml:"lockout"`             // default 15m
+	// NotifyUser emails the owner when guessing trips the account's throttle: password
+	// sign-in from new networks is paused, or a day's wrong passwords reach the alert
+	// level. Default true. (A wrong second-factor code always emails: whoever enters one
+	// has the password.)
+	NotifyUser *bool `yaml:"notify_user"`
 	// LinkTTL is how long email links (verify, reset, invite) work. Default 24h; invites 7d.
 	LinkTTL Duration `yaml:"link_ttl"`
 	// ResetTTL is how long a forgot-password link works. Default 1h.
@@ -362,6 +367,9 @@ type Local struct {
 	EmailCode EmailCode `yaml:"email_code"`
 	MagicLink MagicLink `yaml:"magic_link"`
 }
+
+// Notify says whether the owner is emailed when guessing trips the account's throttle.
+func (l *Local) Notify() bool { return l.NotifyUser == nil || *l.NotifyUser }
 
 // Passkeys are WebAuthn credentials: a sign-in method on their own and a second factor.
 type Passkeys struct {
