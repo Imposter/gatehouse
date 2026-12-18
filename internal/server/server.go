@@ -66,6 +66,8 @@ type Options struct {
 	SMSBaseURL string
 	// SendGridBaseURL replaces https://api.sendgrid.com (for tests).
 	SendGridBaseURL string
+	// TwilioEmailBaseURL replaces https://comms.twilio.com (for tests).
+	TwilioEmailBaseURL string
 	// WebhookTransport delivers webhook messages. nil: http.DefaultTransport.
 	WebhookTransport http.RoundTripper
 	// Metrics records the server's metrics. nil: none.
@@ -243,6 +245,12 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 			return http.ErrUseLastResponse
 		}}, tp, "sendgrid")
 		s.mailer = mail.NewSendGrid(&cfg.SendGrid, opts.SendGridBaseURL, client)
+	}
+	if s.mailer == nil && cfg.TwilioEmail.Enabled() {
+		client := telemetry.Client(&http.Client{Timeout: cfg.TwilioEmail.Timeout.D(), CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}, tp, "twilio_email")
+		s.mailer = mail.NewTwilioEmail(&cfg.TwilioEmail, opts.TwilioEmailBaseURL, client)
 	}
 	if s.box, err = loadSecretBox(cfg.SecretKeyFile); err != nil {
 		return nil, err

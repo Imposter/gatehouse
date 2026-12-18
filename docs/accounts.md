@@ -46,7 +46,7 @@ passkeys.
   hour, for someone confirming late), and never past 30 days beyond that age, because links
   can be asked for again and again. Removal happens a day after `max(link_ttl, invite_ttl)`,
   so a pending invite is never removed.
-- **Without email** (SMTP or SendGrid), admins hand out links. `gatehouse users reset-link ID` (or
+- **Without email** (SMTP, SendGrid or Twilio Email), admins hand out links. `gatehouse users reset-link ID` (or
   `POST /admin/api/v1/users/{id}/reset-link`) returns a one-time set-password link.
 
 - **Passwords** must meet the [password policy](configuration.md#passwords): long enough,
