@@ -456,7 +456,7 @@ func TestMetricsListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _, err := newHandler(cfg, st, slog.New(slog.DiscardHandler), m, nil)
+	h, _, err := newHandler(cfg, st, slog.New(slog.DiscardHandler), m, nil, configFile{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,37 +484,62 @@ func TestMetricsListener(t *testing.T) {
 }
 
 func TestRuntimeCommands(t *testing.T) {
-	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "gh.yaml")
-	os.WriteFile(cfgPath, []byte("issuer: http://localhost:8080\nlisten: 127.0.0.1:8080\ndata_dir: "+filepath.Join(dir, "data")+
-		"\nlocal: {signup: invite}\nroles: {support: {}}\n"), 0o600)
-	def := func(name, body string) string {
-		p := filepath.Join(dir, name)
-		os.WriteFile(p, []byte(body), 0o600)
-		return p
-	}
-	res := def("res.json", `{"url": "https://api.example.com", "access": {"any_user": true}}`)
-	cl := def("cl.json", `{"client_id": "svc", "token_endpoint_auth_method": "client_secret_post", "grant_types": ["client_credentials"], "resources": ["https://api.example.com"]}`)
-	role := def("role.json", `{"includes": ["support"]}`)
-	quiet(t)
-	for _, args := range [][]string{
-		{"resources", "create", res},
-		{"clients", "create", cl},
-		{"clients", "rotate-secret", "svc"},
-		{"clients", "list"},
-		{"clients", "show", "svc"},
-		{"roles", "create", "lead", role},
-		{"roles", "list"},
-		{"roles", "delete", "lead"},
-		{"clients", "delete", "svc"},
-	} {
-		if err := run(append(args, "--config", cfgPath)); err != nil {
-			t.Fatalf("%v: %v", args, err)
+	// With admin.runtime_config: true, they go in the database, and the config file's own
+	// are read-only; left unset, everything is changed in the config file.
+	for _, inFile := range []bool{false, true} {
+		dir := t.TempDir()
+		cfgPath := filepath.Join(dir, "gh.yaml")
+		extra := "admin: {runtime_config: true}\n"
+		if inFile {
+			extra = "# the roles\n"
 		}
-	}
-	// The config file's own are read-only here.
-	if err := run([]string{"roles", "delete", "support", "--config", cfgPath}); err == nil || !strings.Contains(err.Error(), "config file") {
-		t.Errorf("deleting a configured role: %v", err)
+		os.WriteFile(cfgPath, []byte("issuer: http://localhost:8080\nlisten: 127.0.0.1:8080\ndata_dir: "+filepath.Join(dir, "data")+
+			"\nlocal: {signup: invite}\n"+extra+"roles: {support: {}}\n"), 0o600)
+		def := func(name, body string) string {
+			p := filepath.Join(dir, name)
+			os.WriteFile(p, []byte(body), 0o600)
+			return p
+		}
+		res := def("res.json", `{"url": "https://api.example.com", "access": {"any_user": true}}`)
+		cl := def("cl.json", `{"client_id": "svc", "token_endpoint_auth_method": "client_secret_post", "grant_types": ["client_credentials"], "resources": ["https://api.example.com"]}`)
+		role := def("role.json", `{"includes": ["support"]}`)
+		quiet(t)
+		for _, args := range [][]string{
+			{"resources", "create", res},
+			{"clients", "create", cl},
+			{"clients", "rotate-secret", "svc"},
+			{"clients", "list"},
+			{"clients", "show", "svc"},
+			{"roles", "create", "lead", role},
+			{"roles", "list"},
+			{"roles", "delete", "lead"},
+			{"clients", "delete", "svc"},
+		} {
+			if err := run(append(args, "--config", cfgPath)); err != nil {
+				t.Fatalf("file %v: %v: %v", inFile, args, err)
+			}
+		}
+		err := run([]string{"roles", "delete", "support", "--config", cfgPath})
+		raw, _ := os.ReadFile(cfgPath)
+		if !inFile {
+			if err == nil || !strings.Contains(err.Error(), "config file") {
+				t.Errorf("deleting a configured role: %v", err)
+			}
+			if strings.Contains(string(raw), "api.example.com") {
+				t.Errorf("the database's resource is in the file:\n%s", raw)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("deleting a role in the file: %v", err)
+		}
+		cfg, err := config.Load(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cfg.Resources) != 1 || len(cfg.Clients) != 0 || cfg.Roles.Has("support") || cfg.Roles.Has("lead") || !strings.Contains(string(raw), "# the roles") {
+			t.Errorf("the file after the commands:\n%s", raw)
+		}
 	}
 }
 

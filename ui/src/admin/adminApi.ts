@@ -18,6 +18,8 @@ export interface ConsoleSession {
   reauth_url: string;
   account_url: string;
   runtime_config: boolean;
+  /** Clients, resources and roles are changed in the configuration file. */
+  config_file: boolean;
   theme: string;
 }
 

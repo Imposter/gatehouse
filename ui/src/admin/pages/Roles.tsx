@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useUI } from "../../App";
 import type { AccessRule, RoleEntity, RoleSpec } from "../api/apps";
-import { useConsole, usePage, useRoute } from "../context";
+import { usePage, useRoute } from "../context";
 import { link } from "../route";
 import {
   activeTab,
@@ -45,10 +45,13 @@ import {
   StatusCell,
   useApps,
   useCanEdit,
+  useEditableSource,
+  useFileWrites,
   useChangedBy,
   useEntityList,
   useProblemSummary,
   useProblemText,
+  useWhereChangesGo,
 } from "./appsShared";
 
 // Realm roles: who has them by rule (the rule is inline in the role), and the roles each
@@ -61,7 +64,8 @@ export function Roles() {
   const apps = useApps();
   const canEdit = useCanEdit();
   const summary = useProblemSummary();
-  const { session } = useConsole();
+  const whereChangesGo = useWhereChangesGo();
+  const fileWrites = useFileWrites();
   usePage({ title: t("admin.nav.roles"), crumbs: [{ label: t("admin.nav.group.applications") }, { label: t("admin.nav.roles") }] });
   const { all, list, filters, setFilters, counts } = useEntityList("roles", apps.roles, (r: RoleEntity) => ({ id: r.name, source: r.source, problem: r.problem }));
   const rule = useRuleSummary();
@@ -96,7 +100,7 @@ export function Roles() {
     <>
       <PageHeader
         title={t("admin.nav.roles")}
-        subtitle={t(session.runtime_config ? "admin.apps.runtime_on" : "admin.apps.runtime_off")}
+        subtitle={t(whereChangesGo)}
         actions={
           canEdit && (
             <ButtonLink variant="primary" icon="plus" href={link("roles", NEW)}>
@@ -144,7 +148,7 @@ export function Roles() {
         )}
       </Panel>
       <Pager {...list.pager} />
-      {counts.config > 0 && <AppsNote>{t("admin.apps.config_list_note")}</AppsNote>}
+      {counts.config > 0 && !fileWrites && <AppsNote>{t("admin.apps.config_list_note")}</AppsNote>}
     </>
   );
 }
@@ -223,7 +227,8 @@ function RoleForm({ id, entity, reload, groups, roleNames }: { id: string; entit
   const changedBy = useChangedBy();
   const canEdit = useCanEdit();
   const create = !entity;
-  const readOnly = !canEdit || entity?.source === "config";
+  const editableSource = useEditableSource();
+  const readOnly = !canEdit || (entity !== undefined && !editableSource(entity.source));
   const original = useMemo<RoleSpec>(() => entity?.spec ?? {}, [entity]);
   const [draft, setDraft] = useState<RoleSpec>(original);
   const [name, setName] = useState("");
