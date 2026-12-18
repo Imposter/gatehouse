@@ -100,7 +100,7 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 ### 👤 Self-service accounts
 
 - An **account page**: profile, email, password, MFA, passkeys, linked sign-ins, sessions and connected apps
-- Invites, sign-up and password reset by email
+- Invites, sign-up and password reset by email (SMTP or Twilio SendGrid)
 - **Required actions** after sign-in: verify email, new password, set up MFA, versioned **terms of service**, complete the profile; set by admins or by policy such as `mfa.required_for`
 - Nested **groups**, composite and per-app **roles**, typed **user attributes** and **claim mappers** decide what tokens say
 - **Organizations** for B2B apps: members with roles, invitations, an organization picker, and sign-in through each organization's own provider
@@ -259,7 +259,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 
 | Guide | What it covers |
 |---|---|
-| [Configuration](docs/configuration.md) | Every key: realms, upstreams, LDAP and SCIM, local accounts, passkeys, SMS, SMTP, roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits, webhooks, metrics, telemetry |
+| [Configuration](docs/configuration.md) | Every key: realms, upstreams, LDAP and SCIM, local accounts, passkeys, SMS, email (SMTP or SendGrid), roles, groups, attributes, claim mappers, resources, clients, service clients, mTLS, CIMD, DCR, tokens, rate limits, webhooks, metrics, telemetry |
 | [Directories](docs/directory.md) | LDAP and Active Directory sign-in, group mapping and sync; SCIM 2.0 provisioning from Entra ID and Okta |
 | [Organizations](docs/organizations.md) | B2B organizations: members and roles, invitations, the organization picker, org claims, home realm discovery |
 | [Accounts](docs/accounts.md) | Sign-up, invites, password reset, email links, MFA, the account page, `amr` values |

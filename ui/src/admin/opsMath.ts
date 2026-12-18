@@ -199,7 +199,7 @@ export const settingsSections: { id: string; keys: string[] }[] = [
   { id: "upstreams", keys: ["upstreams"] },
   { id: "clients", keys: ["clients"] },
   { id: "resources", keys: ["resources", "roles"] },
-  { id: "accounts", keys: ["local", "account", "passwords", "lockout", "captcha", "terms", "attributes", "groups", "organizations", "smtp", "sms"] },
+  { id: "accounts", keys: ["local", "account", "passwords", "lockout", "captcha", "terms", "attributes", "groups", "organizations", "smtp", "sendgrid", "sms"] },
   { id: "mfa", keys: ["mfa", "passkeys", "acr"] },
   { id: "admin", keys: ["admin"] },
   { id: "webhooks", keys: ["webhooks"] },
