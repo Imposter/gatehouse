@@ -19,6 +19,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/verifier"
 )
 
 // OpenID Connect Back-Channel Logout 1.0, and the notification outbox it shares with CIBA
@@ -518,5 +519,45 @@ func TestBackchannelLogoutConfig(t *testing.T) {
 		if _, err := config.Parse([]byte(base+ok), t.TempDir()); err != nil {
 			t.Errorf("refused: %v", err)
 		}
+	}
+}
+
+// The verifier package (and so examples/backchannel-logout-go) accepts Gatehouse's logout
+// tokens, for the client they're addressed to only, and the sid is the ID token's.
+func TestLogoutTokenPassesVerifier(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, backchannelYAML())
+	b := e.browser()
+	tok := b.rpLogin("rp2", "https://rp2.example.com/cb")
+	var id struct {
+		Sub string `json:"sub"`
+		SID string `json:"sid"`
+	}
+	jwtPayload(t, tok.IDToken, &id)
+	s, _ := e.store.UserSessions(e.ctx(), userID(t, e, "alice@example.com"))
+	if _, err := e.store.RevokeSession(e.ctx(), s[0].IDHash, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.gh.waitDeliveries(5 * time.Second)
+	calls := e.hooks.take()
+	if len(calls) != 1 {
+		t.Fatalf("calls %d", len(calls))
+	}
+	form, _ := url.ParseQuery(string(calls[0].Body))
+	raw := form.Get("logout_token")
+	v, _ := verifier.New(verifier.Config{Issuer: e.issuer, Audience: "rp2"})
+	lc, err := v.VerifyLogout(e.ctx(), raw)
+	if err != nil || id.SID == "" || lc.SessionID != id.SID || lc.Subject != id.Sub {
+		t.Fatalf("verify: %v %+v, ID token sub %s sid %s", err, lc, id.Sub, id.SID)
+	}
+	other, _ := verifier.New(verifier.Config{Issuer: e.issuer, Audience: "rp"})
+	if _, err := other.VerifyLogout(e.ctx(), raw); err == nil {
+		t.Error("another client's verifier accepted it")
+	}
+	if _, err := v.VerifyLogout(e.ctx(), tok.IDToken); err == nil {
+		t.Error("an ID token passed for a logout token")
+	}
+	if _, err := v.Verify(e.ctx(), raw); err == nil {
+		t.Error("a logout token passed for an access token")
 	}
 }
