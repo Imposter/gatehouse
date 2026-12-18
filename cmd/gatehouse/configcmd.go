@@ -96,6 +96,6 @@ func configCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err := d.Save(edit.Options{}); err != nil {
 		return err
 	}
-	fmt.Fprintf(stderr, "saved %s; a running server picks this up when it restarts\n", *path)
+	fmt.Fprintf(stderr, "saved %s; a running server applies it within seconds\n", *path)
 	return nil
 }
