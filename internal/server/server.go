@@ -64,6 +64,8 @@ type Options struct {
 	CaptchaVerifyURL string
 	// SMSBaseURL replaces https://api.twilio.com and https://verify.twilio.com (for tests).
 	SMSBaseURL string
+	// SendGridBaseURL replaces https://api.sendgrid.com (for tests).
+	SendGridBaseURL string
 	// WebhookTransport delivers webhook messages. nil: http.DefaultTransport.
 	WebhookTransport http.RoundTripper
 	// Metrics records the server's metrics. nil: none.
@@ -235,6 +237,12 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	s.mailer = opts.Mailer
 	if s.mailer == nil && cfg.SMTP.Enabled() {
 		s.mailer = mail.NewSMTP(&cfg.SMTP)
+	}
+	if s.mailer == nil && cfg.SendGrid.Enabled() {
+		client := telemetry.Client(&http.Client{Timeout: cfg.SendGrid.Timeout.D(), CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}, tp, "sendgrid")
+		s.mailer = mail.NewSendGrid(&cfg.SendGrid, opts.SendGridBaseURL, client)
 	}
 	if s.box, err = loadSecretBox(cfg.SecretKeyFile); err != nil {
 		return nil, err

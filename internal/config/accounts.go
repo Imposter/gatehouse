@@ -34,7 +34,7 @@ func (c *Config) RequireVerifiedEmail() bool {
 	if c.Local.RequireVerifiedEmail != nil {
 		return *c.Local.RequireVerifiedEmail
 	}
-	return c.SMTP.Enabled()
+	return c.MailEnabled()
 }
 
 func (c *Config) finishAccounts(baseDir string) error {
@@ -49,15 +49,15 @@ func (c *Config) finishAccounts(baseDir string) error {
 		if len(c.Local.SignupDomains) == 0 {
 			return errors.New("local.signup is domains: list local.signup_domains")
 		}
-		if !c.SMTP.Enabled() {
-			return errors.New("local.signup is domains: configure smtp, since the address must be verified by email")
+		if !c.MailEnabled() {
+			return errors.New("local.signup is domains: configure smtp or sendgrid, since the address must be verified by email")
 		}
 	default:
 		return fmt.Errorf("local.signup must be invite, domains or open, not %q", c.Local.Signup)
 	}
 	c.Local.SignupDomains = lowerAll(c.Local.SignupDomains)
-	if c.Local.RequireVerifiedEmail != nil && *c.Local.RequireVerifiedEmail && !c.SMTP.Enabled() {
-		return errors.New("local.require_verified_email needs smtp")
+	if c.Local.RequireVerifiedEmail != nil && *c.Local.RequireVerifiedEmail && !c.MailEnabled() {
+		return errors.New("local.require_verified_email needs smtp or sendgrid")
 	}
 	def(&c.Local.PasswordMinLength, 10)
 	if c.Local.PasswordMinLength < 8 {
@@ -101,6 +101,35 @@ func (c *Config) finishAccounts(baseDir string) error {
 				return fmt.Errorf("smtp.password_file: %w", err)
 			}
 			c.SMTP.Password = p
+		}
+	}
+	if sg := &c.SendGrid; sg.Enabled() {
+		if c.SMTP.Enabled() {
+			return errors.New("configure smtp or sendgrid, not both")
+		}
+		if sg.APIKey != "" && sg.APIKeyFile != "" {
+			return errors.New("sendgrid: set api_key or api_key_file, not both")
+		}
+		if sg.APIKeyFile != "" {
+			k, err := readSecretFile(baseDir, sg.APIKeyFile)
+			if err != nil {
+				return fmt.Errorf("sendgrid.api_key_file: %w", err)
+			}
+			sg.APIKey = k
+		}
+		if sg.APIKey == "" || strings.ContainsAny(sg.APIKey, " \r\n") {
+			return errors.New("sendgrid.api_key is empty or not a single token")
+		}
+		if _, err := mail.ParseAddress(sg.From); err != nil {
+			return fmt.Errorf("sendgrid.from: %w", err)
+		}
+		def(&sg.Region, "global")
+		if sg.Region != "global" && sg.Region != "eu" {
+			return errors.New("sendgrid.region must be global or eu")
+		}
+		def(&sg.Timeout, Duration(10*time.Second))
+		if sg.Timeout.D() < time.Second || sg.Timeout.D() > time.Minute {
+			return errors.New("sendgrid.timeout must be between 1s and 1m")
 		}
 	}
 	for _, up := range c.Upstreams {

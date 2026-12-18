@@ -262,7 +262,7 @@ func (s *Server) SetRequiredActions(ctx context.Context, userID string, actions 
 			}
 			continue // asked for by the version, not stored
 		case a == config.ActionVerifyEmail && s.mailer == nil:
-			return refused(http.StatusBadRequest, "invalid_action", "verify_email needs smtp")
+			return refused(http.StatusBadRequest, "invalid_action", "verify_email needs smtp or sendgrid")
 		}
 		if !slices.Contains(list, a) {
 			list = append(list, a)
