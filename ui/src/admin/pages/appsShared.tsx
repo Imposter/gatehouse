@@ -1,15 +1,30 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useUI } from "../../App";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { appsApi } from "../api/apps";
 import type { AccessRule } from "../api/apps";
 import { useConsole, useRoute } from "../context";
 import { linkWith } from "../route";
-import { ActionError, Badge, Button, ChipsField, FilterChips, Icon, ListToolbar, localPage, RadioCards, SourceBadge, useList, useLoad, type CountNoun } from "../components";
-import { accessMode, filtersFromQuery, matchesFilters, parseSpec, queryFromFilters, type AccessMode, type ClientFilters, type FilterRow, type Problem, type Problems } from "./appsForm";
-import "./apps.css";
+import { ActionError, Badge, Button, ChipsField, FieldError, FilterChips, Hint, Icon, ListToolbar, localPage, Muted, RadioCards, SectionNav, SourceBadge, useList, useLoad, type CountNoun, type SectionItem } from "../components";
+import {
+  accessMode,
+  filtersFromQuery,
+  matchesFilters,
+  parseSpec,
+  problemSummary,
+  queryFromFilters,
+  type AccessMode,
+  type ClientFilters,
+  type FilterRow,
+  type Problem,
+  type Problems,
+} from "./appsForm";
 
-// What the Applications pages share: their API, the access rule editor, the JSON view, the
-// save bar, and the notes for definitions that can't be changed here.
+// What the Applications pages share: their API, the list cells (name, source, status), the
+// access rule editor, the JSON view, the editor's layout and save bar, and the notes for
+// definitions that can't be changed here.
 
 /** The Applications area's API, with the session's CSRF token. */
 export function useApps() {
@@ -34,11 +49,59 @@ export function rowErrors(problems: Problems, field: string, rows: number, text:
   return Array.from({ length: rows }, (_, i) => text(problems[`${field}.${i}`]));
 }
 
+/**
+ * Why a definition is left out, as a short sentence in the user's language ("Redirect URI 2
+ * must use https"): from the server's text and the form's own checks (appsForm's
+ * problemSummary).
+ */
+export function useProblemSummary() {
+  const { t } = useUI();
+  return (raw: string, local: Problems, sections: Record<string, string[]>) => {
+    const s = problemSummary(raw, local, sections);
+    return t(`admin.apps.problem.${s.key}`, {
+      n: String(s.n ?? ""),
+      section: s.section ? t(`admin.apps.sec.${s.section}`) : "",
+    });
+  };
+}
+
+/** The grid two fields sit side by side in (one column on a phone). */
+export const formGrid = "grid grid-cols-1 gap-4 md:grid-cols-2";
+
+/** A muted note with an icon: why something is read-only. */
+export function AppsNote({ icon = "lock", children }: { icon?: "lock" | "info"; children: ReactNode }) {
+  return (
+    <p className="m-0 flex items-start gap-2 text-[0.8125rem] text-muted-foreground">
+      <Icon name={icon} size={16} className="mt-0.5 shrink-0" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** A list's first cell: the display name over its ID (mono, muted). */
+export function NameCell({ name, id }: { name?: string; id: string }) {
+  return (
+    <span className="flex min-w-36 flex-col leading-snug max-md:min-w-0 max-md:items-start">
+      <span className="break-words">{name || id}</span>
+      {name && name !== id && (
+        <span className="block max-w-72 truncate font-mono text-xs font-normal text-muted-foreground max-md:max-w-[55vw]" title={id}>
+          {id}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A table cell's pills on one row (BadgeList shows three, then "+N"). */
+export function PillRow({ children }: { children: ReactNode }) {
+  return <span className="block [&>span]:flex-nowrap">{children}</span>;
+}
+
 /** Source and status badges: the config file (with a lock) or the database, and "Not in use". */
 export function EntityBadges({ source, problem, dirty }: { source: string; problem?: string; dirty?: boolean }) {
   const { t } = useUI();
   return (
-    <span className="gh-admin-apps-badges">
+    <span className="flex flex-wrap items-center gap-1.5">
       <SourceCell source={source} />
       {problem ? <Badge tone="danger">{t("admin.entities.not_in_use")}</Badge> : <Badge tone="success">{t("admin.apps.status.active")}</Badge>}
       {dirty && <Badge tone="warning">{t("admin.apps.unsaved")}</Badge>}
@@ -46,38 +109,28 @@ export function EntityBadges({ source, problem, dirty }: { source: string; probl
   );
 }
 
-/** Why a definition is read-only here, or why it is left out (its problem, in the server's words). */
-export function EntityNotes({ source, problem, kind }: { source: string; problem?: string; kind: "client" | "resource" | "role" }) {
-  const { t, session } = useUIConsole();
+/**
+ * Why a definition is read-only here, or why it is left out: a sentence first (summary),
+ * the server's own words under it in small mono text.
+ */
+export function EntityNotes({ source, problem, summary, kind }: { source: string; problem?: string; summary?: string; kind: "client" | "resource" | "role" }) {
+  const { t } = useUI();
+  const { session } = useConsole();
   return (
     <>
       {problem && (
-        <div className="gh-alert gh-alert-error" role="alert">
-          <p>{t("admin.entities.problem")}</p>
-          <p className="gh-admin-mono">{problem}</p>
+        <div className="flex items-start gap-2.5 rounded-xl border border-destructive/25 bg-danger px-3.5 py-3 text-danger-foreground" role="alert">
+          <Icon name="alert" className="mt-0.5 shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <p className="m-0 font-medium">{summary ?? t("admin.apps.problem.other")}</p>
+            <p className="m-0 text-[0.8125rem]">{t("admin.entities.problem")}</p>
+            <p className="m-0 font-mono text-xs break-words whitespace-pre-wrap opacity-90">{problem}</p>
+          </div>
         </div>
       )}
-      {source === "config" ? (
-        <p className="gh-admin-apps-note">
-          <Icon name="lock" size={16} />
-          <span>{t(`admin.apps.${kind}.config_note`)}</span>
-        </p>
-      ) : (
-        !session.runtime_config && (
-          <p className="gh-admin-apps-note">
-            <Icon name="info" size={16} />
-            <span>{t("admin.apps.runtime_off_note")}</span>
-          </p>
-        )
-      )}
+      {source === "config" ? <AppsNote>{t(`admin.apps.${kind}.config_note`)}</AppsNote> : !session.runtime_config && <AppsNote icon="info">{t("admin.apps.runtime_off_note")}</AppsNote>}
     </>
   );
-}
-
-function useUIConsole() {
-  const { t } = useUI();
-  const { session } = useConsole();
-  return { t, session };
 }
 
 /** Who changed a runtime definition last, and when: "Last changed 09:30 by maya@acme.com". */
@@ -157,13 +210,9 @@ export function AccessFields({
   return (
     <>
       <RadioCards legend={legend} value={shown} onChange={choose} options={options} disabled={disabled} />
-      {text(problems[prefix]) && (
-        <p className="gh-admin-field-error" role="alert">
-          {text(problems[prefix])}
-        </p>
-      )}
+      <ProblemLine>{text(problems[prefix])}</ProblemLine>
       {shown === "listed" && (
-        <div className="gh-admin-apps-grid">
+        <div className={formGrid}>
           <ChipsField label={t("admin.apps.access.emails")} values={value?.emails ?? []} onChange={set("emails")} placeholder={t("admin.apps.access.emails_ph")} error={text(problems[`${prefix}.emails`])} disabled={disabled} />
           <ChipsField label={t("admin.col.domains")} values={value?.domains ?? []} onChange={set("domains")} placeholder={t("admin.apps.access.domains_ph")} error={text(problems[`${prefix}.domains`])} disabled={disabled} />
           <ChipsField
@@ -191,6 +240,21 @@ export function AccessFields({
   );
 }
 
+/** A problem that belongs to a group of controls rather than one field (an alert); nothing without one. */
+export function ProblemLine({ children }: { children?: ReactNode }) {
+  if (!children) return null;
+  return (
+    <p className="m-0 text-[0.8125rem] text-destructive" role="alert">
+      {children}
+    </p>
+  );
+}
+
+/** Muted help text under a section (a paragraph, not tied to one field). */
+export function SectionHint({ children }: { children: ReactNode }) {
+  return <p className="m-0 text-[0.8125rem] text-muted-foreground">{children}</p>;
+}
+
 /**
  * The definition as JSON: the whole of it, including what the form doesn't show. Editing
  * it changes the same draft the form edits; text that isn't a JSON object is reported and
@@ -213,14 +277,14 @@ export function JsonView<T extends object>({ spec, onChange, readOnly, onValidit
   }, [spec]);
   useEffect(() => () => onValidity(true), []);
   return (
-    <div className="gh-admin-field">
-      <label htmlFor="apps-json">{t("admin.entities.definition")}</label>
-      <span id="apps-json-hint" className="gh-admin-hint">
-        {t(readOnly ? "admin.apps.json.read_only" : "admin.apps.json.hint")}
-      </span>
-      <textarea
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Label htmlFor="apps-json" className="text-sm leading-snug font-semibold">
+        {t("admin.entities.definition")}
+      </Label>
+      <Hint id="apps-json-hint">{t(readOnly ? "admin.apps.json.read_only" : "admin.apps.json.hint")}</Hint>
+      <Textarea
         id="apps-json"
-        className="gh-input gh-admin-code gh-admin-apps-json"
+        className={cn("min-h-96 resize-y bg-input-background font-mono text-[0.8125rem] leading-relaxed [field-sizing:fixed]", readOnly && "bg-muted")}
         rows={24}
         value={text}
         readOnly={readOnly}
@@ -241,18 +305,36 @@ export function JsonView<T extends object>({ spec, onChange, readOnly, onValidit
           }
         }}
       />
-      {err && (
-        <span id="apps-json-err" className="gh-admin-field-error">
-          {err}
-        </span>
-      )}
+      {err && <FieldError id="apps-json-err">{err}</FieldError>}
     </div>
   );
 }
 
 /**
+ * An editor's settings: the section list beside the form (above it, scrolling sideways, on a
+ * phone). The form's controls keep clear of the sticky save bar when focused.
+ */
+export function EditorLayout({ label, sections, children }: { label: string; sections: SectionItem[]; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[11.5rem_minmax(0,1fr)] md:gap-6">
+      <div className="min-w-0 max-md:sticky max-md:top-14 max-md:z-[4] max-md:-mx-4 max-md:bg-background max-md:px-4 max-md:py-1 md:sticky md:top-18">
+        <SectionNav label={label} sections={sections} />
+      </div>
+      <div className="flex min-w-0 flex-col gap-4 [&_input]:scroll-mb-32 [&_textarea]:scroll-mb-32 [&_button]:scroll-mb-32">{children}</div>
+    </div>
+  );
+}
+
+/** The on/off rows of a section, one under another (the first without its top rule). */
+export function ToggleRows({ children }: { children: ReactNode }) {
+  return <div className="flex flex-col [&>*:first-child]:border-t-0 [&>*:first-child]:pt-0">{children}</div>;
+}
+
+/**
  * The bar under a long form: who changed it last (and the audit history), how many settings
- * changed and how many problems are left, Discard and Save. Sticky at the bottom of the view.
+ * changed and how many problems are left, Discard and Save. It sits after the form, and
+ * sticks to the bottom of the window only while there are unsaved changes, so it never
+ * covers the form while you only read it.
  */
 export function SaveBar({
   changed,
@@ -280,13 +362,21 @@ export function SaveBar({
   const { t } = useUI();
   const status = [changed ? t("admin.apps.changes", { n: String(changed) }) : t("admin.apps.no_changes"), errors ? t("admin.apps.errors", { n: String(errors) }) : ""].filter(Boolean).join(" · ");
   return (
-    <div className="gh-admin-apps-savebar" role="region" aria-label={t("admin.apps.save_region")}>
+    <div
+      className={cn("z-[5] flex flex-col gap-2 rounded-xl border bg-card px-4 py-3 shadow-panel max-md:px-3 max-md:py-2.5", (changed > 0 || !!err) && "sticky bottom-3 shadow-dialog max-md:bottom-2")}
+      role="region"
+      aria-label={t("admin.apps.save_region")}
+    >
       <ActionError err={err} />
-      <div className="gh-admin-apps-savebar-row">
-        {changedBy && <span className="gh-admin-muted gh-admin-apps-savebar-by">{changedBy}</span>}
-        {history && <a href={history}>{t("admin.apps.history")}</a>}
-        <span className="gh-admin-grow" />
-        <span className={errors ? "gh-admin-apps-savebar-status gh-admin-field-error" : "gh-admin-apps-savebar-status gh-admin-muted"} aria-live="polite">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {changedBy && <span className="text-[0.8125rem] text-muted-foreground max-md:hidden">{changedBy}</span>}
+        {history && (
+          <a href={history} className="text-[0.8125rem]">
+            {t("admin.apps.history")}
+          </a>
+        )}
+        <span className="min-w-0 flex-1 max-md:hidden" />
+        <span className={cn("text-[0.8125rem] max-md:flex-[1_0_100%]", errors ? "text-destructive" : "text-muted-foreground")} aria-live="polite">
           {status}
         </span>
         {!hideDiscard && (
@@ -381,8 +471,8 @@ export function EntityToolbar({
 /** The source column: a lock beside the config file's. */
 export function SourceCell({ source }: { source: string }) {
   return source === "config" ? (
-    <span className="gh-admin-apps-lock">
-      <Icon name="lock" size={14} />
+    <span className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground">
+      <Icon name="lock" size={14} className="shrink-0" />
       <SourceBadge source={source} />
     </span>
   ) : (
@@ -390,12 +480,16 @@ export function SourceCell({ source }: { source: string }) {
   );
 }
 
-/** The status column: in use, or left out with the server's reason. */
-export function StatusCell({ problem }: { problem?: string }) {
+/**
+ * The status column: Active, or Not in use with why under it as a short sentence (summary),
+ * the server's words in its title.
+ */
+export function StatusCell({ problem, summary }: { problem?: string; summary?: string }) {
   const { t } = useUI();
   return problem ? (
-    <span title={problem}>
+    <span className="flex flex-col items-start gap-0.5 max-md:items-end" title={problem}>
       <Badge tone="danger">{t("admin.entities.not_in_use")}</Badge>
+      {summary && <Muted className="block max-w-56 text-xs whitespace-normal max-md:text-end">{summary}</Muted>}
     </span>
   ) : (
     <Badge tone="success">{t("admin.apps.status.active")}</Badge>
