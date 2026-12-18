@@ -17,6 +17,7 @@ import {
   Pending,
   Select,
   Toggle,
+  useFormat,
   useList,
   useLoad,
   type Column,
@@ -29,7 +30,7 @@ const revokedReasons = ["revoked_by_admin", "revoked_by_user", "user_disabled", 
 
 /** Every grant (consent and the refresh tokens apps hold), filtered by user and client, with revoke. */
 export function Grants() {
-  const { t, fmt, locale } = useUI();
+  const { t, fmt } = useUI();
   const { api: admin, can } = useConsole();
   const api = usePeopleApi();
   const route = useRoute();
@@ -68,7 +69,7 @@ export function Grants() {
     const h = setTimeout(() => list.setFilters({ q: text.trim() }), 200);
     return () => clearTimeout(h);
   }, [text]);
-  const n = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const format = useFormat();
   const reason = (r?: string) => (r && revokedReasons.includes(r) ? t(`admin.people.reason.${r}`) : r);
   const status = (g: GrantRow) => {
     if (g.revoked_at)
@@ -113,15 +114,13 @@ export function Grants() {
     ...(clients.data ?? []).map((c) => ({ value: c.client_id, label: c.name && c.name !== c.client_id ? `${c.name} (${c.client_id})` : c.client_id })),
     ...(f.client && !(clients.data ?? []).some((c) => c.client_id === f.client) ? [{ value: f.client, label: f.client }] : []),
   ];
-  const countText = counts
-    ? f.revoked
-      ? t("admin.people.grants_count_revoked", { n: n.format(counts.all), revoked: n.format(counts.revoked) })
-      : t("admin.people.grants_count", { n: n.format(counts.all) })
-    : undefined;
   return (
     <>
       <PageHeader title={t("admin.nav.grants")} subtitle={t("admin.people.grants_subtitle")} />
-      <ListToolbar search={{ label: t("admin.people.grants_search"), placeholder: t("admin.people.grants_search_placeholder"), value: text, onChange: setText, onSubmit: () => list.setFilters({ q: text.trim() }) }} count={countText}>
+      <ListToolbar search={{ label: t("admin.people.grants_search"), placeholder: t("admin.people.grants_search_placeholder"), value: text, onChange: setText, onSubmit: () => list.setFilters({ q: text.trim() }) }} count={counts?.all}
+        noun="grants"
+        note={counts && f.revoked ? format.count(counts.revoked, "revoked") : undefined}
+      >
         <div className="gh-admin-people-toolbar-select">
           <Select label={t("admin.col.client")} hideLabel value={f.client} onChange={(client) => list.setFilters({ client })} options={clientOptions} />
         </div>

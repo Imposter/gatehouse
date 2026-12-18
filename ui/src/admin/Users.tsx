@@ -31,7 +31,7 @@ export { UserDetail } from "./UserDetail";
 
 /** Users: a page at a time from the server, searched and filtered (in the hash), and invite. */
 export function Users() {
-  const { t, locale } = useUI();
+  const { t } = useUI();
   const { can, session } = useConsole();
   const api = usePeopleApi();
   const route = useRoute();
@@ -70,7 +70,6 @@ export function Users() {
 
   const names = useMemo(() => new Map(upstreams.map((u) => [u.id, u.name])), [upstreams]);
   const upstreamName = useUpstreamName();
-  const n = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const filtered = !!(f.q || f.status || f.upstream);
   const mfaText = (u: UserRow) => {
     const k = mfaKind(u.mfa);
@@ -116,7 +115,8 @@ export function Users() {
         <div className="gh-admin-people-stack">
           <ListToolbar
             search={{ label: t("admin.people.search_users"), placeholder: t("admin.people.search_placeholder"), value: text, onChange: setText, onSubmit: () => list.setFilters({ q: text.trim() }) }}
-            count={list.total !== undefined ? t("admin.people.users_count", { n: n.format(list.total) }) : undefined}
+            count={list.total}
+            noun="users"
           >
             <FilterChips label={t("admin.col.status")} value={f.status} onChange={(status) => list.setFilters({ status })} options={statusOptions} />
             <div className="gh-admin-people-toolbar-select">

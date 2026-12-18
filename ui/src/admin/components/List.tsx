@@ -1,44 +1,68 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, type FormEvent, type ReactNode } from "react";
 import { useUI } from "../../App";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
+import { countText, formatNumber, type CountNoun } from "../format";
 import { pageRange } from "../listMath";
-import { EmptyState } from "./basics";
+import { buttonClass, EmptyState } from "./basics";
+import { Icon } from "./Icon";
 
 // The list pattern: ListToolbar (search, FilterChips, a count) above a DataTable, a Pager
 // under it, and an EmptyState when nothing matches.
 
 /**
  * The row above a list: a search box (live, or on Enter with onSubmit), any filters
- * (children), and the result count at the end (a polite live region).
+ * (children), and the result count at the end ("6 clients", a polite live region). count is
+ * the number and noun what it counts; note is muted text after it ("3 revoked or expired").
  */
 export function ListToolbar({
   search,
   children,
   count,
+  noun,
+  note,
 }: {
   search?: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; onSubmit?: () => void };
   children?: ReactNode;
-  count?: ReactNode;
+  /** How many there are; left out while unknown. */
+  count?: number;
+  /** What count counts (admin.count.<noun>); needed with count. */
+  noun?: CountNoun;
+  note?: ReactNode;
 }) {
+  const { t, locale } = useUI();
   const id = useId();
   const submit = (e: FormEvent) => {
     e.preventDefault();
     search?.onSubmit?.();
   };
   return (
-    <div className="gh-admin-toolbar">
+    <div className="flex flex-wrap items-center gap-2.5">
       {search && (
-        <form role="search" className="gh-admin-toolbar-search" onSubmit={submit}>
-          <label htmlFor={id} className="gh-admin-sr">
+        <form role="search" className="relative m-0 flex-[1_0_100%] md:flex-[0_1_18.75rem]" onSubmit={submit}>
+          <label htmlFor={id} className="sr-only">
             {search.label}
           </label>
-          <input id={id} className="gh-input" type="search" value={search.value} placeholder={search.placeholder ?? search.label} onChange={(e) => search.onChange(e.target.value)} />
+          <Icon name="search" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            id={id}
+            type="search"
+            className="bg-input-background ps-9 [&::-webkit-search-cancel-button]:hidden"
+            value={search.value}
+            placeholder={search.placeholder ?? search.label}
+            onChange={(e) => search.onChange(e.target.value)}
+          />
         </form>
       )}
       {children}
-      <span className="gh-admin-grow" />
-      {count !== undefined && (
-        <span className="gh-admin-toolbar-count" aria-live="polite">
-          {count}
+      <span className="min-w-0 flex-1" />
+      {(count !== undefined || note) && (
+        <span className="text-[0.8125rem] whitespace-nowrap text-muted-foreground tabular-nums" aria-live="polite">
+          {count !== undefined && noun && countText(t, count, noun, locale)}
+          {count !== undefined && noun && note ? " · " : null}
+          {note}
         </span>
       )}
     </div>
@@ -57,12 +81,22 @@ export function FilterChips<V extends string>({
   value: V;
   onChange: (v: V) => void;
 }) {
+  const { locale } = useUI();
   return (
-    <div className="gh-admin-filterchips" role="group" aria-label={label}>
+    <div className="flex max-w-full gap-2 overflow-x-auto [scrollbar-width:none] md:flex-wrap" role="group" aria-label={label}>
       {options.map((o) => (
-        <button key={o.value} type="button" className="gh-admin-filterchip" aria-pressed={value === o.value} onClick={() => onChange(o.value)}>
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border-strong bg-card px-3 text-[0.8125rem] whitespace-nowrap text-foreground transition-colors outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50",
+            "aria-pressed:border-primary aria-pressed:bg-bg-accent aria-pressed:font-medium aria-pressed:text-primary",
+          )}
+        >
           {o.label}
-          {o.count !== undefined && <span className="gh-admin-filterchip-count">{o.count}</span>}
+          {o.count !== undefined && <span className="text-muted-foreground tabular-nums [[aria-pressed=true]>&]:text-primary">{formatNumber(o.count, locale)}</span>}
         </button>
       ))}
     </div>
@@ -73,22 +107,38 @@ export function FilterChips<V extends string>({
 export interface Column<T> {
   key: string;
   header: ReactNode;
+  /** The cell. Nothing (undefined, null, "") shows a muted "—". */
   cell: (row: T) => ReactNode;
   /** A share of the width: xs 8%, s 14%, m 20%, l 34%; the rest share what's left. */
   width?: "xs" | "s" | "m" | "l";
-  /** Numbers and row actions sit at the end. */
+  /** Row actions sit at the end (and never wrap). */
   align?: "end";
+  /** A number: at the end, tabular figures, one line. */
+  numeric?: boolean;
+  /**
+   * One line, never wrapped or clipped: status pills, dates, actions. On by default for
+   * align "end", numeric, an srHeader, and keys status, state, actions, when, created, updated.
+   */
+  nowrap?: boolean;
+  /** Long text cut to one line with an ellipsis; this gives the whole text for its title. */
+  truncate?: (row: T) => string | undefined;
   /** Left out at phone width (secondary detail). */
   hideOnPhone?: boolean;
   /** A screen-reader-only header (an actions column). */
   srHeader?: boolean;
 }
 
+const widths = { xs: "w-[8%]", s: "w-[14%]", m: "w-[20%]", l: "w-[34%]" };
+const nowrapKeys = /^(status|state|actions?|when|time|created|updated|last_.*|.*_at)$/;
+
+const isEmpty = (v: ReactNode) => v === undefined || v === null || v === "" || v === false;
+
 /**
- * A table of typed rows. rowKey gives each row's ID; rowHref makes the row header a link
- * there; empty shows when there are no rows; selection adds a checkbox column (selected IDs
- * and their setter, with rowLabel naming each row for its checkbox). At phone width each row
- * becomes a card with its column names beside the values.
+ * A table of typed rows (shadcn's Table), scrolling sideways inside its panel rather than
+ * clipping. rowKey gives each row's ID; rowHref makes the row header a link there; empty
+ * shows when there are no rows; selection adds a checkbox column (selected IDs and their
+ * setter, with rowLabel naming each row for its checkbox). At phone width each row becomes
+ * a card with its column names beside the values.
  */
 export function DataTable<T>({
   caption,
@@ -122,69 +172,104 @@ export function DataTable<T>({
     else s.delete(k);
     selection.onChange(s);
   };
+  const end = (c: Column<T>) => c.align === "end" || c.numeric;
+  const nowrap = (c: Column<T>) => c.nowrap ?? (end(c) || c.srHeader || nowrapKeys.test(c.key));
   const cls = (c: Column<T>) =>
-    [c.width ? `gh-admin-col-${c.width}` : "", c.align === "end" ? "gh-admin-end" : "", c.hideOnPhone ? "gh-admin-phone-hide" : ""].filter(Boolean).join(" ") || undefined;
+    cn(
+      c.width && widths[c.width],
+      end(c) && "text-end",
+      c.numeric && "tabular-nums",
+      nowrap(c) ? "whitespace-nowrap" : "whitespace-normal break-words",
+      c.hideOnPhone && "max-md:hidden",
+    );
+  // At phone width: the header row hides and each row is a card of label–value lines.
+  const phoneCell = "max-md:flex max-md:w-auto max-md:max-w-none max-md:items-center max-md:justify-between max-md:gap-3 max-md:border-0 max-md:px-0 max-md:py-1 max-md:text-end";
+  const phoneLabel = "max-md:before:shrink-0 max-md:before:text-start max-md:before:text-[0.8125rem] max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]";
+  const content = (c: Column<T>, r: T) => {
+    const v = c.cell(r);
+    if (isEmpty(v)) return <span className="text-muted-foreground">—</span>;
+    if (c.truncate) {
+      return (
+        <span className="block max-w-80 min-w-0 truncate max-md:max-w-[60vw]" title={c.truncate(r)}>
+          {v}
+        </span>
+      );
+    }
+    return v;
+  };
   return (
-    <div className="gh-admin-tablewrap">
-      <table className="gh-admin-table">
-        <caption className="gh-admin-sr">{caption}</caption>
-        <thead>
-          <tr>
+    <div data-gh-table className="min-w-0 [&>[data-slot=table-container]]:overflow-x-auto">
+      <Table className="max-md:block">
+        <caption className="sr-only">{caption}</caption>
+        <TableHeader className="bg-surface-sunken max-md:sr-only">
+          <TableRow className="border-border-subtle hover:bg-transparent">
             {selection && (
-              <th scope="col" className="gh-admin-col-check">
-                <input
-                  type="checkbox"
+              <TableHead className="w-11 ps-4 pe-0">
+                <Checkbox
                   aria-label={t("admin.list.select_all")}
-                  checked={!!all}
-                  ref={(el) => {
-                    if (el) el.indeterminate = !!some;
-                  }}
-                  onChange={(e) => selection.onChange(e.target.checked ? new Set([...selection.selected, ...keys]) : new Set([...selection.selected].filter((k) => !keys.includes(k))))}
+                  checked={all ? true : some ? "indeterminate" : false}
+                  onCheckedChange={(on) =>
+                    selection.onChange(on === true ? new Set([...selection.selected, ...keys]) : new Set([...selection.selected].filter((k) => !keys.includes(k))))
+                  }
                 />
-              </th>
+              </TableHead>
             )}
             {columns.map((c) => (
-              <th key={c.key} scope="col" className={cls(c)}>
-                {c.srHeader ? <span className="gh-admin-sr">{c.header}</span> : c.header}
-              </th>
+              <TableHead key={c.key} scope="col" className={cn("h-10 px-4 text-xs font-medium text-muted-foreground first:ps-4", cls(c), "whitespace-nowrap")}>
+                {c.srHeader ? <span className="sr-only">{c.header}</span> : c.header}
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody className="max-md:block">
           {rows.map((r, i) => {
             const k = keys[i];
             const href = rowHref?.(r);
+            const sel = selection?.selected.has(k);
             return (
-              <tr key={k} aria-selected={selection ? selection.selected.has(k) : undefined}>
+              <TableRow
+                key={k}
+                aria-selected={selection ? sel : undefined}
+                data-state={sel ? "selected" : undefined}
+                className="border-border-subtle data-[state=selected]:bg-bg-accent max-md:block max-md:px-4 max-md:py-2.5 max-md:hover:bg-transparent"
+              >
                 {selection && (
-                  <td className="gh-admin-col-check">
-                    <input type="checkbox" aria-label={t("admin.list.select_row", { name: rowLabel?.(r) ?? k })} checked={selection.selected.has(k)} onChange={(e) => toggle(k, e.target.checked)} />
-                  </td>
+                  <TableCell className={cn("w-11 ps-4 pe-0", phoneCell)}>
+                    <Checkbox aria-label={t("admin.list.select_row", { name: rowLabel?.(r) ?? k })} checked={!!sel} onCheckedChange={(on) => toggle(k, on === true)} />
+                  </TableCell>
                 )}
                 {columns.map((c, j) => {
-                  const v = c.cell(r);
                   const label = typeof c.header === "string" && !c.srHeader ? c.header : undefined;
-                  return j === 0 ? (
-                    <th key={c.key} scope="row" className={cls(c)} data-label={label}>
-                      {href ? (
-                        <a className="gh-admin-rowlink" href={href}>
-                          {v}
-                        </a>
-                      ) : (
-                        v
-                      )}
-                    </th>
-                  ) : (
-                    <td key={c.key} className={cls(c)} data-label={label}>
+                  const v = content(c, r);
+                  if (j === 0) {
+                    return (
+                      <th
+                        key={c.key}
+                        scope="row"
+                        className={cn("p-2 px-4 text-start align-middle font-medium text-foreground", cls(c), phoneCell, "max-md:justify-start max-md:text-start max-md:text-[0.9375rem]")}
+                        data-label={label}
+                      >
+                        {href ? (
+                          <a className="gh-admin-rowlink font-semibold text-primary" href={href}>
+                            {v}
+                          </a>
+                        ) : (
+                          v
+                        )}
+                      </th>
+                    );
+                  }
+                  return (
+                    <TableCell key={c.key} className={cn("px-4 py-2.5", cls(c), phoneCell, label && phoneLabel, "max-md:whitespace-normal")} data-label={label}>
                       {v}
-                    </td>
+                    </TableCell>
                   );
                 })}
-              </tr>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }
@@ -204,25 +289,24 @@ export interface PagerProps {
   busy?: boolean;
 }
 
-/** "1–50 of 1,284", with Newer and Older (cursor paging). Hidden when there is one page. */
+/** "1–50 of 1,284", with Newer and Older (cursor paging); the buttons only when there is another page. */
 export function Pager(p: PagerProps) {
   const { t, locale } = useUI();
-  const [n] = useState(() => new Intl.NumberFormat(locale));
   if (!p.hasNewer && !p.hasOlder && p.count === 0) return null;
   const r = pageRange(p.index, p.size, p.count, p.total);
-  const text =
-    r.total !== undefined
-      ? t("admin.pager.range", { from: n.format(r.from), to: n.format(r.to), total: n.format(r.total) })
-      : t("admin.pager.range_open", { from: n.format(r.from), to: n.format(r.to) });
+  const n = (x: number) => formatNumber(x, locale);
+  const text = r.total !== undefined ? t("admin.pager.range", { from: n(r.from), to: n(r.to), total: n(r.total) }) : t("admin.pager.range_open", { from: n(r.from), to: n(r.to) });
   return (
-    <nav className="gh-admin-pager" aria-label={t("admin.pager.label")}>
-      <span aria-live="polite">{text}</span>
+    <nav className="flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] text-muted-foreground" aria-label={t("admin.pager.label")}>
+      <span aria-live="polite" className="tabular-nums">
+        {text}
+      </span>
       {(p.hasNewer || p.hasOlder) && (
-        <span className="gh-admin-pager-buttons">
-          <button type="button" className="gh-button gh-button-small" disabled={!p.hasNewer || p.busy} onClick={p.onNewer}>
+        <span className="flex gap-2">
+          <button type="button" className={buttonClass("secondary", true)} disabled={!p.hasNewer || p.busy} onClick={p.onNewer}>
             {t("admin.newer")}
           </button>
-          <button type="button" className="gh-button gh-button-small" disabled={!p.hasOlder || p.busy} onClick={p.onOlder}>
+          <button type="button" className={buttonClass("secondary", true)} disabled={!p.hasOlder || p.busy} onClick={p.onOlder}>
             {t("admin.older")}
           </button>
         </span>

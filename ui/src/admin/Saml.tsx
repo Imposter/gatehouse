@@ -104,7 +104,8 @@ export function Saml({ id }: { id?: string }) {
       </Panel>
       <ListToolbar
         search={{ label: t("admin.apps.saml.search"), value: query.q ?? "", onChange: (v) => replaceHash(linkWith({ q: v.trim() ? v : undefined }, "saml")) }}
-        count={t("admin.apps.count", { n: String(rows.length), what: t("admin.apps.saml.sps") })}
+        count={rows.length}
+        noun="service_providers"
       />
       <Panel flush>
         <DataTable
