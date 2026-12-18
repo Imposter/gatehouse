@@ -53,37 +53,38 @@ Colours are pairs that pass WCAG AA (4.5:1) in the default theme, light and dark
 | --- | --- | --- |
 | `font-family`, `font-heading` | Inter, then `system-ui` | Text and headings |
 | `font-mono` | `ui-monospace`, Menlo | IDs, URLs, JSON |
+| `font-brand` | Iowan Old Style, Palatino, then Georgia | The product name beside the logo: the console's sidebar, and the sign-in card when the theme has no logo |
 | `font-size` | `16px` | The sign-in pages' base size (the console uses 14px) |
-| `color-bg` | `#f6f7f9` / `#0d0f13` | The page behind cards and panels |
-| `color-bg-accent` | `#eceefb` / `#151833` | The soft glow at the top of the sign-in pages |
-| `color-surface` | `#ffffff` / `#15181e` | Cards, panels, the console's sidebar and top bar |
-| `color-surface-sunken` | `#f8f9fb` / `#111318` | Table headers, read-only inputs, dialog footers |
-| `color-input` | `#ffffff` / `#111318` | Input backgrounds |
-| `color-text` | `#16181d` / `#e7e9ee` | Text |
-| `color-text-soft` | `#3a3f4a` / `#c3c8d1` | Navigation and secondary text |
-| `color-muted` | `#5b6270` / `#9aa1ad` | Hints, labels, table headers |
-| `color-border` | `#e3e6eb` / `#262a33` | Card and panel borders |
-| `color-border-subtle` | `#eceef2` / `#1f232b` | Lines between table rows |
-| `color-border-strong` | `#cdd2da` / `#3a3f4a` | Inputs and buttons |
-| `color-primary` | `#4f46e5` / `#8b93ff` | Primary buttons, links, the current item |
-| `color-primary-hover` | `#4338ca` / `#a5abff` | Primary buttons under the pointer |
-| `color-primary-text` | `#ffffff` / `#0d0f13` | Text on `color-primary` |
-| `color-focus` | indigo, 30% | The focus ring |
+| `color-bg` | `#f5f6f4` / `#0e1110` | The page behind cards and panels |
+| `color-bg-accent` | `#e9f0eb` / `#132620` | The soft glow at the top of the sign-in pages |
+| `color-surface` | `#ffffff` / `#151a18` | Cards, panels, the console's sidebar and top bar |
+| `color-surface-sunken` | `#f8f9f7` / `#111513` | Table headers, read-only inputs, dialog footers |
+| `color-input` | `#ffffff` / `#111513` | Input backgrounds |
+| `color-text` | `#161a18` / `#e8eae6` | Text |
+| `color-text-soft` | `#3a403c` / `#c5cbc7` | Navigation and secondary text |
+| `color-muted` | `#5a625e` / `#9aa39f` | Hints, labels, table headers |
+| `color-border` | `#e2e5e0` / `#27302c` | Card and panel borders |
+| `color-border-subtle` | `#eceeea` / `#1e2421` | Lines between table rows |
+| `color-border-strong` | `#cbd1ca` / `#3a433f` | Inputs and buttons |
+| `color-primary` | `#1f5c4a` / `#86c7ad` | Primary buttons, links, the current item |
+| `color-primary-hover` | `#174a3b` / `#a0d6c0` | Primary buttons under the pointer |
+| `color-primary-text` | `#ffffff` / `#0e1110` | Text on `color-primary` |
+| `color-focus` | green, 30% | The focus ring |
 | `color-danger` | `#b42318` / `#f97066` | Destructive buttons, field errors |
-| `color-danger-solid-text` | `#ffffff` / `#0d0f13` | Text on a solid danger button |
+| `color-danger-solid-text` | `#ffffff` / `#0e1110` | Text on a solid danger button |
 | `color-success-bg`, `color-success-text` | `#e7f6ee` `#067647` / `#0f2a1e` `#6ce9a6` | Status: active, delivered |
 | `color-danger-bg`, `color-danger-text` | `#fef3f2` `#b42318` / `#2d1513` `#fda29b` | Status: disabled, failed; inline errors |
 | `color-warning-bg`, `color-warning-text` | `#fef4e6` `#93370d` / `#2e2113` `#fec84b` | Status: locked, unverified; warnings, secrets shown once |
-| `color-neutral-bg`, `color-neutral-text` | `#eff1f4` `#4b5361` / `#1f232b` `#c3c8d1` | Status: configuration file, revoked; chips |
+| `color-neutral-bg`, `color-neutral-text` | `#eff1ee` `#4b534f` / `#1e2421` `#c5cbc7` | Status: configuration file, revoked; chips |
 | `color-info-bg`, `color-info-text` | `#eff8ff` `#175cd3` / `#0f2540` `#84caff` | Status: impersonated, informational |
 | `color-accent-bg`, `color-accent-text` | from `color-primary` | The current navigation item, selected rows and chips, avatars. Not set by the default theme: the UI mixes them from `color-primary`, so a theme that changes only its primary colour gets matching tints. Set them to override. |
-| `color-inverse-bg`, `color-inverse-text`, `color-inverse-link` | `#16181d` `#f6f7f9` `#a5b4fc` / `#2a2f3a` `#e7e9ee` `#a5b4fc` | Toasts |
+| `color-inverse-bg`, `color-inverse-text`, `color-inverse-link` | `#161a18` `#f5f6f4` `#9fd3bd` / `#2a322e` `#e8eae6` `#9fd3bd` | Toasts |
 | `radius` | `16px` | Sign-in cards and dialogs |
 | `radius-panel` | `12px` | Console panels, menus, toasts |
 | `radius-control` | `8px` | Buttons and inputs |
 | `card-width` | `25rem` | The sign-in card |
 | `shadow`, `shadow-panel`, `shadow-dialog` | soft, 1px, raised | Cards; panels; dialogs, menus and toasts |
-| `logo-height` | `40px` | The logo on the sign-in card |
+| `logo-height` | `48px` | The logo on the sign-in card |
 
 The status tones are text-on-tint pairs: the `-text` colour is for text on the `-bg` tint
 (badges such as "Active" or "Locked"), and the text always names the state, so colour
@@ -94,7 +95,7 @@ only repeats it.
 Account emails (confirm your address, reset your password, invitations and security
 notices) go out as plain text with an HTML version. The HTML uses the `ui.theme` theme's
 `color-*` and font tokens. Mail clients ignore stylesheets, so the values are written into
-the email itself, and only plain hex colours (`#4f46e5`) and font lists are used. Any other
+the email itself, and only plain hex colours (`#1f5c4a`) and font lists are used. Any other
 value falls back to the default. The email header shows the name from `passkeys.rp_name`.
 Emails are written in the recipient's language ([Localization](localization.md)), and the
 `ui.theme` theme's `strings` override their messages (the `mail.*` ids) too.
