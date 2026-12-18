@@ -2,6 +2,8 @@
 //
 //	gatehouse serve            run the server
 //	gatehouse check-config     load and validate the config, then exit
+//	gatehouse config get PATH | set PATH VALUE [--string] | set-secret PATH | append PATH VALUE
+//	                 | unset PATH    edit the config file, keeping its comments
 //	gatehouse keygen ALG FILE  write a new signing key (ES256, EdDSA, RS256, PS384, ...)
 //	gatehouse secret           generate a client secret or admin token and print its hash
 //	gatehouse users  list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | unlock ID
@@ -138,7 +140,7 @@ func pickRealm(cfg *config.Config, id string) (*config.Config, error) {
 }
 
 func usage() error {
-	return errors.New("usage: gatehouse [serve|check-config|health|keygen|secret|users|groups|orgs|grants|audit|webhooks|clients|resources|roles|version] [--config FILE] ...")
+	return errors.New("usage: gatehouse [serve|check-config|config|health|keygen|secret|users|groups|orgs|grants|audit|webhooks|clients|resources|roles|version] [--config FILE] ...")
 }
 
 func run(args []string) error {
@@ -168,6 +170,8 @@ func run(args []string) error {
 			fmt.Printf("  %s: issuer %s, %d upstream(s), %d client(s), %d resource(s)\n", r.RealmID(), r.Issuer, len(r.Upstreams), len(r.Clients), len(r.Resources))
 		}
 		return nil
+	case "config":
+		return configCmd(rest, os.Stdin, os.Stdout, os.Stderr)
 	case "keygen":
 		if len(rest) != 2 || strings.HasPrefix(rest[0], "-") || strings.HasPrefix(rest[1], "-") {
 			return fmt.Errorf("usage: gatehouse keygen ALG FILE   (ALG: %v)", keys.Supported)
