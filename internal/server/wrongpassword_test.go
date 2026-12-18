@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-func TestWrongPasswordAlerts(t *testing.T) {
+func TestWrongPasswordNotice(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, accountsYAML+"wrong_password_alerts: {enabled: true, every: 1h}\n")
+	e := newEnv(t, accountsYAML+"passwords: {wrong_password: {notify_user: true}}\n")
 	tok := e.browser().signup("kim@example.com")
 	uid := idtClaims(t, tok.IDToken).Subject
 	if st, _ := e.passwordTry("kim@example.com", "wrong wrong wrong"); st != 401 {
@@ -40,7 +40,7 @@ func TestWrongPasswordAlerts(t *testing.T) {
 	}
 }
 
-func TestWrongPasswordAlertsOff(t *testing.T) {
+func TestWrongPasswordNoticeOff(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, accountsYAML)
 	tok := e.browser().signup("jo@example.com")
@@ -56,9 +56,9 @@ func TestWrongPasswordAlertsOff(t *testing.T) {
 }
 
 // A wrong password that locks the account sends the lock notice, not a second email.
-func TestWrongPasswordAlertsYieldToLockout(t *testing.T) {
+func TestWrongPasswordNoticeYieldToLockout(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, accountsYAML+"wrong_password_alerts: {enabled: true, every: 5m}\nlockout: {max_failures: 3}\n")
+	e := newEnv(t, accountsYAML+"passwords: {wrong_password: {notify_user: true, notify_every: 5m}}\nlockout: {max_failures: 3}\n")
 	e.browser().signup("ash@example.com")
 	for range 3 {
 		e.passwordTry("ash@example.com", "wrong wrong wrong")

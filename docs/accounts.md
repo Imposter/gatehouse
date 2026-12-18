@@ -56,7 +56,7 @@ passkeys.
   too many wrong passwords and codes the owner gets an email; password sign-in waits until
   the lock ends, the owner resets the password, or an admin runs
   `gatehouse users unlock ID`.
-- **Wrong-password alerts** ([`wrong_password_alerts`](configuration.md#wrong-password-alerts),
+- **Wrong-password emails** ([`passwords.wrong_password.notify_user`](configuration.md#wrong-passwords),
   off by default): the owner is emailed when a wrong password is entered for their account,
   at most once an hour.
 
