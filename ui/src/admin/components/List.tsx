@@ -1,4 +1,4 @@
-import { useId, type FormEvent, type ReactNode } from "react";
+import { Fragment, useId, type FormEvent, type ReactNode } from "react";
 import { useUI } from "../../App";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -138,7 +138,8 @@ const isEmpty = (v: ReactNode) => v === undefined || v === null || v === "" || v
  * clipping. rowKey gives each row's ID; rowHref makes the row header a link there; empty
  * shows when there are no rows; selection adds a checkbox column (selected IDs and their
  * setter, with rowLabel naming each row for its checkbox). At phone width each row becomes
- * a card with its column names beside the values.
+ * a card with its column names beside the values. expanded gives a row's details, shown in
+ * a full-width row under it (the row's own button, with aria-expanded, opens and closes it).
  */
 export function DataTable<T>({
   caption,
@@ -149,6 +150,7 @@ export function DataTable<T>({
   rowLabel,
   empty,
   selection,
+  expanded,
 }: {
   /** Names the table for screen readers. */
   caption: string;
@@ -159,6 +161,8 @@ export function DataTable<T>({
   rowLabel?: (row: T) => string;
   empty?: ReactNode;
   selection?: { selected: Set<string>; onChange: (s: Set<string>) => void };
+  /** The row's details when it is open (undefined when closed). */
+  expanded?: (row: T) => ReactNode;
 }) {
   const { t } = useUI();
   if (rows.length === 0) return <>{empty ?? <EmptyState title={t("admin.none")} />}</>;
@@ -226,46 +230,56 @@ export function DataTable<T>({
             const k = keys[i];
             const href = rowHref?.(r);
             const sel = selection?.selected.has(k);
+            const more = expanded?.(r);
             return (
-              <TableRow
-                key={k}
-                aria-selected={selection ? sel : undefined}
-                data-state={sel ? "selected" : undefined}
-                className="border-border-subtle data-[state=selected]:bg-bg-accent max-md:block max-md:px-4 max-md:py-2.5 max-md:hover:bg-transparent"
-              >
-                {selection && (
-                  <TableCell className={cn("w-11 ps-4 pe-0", phoneCell)}>
-                    <Checkbox aria-label={t("admin.list.select_row", { name: rowLabel?.(r) ?? k })} checked={!!sel} onCheckedChange={(on) => toggle(k, on === true)} />
-                  </TableCell>
-                )}
-                {columns.map((c, j) => {
-                  const label = typeof c.header === "string" && !c.srHeader ? c.header : undefined;
-                  const v = content(c, r);
-                  if (j === 0) {
-                    return (
-                      <th
-                        key={c.key}
-                        scope="row"
-                        className={cn("p-2 px-4 text-start align-middle font-medium text-foreground", cls(c), phoneCell, "max-md:justify-start max-md:text-start max-md:text-[0.9375rem]")}
-                        data-label={label}
-                      >
-                        {href ? (
-                          <a className="gh-admin-rowlink font-semibold text-primary" href={href}>
-                            {v}
-                          </a>
-                        ) : (
-                          v
-                        )}
-                      </th>
-                    );
-                  }
-                  return (
-                    <TableCell key={c.key} className={cn("px-4 py-2.5", cls(c), phoneCell, label && phoneLabel, "max-md:whitespace-normal")} data-label={label}>
-                      {v}
+              <Fragment key={k}>
+                <TableRow
+                  aria-selected={selection ? sel : undefined}
+                  data-state={sel ? "selected" : undefined}
+                  data-expanded={!isEmpty(more) || undefined}
+                  className="border-border-subtle data-[expanded=true]:bg-bg-accent/60 data-[state=selected]:bg-bg-accent max-md:block max-md:px-4 max-md:py-2.5 max-md:hover:bg-transparent"
+                >
+                  {selection && (
+                    <TableCell className={cn("w-11 ps-4 pe-0", phoneCell)}>
+                      <Checkbox aria-label={t("admin.list.select_row", { name: rowLabel?.(r) ?? k })} checked={!!sel} onCheckedChange={(on) => toggle(k, on === true)} />
                     </TableCell>
-                  );
-                })}
-              </TableRow>
+                  )}
+                  {columns.map((c, j) => {
+                    const label = typeof c.header === "string" && !c.srHeader ? c.header : undefined;
+                    const v = content(c, r);
+                    if (j === 0) {
+                      return (
+                        <th
+                          key={c.key}
+                          scope="row"
+                          className={cn("p-2 px-4 text-start align-middle font-medium text-foreground", cls(c), phoneCell, "max-md:justify-start max-md:text-start max-md:text-[0.9375rem]")}
+                          data-label={label}
+                        >
+                          {href ? (
+                            <a className="gh-admin-rowlink font-semibold text-primary" href={href}>
+                              {v}
+                            </a>
+                          ) : (
+                            v
+                          )}
+                        </th>
+                      );
+                    }
+                    return (
+                      <TableCell key={c.key} className={cn("px-4 py-2.5", cls(c), phoneCell, label && phoneLabel, "max-md:whitespace-normal", c.hideOnPhone && "max-md:hidden")} data-label={label}>
+                        {v}
+                      </TableCell>
+                    );
+                  })}
+                </TableRow>
+                {!isEmpty(more) && (
+                  <TableRow className="border-border-subtle bg-card hover:bg-transparent max-md:block">
+                    <TableCell colSpan={columns.length + (selection ? 1 : 0)} className="p-0 whitespace-normal max-md:block">
+                      {more}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </Fragment>
             );
           })}
         </TableBody>
