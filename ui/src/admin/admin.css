@@ -1,8 +1,6 @@
-/* The admin console's leftover CSS. The shell and the components (components/) are built
-   with Tailwind on shadcn/ui and need nothing here but the first block. The rest are
-   gh-admin-* classes the pages still write themselves; they go as the pages move to the
-   components (pages/{apps,people,ops}.css likewise). Colours come from the theme's --gh-*
-   tokens (docs/theming.md), so themes and dark mode apply here too. */
+/* The admin console's only plain CSS. The shell, the components and the pages are built
+   with Tailwind on shadcn/ui; this file only hands the page's base element styles back to
+   Tailwind. Colours come from the theme's --gh-* tokens (docs/theming.md). */
 
 /* ---- the console's page --------------------------------------------------------------------- */
 
@@ -39,31 +37,3 @@
     text-underline-offset: 0.2em;
   }
 }
-
-/* ---- classes the pages still use ------------------------------------------------------------ */
-
-.gh-admin-grow { flex: 1 1 auto; min-width: 0; }
-.gh-admin-muted { color: var(--gh-color-muted); }
-.gh-admin-mono { font-family: var(--gh-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 0.8125rem; overflow-wrap: anywhere; }
-.gh-admin-code { font-family: var(--gh-font-mono, ui-monospace, monospace); font-size: 0.8125rem; white-space: pre; overflow: auto; width: 100%; max-height: 40rem; margin: 0; padding: 0.75rem; background: var(--gh-color-surface-sunken); border: 1px solid var(--gh-color-border); border-radius: var(--gh-radius-control); color: var(--gh-color-text); }
-textarea.gh-admin-code { min-height: 10rem; resize: vertical; white-space: pre; }
-.gh-admin-hint { font-size: 0.8125rem; color: var(--gh-color-muted); font-weight: 400; }
-:target, [id] > h2[tabindex="-1"]:focus { scroll-margin-top: 5rem; }
-
-/* A label and a raw gh-input or gh-select the page builds itself (Audit's filters). */
-.gh-admin-field { display: flex; flex-direction: column; gap: 0.375rem; min-width: 0; }
-.gh-admin-field > label { font-size: 0.875rem; font-weight: 600; }
-.gh-admin .gh-input, .gh-admin .gh-select { min-height: 2.25rem; padding-block: 0.375rem; font-size: 0.875rem; width: 100%; }
-.gh-admin textarea.gh-input { min-height: 5rem; resize: vertical; }
-.gh-admin .gh-input[readonly] { background: var(--gh-color-surface-sunken); }
-.gh-admin .gh-input[aria-invalid="true"], .gh-admin .gh-select[aria-invalid="true"] { border-color: var(--gh-color-danger); }
-
-/* A sync error the Directories page writes out (ActionError has its own look). */
-.gh-admin-error:not([data-gh]) { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 0.875rem; border-radius: var(--gh-radius-panel, 12px); background: var(--gh-color-danger-bg); color: var(--gh-color-danger-text); }
-.gh-admin-error-desc { font-size: 0.75rem; opacity: 0.9; white-space: pre-wrap; }
-
-.gh-admin-main .gh-alert { margin: 0; }
-.gh-admin-panel h3 { font-size: 0.875rem; font-weight: 600; margin: 0.5rem 0 0; }
-
-.gh-admin-taglist { list-style: none; display: flex; flex-wrap: wrap; gap: 0.375rem; margin: 0; padding: 0; }
-.gh-admin-taglist li { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 2rem; padding: 0 0.25rem 0 0.625rem; border-radius: 999px; background: var(--gh-color-neutral-bg); color: var(--gh-color-neutral-text); font-size: 0.8125rem; }

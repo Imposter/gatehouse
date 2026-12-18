@@ -499,6 +499,8 @@
   "admin.groups.add_member": "按用户 ID 添加成员",
   "admin.groups.delete": "删除群组",
   "admin.orgs.none": "还没有组织。",
+  "admin.orgs.off": "组织功能已关闭",
+  "admin.orgs.off_body": "要开启，请在 gatehouse.yaml 中设置 organizations.enabled: true，然后重启 Gatehouse。参见文档中的 Organizations。",
   "admin.orgs.create": "新建组织",
   "admin.orgs.members": "成员",
   "admin.orgs.invitations": "邀请",

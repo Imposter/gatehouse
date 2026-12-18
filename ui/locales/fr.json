@@ -518,6 +518,8 @@
   "admin.groups.add_member": "Ajouter un membre par ID utilisateur",
   "admin.groups.delete": "Supprimer le groupe",
   "admin.orgs.none": "Aucune organisation pour l'instant.",
+  "admin.orgs.off": "Les organisations sont désactivées",
+  "admin.orgs.off_body": "Pour les activer, définissez organizations.enabled: true dans gatehouse.yaml, puis redémarrez Gatehouse. Voir Organizations dans la documentation.",
   "admin.orgs.create": "Nouvelle organisation",
   "admin.orgs.members": "Membres",
   "admin.orgs.invitations": "Invitations",

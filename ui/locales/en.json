@@ -518,6 +518,8 @@
   "admin.groups.add_member": "Add a member by user ID",
   "admin.groups.delete": "Delete group",
   "admin.orgs.none": "No organizations yet.",
+  "admin.orgs.off": "Organizations are off",
+  "admin.orgs.off_body": "To turn them on, set organizations.enabled: true in gatehouse.yaml, then restart Gatehouse. See Organizations in the docs.",
   "admin.orgs.create": "New organization",
   "admin.orgs.members": "Members",
   "admin.orgs.invitations": "Invitations",

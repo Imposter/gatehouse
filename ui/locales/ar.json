@@ -594,6 +594,8 @@
   "admin.groups.add_member": "إضافة عضو بمعرّف المستخدم",
   "admin.groups.delete": "حذف المجموعة",
   "admin.orgs.none": "لا توجد مؤسسات بعد.",
+  "admin.orgs.off": "المؤسسات متوقفة",
+  "admin.orgs.off_body": "لتشغيلها، اضبط organizations.enabled: true في gatehouse.yaml، ثم أعد تشغيل Gatehouse. راجع Organizations في الوثائق.",
   "admin.orgs.create": "مؤسسة جديدة",
   "admin.orgs.members": "الأعضاء",
   "admin.orgs.invitations": "الدعوات",
