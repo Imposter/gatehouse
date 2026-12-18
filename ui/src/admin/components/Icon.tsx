@@ -15,7 +15,6 @@ const paths = {
   webhooks: "M13 3 4 14h7l-1 7 9-11h-7z",
   audit: "M9 4h6v4H9zM7 6H5v15h14V6h-2M9 13h6M9 17h4",
   settings: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M16 4v4M10 10v4M18 16v4",
-  brand: "M4 21V9l8-6 8 6v12M9 21v-6a3 3 0 0 1 6 0v6",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-3.5-3.5",
   menu: "M4 6h16M4 12h16M4 18h16",
   close: "M18 6 6 18M6 6l12 12",
