@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,7 +16,9 @@ import (
 	"github.com/Imposter/gatehouse/internal/webhooks"
 )
 
-const testWebhookSecret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+// testWebhookSecret is a signing secret for tests only: whsec_ and the base64 of a fixed
+// phrase, built here so that it never looks like a live key.
+var testWebhookSecret = "whsec_" + base64.StdEncoding.EncodeToString([]byte("gatehouse test webhook signing key"))
 
 // receiver is a webhook endpoint: it records what it is sent and answers with the statuses
 // queued in answers (then 204).
