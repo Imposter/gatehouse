@@ -192,7 +192,7 @@ export function useCaptcha(settings: CaptchaSettings | undefined, flow: CaptchaF
   }
 
   const visible = needed && settings!.provider !== "recaptcha_v3";
-  const element = visible ? <div ref={box} className={settings!.invisible ? "gh-captcha gh-captcha-invisible" : "gh-captcha"} /> : null;
+  const element = visible ? <div ref={box} className={settings!.invisible ? "gh-captcha gh-captcha-invisible flex justify-center" : "gh-captcha flex min-h-[65px] justify-center"} /> : null;
   return { element, token, after };
 }
 

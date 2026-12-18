@@ -25,10 +25,10 @@ names:
   **dark_tokens** override them under `prefers-color-scheme: dark`. The built-in
   [`default` theme](../internal/server/themes/default/theme.json) lists every token the UI uses
   (`color-primary`, `color-bg`, `radius`, `card-width`, `logo-height`, `font-family`, ...).
-  Headings use `font-heading`, a serif by default. The palette also has `color-bg-accent`
-  (the soft glow at the top of the page), `color-surface-sunken` (panels and lists),
-  `color-input`, `color-border-strong` (inputs and buttons), `color-primary-hover` and
-  `color-focus` (the focus ring). A theme that sets only `color-primary` still looks right,
+  Text and headings use Inter (`font-family`, `font-heading`), bundled with the UI and
+  served from Gatehouse itself (the CSP allows fonts from `'self'` only), with `system-ui`
+  as the fallback. A theme can name any font the browser already has. The tokens are
+  listed in the table below. A theme that sets only `color-primary` still looks right,
   because the rest fall back to the default theme's values.
   Token values can't contain `; { } < > \`, newlines or `url(`.
 - **strings** override UI text by message id, in every language. A map under a language's
@@ -45,6 +45,51 @@ names:
 - Theme folder names use lowercase letters, digits, `-` and `_`. Unknown keys in
   `theme.json` are an error, and so is an extends loop.
 
+### Tokens
+
+Colours are pairs that pass WCAG AA (4.5:1) in the default theme, light and dark.
+
+| Token | Default (light / dark) | Used for |
+| --- | --- | --- |
+| `font-family`, `font-heading` | Inter, then `system-ui` | Text and headings |
+| `font-mono` | `ui-monospace`, Menlo | IDs, URLs, JSON |
+| `font-brand` | Iowan Old Style, Palatino, then Georgia | The product name beside the logo: the console's sidebar, and the sign-in card when the theme has no logo |
+| `font-size` | `16px` | The sign-in pages' base size (the console uses 14px) |
+| `color-bg` | `#f5f6f4` / `#0e1110` | The page behind cards and panels |
+| `color-bg-accent` | `#e9f0eb` / `#132620` | The soft glow at the top of the sign-in pages |
+| `color-surface` | `#ffffff` / `#151a18` | Cards, panels, the console's sidebar and top bar |
+| `color-surface-sunken` | `#f8f9f7` / `#111513` | Table headers, read-only inputs, dialog footers |
+| `color-input` | `#ffffff` / `#111513` | Input backgrounds |
+| `color-text` | `#161a18` / `#e8eae6` | Text |
+| `color-text-soft` | `#3a403c` / `#c5cbc7` | Navigation and secondary text |
+| `color-muted` | `#5a625e` / `#9aa39f` | Hints, labels, table headers |
+| `color-border` | `#e2e5e0` / `#27302c` | Card and panel borders |
+| `color-border-subtle` | `#eceeea` / `#1e2421` | Lines between table rows |
+| `color-border-strong` | `#cbd1ca` / `#3a433f` | Inputs and buttons |
+| `color-primary` | `#1f5c4a` / `#86c7ad` | Primary buttons, links, the current item |
+| `color-primary-hover` | `#174a3b` / `#a0d6c0` | Primary buttons under the pointer |
+| `color-primary-text` | `#ffffff` / `#0e1110` | Text on `color-primary` |
+| `color-focus` | green, 30% | The focus ring |
+| `color-danger` | `#b42318` / `#f97066` | Destructive buttons, field errors |
+| `color-danger-solid-text` | `#ffffff` / `#0e1110` | Text on a solid danger button |
+| `color-success-bg`, `color-success-text` | `#e7f6ee` `#067647` / `#0f2a1e` `#6ce9a6` | Status: active, delivered |
+| `color-danger-bg`, `color-danger-text` | `#fef3f2` `#b42318` / `#2d1513` `#fda29b` | Status: disabled, failed; inline errors |
+| `color-warning-bg`, `color-warning-text` | `#fef4e6` `#93370d` / `#2e2113` `#fec84b` | Status: locked, unverified; warnings, secrets shown once |
+| `color-neutral-bg`, `color-neutral-text` | `#eff1ee` `#4b534f` / `#1e2421` `#c5cbc7` | Status: configuration file, revoked; chips |
+| `color-info-bg`, `color-info-text` | `#eff8ff` `#175cd3` / `#0f2540` `#84caff` | Status: impersonated, informational |
+| `color-accent-bg`, `color-accent-text` | from `color-primary` | The current navigation item, selected rows and chips, avatars. Not set by the default theme: the UI mixes them from `color-primary`, so a theme that changes only its primary colour gets matching tints. Set them to override. |
+| `color-inverse-bg`, `color-inverse-text`, `color-inverse-link` | `#161a18` `#f5f6f4` `#9fd3bd` / `#2a322e` `#e8eae6` `#9fd3bd` | Toasts |
+| `radius` | `16px` | Sign-in cards and dialogs |
+| `radius-panel` | `12px` | Console panels, menus, toasts |
+| `radius-control` | `8px` | Buttons and inputs |
+| `card-width` | `25rem` | The sign-in card |
+| `shadow`, `shadow-panel`, `shadow-dialog` | soft, 1px, raised | Cards; panels; dialogs, menus and toasts |
+| `logo-height` | `48px` | The logo on the sign-in card |
+
+The status tones are text-on-tint pairs: the `-text` colour is for text on the `-bg` tint
+(badges such as "Active" or "Locked"), and the text always names the state, so colour
+only repeats it.
+
 ## Emails
 
 Account emails (confirm your address, reset your password, invitations and security
@@ -59,6 +104,40 @@ Emails are written in the recipient's language ([Localization](localization.md))
 
 A sign-in uses the client's `theme` (for CIMD clients, `cimd.theme`),
 else the resource's `theme`, else `ui.theme`. The account page uses `ui.theme`.
+
+## Extra CSS and the page's class names
+
+The sign-in, consent and account pages are built on [shadcn/ui](https://ui.shadcn.com)
+components and Tailwind. Their colours, fonts and radii come from the tokens above, so a
+theme normally needs no CSS at all. For what tokens can't say, a theme's `css` file can
+target the stable `gh-*` class names the pages keep on their elements. These classes carry
+no styles of their own any more; they are only hooks. The page's own styles are in a CSS
+cascade layer, and a theme's stylesheet is not, so a plain rule such as
+`.gh-card { border-width: 2px }` wins without `!important`.
+
+| Class | Element |
+| --- | --- |
+| `gh-page` | The page behind the card |
+| `gh-card`, `gh-card-wide` | The card; `gh-card-wide` on the account and required-actions pages |
+| `gh-brand`, `gh-logo`, `gh-brand-name` | The card's header: the logo, or the theme's name when it has none |
+| `gh-subtitle` | The line under the page's heading |
+| `gh-form`, `gh-field`, `gh-input`, `gh-select`, `gh-check` | Forms, a labelled field, inputs, selects, a checkbox with its label |
+| `gh-actions` | A row of buttons |
+| `gh-button`, with `gh-button-primary`, `gh-button-secondary`, `gh-button-danger`, `gh-button-provider`, `gh-button-small` | Buttons |
+| `gh-link` | Text links and link-like buttons |
+| `gh-stack`, `gh-divider` | The column of sign-in choices, and the "or" line |
+| `gh-alert`, `gh-alert-error`, `gh-alert-info`, `gh-warning` | Messages and warnings |
+| `gh-muted` | Muted text |
+| `gh-scopes`, `gh-host`, `gh-resource` | The consent page's list, the app's address, its organization or resource |
+| `gh-section`, `gh-section-body` | An account section and its content |
+| `gh-list`, `gh-strong` | A list of things (sessions, passkeys, apps), and a row's name |
+| `gh-badge`, `gh-badge-<tone>` | Pills; the tone is `neutral`, `success`, `warning`, `danger`, `info` or `primary` |
+| `gh-tabs`, `gh-user`, `gh-avatar`, `gh-roles` | The account page's tabs, the signed-in user, their initials, their roles |
+| `gh-panel`, `gh-codes`, `gh-secret`, `gh-qr` | Recovery codes, a secret, the authenticator QR code |
+| `gh-language`, `gh-captcha`, `gh-impersonation` | The language picker, a captcha widget, the support-session banner |
+
+Dark mode follows `prefers-color-scheme`; use `dark_tokens` rather than CSS for it where
+you can.
 
 ## CSP
 

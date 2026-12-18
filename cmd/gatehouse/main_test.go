@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"flag"
 	"log/slog"
 	"net/http/httptest"
@@ -390,7 +391,7 @@ func TestWebhookCommands(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "gh.yaml")
 	os.WriteFile(cfgPath, []byte("issuer: http://localhost:8080\nlisten: 127.0.0.1:8080\ndata_dir: "+filepath.Join(dir, "data")+
-		"\nlocal: {signup: invite}\nwebhooks:\n  - {id: crm, url: \"http://127.0.0.1:9/hooks\", secret: whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw, events: [user.created, user.disabled]}\n"), 0o600)
+		"\nlocal: {signup: invite}\nwebhooks:\n  - {id: crm, url: \"http://127.0.0.1:9/hooks\", secret: "+testWebhookSecret+", events: [user.created, user.disabled]}\n"), 0o600)
 	quiet(t)
 	if err := run([]string{"users", "invite", "demo@example.com", "--config", cfgPath}); err != nil {
 		t.Fatal(err)
@@ -516,3 +517,7 @@ func TestRuntimeCommands(t *testing.T) {
 		t.Errorf("deleting a configured role: %v", err)
 	}
 }
+
+// testWebhookSecret is a signing secret for tests only: whsec_ and the base64 of a fixed
+// phrase, built here so that it never looks like a live key.
+var testWebhookSecret = "whsec_" + base64.StdEncoding.EncodeToString([]byte("gatehouse test webhook signing key"))

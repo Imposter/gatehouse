@@ -224,7 +224,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			s.errorPage(w, r, "expired")
 			return
 		}
-		if !cl.matchRedirect(p.RedirectURI) { // (the client's registration changed since)
+		if p.RedirectURI, ok = cl.registeredRedirect(p.RedirectURI); !ok { // (the client's registration changed since)
 			s.errorPage(w, r, "invalid_redirect_uri")
 			return
 		}
@@ -304,8 +304,13 @@ type authReqError struct {
 // error, say where (and how) to send an error, unless the error is for the error page.
 func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthParams, *authReqError) {
 	get := func(k string) (string, bool) { return single(form, k) }
-	redirectURI, ok := get("redirect_uri")
-	if !ok || redirectURI == "" || !cl.matchRedirect(redirectURI) {
+	requested, ok := get("redirect_uri")
+	if !ok || requested == "" {
+		return nil, &authReqError{code: "invalid_redirect_uri", page: true}
+	}
+	// From here on, the URI the client registered: the response never goes to request text.
+	redirectURI, ok := cl.registeredRedirect(requested)
+	if !ok {
 		return nil, &authReqError{code: "invalid_redirect_uri", page: true}
 	}
 	state, _ := get("state")
