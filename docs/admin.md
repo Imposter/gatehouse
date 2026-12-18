@@ -481,6 +481,6 @@ While impersonating:
 Starting (`impersonation_started`, with the reason and the admin), ending
 (`impersonation_ended`) and every token are audited and sent to webhooks
 (`impersonation.started`, `impersonation.ended`, `impersonation.token_issued`). With
-`notify_user` (the default) and [SMTP](configuration.md#smtp), the user is emailed when
+`notify_user` (the default) and [email](configuration.md#email), the user is emailed when
 someone from support signs in as them. In the console, the user's sessions show the support
 session and who started it.

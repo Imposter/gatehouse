@@ -1,4 +1,4 @@
-// Package mail sends Gatehouse's account emails over SMTP.
+// Package mail sends Gatehouse's account emails: over SMTP, or through the SendGrid or Twilio Email API.
 package mail
 
 import (

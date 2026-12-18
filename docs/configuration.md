@@ -62,7 +62,7 @@ database: postgres://gatehouse:${DB_PASSWORD}@db.internal:5432/gatehouse?sslmode
   three instances each allows three times as much, unless you set up [Redis](#redis), which
   shares them. Rate-limit at the load balancer too.
 - **Email.** Queued mail is in the database, and every instance's worker sends it, so it
-  survives restarts and any instance sends what another queued. See [SMTP](#smtp).
+  survives restarts and any instance sends what another queued. See [Email](#email).
 
 `gatehouse check-config` says which kind of database a config uses. The CLI's admin commands
 use the same database, so they work from any host that can reach it.
@@ -291,19 +291,21 @@ local:
   enabled: true                # default true
   signup: invite               # invite | domains | open; default invite
   signup_domains: [example.com]
-  require_verified_email: true # default: true when smtp is set, false otherwise
+  require_verified_email: true # default: true when email is set up, false otherwise
   password_min_length: 10      # default 10, at least 8
   max_failed_logins: 5         # default 5
   lockout: 15m                 # default 15m
+  notify_user: true            # default true: email the owner when guessing pauses password
+                               # sign-in from new networks, or a day's wrong passwords pile up
   link_ttl: 24h                # verify, email-change and admin reset links; default 24h
   reset_ttl: 1h                # forgot-password links; default 1h
   invite_ttl: 168h             # invite links; default 7 days
-  email_code:                  # passwordless sign-in with an emailed code; needs smtp
+  email_code:                  # passwordless sign-in with an emailed code; needs email
     enabled: false             # default false
     ttl: 10m                   # default 10m, 1m to 1h
     length: 6                  # digits, 6 to 8; default 6
     second_factor: false       # also offer an emailed code as a second step; default false
-  magic_link:                  # adds a sign-in link to the same email; needs smtp
+  magic_link:                  # adds a sign-in link to the same email; needs email
     enabled: false             # default false
     ttl: 15m                   # default 15m, 1m to 1h
 ```
@@ -313,7 +315,7 @@ local:
   because the address must be verified.
 - `open`: anyone can sign up.
 - `require_verified_email` refuses password sign-in until the address is verified, and it
-  needs `smtp`. Without SMTP, an address from open sign-up stays unverified, so it matches no
+  needs email (`smtp`, `sendgrid` or `twilio_email`). Without it, an address from open sign-up stays unverified, so it matches no
   `emails` or `domains` access rule.
 - `password_min_length` is the older name of `passwords.min_length` (below); set one. The
   password policy is under `passwords`.
@@ -357,6 +359,9 @@ passwords:
     min_count: 1               # refuse a password seen in at least this many breaches
     fail_open: true            # default true: accept the password if the API can't be reached
     timeout: 3s                # default 3s
+  wrong_password:
+    notify_user: false         # default false: email the owner when a wrong password is entered
+    notify_every: 1h           # at most one such email per account this often; 5m to 24h
 ```
 
 - Lengths count characters (Unicode code points), so a passphrase in any script works. Every
@@ -383,6 +388,28 @@ passwords:
   sign-up, reset and account pages show the policy next to the field.
 - Existing passwords keep working when the policy changes: it applies when one is set.
 
+### Wrong passwords
+
+With `wrong_password.notify_user`, a wrong password for an account emails its owner:
+someone tried to sign in with a wrong password, from which network (the client's IP
+address), with a link to reset the password (when password sign-in and email are set up).
+It covers the sign-in page, a directory's (LDAP) sign-in, the password asked for when an
+emailed link is opened without a session, and the current password when changing it on the
+account page. Wrong second-factor and emailed codes have their own email (someone has the
+password), as before.
+
+- At most one email per account per `notify_every`, however many wrong passwords there
+  are, so whoever is guessing can't use it to fill the owner's inbox. The emails are
+  security mail and count against its [limits](security.md#email-limits).
+- A wrong password that locks the account ([`lockout`](#account-lockout)) or reaches the
+  day's alert level sends that email instead, not both.
+- Nothing is sent for an address without an account, or for a locked account (whose
+  password isn't checked). The tried password is never in the email.
+- Each email is audited as `wrong_password_notified`.
+
+It is off by default because the owner's own typo is a wrong password too: turn it on where
+users would rather hear of every attempt.
+
 ## Account lockout
 
 ```yaml
@@ -392,6 +419,9 @@ lockout:
   duration: 15m                # lock this long; default 15m, at most 24h
   notify_user: true            # default true: email the owner when the account locks
 ```
+
+To email the owner at the first wrong password, long before a lock, see
+[`passwords.wrong_password`](#wrong-passwords).
 
 After `max_failures` wrong passwords and second-factor codes together within `window`, from
 anywhere, password and code sign-in for the account is locked for `duration`. Passkeys and
@@ -573,7 +603,13 @@ sms:
   the texted code is typed back; until then the old number stays. Removing it, or an admin
   MFA reset, removes the second factor. `amr` gets `sms mfa`.
 
-## SMTP
+## Email
+
+Gatehouse sends email through an SMTP server, through [Twilio SendGrid](#sendgrid)'s API, or
+through the [Twilio Email API](#twilio-email). Configure one of `smtp`, `sendgrid` and
+`twilio_email`; any of them turns email on.
+
+### SMTP
 
 ```yaml
 smtp:
@@ -585,8 +621,60 @@ smtp:
   from: "Gatehouse <gatehouse@example.com>"
 ```
 
+### SendGrid
+
+```yaml
+sendgrid:
+  api_key: ${SENDGRID_API_KEY} # or api_key_file; a key with the Mail Send permission
+  from: "Gatehouse <gatehouse@example.com>"   # a verified sender or authenticated domain
+  region: global               # global (default, api.sendgrid.com) | eu (api.eu.sendgrid.com)
+  timeout: 10s                 # one API call; default 10s, 1s to 1m
+```
+
+Mail goes out through SendGrid's v3 Mail Send API (`POST /v3/mail/send`), as plain text and
+HTML like over SMTP. Gatehouse turns SendGrid's click, open and subscription tracking off
+for every message: click tracking would send each reset and sign-in link through SendGrid's
+redirector. The server needs outbound HTTPS to the region's API host.
+
+- A message SendGrid refuses (`400`, `413`: a malformed or refused address) is given up at
+  once, like a permanent SMTP refusal. A wrong key or unverified sender (`401`, `403`), a
+  rate limit (`429`) or an outage (`5xx`) is retried like an SMTP outage, so fixing the key
+  lets queued mail through.
+- SendGrid's SMTP relay works with `smtp:` too: host `smtp.sendgrid.net`, username
+  `apikey`, the API key as the password.
+- The key is redacted in the console's settings view, like every secret.
+
+### Twilio Email
+
+```yaml
+twilio_email:
+  api_key_sid: SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx   # an API key SID, or the account SID (AC...)
+  api_key_secret: ${TWILIO_API_SECRET}               # or api_key_secret_file; the auth token with AC...
+  from: "Gatehouse <gatehouse@example.com>"          # needs a display name; ASCII only
+  timeout: 10s                                       # one API call; default 10s, 1s to 1m
+```
+
+Mail goes out through the Twilio Email API (`POST https://comms.twilio.com/v1/Emails`),
+signed with HTTP Basic auth, as plain text and HTML. The `from` domain must be verified in the
+Twilio Console. The server needs outbound HTTPS to `comms.twilio.com`.
+
+- Twilio renders every subject and body as a Liquid template, and that can't be turned off.
+  Gatehouse escapes each `{` before sending, so text that contains `{{ ... }}` or
+  `{% ... %}` (a realm or organization name, say) arrives as written and is never run.
+- A `400` or `413` (the message was refused) is given up at once. So is a `500`: Twilio's
+  documentation says not to retry it, since the message may have been taken. Wrong
+  credentials or an unverified sender (`401`, `403`), a rate limit (`429`) and an outage
+  (`503`) are retried, so fixing them lets queued mail through.
+- A `202` means Twilio queued the message; Gatehouse doesn't follow it further. Delivery
+  results are in the Twilio Console.
+- The API has no settings for open or click tracking. If your Twilio account rewrites links,
+  turn that off there: reset and sign-in links are one-time links.
+- The secret is redacted in the console's settings view, like every secret.
+
+### What email is for
+
 Email is used for verification, password reset, invites, email change, and notices (password
-changed, email changed, account deleted). Without SMTP, admins hand out links instead. See
+changed, email changed, account deleted). Without email, admins hand out links instead. See
 [Accounts](accounts.md).
 
 Mail goes through an outbox in the database: a request queues its message and returns, and
@@ -596,13 +684,14 @@ a worker in every running instance sends what is queued. So:
   message the mail server didn't take is tried again after 30 seconds, then after a pause
   that doubles up to 15 minutes. It is given up (logged, and audited as `mail_failed`) once
   its link has expired, after a day for a message without a link, or at once if the mail
-  server refuses the address for good (a 5xx reply).
+  server refuses the address for good (a 5xx reply, or SendGrid's `400`).
 - **Mail to one address arrives in order**, so a link that replaced an earlier one never
   arrives first. A message to one address waits while an earlier one is retried.
 - **Messages are encrypted** with `secret.key` while they wait, because they hold working
   links. Every instance needs the same `secret.key`, or it gives up the others' mail.
 - **The CLI's `users invite` queues the invitation** for the running server to send.
-- **With [realms](#realms)**, each realm's mail is sent with that realm's `smtp` settings,
+- **With [realms](#realms)**, each realm's mail is sent with that realm's `smtp` or
+  `sendgrid` settings,
   and one realm's queue never holds up another's.
 - A message can, rarely, arrive twice: if an instance stops after the mail server took it
   but before it was marked sent (another instance sends it again after three minutes).
@@ -1074,6 +1163,15 @@ clients:
   retried after 10 s, doubling up to 10 minutes, for up to a day
   (`backchannel_logout_failed` when it gives up).
 - Discovery says `backchannel_logout_supported` and `backchannel_logout_session_supported`.
+- To receive one, the client checks the signature against `<issuer>/jwks.json` (the `alg`
+  must be the key's), `typ` `logout+jwt`, `iss`, `aud` (its `client_id`), `iat` and `exp`,
+  the `events` claim, a `sub` or `sid`, and that there is no `nonce` (spec section 2.6). Then it
+  ends its session with that `sid` (stored from the ID token at sign-in), or every session of
+  `sub` when there is no `sid`. It answers 200, 400 for a bad token, and 5xx if ending the
+  session failed so that Gatehouse retries. In Go, `verifier.VerifyLogout` and
+  `verifier.LogoutHandler` do this (with `Audience` set to the `client_id`):
+  [`examples/backchannel-logout-go`](../examples/backchannel-logout-go/main.go). In Python:
+  [`examples/backchannel-logout-python/logout_token.py`](../examples/backchannel-logout-python/logout_token.py).
 - Logout ends the grants of the session's sign-ins, as before; refresh tokens of
   `offline_access` grants still work after it.
 
@@ -1113,7 +1211,7 @@ clients:
   A login hint that names nobody, a disabled user, a user the client's access rules don't
   admit or one with 5 requests already waiting gets the same answer, and that request just
   expires: the client can't learn who has an account.
-- The user is emailed a link (when SMTP is set up) and sees the request under **Sign-in
+- The user is emailed a link (when email is set up) and sees the request under **Sign-in
   requests** on their account page: the client, the binding message, the scopes and the
   resource, with Approve and Deny. With `ciba_require_mfa`, approving needs a sign-in with a
   second factor; with `ciba_require_recent_login`, one within `account.reauth_window`. Otherwise the
