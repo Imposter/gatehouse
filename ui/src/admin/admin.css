@@ -44,7 +44,6 @@
 
 .gh-admin-grow { flex: 1 1 auto; min-width: 0; }
 .gh-admin-muted { color: var(--gh-color-muted); }
-.gh-admin-strong { font-weight: 600; }
 .gh-admin-mono { font-family: var(--gh-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .gh-admin-code { font-family: var(--gh-font-mono, ui-monospace, monospace); font-size: 0.8125rem; white-space: pre; overflow: auto; width: 100%; max-height: 40rem; margin: 0; padding: 0.75rem; background: var(--gh-color-surface-sunken); border: 1px solid var(--gh-color-border); border-radius: var(--gh-radius-control); color: var(--gh-color-text); }
 textarea.gh-admin-code { min-height: 10rem; resize: vertical; white-space: pre; }
@@ -64,8 +63,6 @@ textarea.gh-admin-code { min-height: 10rem; resize: vertical; white-space: pre; 
 .gh-admin-error:not([data-gh]) { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 0.875rem; border-radius: var(--gh-radius-panel, 12px); background: var(--gh-color-danger-bg); color: var(--gh-color-danger-text); }
 .gh-admin-error-desc { font-size: 0.75rem; opacity: 0.9; white-space: pre-wrap; }
 
-.gh-admin-filter { display: flex; align-items: flex-end; gap: 0.75rem; flex-wrap: wrap; }
-.gh-admin-filter .gh-field, .gh-admin-filter .gh-admin-field { min-width: 12rem; flex: 0 1 18rem; }
 .gh-admin-main .gh-alert { margin: 0; }
 .gh-admin-panel h3 { font-size: 0.875rem; font-weight: 600; margin: 0.5rem 0 0; }
 

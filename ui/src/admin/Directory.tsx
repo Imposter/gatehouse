@@ -4,6 +4,7 @@ import type { APIUser, Group } from "./adminApi";
 import { usePeopleApi } from "./api/people";
 import { useConsole, useRoute, usePage } from "./context";
 import { link, linkWith } from "./route";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   ActionError,
   Button,
@@ -13,8 +14,10 @@ import {
   Facts,
   Field,
   FilterChips,
+  Icon,
   ListToolbar,
   localPage,
+  Muted,
   PageHeader,
   Pager,
   Panel,
@@ -30,14 +33,14 @@ import {
   useLoad,
   type Column,
 } from "./components";
-import { PersonCell, replaceHash, UserPicker } from "./pages/peopleParts";
-
+import { addRow, FormActions, PersonCell, replaceHash, TwoLine, usePlural, useUpstreamName, UserPicker } from "./pages/peopleParts";
 
 type GroupFilters = { q: string; source: "" | "config" | "database" };
 
 /** Groups: the configuration's (members by rule) and the database's, searched, and New group. */
 export function Groups() {
   const { t } = useUI();
+  const format = useFormat();
   const { api, can } = useConsole();
   const route = useRoute();
   usePage({ title: t("admin.nav.groups") });
@@ -50,16 +53,18 @@ export function Groups() {
       const gs = (await api.groups()).groups;
       setAll(gs);
       const q = filters.q.trim().toLowerCase();
-      const hits = gs.filter((g) => (!filters.source || g.source === filters.source) && (!q || g.path.toLowerCase().includes(q) || g.name.toLowerCase().includes(q) || g.description.toLowerCase().includes(q)));
+      const hits = gs.filter(
+        (g) => (!filters.source || g.source === filters.source) && (!q || g.path.toLowerCase().includes(q) || g.name.toLowerCase().includes(q) || g.description.toLowerCase().includes(q)),
+      );
       return localPage(hits, cursor, limit);
     },
   });
   const f = list.filters;
   useEffect(() => replaceHash(linkWith({ q: f.q.trim() || undefined, source: f.source || undefined }, "groups")), [f.q, f.source]);
   const cols: Column<Group>[] = [
-    { key: "name", header: t("admin.col.name"), cell: (g) => <span className="gh-admin-people-person"><span>{g.name}</span>{g.path !== g.name && <span className="gh-admin-people-sub gh-admin-mono">{g.path}</span>}</span>, width: "m" },
-    { key: "desc", header: t("admin.col.description"), cell: (g) => g.description || <span className="gh-admin-muted">—</span>, hideOnPhone: true },
-    { key: "parent", header: t("admin.groups.parent"), cell: (g) => (g.parent ? <a href={link("groups", g.parent)}>{g.parent}</a> : "—"), width: "s", hideOnPhone: true },
+    { key: "name", header: t("admin.col.name"), cell: (g) => <TwoLine main={g.name} sub={g.path !== g.name ? g.path : undefined} mono />, width: "m" },
+    { key: "desc", header: t("admin.col.description"), cell: (g) => g.description, truncate: (g) => g.description, hideOnPhone: true },
+    { key: "parent", header: t("admin.groups.parent"), cell: (g) => (g.parent ? <a href={link("groups", g.parent)}>{g.parent}</a> : null), nowrap: true, width: "s", hideOnPhone: true },
     { key: "source", header: t("admin.col.source"), cell: (g) => <SourceBadge source={g.source} />, width: "s" },
   ];
   const side = creating ? (
@@ -81,7 +86,7 @@ export function Groups() {
         }
       />
       <Split side={side}>
-        <div className="gh-admin-people-stack">
+        <div className="flex min-w-0 flex-col gap-4">
           <ListToolbar search={{ label: t("admin.people.search_groups"), value: f.q, onChange: (q) => list.setFilters({ q }) }} count={list.total} noun="groups">
             <FilterChips
               label={t("admin.col.source")}
@@ -89,8 +94,8 @@ export function Groups() {
               onChange={(source) => list.setFilters({ source })}
               options={[
                 { value: "", label: t("admin.people.all") },
-                { value: "database", label: t("admin.source.database") },
-                { value: "config", label: t("admin.source.config") },
+                { value: "database", label: format.source("database") },
+                { value: "config", label: format.source("config") },
               ]}
             />
           </ListToolbar>
@@ -137,19 +142,19 @@ function NewGroup({ groups, onClose }: { groups: Group[]; onClose: () => void })
     });
   };
   return (
-    <form className="gh-admin-people-stack" onSubmit={submit}>
+    <form className="flex flex-col gap-3.5" onSubmit={submit}>
       <Field label={t("admin.col.name")} value={name} onChange={setName} required mono hint={t("admin.people.group_name_hint")} autoFocus autoComplete="off" />
       <Field label={t("admin.col.description")} value={desc} onChange={setDesc} />
       <Select label={t("admin.groups.parent")} value={parent} onChange={setParent} options={parentOptions(groups, "", t("admin.people.top_level"))} />
       <ActionError err={act.err} />
-      <div className="gh-admin-people-actions">
+      <FormActions>
         <Button variant="ghost" onClick={onClose}>
           {t("admin.cancel")}
         </Button>
         <Button type="submit" variant="primary" busy={act.busy} disabled={!name.trim()}>
           {t("admin.create")}
         </Button>
-      </div>
+      </FormActions>
     </form>
   );
 }
@@ -159,9 +164,7 @@ function parentOptions(groups: Group[], self: string, none: string) {
   const selfPath = groups.find((g) => g.name === self)?.path;
   return [
     { value: "", label: none },
-    ...groups
-      .filter((g) => g.source === "database" && g.name !== self && !(selfPath && g.path.startsWith(selfPath + "/")))
-      .map((g) => ({ value: g.name, label: g.path || g.name })),
+    ...groups.filter((g) => g.source === "database" && g.name !== self && !(selfPath && g.path.startsWith(selfPath + "/"))).map((g) => ({ value: g.name, label: g.path || g.name })),
   ];
 }
 
@@ -169,6 +172,8 @@ function parentOptions(groups: Group[], self: string, none: string) {
 export function GroupDetail({ name }: { name: string }) {
   const { t } = useUI();
   const format = useFormat();
+  const plural = usePlural();
+  const upstreamName = useUpstreamName();
   const { api, can } = useConsole();
   const people = usePeopleApi();
   usePage({ title: name, crumbs: [{ label: t("admin.nav.groups"), href: link("groups") }, { label: name }] });
@@ -195,9 +200,9 @@ export function GroupDetail({ name }: { name: string }) {
   const children = (groups.data ?? []).filter((g) => g.parent === data.name);
   const cols: Column<APIUser>[] = [
     { key: "user", header: t("admin.col.user"), cell: (m) => <PersonCell id={m.id} name={m.name} email={m.email} />, width: "l" },
-    { key: "up", header: t("admin.people.signs_in_with"), cell: (m) => (m.upstream === "local" ? t("admin.people.password") : m.upstream), hideOnPhone: true },
+    { key: "up", header: t("admin.people.signs_in_with"), cell: (m) => upstreamName(m.upstream), nowrap: true, hideOnPhone: true },
     {
-      key: "act",
+      key: "actions",
       header: t("admin.actions"),
       srHeader: true,
       align: "end",
@@ -225,22 +230,38 @@ export function GroupDetail({ name }: { name: string }) {
           )
         }
       />
-      {!editable && <p className="gh-alert gh-alert-info">{t("admin.people.config_group")}</p>}
-      <div className="gh-admin-people-grid">
+      {!editable && (
+        <Alert role="note" className="border-border-strong bg-bg-accent">
+          <Icon name="info" />
+          <AlertDescription className="text-foreground">{t("admin.people.config_group")}</AlertDescription>
+        </Alert>
+      )}
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <Panel title={t("admin.people.summary")}>
           <Facts
             items={[
               { label: t("admin.col.path"), value: data.path, mono: true },
               { label: t("admin.groups.parent"), value: data.parent ? <a href={link("groups", data.parent)}>{data.parent}</a> : t("admin.people.top_level") },
-              { label: t("admin.people.subgroups"), value: children.length ? children.map((c) => c.name).join(", ") : "—" },
-              { label: t("admin.groups.members"), value: editable ? String(members.length) : t("admin.people.by_rule"), hidden: false },
+              {
+                label: t("admin.people.subgroups"),
+                value: children.length ? (
+                  <span className="flex flex-wrap gap-x-3 gap-y-1">
+                    {children.map((c) => (
+                      <a key={c.name} href={link("groups", c.name)}>
+                        {c.name}
+                      </a>
+                    ))}
+                  </span>
+                ) : undefined,
+              },
+              { label: t("admin.groups.members"), value: editable ? format.count(members.length, "members") : <Muted>{t("admin.people.by_rule")}</Muted> },
             ]}
           />
         </Panel>
         {editable && can("admin") && (
           <Panel title={t("admin.people.edit_group")} note={t("admin.people.admins_edit")}>
             <form
-              className="gh-admin-people-stack"
+              className="flex flex-col gap-3.5"
               onSubmit={(e) => {
                 e.preventDefault();
                 save.run(() => people.updateGroup(name, { description: desc.trim(), parent }), { success: t("admin.people.group_saved"), then: () => (reload(), groups.reload()) });
@@ -249,11 +270,11 @@ export function GroupDetail({ name }: { name: string }) {
               <Field label={t("admin.col.description")} value={desc} onChange={setDesc} />
               <Select label={t("admin.groups.parent")} value={parent} onChange={setParent} options={parentOptions(groups.data ?? [], name, t("admin.people.top_level"))} />
               <ActionError err={save.err} />
-              <div className="gh-admin-people-actions">
+              <FormActions>
                 <Button type="submit" variant="primary" busy={save.busy} disabled={desc.trim() === data.description && parent === (data.parent ?? "")}>
                   {t("admin.save")}
                 </Button>
-              </div>
+              </FormActions>
             </form>
           </Panel>
         )}
@@ -262,7 +283,7 @@ export function GroupDetail({ name }: { name: string }) {
         <Panel title={t("admin.groups.members")} flush note={format.count(members.length, "members")}>
           {can("operator") && (
             <form
-              className="gh-admin-people-addrow"
+              className={addRow}
               aria-label={t("admin.groups.add_member")}
               onSubmit={(e) => {
                 e.preventDefault();
@@ -277,11 +298,17 @@ export function GroupDetail({ name }: { name: string }) {
                   });
               }}
             >
-              <UserPicker key={pickKey} label={t("admin.people.add_member")} onPick={setPick} exclude={memberIds} />
+              <div className="min-w-0 flex-[1_1_18rem]">
+                <UserPicker key={pickKey} label={t("admin.people.add_member")} onPick={setPick} exclude={memberIds} />
+              </div>
               <Button type="submit" disabled={!pick} busy={add.busy}>
                 {t("admin.add")}
               </Button>
-              <ActionError err={add.err} />
+              {add.err ? (
+                <div className="basis-full">
+                  <ActionError err={add.err} />
+                </div>
+              ) : null}
             </form>
           )}
           <DataTable
@@ -290,7 +317,11 @@ export function GroupDetail({ name }: { name: string }) {
             rows={members}
             rowKey={(m) => m.id}
             rowHref={(m) => link("users", m.id)}
-            empty={<EmptyState title={t("admin.people.no_members")} />}
+            empty={
+              <div className="p-4">
+                <EmptyState title={t("admin.people.no_members")} />
+              </div>
+            }
           />
         </Panel>
       )}
@@ -311,7 +342,7 @@ export function GroupDetail({ name }: { name: string }) {
         onClose={() => setDeleting(false)}
         title={t("admin.people.delete_group_title", { name: data.name })}
         body={t("admin.people.delete_group_body")}
-        consequences={[t("admin.people.delete_group_members", { n: String(members.length) }), ...(children.length ? [t("admin.people.delete_group_children")] : [])]}
+        consequences={[plural("admin.people.delete_group_members", members.length), ...(children.length ? [t("admin.people.delete_group_children")] : [])]}
         expected={data.name}
         confirmLabel={t("admin.groups.delete")}
         success={t("admin.people.group_deleted", { name: data.name })}

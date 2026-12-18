@@ -1,22 +1,26 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useUI } from "../App";
 import type { AuditEvent, Grant } from "./adminApi";
 import { usePeopleApi, type AttributeDef, type UserFull, type UserIdentity, type UserPasskey, type UserSession } from "./api/people";
 import { useConsole } from "./context";
 import { link, linkWith } from "./route";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   ActionError,
   Badge,
+  BadgeList,
   Button,
   ButtonLink,
   ChipsField,
   ConfirmDialog,
   DataTable,
   EmptyState,
+  EventBadge,
   Facts,
   Field,
-  Icon,
   IconButton,
+  Muted,
   Pager,
   Panel,
   Pending,
@@ -24,12 +28,14 @@ import {
   Select,
   Toggle,
   useAsyncAction,
+  useFormat,
   useList,
   useLoad,
+  WhenCell,
   type Column,
 } from "./components";
-import { attrInput, attrValue, deviceOf, roleTarget, sameInput, type AttrInput } from "./pages/peopleLogic";
-import { nowUnix, useOrgRole, When } from "./pages/peopleParts";
+import { amrMethods, attrInput, attrValue, deviceOf, roleTarget, sameInput, type AttrInput } from "./pages/peopleLogic";
+import { AmrBadges, Banner, ClientName, FormActions, Note, nowUnix, OrgRoles, ResourceName, Scopes, SubHead, TwoLine, useClientNames, usePlural, useUpstreamName } from "./pages/peopleParts";
 import { SignOutDialog } from "./UserDetail";
 
 // The user page's tabs after Overview: Security, Sessions, Grants, Access, Attributes and
@@ -41,7 +47,9 @@ const nameOf = (d: UserFull) => d.user.name || d.user.email || d.user.id;
 
 /** Security: the lockout, the password, second factors, passkeys and linked sign-ins. */
 export function UserSecurityTab({ data, reload }: Props) {
-  const { t, fmt } = useUI();
+  const { t } = useUI();
+  const f = useFormat();
+  const plural = usePlural();
   const { can, api: admin } = useConsole();
   const api = usePeopleApi();
   const sec = data.security;
@@ -54,11 +62,11 @@ export function UserSecurityTab({ data, reload }: Props) {
   const [identity, setIdentity] = useState<UserIdentity>();
   const last = sec.sign_in_methods <= 1;
   const pkCols: Column<UserPasskey>[] = [
-    { key: "name", header: t("admin.col.name"), cell: (p) => p.name || t("admin.people.passkey_unnamed") },
-    { key: "added", header: t("admin.people.added"), cell: (p) => fmt.date(p.created_at), width: "m" },
-    { key: "used", header: t("admin.col.last_used"), cell: (p) => <When at={p.last_used_at} />, width: "m", hideOnPhone: true },
+    { key: "name", header: t("admin.col.name"), cell: (p) => p.name || t("admin.people.passkey_unnamed"), truncate: (p) => p.name },
+    { key: "created", header: t("admin.people.added"), cell: (p) => <WhenCell unix={p.created_at} />, width: "m" },
+    { key: "last_used", header: t("admin.col.last_used"), cell: (p) => <WhenCell unix={p.last_used_at} />, width: "m", hideOnPhone: true },
     {
-      key: "act",
+      key: "actions",
       header: t("admin.actions"),
       srHeader: true,
       align: "end",
@@ -73,22 +81,22 @@ export function UserSecurityTab({ data, reload }: Props) {
   ];
   const idCols: Column<UserIdentity>[] = [
     {
-      key: "up",
+      key: "provider",
       header: t("admin.people.upstream"),
       cell: (i) => (
-        <span className="gh-admin-people-inline">
-          {i.provider}
+        <span className="flex flex-wrap items-center gap-1.5" title={i.upstream !== i.provider ? i.upstream : undefined}>
+          <span className="whitespace-nowrap">{i.provider}</span>
           {i.directory && <Badge tone="info">{t("admin.people.directory")}</Badge>}
           {!i.configured && <Badge tone="neutral">{t("admin.people.not_configured")}</Badge>}
         </span>
       ),
       width: "m",
     },
-    { key: "sub", header: t("admin.people.subject"), cell: (i) => <span className="gh-admin-mono">{i.subject}</span>, hideOnPhone: true },
-    { key: "email", header: t("admin.col.email"), cell: (i) => i.email || "—", hideOnPhone: true },
-    { key: "linked", header: t("admin.people.linked"), cell: (i) => fmt.date(i.linked_at), width: "s" },
+    { key: "subject", header: t("admin.people.subject"), cell: (i) => <span className="font-mono text-[0.8125rem]">{i.subject}</span>, truncate: (i) => i.subject, hideOnPhone: true },
+    { key: "email", header: t("admin.col.email"), cell: (i) => i.email, truncate: (i) => i.email, hideOnPhone: true },
+    { key: "linked_at", header: t("admin.people.linked"), cell: (i) => <WhenCell unix={i.linked_at} />, width: "s" },
     {
-      key: "act",
+      key: "actions",
       header: t("admin.actions"),
       srHeader: true,
       align: "end",
@@ -101,40 +109,54 @@ export function UserSecurityTab({ data, reload }: Props) {
         ) : null,
     },
   ];
+  const lockedAt = f.when(sec.locked_until);
+  const hasFactors = sec.totp || !!sec.phone || sec.recovery_codes_left > 0 || sec.passkeys > 0;
   return (
-    <div className="gh-admin-people-stack">
+    <div className="flex min-w-0 flex-col gap-4">
       {locked ? (
-        <div className="gh-admin-people-banner gh-admin-people-banner-warning" role="status">
-          <Icon name="lock" />
-          <div className="gh-admin-grow">
-            <strong>{t("admin.people.locked_banner", { time: fmt.dateTime(sec.locked_until) })}</strong>
-          </div>
-          {op && (
-            <Button busy={unlock.busy} onClick={() => unlock.run(() => admin.unlock(data.user.id), { success: t("admin.users.unlocked"), then: reload })}>
-              {t("admin.users.unlock")}
-            </Button>
-          )}
-        </div>
+        <Banner
+          tone="warning"
+          icon="lock"
+          action={
+            op && (
+              <Button busy={unlock.busy} onClick={() => unlock.run(() => admin.unlock(data.user.id), { success: t("admin.users.unlocked"), then: reload })}>
+                {t("admin.users.unlock")}
+              </Button>
+            )
+          }
+        >
+          <strong className="font-semibold" title={lockedAt.full}>
+            {t("admin.people.locked_banner", { time: lockedAt.short })}
+          </strong>
+        </Banner>
       ) : sec.failed_attempts > 0 ? (
-        <div className="gh-admin-people-banner" role="status">
-          <Icon name="info" />
-          <span className="gh-admin-grow">{t("admin.people.failed_attempts", { n: String(sec.failed_attempts) })}</span>
-          {op && (
-            <Button small busy={unlock.busy} onClick={() => unlock.run(() => admin.unlock(data.user.id), { success: t("admin.people.counters_cleared"), then: reload })}>
-              {t("admin.people.clear_counters")}
-            </Button>
-          )}
-        </div>
+        <Banner
+          icon="info"
+          action={
+            op && (
+              <Button small busy={unlock.busy} onClick={() => unlock.run(() => admin.unlock(data.user.id), { success: t("admin.people.counters_cleared"), then: reload })}>
+                {t("admin.people.clear_counters")}
+              </Button>
+            )
+          }
+        >
+          {plural("admin.people.failed_attempts", sec.failed_attempts)}
+        </Banner>
       ) : null}
       <ActionError err={unlock.err} />
-      {op && (
-        <p className="gh-admin-people-note">
-          <Icon name="info" size={16} />
-          <span>{t("admin.people.fresh_note")}</span>
-        </p>
-      )}
-      <Panel title={t("admin.people.password_and_factors")} id="sf" actions={op && (sec.totp || sec.phone || sec.recovery_codes_left > 0 || sec.passkeys > 0) ? <Button small variant="danger" onClick={() => setResetting(true)}>{t("admin.people.reset_factors")}</Button> : undefined}>
-        <ul className="gh-admin-people-rows">
+      {op && <Note>{t("admin.people.fresh_note")}</Note>}
+      <Panel
+        title={t("admin.people.password_and_factors")}
+        id="sf"
+        actions={
+          op && hasFactors ? (
+            <Button small variant="danger" onClick={() => setResetting(true)}>
+              {t("admin.people.reset_factors")}
+            </Button>
+          ) : undefined
+        }
+      >
+        <ul className="m-0 list-none divide-y divide-border-subtle p-0">
           <FactorRow
             title={t("admin.people.password")}
             detail={sec.password_owner ? t(`admin.people.password_owner.${sec.password_owner}`) : undefined}
@@ -163,22 +185,22 @@ export function UserSecurityTab({ data, reload }: Props) {
           <FactorRow
             title={t("admin.people.recovery_codes")}
             detail={t("admin.people.recovery_hint")}
-            state={<Badge tone={sec.recovery_codes_left ? "neutral" : "warning"}>{t("admin.people.codes_left", { n: String(sec.recovery_codes_left) })}</Badge>}
+            state={<Badge tone={sec.recovery_codes_left ? "neutral" : "warning"}>{plural("admin.people.codes_left", sec.recovery_codes_left)}</Badge>}
           />
         </ul>
       </Panel>
-      <Panel title={t("admin.people.passkeys")} id="pk" flush note={t("admin.people.passkeys_count", { n: String(data.passkeys.length) })}>
-        <DataTable caption={t("admin.people.passkeys")} columns={pkCols} rows={data.passkeys} rowKey={(p) => p.id} empty={<EmptyState title={t("admin.people.no_passkeys")} />} />
+      <Panel title={t("admin.people.passkeys")} id="pk" flush note={plural("admin.people.passkeys_n", data.passkeys.length)}>
+        <DataTable caption={t("admin.people.passkeys")} columns={pkCols} rows={data.passkeys} rowKey={(p) => p.id} empty={<PanelEmpty title={t("admin.people.no_passkeys")} />} />
       </Panel>
       <Panel title={t("admin.people.linked_sign_ins")} id="ids" flush note={t("admin.people.linked_hint", { name })}>
-        <DataTable caption={t("admin.people.linked_sign_ins")} columns={idCols} rows={data.identities} rowKey={(i) => i.id} empty={<EmptyState title={t("admin.people.no_identities")} />} />
+        <DataTable caption={t("admin.people.linked_sign_ins")} columns={idCols} rows={data.identities} rowKey={(i) => i.id} empty={<PanelEmpty title={t("admin.people.no_identities")} />} />
       </Panel>
       <ConfirmDialog
         open={resetting}
         onClose={() => setResetting(false)}
         title={t("admin.people.reset_factors_title", { name })}
         body={t("admin.people.reset_factors_body")}
-        consequences={[t("admin.people.reset_factors_list"), t("admin.people.audited_as", { event: "mfa_reset" })]}
+        consequences={[t("admin.people.reset_factors_list"), t("admin.people.audited_as", { event: f.event("mfa_reset") })]}
         confirmLabel={t("admin.people.reset_factors")}
         success={t("admin.users.mfa_reset")}
         onConfirm={async () => {
@@ -216,14 +238,22 @@ export function UserSecurityTab({ data, reload }: Props) {
   );
 }
 
+/** An empty table inside a flush panel: the empty state with some room around it. */
+function PanelEmpty({ title, body, action }: { title: ReactNode; body?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="p-4">
+      <EmptyState title={title} body={body} action={action} />
+    </div>
+  );
+}
+
 function FactorRow({ title, detail, state }: { title: string; detail?: string; state: ReactNode }) {
   return (
-    <li className="gh-admin-people-row">
-      <span className="gh-admin-people-person">
-        <span className="gh-admin-strong">{title}</span>
-        {detail && <span className="gh-admin-people-sub">{detail}</span>}
+    <li className="flex min-h-13 flex-wrap items-center gap-x-4 gap-y-2 py-2.5">
+      <span className="flex min-w-0 flex-1 flex-col leading-snug">
+        <span className="font-semibold">{title}</span>
+        {detail && <span className="text-[0.8125rem] text-muted-foreground">{detail}</span>}
       </span>
-      <span className="gh-admin-grow" />
       {state}
     </li>
   );
@@ -231,13 +261,25 @@ function FactorRow({ title, detail, state }: { title: string; detail?: string; s
 
 /** Sessions: each signed-in browser, with End; and Sign out everywhere. */
 export function UserSessions({ data, reload }: Props) {
-  const { t, fmt } = useUI();
+  const { t } = useUI();
+  const f = useFormat();
   const { can, api: admin } = useConsole();
+  const upstreamName = useUpstreamName();
   const [ending, setEnding] = useState<UserSession>();
   const [all, setAll] = useState(false);
   const op = can("operator");
+  const device = (s: UserSession) => deviceOf(s.user_agent) || t("admin.people.unknown_device");
   const cols: Column<UserSession>[] = [
-    { key: "device", header: t("admin.col.device"), cell: (s) => <span className="gh-admin-people-person"><span>{deviceOf(s.user_agent) || t("admin.people.unknown_device")}</span>{s.ip && <span className="gh-admin-people-sub gh-admin-mono">{s.ip}</span>}</span>, width: "l" },
+    {
+      key: "device",
+      header: t("admin.col.device"),
+      cell: (s) => (
+        <span title={s.user_agent || undefined}>
+          <TwoLine main={device(s)} sub={s.ip} mono />
+        </span>
+      ),
+      width: "l",
+    },
     {
       key: "how",
       header: t("admin.people.signed_in_with"),
@@ -245,18 +287,19 @@ export function UserSessions({ data, reload }: Props) {
         s.impersonator_id ? (
           <Badge tone="warning">{t("admin.users.impersonated_by", { admin: s.impersonator_id })}</Badge>
         ) : (
-          <span className="gh-admin-people-inline">
-            {s.upstream === "local" ? t("admin.people.password") : s.upstream}
-            {s.amr && <span className="gh-admin-muted gh-admin-mono">{s.amr}</span>}
+          // A local sign-in says how (password, passkey, code); a provider's adds any second factor.
+          <span className="flex flex-wrap items-center gap-1.5">
+            {(s.upstream !== "local" || !amrMethods(s.amr).length) && <span className="whitespace-nowrap">{upstreamName(s.upstream)}</span>}
+            <AmrBadges amr={s.amr} omit={s.upstream === "local" ? undefined : "fed"} />
           </span>
         ),
       hideOnPhone: true,
     },
-    { key: "started", header: t("admin.col.started"), cell: (s) => fmt.dateTime(s.created_at), hideOnPhone: true },
-    { key: "seen", header: t("admin.col.last_seen"), cell: (s) => <When at={s.last_seen_at} /> },
-    { key: "exp", header: t("admin.col.expires"), cell: (s) => <When at={s.expires_at} />, hideOnPhone: true },
+    { key: "created_at", header: t("admin.col.started"), cell: (s) => <WhenCell unix={s.created_at} />, hideOnPhone: true },
+    { key: "last_seen_at", header: t("admin.col.last_seen"), cell: (s) => <WhenCell unix={s.last_seen_at} /> },
+    { key: "expires_at", header: t("admin.col.expires"), cell: (s) => <WhenCell unix={s.expires_at} />, hideOnPhone: true },
     {
-      key: "act",
+      key: "actions",
       header: t("admin.actions"),
       srHeader: true,
       align: "end",
@@ -274,9 +317,16 @@ export function UserSessions({ data, reload }: Props) {
       <Panel
         title={t("admin.users.sessions")}
         flush
-        actions={op && data.sessions.length > 0 ? <Button small variant="danger" onClick={() => setAll(true)}>{t("admin.people.sign_out_everywhere")}</Button> : undefined}
+        note={f.count(data.sessions.length, "sessions")}
+        actions={
+          op && data.sessions.length > 0 ? (
+            <Button small variant="danger" onClick={() => setAll(true)}>
+              {t("admin.people.sign_out_everywhere")}
+            </Button>
+          ) : undefined
+        }
       >
-        <DataTable caption={t("admin.users.sessions")} columns={cols} rows={data.sessions} rowKey={(s) => s.id} empty={<EmptyState title={t("admin.people.no_sessions")} />} />
+        <DataTable caption={t("admin.users.sessions")} columns={cols} rows={data.sessions} rowKey={(s) => s.id} empty={<PanelEmpty title={t("admin.people.no_sessions")} />} />
       </Panel>
       <ConfirmDialog
         open={!!ending}
@@ -297,25 +347,27 @@ export function UserSessions({ data, reload }: Props) {
 
 /** Grants: the apps with access, with Revoke. */
 export function UserGrants({ data, reload }: Props) {
-  const { t, fmt } = useUI();
+  const { t } = useUI();
+  const f = useFormat();
   const { can, api: admin } = useConsole();
+  const clients = useClientNames();
   const [revoking, setRevoking] = useState<Grant>();
+  const clientName = (id: string) => clients.get(id) || id;
   const cols: Column<Grant>[] = [
-    { key: "client", header: t("admin.col.client"), cell: (g) => g.client_id, width: "m" },
-    { key: "res", header: t("admin.col.resource"), cell: (g) => g.resource || <span className="gh-admin-muted">{t("admin.people.any")}</span>, hideOnPhone: true },
+    { key: "client", header: t("admin.col.client"), cell: (g) => <ClientName id={g.client_id} name={clients.get(g.client_id)} />, width: "m" },
+    { key: "resource", header: t("admin.col.resource"), cell: (g) => <ResourceName url={g.resource} />, hideOnPhone: true },
     { key: "scopes", header: t("admin.col.scopes"), cell: (g) => <Scopes scopes={g.scopes} />, width: "l", hideOnPhone: true },
-    { key: "created", header: t("admin.col.created"), cell: (g) => fmt.date(g.created_at), hideOnPhone: true },
-    { key: "used", header: t("admin.col.last_used"), cell: (g) => <When at={g.last_used_at} /> },
-    { key: "exp", header: t("admin.col.expires"), cell: (g) => fmt.date(g.expires_at), hideOnPhone: true },
+    { key: "last_used", header: t("admin.col.last_used"), cell: (g) => <WhenCell unix={g.last_used_at} /> },
+    { key: "expires_at", header: t("admin.col.expires"), cell: (g) => <WhenCell unix={g.expires_at} />, hideOnPhone: true },
     {
-      key: "act",
+      key: "actions",
       header: t("admin.actions"),
       srHeader: true,
       align: "end",
       width: "s",
       cell: (g) =>
         can("operator") ? (
-          <Button small variant="danger" aria-label={t("admin.people.revoke_named", { client: g.client_id })} onClick={() => setRevoking(g)}>
+          <Button small variant="danger" aria-label={t("admin.people.revoke_named", { client: clientName(g.client_id) })} onClick={() => setRevoking(g)}>
             {t("admin.revoke")}
           </Button>
         ) : null,
@@ -323,13 +375,18 @@ export function UserGrants({ data, reload }: Props) {
   ];
   return (
     <>
-      <Panel title={t("admin.users.grants")} flush actions={<a href={linkWith({ user: data.user.id, revoked: "1" }, "grants")}>{t("admin.people.grant_history")}</a>}>
-        <DataTable caption={t("admin.users.grants")} columns={cols} rows={data.grants} rowKey={(g) => g.id} empty={<EmptyState title={t("admin.people.no_grants")} />} />
+      <Panel
+        title={t("admin.users.grants")}
+        flush
+        note={f.count(data.grants.length, "grants")}
+        actions={<a href={linkWith({ user: data.user.id, revoked: "1" }, "grants")}>{t("admin.people.grant_history")}</a>}
+      >
+        <DataTable caption={t("admin.users.grants")} columns={cols} rows={data.grants} rowKey={(g) => g.id} empty={<PanelEmpty title={t("admin.people.no_grants")} />} />
       </Panel>
       <ConfirmDialog
         open={!!revoking}
         onClose={() => setRevoking(undefined)}
-        title={t("admin.grants.revoke_title", { client: revoking?.client_id ?? "" })}
+        title={t("admin.grants.revoke_title", { client: revoking ? clientName(revoking.client_id) : "" })}
         body={t("admin.grants.revoke_body")}
         confirmLabel={t("admin.revoke")}
         success={t("admin.grants.revoked_toast")}
@@ -342,25 +399,14 @@ export function UserGrants({ data, reload }: Props) {
   );
 }
 
-/** Scopes as small chips. */
-export function Scopes({ scopes }: { scopes: string[] }) {
-  return (
-    <span className="gh-admin-people-scopes">
-      {scopes.map((s) => (
-        <code key={s}>{s}</code>
-      ))}
-    </span>
-  );
-}
-
 /** Access: groups (operators add and remove), roles and their assignments (admins), organizations. */
 export function UserAccess({ data }: { data: UserFull }) {
-  const { t, fmt } = useUI();
+  const { t } = useUI();
   const { api, can } = useConsole();
   const id = data.user.id;
   const access = useLoad(() => api.access(id), [id]);
   const groups = useLoad(() => api.groups().then((g) => g.groups), []);
-  const orgRole = useOrgRole();
+  const clients = useClientNames();
   const act = useAsyncAction();
   const [group, setGroup] = useState("");
   const [removing, setRemoving] = useState<{ role: string; target?: string }>();
@@ -370,31 +416,42 @@ export function UserAccess({ data }: { data: UserFull }) {
   const direct = new Set(a.paths);
   const targetText = (target?: string) => {
     const r = roleTarget(target);
-    return r.client_id ? t("admin.people.target_client", { id: r.client_id }) : r.resource ? t("admin.people.target_resource", { url: r.resource }) : t("admin.users.realm_role");
+    return r.client_id
+      ? t("admin.people.target_client", { id: clients.get(r.client_id) || r.client_id })
+      : r.resource
+        ? t("admin.people.target_resource", { url: r.resource })
+        : t("admin.users.realm_role");
   };
   const name = nameOf(data);
+  const all = 99;
   return (
-    <div className="gh-admin-people-stack">
+    <div className="flex min-w-0 flex-col gap-4">
       <Panel title={t("admin.nav.groups")} id="groups" note={t("admin.people.groups_note")}>
         {a.groups.length === 0 ? (
-          <p className="gh-admin-muted">{t("admin.people.no_groups")}</p>
+          <Muted>{t("admin.people.no_groups")}</Muted>
         ) : (
-          <ul className="gh-admin-taglist">
+          <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
             {a.groups.map((g) => {
               const dbg = dbGroups.find((d) => d.name === g || d.path === g);
-              const removable = can("operator") && dbg && (direct.has(dbg.path) || direct.has(g));
+              const isDirect = direct.has(g) || (!!dbg && direct.has(dbg.path));
+              const removable = can("operator") && dbg && isDirect;
               return (
-                <li key={g}>
-                  <a href={link("groups", dbg?.name ?? g)}>{g}</a>
-                  {!direct.has(g) && !(dbg && direct.has(dbg.path)) && <span className="gh-admin-muted">{t("admin.people.inherited")}</span>}
-                  {removable && (
+                <li key={g} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border-subtle bg-surface-sunken ps-3 pe-1 text-[0.8125rem]">
+                  <a href={link("groups", dbg?.name ?? g)} className="whitespace-nowrap">
+                    {g}
+                  </a>
+                  {!isDirect && <span className="pe-2 text-xs text-muted-foreground">{t("admin.people.inherited")}</span>}
+                  {removable ? (
                     <IconButton
                       small
                       icon="close"
+                      className="size-6"
                       disabled={act.busy}
                       label={t("admin.people.leave_group", { group: g })}
                       onClick={() => act.run(() => api.removeMember(dbg.name, id), { success: t("admin.people.group_removed", { group: g }), then: access.reload })}
                     />
+                  ) : (
+                    isDirect && <span className="pe-2" />
                   )}
                 </li>
               );
@@ -403,18 +460,23 @@ export function UserAccess({ data }: { data: UserFull }) {
         )}
         {can("operator") && dbGroups.length > 0 && (
           <form
-            className="gh-admin-filter"
+            className="flex flex-wrap items-end gap-3"
             onSubmit={(e) => {
               e.preventDefault();
               if (group) act.run(() => api.addMember(group, id), { success: t("admin.people.group_added", { group }), then: async () => (setGroup(""), await access.reload()) });
             }}
           >
-            <Select
-              label={t("admin.users.add_group")}
-              value={group}
-              onChange={setGroup}
-              options={[{ value: "", label: t("admin.people.choose_group") }, ...dbGroups.filter((g) => !direct.has(g.path) && !a.groups.includes(g.name)).map((g) => ({ value: g.name, label: g.path || g.name }))]}
-            />
+            <div>
+              <Select
+                label={t("admin.users.add_group")}
+                value={group}
+                onChange={setGroup}
+                options={[
+                  { value: "", label: t("admin.people.choose_group") },
+                  ...dbGroups.filter((g) => !direct.has(g.path) && !a.groups.includes(g.name)).map((g) => ({ value: g.name, label: g.path || g.name })),
+                ]}
+              />
+            </div>
             <Button type="submit" disabled={!group} busy={act.busy}>
               {t("admin.add")}
             </Button>
@@ -425,22 +487,25 @@ export function UserAccess({ data }: { data: UserFull }) {
       <Panel title={t("admin.nav.roles")} id="roles">
         <Facts
           items={[
-            { label: t("admin.people.realm_roles"), value: a.roles.length ? <Tags items={a.roles} /> : "—" },
-            ...a.clients.map((c) => ({ label: c.client_id ? t("admin.people.target_client", { id: c.client_id }) : t("admin.people.target_resource", { url: c.resource ?? "" }), value: c.roles.length ? <Tags items={c.roles} /> : "—" })),
+            { label: t("admin.people.realm_roles"), value: a.roles.length ? <BadgeList values={a.roles} max={all} /> : undefined },
+            ...a.clients.map((c) => ({
+              label: c.client_id ? t("admin.people.target_client", { id: clients.get(c.client_id) || c.client_id }) : t("admin.people.target_resource", { url: c.resource ?? "" }),
+              value: c.roles.length ? <BadgeList values={c.roles} max={all} /> : undefined,
+            })),
           ]}
         />
-        <h3 className="gh-admin-people-subhead">{t("admin.people.assignments")}</h3>
+        <SubHead>{t("admin.people.assignments")}</SubHead>
         {a.assigned.length === 0 ? (
-          <p className="gh-admin-muted">{t("admin.people.no_assignments")}</p>
+          <Muted>{t("admin.people.no_assignments")}</Muted>
         ) : (
           <DataTable
             caption={t("admin.people.assignments")}
             columns={[
-              { key: "role", header: t("admin.col.role"), cell: (r) => r.role, width: "m" },
-              { key: "for", header: t("admin.col.audience"), cell: (r) => targetText(r.target) },
-              { key: "at", header: t("admin.people.assigned"), cell: (r) => fmt.date(r.created_at), width: "s", hideOnPhone: true },
+              { key: "role", header: t("admin.col.role"), cell: (r) => <Badge>{r.role}</Badge>, width: "m" },
+              { key: "for", header: t("admin.col.audience"), cell: (r) => targetText(r.target), truncate: (r) => targetText(r.target) },
+              { key: "created", header: t("admin.people.assigned"), cell: (r) => <WhenCell unix={r.created_at} />, width: "s", hideOnPhone: true },
               {
-                key: "act",
+                key: "actions",
                 header: t("admin.actions"),
                 srHeader: true,
                 align: "end",
@@ -464,13 +529,13 @@ export function UserAccess({ data }: { data: UserFull }) {
           caption={t("admin.nav.organizations")}
           columns={[
             { key: "name", header: t("admin.col.name"), cell: (o) => o.name, width: "l" },
-            { key: "roles", header: t("admin.people.roles"), cell: (o) => <Tags items={[o.role, ...o.roles].map(orgRole)} /> },
-            { key: "joined", header: t("admin.people.joined"), cell: (o) => fmt.date(o.joined_at), width: "s", hideOnPhone: true },
+            { key: "roles", header: t("admin.people.roles"), cell: (o) => <OrgRoles roles={[o.role, ...o.roles]} /> },
+            { key: "joined_at", header: t("admin.people.joined"), cell: (o) => <WhenCell unix={o.joined_at} />, width: "s", hideOnPhone: true },
           ]}
           rows={data.organizations}
           rowKey={(o) => o.id}
-          rowHref={(o) => link("organizations", o.id)}
-          empty={<EmptyState title={t("admin.people.no_orgs")} />}
+          rowHref={(o) => link("organizations", o.slug || o.id)}
+          empty={<PanelEmpty title={t("admin.people.no_orgs")} />}
         />
       </Panel>
       <ConfirmDialog
@@ -490,16 +555,6 @@ export function UserAccess({ data }: { data: UserFull }) {
   );
 }
 
-function Tags({ items }: { items: string[] }) {
-  return (
-    <ul className="gh-admin-taglist">
-      {items.map((x) => (
-        <li key={x}>{x}</li>
-      ))}
-    </ul>
-  );
-}
-
 /** Assign a role: a realm role, or one of a client's or a resource's (admins, fresh sign-in). */
 function AssignRole({ id, name, onDone }: { id: string; name: string; onDone: () => Promise<unknown> }) {
   const { t } = useUI();
@@ -511,6 +566,7 @@ function AssignRole({ id, name, onDone }: { id: string; name: string; onDone: ()
   const [role, setRole] = useState("");
   const [target, setTarget] = useState("");
   const act = useAsyncAction();
+  const roleId = useId();
   const submit = (e: FormEvent) => {
     e.preventDefault();
     act.run(() => api.assignRole(id, role.trim(), kind === "client" ? target : "", kind === "resource" ? target : ""), {
@@ -522,10 +578,9 @@ function AssignRole({ id, name, onDone }: { id: string; name: string; onDone: ()
       },
     });
   };
-  const listId = "gh-admin-people-roles";
   return (
-    <form className="gh-admin-people-assign" onSubmit={submit}>
-      <h3 className="gh-admin-people-subhead">{t("admin.people.assign_role")}</h3>
+    <form className="flex flex-col gap-3 border-t border-border-subtle pt-4" onSubmit={submit}>
+      <SubHead>{t("admin.people.assign_role")}</SubHead>
       <RadioCards
         legend={t("admin.col.audience")}
         value={kind}
@@ -536,12 +591,14 @@ function AssignRole({ id, name, onDone }: { id: string; name: string; onDone: ()
           { value: "resource", label: t("admin.col.resource"), description: t("admin.people.resource_role_hint") },
         ]}
       />
-      <div className="gh-admin-filter">
-        <div className="gh-admin-field">
-          <label htmlFor="gh-admin-people-role">{t("admin.col.role")}</label>
-          <input id="gh-admin-people-role" className="gh-input" list={kind === "realm" ? listId : undefined} value={role} onChange={(e) => setRole(e.target.value)} autoComplete="off" />
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex w-full min-w-0 flex-col gap-1.5 sm:w-60">
+          <Label htmlFor={roleId} className="text-sm leading-snug font-semibold">
+            {t("admin.col.role")}
+          </Label>
+          <Input id={roleId} className="bg-input-background" list={kind === "realm" ? roleId + "-list" : undefined} value={role} onChange={(e) => setRole(e.target.value)} autoComplete="off" />
           {kind === "realm" && (
-            <datalist id={listId}>
+            <datalist id={roleId + "-list"}>
               {(roles.data ?? []).map((r) => (
                 <option key={r} value={r} />
               ))}
@@ -549,20 +606,27 @@ function AssignRole({ id, name, onDone }: { id: string; name: string; onDone: ()
           )}
         </div>
         {kind === "client" && (
-          <Select
-            label={t("admin.col.client")}
-            value={target}
-            onChange={setTarget}
-            options={[{ value: "", label: t("admin.people.choose_client") }, ...(clients.data ?? []).map((c) => ({ value: c.client_id, label: c.name && c.name !== c.client_id ? `${c.name} (${c.client_id})` : c.client_id }))]}
-          />
+          <div>
+            <Select
+              label={t("admin.col.client")}
+              value={target}
+              onChange={setTarget}
+              options={[
+                { value: "", label: t("admin.people.choose_client") },
+                ...(clients.data ?? []).map((c) => ({ value: c.client_id, label: c.name && c.name !== c.client_id ? c.name : c.client_id })),
+              ]}
+            />
+          </div>
         )}
         {kind === "resource" && (
-          <Select
-            label={t("admin.col.resource")}
-            value={target}
-            onChange={setTarget}
-            options={[{ value: "", label: t("admin.people.choose_resource") }, ...(resources.data ?? []).map((r) => ({ value: r.name, label: r.name }))]}
-          />
+          <div>
+            <Select
+              label={t("admin.col.resource")}
+              value={target}
+              onChange={setTarget}
+              options={[{ value: "", label: t("admin.people.choose_resource") }, ...(resources.data ?? []).map((r) => ({ value: r.name, label: r.name }))]}
+            />
+          </div>
         )}
         <Button type="submit" variant="primary" busy={act.busy} disabled={!role.trim() || (kind !== "realm" && !target)}>
           {t("admin.people.assign")}
@@ -610,20 +674,23 @@ export function UserAttributes({ id }: { id: string }) {
   const extra = Object.keys(vals.data).filter((k) => !defs.data!.some((d) => d.name === k));
   return (
     <Panel title={t("admin.users.attributes")} note={edit ? t("admin.people.admins_edit") : undefined}>
-      <form className="gh-admin-people-stack gh-admin-people-form" onSubmit={submit}>
+      <form className="flex max-w-160 flex-col gap-4" onSubmit={submit}>
         {defs.data.map((d) => (
           <AttributeField key={d.name} def={d} value={form[d.name] ?? attrInput(d.type, undefined)} onChange={(v) => set(d.name, v)} error={bad[d.name]} readOnly={!edit} />
         ))}
         {extra.length > 0 && (
-          <Facts items={extra.map((k) => ({ label: k, value: JSON.stringify(vals.data![k]), mono: true }))} />
+          <div className="flex flex-col gap-2 border-t border-border-subtle pt-4">
+            <SubHead>{t("admin.people.extra_attributes")}</SubHead>
+            <Facts items={extra.map((k) => ({ label: <span className="font-mono text-[0.8125rem]">{k}</span>, value: JSON.stringify(vals.data![k]), mono: true }))} />
+          </div>
         )}
         <ActionError err={act.err} />
         {edit && (
-          <div className="gh-admin-people-actions">
+          <FormActions>
             <Button type="submit" variant="primary" busy={act.busy} disabled={changed.length === 0}>
               {t("admin.save")}
             </Button>
-          </div>
+          </FormActions>
         )}
       </form>
     </Panel>
@@ -633,17 +700,20 @@ export function UserAttributes({ id }: { id: string }) {
 function AttributeField({ def, value, onChange, error, readOnly }: { def: AttributeDef; value: AttrInput; onChange: (v: AttrInput) => void; error?: string; readOnly: boolean }) {
   const { t } = useUI();
   const label = def.label || def.name;
-  const notes = [def.description, def.user_editable ? t("admin.people.user_editable") : "", def.required_at_signup ? t("admin.people.required_at_signup") : ""].filter(Boolean).join(" · ");
+  const typeNote = def.type === "int" ? t("admin.people.attr_type.int") : def.type === "string_list" ? t("admin.people.attr_type.string_list") : "";
+  const notes = (...more: string[]) =>
+    [def.description, typeNote, ...more, def.user_editable ? t("admin.people.user_editable") : "", def.required_at_signup ? t("admin.people.required_at_signup") : ""].filter(Boolean).join(" · ") ||
+    undefined;
   switch (def.type) {
     case "bool":
-      return <Toggle label={label} description={notes || undefined} checked={value === true} onChange={onChange} disabled={readOnly} />;
+      return <Toggle label={label} description={notes()} checked={value === true} onChange={onChange} disabled={readOnly} />;
     case "string_list":
       return (
         <ChipsField
           label={label}
           values={Array.isArray(value) ? value : []}
           onChange={onChange}
-          hint={[notes, def.max_items ? t("admin.people.max_items", { n: String(def.max_items) }) : ""].filter(Boolean).join(" · ") || undefined}
+          hint={notes(def.max_items ? t("admin.people.max_items", { n: String(def.max_items) }) : "")}
           disabled={readOnly}
           error={error}
         />
@@ -656,8 +726,7 @@ function AttributeField({ def, value, onChange, error, readOnly }: { def: Attrib
           value={typeof value === "string" ? value : ""}
           onChange={onChange}
           maxLength={def.max_length || undefined}
-          mono={!!def.pattern}
-          hint={notes || undefined}
+          hint={notes()}
           error={error}
           readOnly={readOnly}
         />
@@ -667,8 +736,9 @@ function AttributeField({ def, value, onChange, error, readOnly }: { def: Attrib
 
 /** Activity: the audit log about this user, newest first, a page at a time. */
 export function UserActivity({ id }: { id: string }) {
-  const { t, fmt } = useUI();
+  const { t } = useUI();
   const api = usePeopleApi();
+  const clients = useClientNames();
   const list = useList<AuditEvent, { user: string }>({
     filters: { user: id },
     limit: 25,
@@ -678,19 +748,29 @@ export function UserActivity({ id }: { id: string }) {
     },
   });
   const cols: Column<AuditEvent>[] = [
-    { key: "time", header: t("admin.col.time"), cell: (e) => fmt.dateTime(e.ts), width: "m" },
-    { key: "event", header: t("admin.col.event"), cell: (e) => <span className="gh-admin-mono">{e.event}</span>, width: "m" },
-    { key: "client", header: t("admin.col.client"), cell: (e) => e.client_id || "—", hideOnPhone: true },
-    { key: "ip", header: t("admin.people.ip"), cell: (e) => (e.ip ? <span className="gh-admin-mono">{e.ip}</span> : "—"), width: "s", hideOnPhone: true },
-    { key: "detail", header: t("admin.col.detail"), cell: (e) => <Detail detail={e.detail} />, hideOnPhone: true },
+    { key: "time", header: t("admin.col.time"), cell: (e) => <WhenCell unix={e.ts} />, width: "s" },
+    { key: "event", header: t("admin.col.event"), cell: (e) => <EventBadge name={e.event} />, nowrap: true, width: "m" },
+    { key: "client", header: t("admin.col.client"), cell: (e) => (e.client_id ? <ClientName id={e.client_id} name={clients.get(e.client_id)} /> : null), hideOnPhone: true },
+    { key: "ip", header: t("admin.people.ip"), cell: (e) => (e.ip ? <span className="font-mono text-[0.8125rem] whitespace-nowrap">{e.ip}</span> : null), width: "s", hideOnPhone: true },
+    { key: "detail", header: t("admin.col.detail"), cell: (e) => <Detail detail={e.detail} />, width: "l", hideOnPhone: true },
   ];
   return (
     <>
-      <Panel title={t("admin.people.tab.activity")} flush actions={<ButtonLink small href={linkWith({ user_id: id }, "audit")}>{t("admin.people.open_audit")}</ButtonLink>}>
+      <Panel
+        title={t("admin.people.tab.activity")}
+        flush
+        actions={
+          <ButtonLink small href={linkWith({ user_id: id }, "audit")}>
+            {t("admin.people.open_audit")}
+          </ButtonLink>
+        }
+      >
         {!list.ready ? (
-          <Pending err={list.err} onRetry={list.reload} />
+          <div className="px-4">
+            <Pending err={list.err} onRetry={list.reload} />
+          </div>
         ) : (
-          <DataTable caption={t("admin.people.tab.activity")} columns={cols} rows={list.items} rowKey={(e) => String(e.id)} empty={<EmptyState title={t("admin.people.no_activity")} />} />
+          <DataTable caption={t("admin.people.tab.activity")} columns={cols} rows={list.items} rowKey={(e) => String(e.id)} empty={<PanelEmpty title={t("admin.people.no_activity")} />} />
         )}
       </Panel>
       <Pager {...list.pager} />
@@ -698,9 +778,15 @@ export function UserActivity({ id }: { id: string }) {
   );
 }
 
-/** An audit event's detail as short key: value pairs. */
+/** An audit event's detail as short key: value pairs, two lines at most (all of it in the title). */
 function Detail({ detail }: { detail?: Record<string, unknown> }) {
-  if (!detail) return <span className="gh-admin-muted">—</span>;
-  const parts = Object.entries(detail).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
-  return <span className="gh-admin-people-detail">{parts.join(" · ")}</span>;
+  if (!detail || !Object.keys(detail).length) return null;
+  const text = Object.entries(detail)
+    .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
+    .join(" · ");
+  return (
+    <span className="line-clamp-2 font-mono text-xs break-all text-muted-foreground" title={text}>
+      {text}
+    </span>
+  );
 }

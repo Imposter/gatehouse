@@ -107,7 +107,7 @@ export function FilterChips<V extends string>({
 export interface Column<T> {
   key: string;
   header: ReactNode;
-  /** The cell. Nothing (undefined, null, "") shows a muted "—". */
+  /** The cell. Nothing (undefined, null, "") shows a muted "—" (blank in an srHeader actions column). */
   cell: (row: T) => ReactNode;
   /** A share of the width: xs 8%, s 14%, m 20%, l 34%; the rest share what's left. */
   width?: "xs" | "s" | "m" | "l";
@@ -182,12 +182,14 @@ export function DataTable<T>({
       nowrap(c) ? "whitespace-nowrap" : "whitespace-normal break-words",
       c.hideOnPhone && "max-md:hidden",
     );
-  // At phone width: the header row hides and each row is a card of label–value lines.
+  // At phone width: the header row hides and each row is a card of label–value lines
+  // (hideOnPhone goes last on a cell, so phoneCell's max-md:flex doesn't undo it).
   const phoneCell = "max-md:flex max-md:w-auto max-md:max-w-none max-md:items-center max-md:justify-between max-md:gap-3 max-md:border-0 max-md:px-0 max-md:py-1 max-md:text-end";
   const phoneLabel = "max-md:before:shrink-0 max-md:before:text-start max-md:before:text-[0.8125rem] max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]";
   const content = (c: Column<T>, r: T) => {
     const v = c.cell(r);
-    if (isEmpty(v)) return <span className="text-muted-foreground">—</span>;
+    // An empty actions column (srHeader) stays blank: no action for this row isn't a missing value.
+    if (isEmpty(v)) return c.srHeader ? null : <span className="text-muted-foreground">—</span>;
     if (c.truncate) {
       return (
         <span className="block max-w-80 min-w-0 truncate max-md:max-w-[60vw]" title={c.truncate(r)}>
@@ -246,7 +248,7 @@ export function DataTable<T>({
                       <th
                         key={c.key}
                         scope="row"
-                        className={cn("p-2 px-4 text-start align-middle font-medium text-foreground", cls(c), phoneCell, "max-md:justify-start max-md:text-start max-md:text-[0.9375rem]")}
+                        className={cn("p-2 px-4 text-start align-middle font-medium text-foreground", cls(c), phoneCell, "max-md:justify-start max-md:text-start max-md:text-[0.9375rem]", c.hideOnPhone && "max-md:hidden")}
                         data-label={label}
                       >
                         {href ? (
@@ -260,7 +262,7 @@ export function DataTable<T>({
                     );
                   }
                   return (
-                    <TableCell key={c.key} className={cn("px-4 py-2.5", cls(c), phoneCell, label && phoneLabel, "max-md:whitespace-normal")} data-label={label}>
+                    <TableCell key={c.key} className={cn("px-4 py-2.5", cls(c), phoneCell, label && phoneLabel, "max-md:whitespace-normal", c.hideOnPhone && "max-md:hidden")} data-label={label}>
                       {v}
                     </TableCell>
                   );
@@ -293,7 +295,8 @@ export interface PagerProps {
 export function Pager(p: PagerProps) {
   const { t, locale } = useUI();
   if (!p.hasNewer && !p.hasOlder && p.count === 0) return null;
-  const r = pageRange(p.index, p.size, p.count, p.total);
+  // On the last page the total is known even when the API doesn't count ("1–4 of 4", not "1–4").
+  const r = pageRange(p.index, p.size, p.count, p.total ?? (p.hasOlder ? undefined : p.index * p.size + p.count));
   const n = (x: number) => formatNumber(x, locale);
   const text = r.total !== undefined ? t("admin.pager.range", { from: n(r.from), to: n(r.to), total: n(r.total) }) : t("admin.pager.range_open", { from: n(r.from), to: n(r.to) });
   return (
