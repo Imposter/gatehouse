@@ -256,7 +256,9 @@ type consoleSession struct {
 	ReauthURL     string  `json:"reauth_url"`
 	AccountURL    string  `json:"account_url"`
 	RuntimeConfig bool    `json:"runtime_config"`
-	Theme         string  `json:"theme"`
+	// ConfigFile: clients, resources and roles are changed in the config file.
+	ConfigFile bool   `json:"config_file"`
+	Theme      string `json:"theme"`
 }
 
 func (s *Server) adminConsoleSession(w http.ResponseWriter, r *http.Request) {
@@ -268,7 +270,7 @@ func (s *Server) adminConsoleSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, consoleSession{
 		User: toAPIUser(c.user), Level: c.level.String(), Impersonate: c.impersonate, CSRF: c.sess.CSRF,
 		Realm: cfg.RealmID(), Issuer: cfg.Issuer, RecentAuth: s.consoleRecent(c.sess), ReauthURL: cfg.URL("/admin/login?reauth=1"),
-		AccountURL: cfg.URL("/account"), RuntimeConfig: s.base.RuntimeEnabled(), Theme: cfg.UI.Theme,
+		AccountURL: cfg.URL("/account"), RuntimeConfig: s.base.RuntimeEnabled(), ConfigFile: s.fileWrites(), Theme: cfg.UI.Theme,
 	})
 }
 

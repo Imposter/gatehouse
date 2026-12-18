@@ -27,6 +27,7 @@ gatehouse config append clients '{client_id: wiki, name: Wiki, redirect_uris: [h
 gatehouse config set 'clients[client_id=wiki].name' 'Team wiki'
 echo "$SMTP_PASSWORD" | gatehouse config set-secret smtp.password
 gatehouse config unset 'roles["app.admin"]'
+gatehouse config adopt --dry-run   # the database's clients, resources and roles, moved into the file
 ```
 
 - A path is keys joined by dots. `[N]` picks a list entry by position and
@@ -1598,7 +1599,7 @@ telemetry:
 |---|---|
 | `admin.token_hash` | `sha256:<hex>` of the admin bearer token, from `gatehouse secret`. |
 | `admin.token_file` | Or the plaintext token, in a file. |
-| `admin.runtime_config` | Clients, resources and roles defined at runtime, in the database ([how](admin.md#clients-resources-and-roles)). Default `true`; `false` refuses changes and ignores the ones stored. |
+| `admin.runtime_config` | Where clients, resources and roles made in the console, the API and the CLI are kept ([how](admin.md#clients-resources-and-roles)). Not set (the default): new ones go in the config file, and ones already in the database are still used until `gatehouse config adopt` moves them. `true`: in the database. `false`: in the config file only, and the database's are ignored. |
 | `admin.console.access` | An [access rule](#roles-and-access-rules): who gets the [admin console](admin.md#admin-console) at the admin level. |
 | `admin.console.operators` | Who gets it at the operator level (support work). |
 | `admin.console.viewers` | Who gets it read-only. |

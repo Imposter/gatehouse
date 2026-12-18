@@ -67,6 +67,12 @@ func (d *Doc) SetSecret(path, secret string) error {
 	return nil
 }
 
+// InvalidError is a save refused because the edited file doesn't pass Options.Validate.
+type InvalidError struct{ Err error }
+
+func (e *InvalidError) Error() string { return "the edited config doesn't load: " + e.Err.Error() }
+func (e *InvalidError) Unwrap() error { return e.Err }
+
 // Options are Save's settings.
 type Options struct {
 	// Validate checks the edited file before it is written; nil: config.Parse, the check
@@ -139,16 +145,35 @@ func (d *Doc) Save(opts Options) error {
 		written = append(written, f)
 	}
 	if err := opts.Validate(raw, dir); err != nil {
-		return err
+		return &InvalidError{err}
 	}
 	info, err := os.Stat(d.path)
 	if err != nil {
 		return err
 	}
 	if opts.Backups > 0 {
-		bak := d.path + ".bak-" + opts.Now().UTC().Format("20060102T150405Z")
-		if err := os.WriteFile(bak, current, info.Mode().Perm()); err != nil {
-			return err
+		// Named by the time, to the millisecond; a second save in the same millisecond
+		// gets the next free name, so no backup replaces another.
+		stamp := d.path + ".bak-" + opts.Now().UTC().Format("20060102T150405.000Z")
+		bak := stamp
+		for n := 1; ; n++ {
+			f, err := os.OpenFile(bak, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+			if errors.Is(err, os.ErrExist) && n < 100 {
+				bak = fmt.Sprintf("%s-%02d", stamp, n)
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			_, err = f.Write(current)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				os.Remove(bak)
+				return err
+			}
+			break
 		}
 		pruneBackups(d.path, opts.Backups)
 	}
