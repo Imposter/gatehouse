@@ -8,12 +8,12 @@ passkeys.
 
 ## Creating accounts
 
-- **Sign-up** (`local.signup: domains` or `open`) creates a password account. When SMTP is
+- **Sign-up** (`local.signup: domains` or `open`) creates a password account. When [email](configuration.md#email) is
   configured, a verification email goes out. If the address already has an account, the
   owner gets an email instead, so sign-up doesn't reveal which addresses have accounts.
 - **Invites.** `gatehouse users invite EMAIL [NAME]`, or
   `POST /admin/api/v1/users {"email": ..., "name": ...}`, creates the account and returns a
-  one-time set-password link, which is also emailed when SMTP is set. Opening the link and
+  one-time set-password link, which is also emailed when email is set up. Opening the link and
   choosing a password verifies the email.
 - **Forgot password** emails a reset link that works once, for `reset_ttl` (an hour by
   default). A reset signs out every session, revokes every app's grant, spends sign-in
@@ -27,7 +27,7 @@ passkeys.
   be tricked into confirming it for a stranger's account.
 - **Passkeys, authenticator apps and linked providers** can be added only once the
   account's address is confirmed (the account page can resend the confirmation email).
-  Without SMTP no address can be confirmed, so the rule doesn't apply. Adding one emails
+  Without email no address can be confirmed, so the rule doesn't apply. Adding one emails
   the user.
 - An account without a password (a provider sign-in) confirms an email-change link with its
   signed-in session, since the page names the account. For a confirmation link it signs in
@@ -46,7 +46,7 @@ passkeys.
   hour, for someone confirming late), and never past 30 days beyond that age, because links
   can be asked for again and again. Removal happens a day after `max(link_ttl, invite_ttl)`,
   so a pending invite is never removed.
-- **Without SMTP**, admins hand out links. `gatehouse users reset-link ID` (or
+- **Without email** (SMTP or SendGrid), admins hand out links. `gatehouse users reset-link ID` (or
   `POST /admin/api/v1/users/{id}/reset-link`) returns a one-time set-password link.
 
 - **Passwords** must meet the [password policy](configuration.md#passwords): long enough,
@@ -88,7 +88,7 @@ things on one page (`/ui/actions`). Each is done with the account page's own con
 
 | Action | Asked when | Done when |
 |---|---|---|
-| `verify_email` | an admin sets it (needs SMTP) | the address is confirmed |
+| `verify_email` | an admin sets it (needs email) | the address is confirmed |
 | `update_password` | an admin sets it | the password is changed or reset |
 | `configure_totp` | an admin sets it | an authenticator app is set up |
 | `configure_mfa` | an admin sets it, or [`mfa.required_for`](configuration.md#mfa-policy-and-terms) names the user | a second factor (authenticator app, passkey, or phone with SMS) is set up |
@@ -122,8 +122,8 @@ The account page (`<issuer>/account`) lets people manage:
 
 - Their profile name, and their language for the pages and emails
   ([Localization](localization.md)). The `profile` scope shares it with apps as `locale`.
-- Their email. With SMTP, a change takes effect once the new address is confirmed, and the
-  old address gets a notice. Without SMTP, it changes at once but stays unverified.
+- Their email. With mail sending set up, a change takes effect once the new address is confirmed, and the
+  old address gets a notice. Without it, the address changes at once but stays unverified.
 - Their password: set, change (needs the current one) or remove.
 - TOTP and recovery codes.
 - Their phone number, when `sms` is configured: added once the texted code is typed back.

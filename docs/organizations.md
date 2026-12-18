@@ -55,7 +55,7 @@ the audit log (`org_created`, `org_member_set`, `org_member_removed`, `org_invit
 
 ## Invitations
 
-An invitation is for an email address, with the roles the invitee gets. When SMTP is
+An invitation is for an email address, with the roles the invitee gets. When [email](configuration.md#email) is
 configured, Gatehouse emails the address a link to the account page (in the realm's
 default language). The invitation carries no secret: the invitee signs in, or signs up,
 **with that address verified**, and accepts or declines it on the account page.

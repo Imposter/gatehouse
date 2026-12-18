@@ -344,11 +344,11 @@ func subtleEqual(a, b []byte) bool { return subtle.ConstantTimeCompare(a, b) == 
 type Local struct {
 	Enabled *bool `yaml:"enabled"` // default true
 	// Signup: "invite" (only admins create accounts: CLI or admin API), "domains" (anyone
-	// with a verified address at signup_domains; needs smtp), or "open".
+	// with a verified address at signup_domains; needs smtp or sendgrid), or "open".
 	Signup        string   `yaml:"signup"`
 	SignupDomains []string `yaml:"signup_domains"`
 	// RequireVerifiedEmail refuses password sign-in until the address is verified.
-	// Default: true when smtp is configured.
+	// Default: true when smtp or sendgrid is configured.
 	RequireVerifiedEmail *bool    `yaml:"require_verified_email"`
 	PasswordMinLength    int      `yaml:"password_min_length"` // default 10
 	MaxFailedLogins      int      `yaml:"max_failed_logins"`   // default 5
@@ -400,6 +400,27 @@ type SMTP struct {
 
 func (s *SMTP) Enabled() bool { return s.Host != "" }
 
+// SendGrid sends the account emails through Twilio SendGrid's Mail Send API instead of
+// SMTP. (SendGrid's SMTP relay works with smtp: too: host smtp.sendgrid.net, username
+// apikey, the API key as the password.)
+type SendGrid struct {
+	// APIKey (or APIKeyFile) is a key with the Mail Send permission.
+	APIKey     string `yaml:"api_key"`
+	APIKeyFile string `yaml:"api_key_file"`
+	// From is the sender, a verified sender or an address on an authenticated domain.
+	From string `yaml:"from"`
+	// Region is "global" (default: api.sendgrid.com) or "eu" (api.eu.sendgrid.com, for
+	// an EU-pinned subuser).
+	Region string `yaml:"region"`
+	// Timeout bounds one call to the API. Default 10s, at most 1m.
+	Timeout Duration `yaml:"timeout"`
+}
+
+func (s *SendGrid) Enabled() bool { return s.APIKey != "" || s.APIKeyFile != "" }
+
+// MailEnabled reports whether Gatehouse can send email (smtp or sendgrid).
+func (c *Config) MailEnabled() bool { return c.SMTP.Enabled() || c.SendGrid.Enabled() }
+
 // Redis is optional state shared by several instances: the request rate limits, the hourly
 // email allowances and the once-per-period security notices, which are otherwise counted in
 // each instance's memory. If Redis can't be reached, each instance counts on its own until
@@ -439,6 +460,7 @@ type Config struct {
 	Passkeys       Passkeys      `yaml:"passkeys"`
 	Account        Account       `yaml:"account"`
 	SMTP           SMTP          `yaml:"smtp"`
+	SendGrid       SendGrid      `yaml:"sendgrid"`
 	MTLS           MTLS          `yaml:"mtls"`
 	Redis          Redis         `yaml:"redis"`
 	PAR            PAR           `yaml:"par"`
