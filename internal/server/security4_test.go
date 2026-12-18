@@ -33,10 +33,10 @@ func setupTOTP(t *testing.T, e *env, ip, email string) []byte {
 	t.Helper()
 	b := e.from(ip)
 	b.signup(email)
-	csrf := account(t, b)["csrf"].(string)
-	_, setup := b.api("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(setup["secret"].(string))
-	if st, out := b.api("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	csrf := account(t, b).CSRF
+	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
+	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
+	if st, out := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
 		t.Fatalf("totp confirm %d %v", st, out)
 	}
 	return secret
@@ -52,13 +52,13 @@ func TestMailClassesKeepImportantMail(t *testing.T) {
 	atk := e.from("203.0.113.66")
 	for range 12 {
 		id, csrf := atk.loginPage(webReq())
-		atk.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "victim@example.com", "password": strongPW + " x"})
+		atk.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "victim@example.com", "password": strongPW + " x"})
 	}
 	time.Sleep(200 * time.Millisecond)
 	if n := mailsAbout(e, "victim@example.com", "You already have an account"); n > mailPerHour[mailUnsolicited] {
 		t.Errorf("%d unsolicited notices in an hour", n)
 	}
-	e.from("198.51.100.1").public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
+	e.from("198.51.100.1").send("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
 	for n := range 11 {
 		for i := range 5 {
 			e.from(fmt.Sprintf("10.%d.0.%d", n, i+1)).tryPassword("victim@example.com", "wrong wrong wrong")
@@ -80,7 +80,7 @@ func TestMailPerSourceBudget(t *testing.T) {
 	for i := range mailPerSourceHour + 10 {
 		addr := fmt.Sprintf("victim+%d@example.com", i)
 		e.from(fmt.Sprintf("198.51.%d.1", i)).signup(addr) // the accounts exist, made elsewhere
-		atk.public("/api/v1/password/forgot", map[string]any{"email": addr})
+		atk.send("/api/v1/password/forgot", map[string]any{"email": addr})
 	}
 	time.Sleep(300 * time.Millisecond)
 	resets := 0
@@ -105,11 +105,11 @@ func codeGuesses(t *testing.T, e *env, ip, email string, n, from int) {
 	t.Helper()
 	atk := e.from(ip)
 	id, icsrf := atk.loginPage(webReq())
-	if _, out := atk.api("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": email, "password": strongPW}); out["stage"] != "mfa" {
+	if _, out := atk.call("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": email, "password": strongPW}); out.Stage != "mfa" {
 		t.Fatal(out)
 	}
 	for j := range n {
-		atk.api("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": fmt.Sprintf("%06d", from+j)})
+		atk.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": fmt.Sprintf("%06d", from+j)})
 	}
 }
 
@@ -146,11 +146,11 @@ func TestRightCodeAtTheLimitDoesNotLock(t *testing.T) {
 	secret := setupTOTP(t, e, "198.51.100.1", "mfa4@example.com")
 	b := e.from("198.51.100.1")
 	id, icsrf := b.loginPage(webReq())
-	b.api("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "mfa4@example.com", "password": strongPW})
+	b.call("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "mfa4@example.com", "password": strongPW})
 	for j := range 4 {
-		b.api("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": fmt.Sprintf("%06d", j)})
+		b.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": fmt.Sprintf("%06d", j)})
 	}
-	if st, out := b.api("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": totpCode(secret, time.Now().Unix()/30+1)}); st != 200 {
+	if st, out := b.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": totpCode(secret, time.Now().Unix()/30+1)}); st != 200 {
 		t.Fatalf("fifth guess, right code: %d %v", st, out)
 	}
 	if n := countRows(t, e, `SELECT count(*) FROM login_throttle WHERE locked_until > ? AND source NOT LIKE '%day'`, time.Now().Unix()); n != 0 {
@@ -165,16 +165,16 @@ func TestResetEndsPendingSecondStep(t *testing.T) {
 	secret := setupTOTP(t, e, "198.51.100.1", "mfa3@example.com")
 	atk := e.from("203.0.113.66")
 	id, icsrf := atk.loginPage(webReq())
-	if _, out := atk.api("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "mfa3@example.com", "password": strongPW}); out["stage"] != "mfa" {
+	if _, out := atk.call("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "mfa3@example.com", "password": strongPW}); out.Stage != "mfa" {
 		t.Fatal(out)
 	}
 	owner := e.from("198.51.100.1")
-	owner.public("/api/v1/password/forgot", map[string]any{"email": "mfa3@example.com"})
+	owner.send("/api/v1/password/forgot", map[string]any{"email": "mfa3@example.com"})
 	reset := e.mail.waitFor(t, "mfa3@example.com", "Reset your password")
-	if st, out := owner.public("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the owner's new password"}); st != 200 {
+	if st, out := owner.send("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the owner's new password"}); st != 200 {
 		t.Fatalf("reset: %d %v", st, out)
 	}
-	if st, _ := atk.api("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": totpCode(secret, time.Now().Unix()/30+1)}); st == 200 {
+	if st, _ := atk.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": totpCode(secret, time.Now().Unix()/30+1)}); st == 200 {
 		t.Error("old-password second step completed after the reset")
 	}
 }
@@ -187,30 +187,31 @@ func TestPlantedSessionCannotConfirmVerifyLink(t *testing.T) {
 	e.idp.setUser(fakeUser{Sub: "mallory-sub", Email: "mallory@evil.test", Name: "Mallory", Verified: true})
 	b := e.browser()
 	id, _ := b.loginPage(webReq())
-	_, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
-	b.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string))
-	csrf := account(t, b)["csrf"].(string)
-	if st, out := b.api("POST", "/api/v1/account/email", csrf, map[string]any{"email": "ceo@example.com"}); st != 200 {
+	_, ix := b.interaction(id)
+	b.follow(ix.Providers[0].LoginURL)
+	csrf := account(t, b).CSRF
+	if st, out := b.call("POST", "/api/v1/account/email", csrf, map[string]any{"email": "ceo@example.com"}); st != 200 {
 		t.Fatalf("email change without SMTP: %d %v", st, out)
 	}
 	e.gh.mailer = e.mail
-	b.api("POST", "/api/v1/account/email/resend", csrf, nil)
+	e.startMail(t)
+	b.call("POST", "/api/v1/account/email/resend", csrf, nil)
 	tok := linkToken(t, e.mail.waitFor(t, "ceo@example.com", "Confirm your email").Body)
-	_, info := b.public("/api/v1/links/inspect", map[string]any{"token": tok})
-	if info["confirm"] != "login" {
-		t.Errorf("confirm mode %v", info["confirm"])
+	_, info := b.send("/api/v1/links/inspect", map[string]any{"token": tok})
+	if as[apiLinkInfo](info).Confirm != "login" {
+		t.Errorf("confirm mode %v", as[apiLinkInfo](info).Confirm)
 	}
-	if st, _ := b.public("/api/v1/email/verify", map[string]any{"token": tok}); st == 200 {
+	if st, _ := b.send("/api/v1/email/verify", map[string]any{"token": tok}); st == 200 {
 		t.Error("verified by the session alone")
 	}
 	// Signing in from the link, as the account it is for, confirms it.
-	st, out := b.public("/api/v1/email/verify/login", map[string]any{"token": tok})
+	st, out := b.send("/api/v1/email/verify/login", map[string]any{"token": tok})
 	if st != 200 {
 		t.Fatalf("verify/login %d %v", st, out)
 	}
-	u, _ := url.Parse(out["redirect"].(string)) // the sign-in page, for the link's interaction
-	_, ix = b.api("GET", "/api/v1/interactions/"+u.Query().Get("i"), "", nil)
-	b.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string))
+	u, _ := url.Parse(out.Redirect) // the sign-in page, for the link's interaction
+	_, ix = b.interaction(u.Query().Get("i"))
+	b.follow(ix.Providers[0].LoginURL)
 	// Review 5, G4: the provider is asked for a fresh sign-in, so its session in this
 	// browser can't stand in for the reader.
 	e.idp.mu.Lock()
@@ -221,17 +222,17 @@ func TestPlantedSessionCannotConfirmVerifyLink(t *testing.T) {
 		t.Errorf("provider asked with prompt %q, max_age %q", prompt, maxAge)
 	}
 	// The sign-in alone confirms nothing: the page names the account and waits for a click.
-	if p := account(t, b)["profile"].(map[string]any); p["email_verified"] == true {
+	if p := account(t, b).Profile; p.EmailVerified {
 		t.Error("confirmed without a click")
 	}
-	_, info = b.public("/api/v1/links/inspect", map[string]any{"token": tok})
-	if info["confirm"] != "session" || !strings.Contains(fmt.Sprint(info["account"]), "mallory@evil.test") {
+	_, info = b.send("/api/v1/links/inspect", map[string]any{"token": tok})
+	if li := as[apiLinkInfo](info); li.Confirm != "session" || li.Account == nil || !strings.Contains(*li.Account, "mallory@evil.test") {
 		t.Errorf("after the sign-in: %v", info)
 	}
-	if st, out := b.public("/api/v1/email/verify", map[string]any{"token": tok}); st != 200 {
+	if st, out := b.send("/api/v1/email/verify", map[string]any{"token": tok}); st != 200 {
 		t.Fatalf("confirm: %d %v", st, out)
 	}
-	if p := account(t, b)["profile"].(map[string]any); p["email_verified"] != true {
+	if p := account(t, b).Profile; !p.EmailVerified {
 		t.Errorf("not confirmed after the click: %v", p)
 	}
 }
@@ -243,7 +244,7 @@ func TestPruneFreshLinksAndHardLimit(t *testing.T) {
 	e := newEnv(t, accountsYAML)
 	b := e.browser()
 	id, csrf := b.loginPage(webReq())
-	b.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "late@example.com", "password": strongPW})
+	b.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "late@example.com", "password": strongPW})
 	uid := userID(t, e, "late@example.com")
 	age := func(days int) {
 		execDB(t, e, `UPDATE users SET created_at = created_at - ? WHERE id = ?`, days*86400, uid)
@@ -257,12 +258,12 @@ func TestPruneFreshLinksAndHardLimit(t *testing.T) {
 		return err == nil
 	}
 	age(12)
-	b.public("/api/v1/password/forgot", map[string]any{"email": "late@example.com"}) // just sent
+	b.send("/api/v1/password/forgot", map[string]any{"email": "late@example.com"}) // just sent
 	if !prune() {
 		t.Fatal("a 12-day-old sign-up with a link sent just now was pruned")
 	}
 	age(60)
-	b.public("/api/v1/password/forgot", map[string]any{"email": "late@example.com"})
+	b.send("/api/v1/password/forgot", map[string]any{"email": "late@example.com"})
 	if prune() {
 		t.Error("links kept a sign-up past the hard age limit")
 	}
@@ -288,7 +289,7 @@ func TestHostCookiePrefix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := &Server{cfg: cfg}
+		s := withConfig(&Server{}, cfg)
 		if got := s.cookieName(cookieSession); got != want {
 			t.Errorf("%s: cookie %q, want %q", issuer, got, want)
 		}
@@ -321,16 +322,16 @@ func TestRefusedMailDoesNotCountForRecipient(t *testing.T) {
 	for i := range mailPerSourceHour { // the attacker's own budget, spent on other accounts
 		addr := fmt.Sprintf("other%d@example.com", i)
 		e.from(fmt.Sprintf("198.51.%d.9", i)).signup(addr)
-		atk.public("/api/v1/password/forgot", map[string]any{"email": addr})
+		atk.send("/api/v1/password/forgot", map[string]any{"email": addr})
 	}
 	for range mailPerHour[mailReset] { // refused for the attacker's network
-		atk.public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
+		atk.send("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
 	}
 	time.Sleep(200 * time.Millisecond)
 	if n := mailsAbout(e, "victim@example.com", "Reset your password"); n != 0 {
 		t.Fatalf("%d reset mails got past the attacker's network budget", n)
 	}
-	e.from("198.51.100.1").public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
+	e.from("198.51.100.1").send("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
 	e.mail.waitFor(t, "victim@example.com", "Reset your password")
 }
 
@@ -344,9 +345,9 @@ func TestConfirmMailDoesNotStarveReset(t *testing.T) {
 	for i := range mailPerHour[mailRequested] + 2 {
 		b := e.from(fmt.Sprintf("203.0.%d.1", i))
 		b.signup(fmt.Sprintf("atk%d@example.com", i))
-		b.api("POST", "/api/v1/account/email", account(t, b)["csrf"].(string), map[string]any{"email": "victim@example.com"})
+		b.call("POST", "/api/v1/account/email", account(t, b).CSRF, map[string]any{"email": "victim@example.com"})
 	}
-	e.from("198.51.100.1").public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
+	e.from("198.51.100.1").send("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
 	e.mail.waitFor(t, "victim@example.com", "Reset your password")
 }
 
@@ -357,14 +358,15 @@ func verifyByLoginSetup(t *testing.T, e *env) (*browser, string) {
 	e.idp.setUser(fakeUser{Sub: "mallory-sub", Email: "mallory@evil.test", Name: "Chris E. Owner", Verified: true})
 	b := e.browser()
 	id, _ := b.loginPage(webReq())
-	_, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
-	b.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string))
-	csrf := account(t, b)["csrf"].(string)
-	if st, out := b.api("POST", "/api/v1/account/email", csrf, map[string]any{"email": "ceo@example.com"}); st != 200 {
+	_, ix := b.interaction(id)
+	b.follow(ix.Providers[0].LoginURL)
+	csrf := account(t, b).CSRF
+	if st, out := b.call("POST", "/api/v1/account/email", csrf, map[string]any{"email": "ceo@example.com"}); st != 200 {
 		t.Fatalf("email change without SMTP: %d %v", st, out)
 	}
 	e.gh.mailer = e.mail
-	b.api("POST", "/api/v1/account/email/resend", csrf, nil)
+	e.startMail(t)
+	b.call("POST", "/api/v1/account/email/resend", csrf, nil)
 	return b, linkToken(t, e.mail.waitFor(t, "ceo@example.com", "Confirm your email").Body)
 }
 
@@ -378,14 +380,14 @@ func TestStaleProviderSignInConfirmsNothing(t *testing.T) {
 	e.idp.mu.Lock()
 	e.idp.stale = true
 	e.idp.mu.Unlock()
-	_, out := b.public("/api/v1/email/verify/login", map[string]any{"token": tok})
-	u, _ := url.Parse(out["redirect"].(string))
-	_, ix := b.api("GET", "/api/v1/interactions/"+u.Query().Get("i"), "", nil)
-	b.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string))
-	if _, info := b.public("/api/v1/links/inspect", map[string]any{"token": tok}); info["confirm"] != "login" {
+	_, out := b.send("/api/v1/email/verify/login", map[string]any{"token": tok})
+	u, _ := url.Parse(out.Redirect)
+	_, ix := b.interaction(u.Query().Get("i"))
+	b.follow(ix.Providers[0].LoginURL)
+	if _, info := b.send("/api/v1/links/inspect", map[string]any{"token": tok}); as[apiLinkInfo](info).Confirm != "login" {
 		t.Errorf("after a stale provider sign-in: %v", info)
 	}
-	if st, _ := b.public("/api/v1/email/verify", map[string]any{"token": tok}); st == 200 {
+	if st, _ := b.send("/api/v1/email/verify", map[string]any{"token": tok}); st == 200 {
 		t.Error("confirmed after a stale provider sign-in")
 	}
 }
@@ -396,18 +398,18 @@ func TestDroppedForgotKeepsWorkingLink(t *testing.T) {
 	// Not parallel: it creates many accounts (see TestRefusedMailDoesNotCountForRecipient).
 	e := newEnv(t, accountsYAML, proxyYAML)
 	e.from("198.51.100.1").signup("victim@example.com")
-	e.from("198.51.100.1").public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
+	e.from("198.51.100.1").send("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
 	link := linkToken(t, e.mail.waitFor(t, "victim@example.com", "Reset your password").Body)
 	atk := e.from("203.0.113.66")
 	for i := range mailPerSourceHour {
 		addr := fmt.Sprintf("other%d@example.com", i)
 		e.from(fmt.Sprintf("198.51.%d.9", i)).signup(addr)
-		atk.public("/api/v1/password/forgot", map[string]any{"email": addr})
+		atk.send("/api/v1/password/forgot", map[string]any{"email": addr})
 	}
 	for range 3 {
-		atk.public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
+		atk.send("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
 	}
-	if st, out := e.from("198.51.100.1").public("/api/v1/password/reset", map[string]any{"token": link, "password": "the owner's new password"}); st != 200 {
+	if st, out := e.from("198.51.100.1").send("/api/v1/password/reset", map[string]any{"token": link, "password": "the owner's new password"}); st != 200 {
 		t.Errorf("the owner's link after refused requests: %d %v", st, out)
 	}
 }
