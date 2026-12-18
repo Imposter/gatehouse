@@ -178,3 +178,72 @@ func TestUnflow(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// The settings' shapes, from the config types, with the server's secrets marked.
+func TestSettingsSchema(t *testing.T) {
+	e := newEnv(t, "")
+	var out settingsSchema
+	e.mustAdmin(200, "GET", "/settings/schema", nil).into(&out)
+	byName := map[string]config.Field{}
+	for _, f := range out.Settings {
+		byName[f.Name] = f
+	}
+	if len(out.Settings) != len(config.SettingKeys()) {
+		t.Fatalf("%d settings, want %d", len(out.Settings), len(config.SettingKeys()))
+	}
+	if f := byName["listen"]; f.Kind != config.KindString || !f.Restart {
+		t.Errorf("listen: %+v", f)
+	}
+	up := byName["upstreams"]
+	if up.Kind != config.KindList || up.Item == nil || up.Item.Kind != config.KindObject {
+		t.Fatalf("upstreams: %+v", up)
+	}
+	secrets := map[string]bool{}
+	for _, f := range up.Item.Fields {
+		secrets[f.Name] = f.Secret
+	}
+	if !secrets["client_secret"] || secrets["client_secret_file"] || secrets["client_id"] {
+		t.Errorf("upstream secrets: %v", secrets)
+	}
+	var signup config.Field
+	for _, f := range byName["local"].Fields {
+		if f.Name == "signup" {
+			signup = f
+		}
+	}
+	if len(signup.Enum) != 3 {
+		t.Errorf("local.signup: %+v", signup)
+	}
+}
+
+// A key the secret pattern matches but whose value is a number isn't a secret: shown, and
+// changed.
+func TestSettingsNotSecrets(t *testing.T) {
+	e := newEnv(t, "#configfile\n")
+	var out settingsResponse
+	e.mustAdmin(200, "GET", "/settings", nil).into(&out)
+	if s := settingOf(t, out, "local"); !strings.Contains(s.Effective, "password_min_length: 10") {
+		t.Errorf("local effective: %q", s.Effective)
+	}
+	var res struct {
+		Changed bool `json:"changed"`
+	}
+	e.mustAdmin(200, "PUT", "/settings", settingChange{Key: "local", At: "top", YAML: "password_min_length: 14\n", Hash: out.Hash}).into(&res)
+	if cfg, err := config.Load(e.configFile); err != nil || !res.Changed || cfg.Local.PasswordMinLength != 14 {
+		t.Errorf("password_min_length: %v %+v", err, res)
+	}
+	e.mustAdmin(200, "GET", "/settings", nil).into(&out)
+	if s := settingOf(t, out, "local"); !strings.Contains(s.TopYAML, "password_min_length: 14") {
+		t.Errorf("local: %q", s.TopYAML)
+	}
+	for _, k := range []string{"client_secret", "password", "secret_key", "token_hash"} {
+		if !isSecretKey(k) {
+			t.Errorf("%s isn't a secret", k)
+		}
+	}
+	for _, k := range []string{"password_min_length", "local_passwords", "passwords", "client_secret_file"} {
+		if isSecretKey(k) {
+			t.Errorf("%s is a secret", k)
+		}
+	}
+}

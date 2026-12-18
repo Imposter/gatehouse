@@ -113,6 +113,7 @@ of two ways, and the same handlers serve both:
 | `GET /admin/api/v1/attributes` | V | The realm's [attribute definitions](configuration.md#custom-user-attributes): `{"attributes": [{"name", "type", "label", "description", "user_editable", "required_at_signup", "pattern", "max_length", "max_items"}]}` (`type` is `string`, `bool`, `int` or `string_list`). |
 | `GET /admin/api/v1/stats` | V | The dashboard: `counts` (users, disabled users, live sessions and grants, groups, organizations), how many clients, resources and roles, the outboxes' backlog, each webhook's pending and failed deliveries, the latest audit events, runtime definitions left out (`problems`), and from the audit log over the last 24 hours `logins_24h` (completed sign-ins; each starts a session), `active_users_24h` (the users who signed in) and `failed_logins_24h` ([shape](#dashboard)). |
 | `GET /admin/api/v1/settings` | V | The realm's settings, one per top-level key ([shape](#settings)), and `yaml`: the configuration as loaded, with every secret, hash, key and password replaced by `[redacted]`. |
+| `GET /admin/api/v1/settings/schema` | V | The shape of each top-level setting, from the config types, for the Settings page's forms: `{"settings": [field]}` ([shape](#settings)). |
 | `POST /admin/api/v1/settings/preview` | A, fresh | `{"key", "at", "yaml", "hash"}`: what a change would do to the config file, without making it. `200 {"diff", "problem", "restart"}`: a unified diff (empty: the file stays as it is), why the server wouldn't load the file with it (if it wouldn't), and whether the setting waits for a restart. Refused as `PUT` refuses. |
 | `PUT /admin/api/v1/settings` | A, fresh | The same body: make the change. The file is saved (with a backup, as `gatehouse config` saves it) and reloaded at once, unless the setting needs a restart. `200 {"changed", "hash", "restart_required"}`. `409 stale` when the file changed since `hash` was read; `400 invalid_definition` (the server wouldn't load it), `invalid_yaml`, `invalid_scope` or `secret_value`; `409 managed_elsewhere` (`clients`, `resources`, `roles`: their own calls) or `config_file` (the value comes from the environment or a file, or is shared through YAML anchors); `403 no_config_file`; `500 not_applied` (saved, but the reload failed: the log says why). Audited as `settings_changed`. |
 | `GET /admin/api/v1/webhooks` | V | The realm's [webhooks](observability.md#webhooks) (`id`, `url`, `events`, `include_pii`; never the secret), with how many deliveries are `pending` and how many of the last week's `failed`. |
@@ -484,9 +485,16 @@ what the realm ends up with:
 | In the file | Set in a file without `realms`. |
 | Default | Not in the file: the defaults apply. |
 
-Admins change a setting there when the server was started with a config file: they edit the
-YAML that goes under the key (only that), and for a setting a realm may set on its own,
-choose whether the change is the realm's or every realm's. **Preview** shows the change to
+Admins change a setting there when the server was started with a config file: they edit
+what goes under the key (only that), and for a setting a realm may set on its own, choose
+whether the change is the realm's or every realm's. A setting is edited as a **form** made
+from its type (switches, numbers, durations, choices of the values the code accepts, lists
+of values, nested sections), or as its **YAML**; the form opens first when it can show the
+whole setting. The form shows the fields set in the file, and **Add a field** adds another,
+starting from what the realm uses now (a section starts empty), so saving doesn't write every
+default into the file; removing every field takes the setting out of the file. Lists of
+sections (`upstreams`, `webhooks`, ...) and mappings are YAML inside the form, and YAML the
+form can't read (anchors, tags, text over several lines) is edited as YAML. **Preview** shows the change to
 the file as a diff, and whether the server would load the file with it; **Save** writes it.
 Only what changed is written: the rest of the file, its comments, spacing and quotes stay
 as they were. A backup is kept beside it, and the change is applied at once, except for
@@ -526,6 +534,29 @@ The `GET /admin/api/v1/settings` answer:
 `shared`; `source` is where the realm's value comes from (`realm`, `top` or `default`);
 `locked` says why it isn't changed here (`elsewhere`, `anchors`). A change's `at` is `top`
 or `realm` (a file with `realms` only); `hash` is the answer's.
+
+`GET /admin/api/v1/settings/schema` gives each top-level setting's shape, made from the
+config types:
+
+```json
+{"settings": [
+  {"name": "listen", "kind": "string", "restart": true},
+  {"name": "local", "kind": "object", "fields": [
+    {"name": "enabled", "kind": "bool"},
+    {"name": "signup", "kind": "string", "enum": ["invite", "domains", "open"]},
+    {"name": "signup_domains", "kind": "list", "item": {"kind": "string"}},
+    {"name": "lockout", "kind": "duration"}
+  ]},
+  {"name": "roles", "kind": "map", "value": {"kind": "object", "fields": [...]}},
+  {"name": "sendgrid", "kind": "object", "fields": [{"name": "api_key", "kind": "string", "secret": true}, ...]}
+]}
+```
+
+`kind` is `string`, `int`, `float`, `bool`, `duration`, `list` (with its `item`), `map`
+(string keys, with its `value`), `object` (with its `fields`, in the type's order) or `any`
+(a value of no fixed shape). `enum` lists the values the code accepts, where it has a fixed
+set; `secret` marks a secret (shown as `[redacted]`, never typed in); `restart`, a setting
+applied when the server restarts.
 
 ## Impersonation
 
