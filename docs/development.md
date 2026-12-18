@@ -126,8 +126,9 @@ unless they need a primitive the layer doesn't wrap. Each view calls `usePage({ 
 - `FilterChips`: toggle chips for one filter (`aria-pressed`).
 - `DataTable`: typed columns, a row link, an empty state and optional row selection; scrolls sideways
   rather than clipping; `numeric`, `nowrap` and `truncate` (with a title) per column; empty cells "—";
-  cards at phone width.
-- `Pager`: "1–50 of 1,284" with Newer and Older, for cursor paging (`useList` feeds it).
+  cards at phone width; `expanded` opens a row's details in a full-width row under it.
+- `Pager`: "1–50 of 1,284" with Newer and Older, for cursor paging (`useList` feeds it; on the last
+  page it knows the total even when the API doesn't count).
 - `EmptyState`: what a list says when nothing matches, with an action.
 - `Badge`: a pill: `neutral`, `success`, `warning`, `danger`, `info` or `primary`; one size, one line; `mono` for scopes.
 - `BadgeList`: pills that wrap sideways; three, then "+N" with the rest in a tooltip.

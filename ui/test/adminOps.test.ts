@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eventGroup, eventLabel, eventTone, groupEvents, humanizeEvent } from "../src/admin/events.ts";
+import { describeSubscription, eventGroup, eventLabel, eventTone, groupEvents, humanizeEvent, typeEvent, webhookTypeLabel, webhookTypeTone } from "../src/admin/events.ts";
 import {
   anyAuditFilter,
   auditFiltersFrom,
@@ -138,4 +138,24 @@ test("settings YAML: blocks, sections, facts", () => {
   assert.equal(factMatches({ path: "lockout.window", value: "15m0s" }, "WINDOW"), true);
   assert.equal(factMatches({ path: "lockout.window", value: "15m0s" }, "15m"), true);
   assert.equal(factMatches({ path: "lockout.window", value: "15m0s" }, "issuer"), false);
+});
+
+test("webhook event types take their audit event's label", () => {
+  assert.equal(typeEvent("user.created"), "user_created");
+  assert.equal(typeEvent("login.succeeded"), "login");
+  assert.equal(webhookTypeLabel("login.succeeded", t), "Signed in");
+  assert.equal(webhookTypeLabel("login.failed", t), "Sign-in failed");
+  assert.equal(webhookTypeLabel("brand.new", t), "Brand new");
+  assert.equal(webhookTypeTone("login.failed"), "danger");
+  const known = [
+    { name: "login", webhook_type: "login.succeeded" },
+    { name: "login_failed", webhook_type: "login.failed" },
+    { name: "user_created", webhook_type: "user.created" },
+    { name: "user_disabled", webhook_type: "user.disabled" },
+    { name: "code_issued", webhook_type: "" },
+  ];
+  assert.deepEqual(describeSubscription(["*"], t, known), { all: true, groups: [], types: [], count: 0 });
+  assert.deepEqual(describeSubscription(["login.succeeded", "login.failed", "user.created"], t, known), { all: false, groups: ["signin"], types: ["User created"], count: 3 });
+  // Without the catalog of types, each is listed.
+  assert.deepEqual(describeSubscription(["login.failed", "login.succeeded"], t).types, ["Sign-in failed", "Signed in"]);
 });
