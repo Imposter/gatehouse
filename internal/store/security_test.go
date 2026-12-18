@@ -11,11 +11,7 @@ import (
 
 // Review 3, R1: an account keeps only its most recent known networks.
 func TestKnownSourcesCapped(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := testStore(t)
 	ctx := context.Background()
 	u, err := s.CreateLocalUser(ctx, "a@example.com", "", true)
 	if err != nil {
@@ -27,13 +23,13 @@ func TestKnownSourcesCapped(t *testing.T) {
 		}
 	}
 	var n int
-	if err := s.db.QueryRow(`SELECT count(*) FROM login_sources WHERE user_id = ?`, u.ID).Scan(&n); err != nil || n != maxKnownSources {
+	if err := s.db.Raw(`SELECT count(*) FROM login_sources WHERE user_id = ?`, u.ID).Scan(&n).Error; err != nil || n != maxKnownSources {
 		t.Errorf("%d known networks kept (%v)", n, err)
 	}
 	if err := s.RevokeUserGrants(ctx, u.ID, "password_reset"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.QueryRow(`SELECT count(*) FROM login_sources WHERE user_id = ?`, u.ID).Scan(&n); err != nil || n != 0 {
+	if err := s.db.Raw(`SELECT count(*) FROM login_sources WHERE user_id = ?`, u.ID).Scan(&n).Error; err != nil || n != 0 {
 		t.Errorf("%d known networks after a reset", n)
 	}
 }
@@ -80,7 +76,7 @@ func TestDCRFloodFromOneAllocation(t *testing.T) {
 		}
 	}
 	var attacker int
-	s.db.QueryRow(`SELECT count(*) FROM dcr_clients WHERE source_wide = '2001:db8::/48'`).Scan(&attacker)
+	s.db.Raw(`SELECT count(*) FROM dcr_clients WHERE source_wide = '2001:db8::/48'`).Scan(&attacker)
 	if won != tries {
 		t.Errorf("newcomers registered %d of %d times", won, tries)
 	}
@@ -109,7 +105,7 @@ func TestDCRAbandonedRegistrationsReplaced(t *testing.T) {
 		t.Errorf("an hour later: %v", err)
 	}
 	var n int
-	s.db.QueryRow(`SELECT count(*) FROM dcr_clients`).Scan(&n)
+	s.db.Raw(`SELECT count(*) FROM dcr_clients`).Scan(&n)
 	if n != dcrUnusedPerSource {
 		t.Errorf("%d clients, want %d", n, dcrUnusedPerSource)
 	}
@@ -142,5 +138,22 @@ func TestRightGuessAtLimitDoesNotLock(t *testing.T) {
 	}
 	if a, _ := s.ReserveAttempt(ctx, u.ID, ThrottleCode, "198.51.100.1", 5, 5, 15*time.Minute); a.Allowed {
 		t.Errorf("while locked: %+v", a)
+	}
+}
+
+// Review 5, G3: registrations from many addresses never evict a client inside its grace.
+func TestDCRInGraceNeverEvicted(t *testing.T) {
+	s := openDCR(t)
+	ctx := context.Background()
+	office := &DCRClient{ClientID: NewID(), Metadata: []byte(`{}`)}
+	if err := s.CreateDCRClientCapped(ctx, office, 10, "192.0.2.1", "192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 30 {
+		src := fmt.Sprintf("203.0.113.%d", i+1)
+		s.CreateDCRClientCapped(ctx, &DCRClient{ClientID: NewID(), Metadata: []byte(`{}`)}, 10, src, src)
+	}
+	if _, err := s.DCRClient(ctx, office.ClientID); err != nil {
+		t.Error("a client inside its grace was evicted")
 	}
 }

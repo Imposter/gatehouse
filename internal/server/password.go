@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -31,7 +30,7 @@ var hashSlots = make(chan struct{}, 4)
 // errBusy means every hash slot stayed taken for hashWait, or the client went away.
 var errBusy = errors.New("busy")
 
-const hashWait = 3 * time.Second
+var hashWait = 3 * time.Second // (longer in race-detector test builds, see race_test.go)
 
 // One network can hold at most hashPerSource of the slots, waiting or hashing, so it can't
 // crowd everyone else out. Loopback (and an unknown address) is exempt: there it's a local
@@ -155,35 +154,4 @@ func checkPasswordHeld(encoded, pw string) bool {
 func writeBusy(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", "5")
 	writeJSON(w, http.StatusTooManyRequests, apiError{Error: "rate_limited"})
-}
-
-var errWeakPassword = errors.New("weak_password")
-
-// checkPasswordPolicy follows NIST 800-63B: a minimum length, a generous maximum, no
-// composition rules, and not the account's own email.
-func (s *Server) checkPasswordPolicy(pw, email string) error {
-	n := utf8.RuneCountInString(pw)
-	if n < s.cfg.Local.PasswordMinLength || len(pw) > 512 {
-		return errWeakPassword
-	}
-	lower := strings.ToLower(pw)
-	if email != "" && (lower == strings.ToLower(email) || lower == strings.ToLower(strings.Split(email, "@")[0])) {
-		return errWeakPassword
-	}
-	if strings.Count(pw, pw[:1]) == len(pw) { // "aaaaaaaaaaaa"
-		return errWeakPassword
-	}
-	for _, common := range commonPasswords {
-		if lower == common {
-			return errWeakPassword
-		}
-	}
-	return nil
-}
-
-var commonPasswords = []string{
-	"password", "password1", "password123", "1234567890", "12345678910", "qwertyuiop", "1q2w3e4r5t",
-	"iloveyou123", "letmein123", "administrator", "welcome123", "qwerty12345", "passw0rd123", "123456789a",
-	"abcdefghij", "0987654321", "1111111111", "football123", "baseball123", "monkey12345", "dragon12345",
-	"sunshine123", "princess123", "trustno1234", "changeme123", "gatehouse123",
 }

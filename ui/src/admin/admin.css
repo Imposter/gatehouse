@@ -1,0 +1,39 @@
+/* The admin console's only plain CSS. The shell, the components and the pages are built
+   with Tailwind on shadcn/ui; this file only hands the page's base element styles back to
+   Tailwind. Colours come from the theme's --gh-* tokens (docs/theming.md). */
+
+/* ---- the console's page --------------------------------------------------------------------- */
+
+/* base.css styles h1, h2, p and a for the sign-in pages, unlayered, so they would beat
+   Tailwind's utilities. In the console (Console.tsx puts gh-admin-body on <body>, which also
+   covers dialogs and menus portalled there) revert-layer hands those properties back to the
+   layered styles: Tailwind's preflight and the classes on each element. */
+.gh-admin-body {
+  background: var(--background);
+}
+.gh-admin-body :where(h1, h2, h3, h4, p, a) {
+  font-family: revert-layer;
+  font-size: revert-layer;
+  font-weight: revert-layer;
+  line-height: revert-layer;
+  letter-spacing: revert-layer;
+  text-transform: revert-layer;
+  text-wrap: revert-layer;
+  margin: revert-layer;
+  color: revert-layer;
+  text-decoration: revert-layer;
+}
+.gh-admin-body a:hover {
+  text-decoration: revert-layer;
+}
+/* Links the pages write without classes stay in the accent colour (a utility still wins). */
+@layer base {
+  .gh-admin-body a {
+    color: var(--primary);
+    font-weight: 500;
+  }
+  .gh-admin-body a:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+}
