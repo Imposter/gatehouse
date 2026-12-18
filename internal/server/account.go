@@ -313,7 +313,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		ok := checkPasswordHeld(hash, body.Current)
 		release()
 		if !ok {
-			s.failed(r, user, store.ThrottlePassword)
+			s.wrongPassword(r, user)
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return
 		}

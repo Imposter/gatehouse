@@ -529,7 +529,7 @@ func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kin
 		release()
 		if !ok {
 			if allowed {
-				s.failed(r, u, store.ThrottlePassword)
+				s.wrongPassword(r, u)
 			}
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return false
