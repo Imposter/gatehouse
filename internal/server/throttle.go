@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/netip"
+	"sync"
+	"time"
 
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -47,16 +50,24 @@ func prefixKey(ip string, v4, v6 int) string {
 // guesses spread over many networks. That ceiling pauses password sign-in from networks
 // the owner hasn't signed in from before, and emails the owner when it trips.
 func (s *Server) attempt(r *http.Request, userID, email string) bool {
-	max := s.cfg.Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, s.cfg.Local.Lockout.D())
+	if s.lockedOut(r, userID) {
+		return false
+	}
+	max := s.cfg().Local.MaxFailedLogins
+	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, s.cfg().Local.Lockout.D())
 	if err != nil {
+		// Refused, so a database problem can't open the door to unlimited guesses; logged,
+		// so a refusal that isn't a lock is visible.
+		s.dbWarn("password attempt not reserved", err)
 		return false
 	}
 	if a.AccountLocked && email != "" {
 		s.audit(r, store.AuditEvent{Event: "account_locked", UserID: userID})
-		s.sendMail(r, mailSecurity, email, "Too many sign-in attempts",
-			"There were many wrong passwords for your account from networks you haven't signed in from, so signing in with a password from new networks is paused for "+
-				human(s.cfg.Local.Lockout.D())+". Networks you have signed in from before still work, and so do passkeys and linked sign-ins. If this wasn't you, consider changing your password.")
+	}
+	if a.AccountLocked && email != "" && s.cfg().Local.Notify() {
+		u, _ := s.store.User(r.Context(), userID) // for the language; nil is the default's
+		m := s.mailText(r, u)
+		s.sendMail(r, mailSecurity, email, letter{text: m, Subject: m.T("mail.throttled.subject"), Intro: m.T("mail.throttled.intro", "duration", m.duration(s.cfg().Local.Lockout.D()))})
 	}
 	return a.Allowed
 }
@@ -65,33 +76,175 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 // so the budget is max_failed_logins for the whole account, wherever the guesses come from.
 // When it runs out the owner is told: someone has their password.
 func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
-	max := s.cfg.Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg.Local.Lockout.D())
-	if err != nil {
+	if s.lockedOut(r, u.ID) {
 		return false
 	}
-	if a.AccountLocked && u.Email != "" {
+	max := s.cfg().Local.MaxFailedLogins
+	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg().Local.Lockout.D())
+	if err != nil {
+		s.dbWarn("second-factor attempt not reserved", err)
+		return false
+	}
+	if a.AccountLocked || a.SourceLocked {
 		s.audit(r, store.AuditEvent{Event: "second_factor_locked", UserID: u.ID})
-		s.sendMail(r, mailSecurity, u.Email, "Someone has your password",
-			"Someone signed in to your account with your password, then entered wrong codes for the second step, so the second step is paused for "+
-				human(s.cfg.Local.Lockout.D())+". If this wasn't you, reset your password now: whoever it was knows it. Passkeys still work.")
+		s.passwordKnown(r, u)
 	}
 	return a.Allowed
 }
 
-// failed records a wrong password or code in the account's day window, and emails the
-// owner the first time in a day the count reaches the alert level: guessing slow enough
-// never to lock is still noticed. Only checked guesses that were wrong count.
-func (s *Server) failed(r *http.Request, u *store.User, kind string) {
-	alertAt := 10 * s.cfg.Local.MaxFailedLogins
-	if kind == store.ThrottleCode {
-		alertAt = 2 * s.cfg.Local.MaxFailedLogins
-	}
-	alert, err := s.store.RecordFailure(context.WithoutCancel(r.Context()), u.ID, kind, alertAt)
-	if err != nil || !alert || u.Email == "" {
+// passwordKnown tells the owner that someone with their password is guessing codes for the
+// second step, at most once a lock period per account, so whoever is guessing can't use it
+// to fill the owner's inbox or the security mail allowance.
+func (s *Server) passwordKnown(r *http.Request, u *store.User) {
+	if u.Email == "" || !s.allowNotice(r.Context(), "password_known:"+u.ID, s.cfg().Local.Lockout.D()) {
 		return
 	}
+	m := s.mailText(r, u)
+	s.sendMail(r, mailSecurity, u.Email, letter{text: m, Subject: m.T("mail.password_known.subject"), Intro: m.T("mail.password_known.intro")})
+}
+
+// failed records a wrong password or code in the account's day window, and emails the
+// owner the first time in a day the count reaches the alert level: guessing slow enough
+// never to lock is still noticed. Only checked guesses that were wrong count. It says
+// whether this failure set off an alert (the lockout or the day's) whose email the owner
+// is sent, or was sent lately.
+func (s *Server) failed(r *http.Request, u *store.User, kind string) bool {
+	alertAt := 10 * s.cfg().Local.MaxFailedLogins
+	if kind == store.ThrottleCode {
+		alertAt = 2 * s.cfg().Local.MaxFailedLogins
+	}
+	locked := s.countTowardLockout(r, u)
+	alert, err := s.store.RecordFailure(context.WithoutCancel(r.Context()), u.ID, kind, alertAt)
+	if err != nil {
+		s.dbWarn("failed sign-in not recorded", err)
+		return locked
+	}
+	if !alert || u.Email == "" {
+		return locked
+	}
 	s.audit(r, store.AuditEvent{Event: "many_failed_logins", UserID: u.ID})
-	s.sendMail(r, mailSecurity, u.Email, "Many failed sign-in attempts",
-		"There were many wrong passwords or codes for your account today. If this wasn't you, someone may be guessing: consider changing your password, and adding a passkey or an authenticator app.")
+	if kind == store.ThrottleCode {
+		s.passwordKnown(r, u) // only someone with the password gets to guess codes
+		return true
+	}
+	if !s.cfg().Local.Notify() {
+		return locked
+	}
+	m := s.mailText(r, u)
+	s.sendMail(r, mailSecurity, u.Email, letter{text: m, Subject: m.T("mail.many_failures.subject"), Intro: m.T("mail.many_failures.intro")})
+	return true
+}
+
+// wrongPassword records a wrong password (see failed) and, with
+// passwords.wrong_password.notify_user, emails the owner that one was entered and from which
+// network, at most once every notify_every per account. A failure that locked the account or set off the
+// day's alert sends no second email: that one already says so.
+func (s *Server) wrongPassword(r *http.Request, u *store.User) {
+	if s.failed(r, u, store.ThrottlePassword) {
+		return
+	}
+	wp := &s.cfg().Passwords.WrongPassword
+	if !wp.NotifyUser || u.Email == "" || !s.allowNotice(r.Context(), "wrong_password:"+u.ID, wp.NotifyEvery.D()) {
+		return
+	}
+	s.audit(r, store.AuditEvent{Event: "wrong_password_notified", UserID: u.ID})
+	m := s.mailText(r, u)
+	l := letter{
+		text:    m,
+		Subject: m.T("mail.wrong_password.subject"),
+		Intro:   m.T("mail.wrong_password.intro", "ip", ipFrom(r.Context())),
+		Note:    m.T("mail.wrong_password.note"),
+	}
+	if s.cfg().LocalEnabled() && s.mailer != nil {
+		l.Action, l.Link = m.T("mail.wrong_password.action"), s.cfg().URL("/ui/forgot")
+	}
+	s.sendMail(r, mailSecurity, u.Email, l)
+}
+
+// lockedOut reports whether the account is locked (lockout.max_failures). A locked account
+// is refused before its password or code is checked, and answers like a wrong password, so
+// the lock doesn't reveal that the account exists. A database error counts as locked: the
+// guess counting fails closed the same way.
+func (s *Server) lockedOut(r *http.Request, userID string) bool {
+	if !s.cfg().Lockout.Enabled() {
+		return false
+	}
+	until, err := s.store.LockedOut(r.Context(), userID)
+	if err != nil {
+		s.dbWarn("account lockout not read", err)
+		return true
+	}
+	return until > 0
+}
+
+// countTowardLockout counts a wrong password or code toward the account's lockout, and
+// when it locks the account, records it and (with notify_user) emails the owner: the lock
+// is temporary, and nobody but an admin or the owner's own reset link lifts it sooner. It
+// says whether this failure locked the account.
+func (s *Server) countTowardLockout(r *http.Request, u *store.User) bool {
+	l := &s.cfg().Lockout
+	if !l.Enabled() {
+		return false
+	}
+	until, err := s.store.RecordLockoutFailure(context.WithoutCancel(r.Context()), u.ID, l.MaxFailures, l.Window.D(), l.Duration.D())
+	if err != nil {
+		s.dbWarn("failure not counted toward the lockout", err)
+		return false
+	}
+	if until == 0 {
+		return false
+	}
+	s.audit(r, store.AuditEvent{Event: "account_locked_out", UserID: u.ID, Detail: map[string]any{"until": until, "failures": l.MaxFailures}})
+	if !l.Notify() || u.Email == "" {
+		return false // no lock email: a wrong-password email may still go
+	}
+	if !s.allowNotice(r.Context(), "lockout:"+u.ID, l.Duration.D()) {
+		return true
+	}
+	link := ""
+	if s.cfg().LocalEnabled() && s.mailer != nil {
+		link = s.cfg().URL("/ui/forgot")
+	}
+	m := s.mailText(r, u)
+	l2 := letter{text: m, Subject: m.T("mail.locked_out.subject"), Intro: m.T("mail.locked_out.intro", "duration", m.duration(l.Duration.D()))}
+	if link != "" {
+		l2.Action, l2.Link, l2.Note = m.T("mail.locked_out.action"), link, m.T("mail.locked_out.note")
+	}
+	s.sendMail(r, mailSecurity, u.Email, l2)
+	return true
+}
+
+// onceEvery lets an event through at most once per period per key (in memory).
+type onceEvery struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+func (o *onceEvery) allow(key string, period time.Duration) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	now := time.Now()
+	if o.last == nil {
+		o.last = map[string]time.Time{}
+	}
+	if len(o.last) > 10000 {
+		for k, t := range o.last {
+			if now.Sub(t) > 24*time.Hour {
+				delete(o.last, k)
+			}
+		}
+	}
+	if t, ok := o.last[key]; ok && now.Sub(t) < period {
+		return false
+	}
+	o.last[key] = now
+	return true
+}
+
+// dbWarn logs a store error on the sign-in path, unless the request simply ended.
+func (s *Server) dbWarn(msg string, err error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return
+	}
+	s.log.Warn(msg, "err", err)
 }

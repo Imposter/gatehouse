@@ -30,9 +30,9 @@ func TestResetForgetsKnownNetworks(t *testing.T) {
 		}
 	}
 	owner := e.from("198.51.100.1")
-	owner.public("/api/v1/password/forgot", map[string]any{"email": "owner@example.com"})
+	owner.send("/api/v1/password/forgot", map[string]any{"email": "owner@example.com"})
 	reset := e.mail.waitFor(t, "owner@example.com", "Reset your password")
-	if st, _ := owner.public("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the owner's new password"}); st != 200 {
+	if st, _ := owner.send("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the owner's new password"}); st != 200 {
 		t.Fatal("reset")
 	}
 	// Pause the account from elsewhere, then guess from the formerly known networks.
@@ -60,10 +60,10 @@ func TestKnownNetworksDoNotAddCodeGuesses(t *testing.T) {
 	e := newEnv(t, accountsYAML, proxyYAML)
 	b := e.from("198.51.100.1")
 	b.signup("mfa@example.com")
-	csrf := account(t, b)["csrf"].(string)
-	_, setup := b.api("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(setup["secret"].(string))
-	b.api("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)})
+	csrf := account(t, b).CSRF
+	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
+	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
+	b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)})
 	for i := range 3 { // networks the user (or someone with the password) signed in from
 		e.gh.store.SignedInFrom(context.Background(), userID(t, e, "mfa@example.com"), fmt.Sprintf("192.0.2.%d", i+1), false, false)
 	}
@@ -71,11 +71,11 @@ func TestKnownNetworksDoNotAddCodeGuesses(t *testing.T) {
 	for i := range 3 {
 		atk := e.from(fmt.Sprintf("192.0.2.%d", i+1))
 		id, icsrf := atk.loginPage(webReq())
-		if _, out := atk.api("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "mfa@example.com", "password": strongPW}); out["stage"] != "mfa" {
+		if _, out := atk.call("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "mfa@example.com", "password": strongPW}); out.Stage != "mfa" {
 			t.Fatal(out)
 		}
 		for j := range 5 {
-			if st, _ := atk.api("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": fmt.Sprintf("%06d", i*5+j)}); st == 401 {
+			if st, _ := atk.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": fmt.Sprintf("%06d", i*5+j)}); st == 401 {
 				checked++
 			}
 		}
@@ -98,7 +98,7 @@ func TestPruneKeepsUsableAccounts(t *testing.T) {
 	// A sign-up that never confirmed and never signed in.
 	b := e.browser()
 	id, csrf := b.loginPage(webReq())
-	b.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "ghost@example.com", "password": strongPW})
+	b.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "ghost@example.com", "password": strongPW})
 	ghost := userID(t, e, "ghost@example.com")
 	// An account that signed in while unverified accounts could (state from before SMTP).
 	active, err := e.store.CreateLocalUser(ctx, "active@example.com", "", false)
@@ -131,13 +131,13 @@ func TestProviderAccountKeepsVerifiedAddress(t *testing.T) {
 		b := e.browser()
 		a := webReq()
 		id, _ := b.loginPage(a)
-		_, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
-		e.codeFrom(b.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string)), a)
+		_, ix := b.interaction(id)
+		e.codeFrom(b.follow(ix.Providers[0].LoginURL), a)
 		return b
 	}
 	signIn()
 	b := signIn()
-	if p := account(t, b)["profile"].(map[string]any); p["email_verified"] != true {
+	if p := account(t, b).Profile; !p.EmailVerified {
 		t.Errorf("provider account demoted: %v", p)
 	}
 }
@@ -158,7 +158,7 @@ func TestBusyAnswersDoNotCount(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if st, _ := b.api("POST", "/api/v1/interactions/"+id+"/password", csrf, map[string]any{"email": "user@example.com", "password": strongPW}); st == 429 {
+			if st, _ := b.call("POST", "/api/v1/interactions/"+id+"/password", csrf, map[string]any{"email": "user@example.com", "password": strongPW}); st == 429 {
 				busy.Add(1)
 			}
 		}()
@@ -220,26 +220,26 @@ func TestRightCodesDoNotLock(t *testing.T) {
 	e := newEnv(t, accountsYAML, proxyYAML)
 	b := e.from("198.51.100.1")
 	b.signup("tia@example.com")
-	csrf := account(t, b)["csrf"].(string)
-	_, setup := b.api("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(setup["secret"].(string))
-	_, out := b.api("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)})
-	codes := out["recovery_codes"].([]any)
+	csrf := account(t, b).CSRF
+	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
+	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
+	_, out := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)})
+	codes := *as[apiRecoveryCodes](out).RecoveryCodes
 	mfa := func(ip, code string) int {
 		c := e.from(ip)
 		id, icsrf := c.loginPage(webReq())
-		if _, out := c.api("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "tia@example.com", "password": strongPW}); out["stage"] != "mfa" {
+		if _, out := c.call("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "tia@example.com", "password": strongPW}); out.Stage != "mfa" {
 			t.Fatal(out)
 		}
-		st, _ := c.api("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "recovery", "code": code})
+		st, _ := c.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "recovery", "code": code})
 		return st
 	}
 	for i := range 5 {
-		if st := mfa("198.51.100.1", codes[i].(string)); st != 200 {
+		if st := mfa("198.51.100.1", codes[i]); st != 200 {
 			t.Fatalf("sign-in %d: %d", i, st)
 		}
 	}
-	if st := mfa("203.0.113.5", codes[5].(string)); st != 200 {
+	if st := mfa("203.0.113.5", codes[5]); st != 200 {
 		t.Errorf("sixth right code, new network: %d", st)
 	}
 }
@@ -251,7 +251,7 @@ func TestSlowGuessingAlerts(t *testing.T) {
 	e := newEnv(t, accountsYAML)
 	b := e.browser()
 	b.signup("quiet@example.com")
-	uid := account(t, b)["user"].(map[string]any)["id"].(string)
+	uid := account(t, b).User.ID
 	ctx := context.Background()
 	alerts := 0
 	for range 60 {
@@ -285,9 +285,9 @@ func TestNoSMTPAllowsSecondFactor(t *testing.T) {
 	b := e.browser()
 	a := webReq()
 	id, csrf := b.loginPage(a)
-	_, out := b.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "solo@example.com", "password": strongPW})
+	_, out := b.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "solo@example.com", "password": strongPW})
 	b.finish(out, a)
-	if st, out := b.api("POST", "/api/v1/account/totp", account(t, b)["csrf"].(string), nil); st != 200 {
+	if st, out := b.call("POST", "/api/v1/account/totp", account(t, b).CSRF, nil); st != 200 {
 		t.Errorf("TOTP without SMTP: %d %v", st, out)
 	}
 }
@@ -299,11 +299,11 @@ func TestMailPerRecipientLimit(t *testing.T) {
 	b := e.browser()
 	a := webReq()
 	id, csrf := b.loginPage(a)
-	_, out := b.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "victim@example.com", "password": strongPW})
+	_, out := b.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "victim@example.com", "password": strongPW})
 	b.finish(out, a)
-	acsrf := account(t, b)["csrf"].(string)
+	acsrf := account(t, b).CSRF
 	for range 20 {
-		b.api("POST", "/api/v1/account/email/resend", acsrf, nil)
+		b.call("POST", "/api/v1/account/email/resend", acsrf, nil)
 	}
 	time.Sleep(300 * time.Millisecond)
 	if n := e.mail.countTo("victim@example.com"); n > mailPerHour[mailRequested]+1 { // the links, plus the welcome confirmation

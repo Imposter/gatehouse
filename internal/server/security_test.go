@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
 
 // Regression tests for the security review of 204c27e. Each one is the review's attack,
@@ -28,15 +29,15 @@ func TestVerifyLinkNeedsTheAccount(t *testing.T) {
 	attacker := e.browser()
 	id, csrf := attacker.loginPage(webReq())
 	// alice@example.com gets the "admin" role in the test config.
-	if st, out := attacker.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "alice@example.com", "password": strongPW}); st != 200 {
+	if st, out := attacker.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "alice@example.com", "password": strongPW}); st != 200 {
 		t.Fatalf("signup %d %v", st, out)
 	}
 	tok := linkToken(t, e.mail.waitFor(t, "alice@example.com", "Confirm your email").Body)
 	alice := e.browser() // the real Alice, or her mail scanner: no session, not the password
-	if st, out := alice.public("/api/v1/email/verify", map[string]any{"token": tok}); st != 401 {
+	if st, out := alice.send("/api/v1/email/verify", map[string]any{"token": tok}); st != 401 {
 		t.Fatalf("verified by a click: %d %v", st, out)
 	}
-	if st, _ := alice.public("/api/v1/email/verify", map[string]any{"token": tok, "password": "a guess at it"}); st != 401 {
+	if st, _ := alice.send("/api/v1/email/verify", map[string]any{"token": tok, "password": "a guess at it"}); st != 401 {
 		t.Fatal("verified with a wrong password")
 	}
 	users, _ := e.store.Users(context.Background(), "alice@example.com")
@@ -50,16 +51,16 @@ func TestEmailChangeLinkNeedsTheAccount(t *testing.T) {
 	e := newEnv(t, accountsYAML)
 	attacker := e.browser()
 	attacker.signup("mallory@evil.test")
-	csrf := account(t, attacker)["csrf"].(string)
-	if st, out := attacker.api("POST", "/api/v1/account/email", csrf, map[string]any{"email": "alice@example.com"}); st != 200 {
+	csrf := account(t, attacker).CSRF
+	if st, out := attacker.call("POST", "/api/v1/account/email", csrf, map[string]any{"email": "alice@example.com"}); st != 200 {
 		t.Fatalf("change %d %v", st, out)
 	}
 	tok := linkToken(t, e.mail.waitFor(t, "alice@example.com", "Confirm your new email").Body)
-	if st, _ := e.browser().public("/api/v1/email/verify", map[string]any{"token": tok}); st != 401 {
+	if st, _ := e.browser().send("/api/v1/email/verify", map[string]any{"token": tok}); st != 401 {
 		t.Fatalf("email change confirmed without the account: %d", st)
 	}
-	if acc := account(t, attacker); acc["profile"].(map[string]any)["email"] != "mallory@evil.test" || len(acc["roles"].([]any)) != 0 {
-		t.Errorf("attacker got the address: %v %v", acc["profile"], acc["roles"])
+	if acc := account(t, attacker); acc.Profile.Email != "mallory@evil.test" || len(acc.Roles) != 0 {
+		t.Errorf("attacker got the address: %+v %v", acc.Profile, acc.Roles)
 	}
 }
 
@@ -71,43 +72,43 @@ func TestResetRemovesWhatWasSetUpBefore(t *testing.T) {
 	attacker := e.browser()
 	a := webReq()
 	id, csrf := attacker.loginPage(a)
-	_, out := attacker.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "victim@example.com", "password": strongPW})
+	_, out := attacker.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "victim@example.com", "password": strongPW})
 	tok := attacker.finish(out, a)
-	acsrf := account(t, attacker)["csrf"].(string)
+	acsrf := account(t, attacker).CSRF
 	iu, _ := url.Parse(e.issuer)
 	auth := newSoftAuthenticator(t, e.issuer, iu.Hostname())
 	// Review 2, N7: nothing can be added before the address is confirmed.
-	if st, _ := attacker.api("POST", "/api/v1/account/passkeys/begin", acsrf, nil); st != 403 {
+	if st, _ := attacker.call("POST", "/api/v1/account/passkeys/begin", acsrf, nil); st != 403 {
 		t.Errorf("passkey added to an unconfirmed account: %d", st)
 	}
-	if st, _ := attacker.api("POST", "/api/v1/account/totp", acsrf, nil); st != 403 {
+	if st, _ := attacker.call("POST", "/api/v1/account/totp", acsrf, nil); st != 403 {
 		t.Errorf("authenticator added to an unconfirmed account: %d", st)
 	}
 	// Pretend one was added before this rule (or by an older version).
-	iuser := account(t, attacker)["user"].(map[string]any)["id"].(string)
+	iuser := account(t, attacker).User.ID
 	e.store.SetEmailVerified(context.Background(), iuser)
-	_, opts := attacker.api("POST", "/api/v1/account/passkeys/begin", acsrf, nil)
-	if st, out := attacker.api("POST", "/api/v1/account/passkeys/finish", acsrf, map[string]any{"name": "evil", "credential": auth.create(opts)}); st != 200 {
+	_, opts := attacker.call("POST", "/api/v1/account/passkeys/begin", acsrf, nil)
+	if st, out := attacker.call("POST", "/api/v1/account/passkeys/finish", acsrf, map[string]any{"name": "evil", "credential": auth.create(opts)}); st != 200 {
 		t.Fatalf("passkey %d %v", st, out)
 	}
 	unverify(t, e, iuser)
 
 	victim := e.browser()
-	victim.public("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
+	victim.send("/api/v1/password/forgot", map[string]any{"email": "victim@example.com"})
 	reset := e.mail.waitFor(t, "victim@example.com", "Reset your password")
 	if !strings.Contains(reset.Body, "expires in an hour") {
 		t.Errorf("reset email should state the real lifetime: %q", reset.Body)
 	}
-	if st, _ := victim.public("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the victim's new password"}); st != 200 {
+	if st, _ := victim.send("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the victim's new password"}); st != 200 {
 		t.Fatal("reset")
 	}
-	if st, _ := e.refresh("web", tok["refresh_token"].(string), ""); st == 200 {
+	if st, _ := e.refreshTokens("web", tok.RefreshToken, ""); st == 200 {
 		t.Error("refresh token survived the reset")
 	}
 	b2 := e.browser()
 	id, icsrf := b2.loginPage(webReq())
-	_, opts = b2.api("POST", "/api/v1/interactions/"+id+"/passkey/begin", icsrf, nil)
-	if st, _ := b2.api("POST", "/api/v1/interactions/"+id+"/passkey/finish", icsrf, auth.get(opts)); st == 200 {
+	_, opts = b2.call("POST", "/api/v1/interactions/"+id+"/passkey/begin", icsrf, nil)
+	if st, _ := b2.call("POST", "/api/v1/interactions/"+id+"/passkey/finish", icsrf, auth.get(opts)); st == 200 {
 		t.Error("passkey added before the address was confirmed still signs in")
 	}
 }
@@ -133,7 +134,7 @@ func TestLockoutHoldsUnderConcurrency(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			p.b.api("POST", "/api/v1/interactions/"+p.id+"/password", p.csrf, map[string]any{"email": "race@example.com", "password": "wrong wrong wrong"})
+			p.b.call("POST", "/api/v1/interactions/"+p.id+"/password", p.csrf, map[string]any{"email": "race@example.com", "password": "wrong wrong wrong"})
 		}()
 	}
 	wg.Wait()
@@ -150,7 +151,7 @@ func TestLockoutHoldsUnderConcurrency(t *testing.T) {
 	// And the right password is now refused from this network.
 	nb := e.browser()
 	id, csrf := nb.loginPage(webReq())
-	if st, _ := nb.api("POST", "/api/v1/interactions/"+id+"/password", csrf, map[string]any{"email": "race@example.com", "password": strongPW}); st == 200 {
+	if st, _ := nb.call("POST", "/api/v1/interactions/"+id+"/password", csrf, map[string]any{"email": "race@example.com", "password": strongPW}); st == 200 {
 		t.Error("signed in during the lockout")
 	}
 }
@@ -160,15 +161,15 @@ func TestSecondFactorGuessesAreLimited(t *testing.T) {
 	e := newEnv(t, accountsYAML)
 	b := e.browser()
 	b.signup("mfa@example.com")
-	csrf := account(t, b)["csrf"].(string)
-	_, setup := b.api("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(setup["secret"].(string))
-	if st, _ := b.api("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	csrf := account(t, b).CSRF
+	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
+	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
+	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
 		t.Fatal("confirm")
 	}
 	atk := e.browser()
 	id, icsrf := atk.loginPage(webReq())
-	if _, out := atk.api("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "mfa@example.com", "password": strongPW}); out["stage"] != "mfa" {
+	if _, out := atk.call("POST", "/api/v1/interactions/"+id+"/password", icsrf, map[string]any{"email": "mfa@example.com", "password": strongPW}); out.Stage != "mfa" {
 		t.Fatal(out)
 	}
 	var wg sync.WaitGroup
@@ -182,7 +183,7 @@ func TestSecondFactorGuessesAreLimited(t *testing.T) {
 			for j, v := 5, i; j >= 0; j, v = j-1, v/10 {
 				code[j] = byte('0' + v%10)
 			}
-			if st, _ := atk.api("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": string(code)}); st == 401 {
+			if st, _ := atk.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": string(code)}); st == 401 {
 				mu.Lock()
 				checked++
 				mu.Unlock()
@@ -203,8 +204,8 @@ func TestLockoutDoesNotRevealAccounts(t *testing.T) {
 	try := func(email string) (int, any) {
 		nb := e.browser()
 		id, csrf := nb.loginPage(webReq())
-		st, out := nb.api("POST", "/api/v1/interactions/"+id+"/password", csrf, map[string]any{"email": email, "password": "wrong wrong wrong"})
-		return st, out["error"]
+		st, out := nb.call("POST", "/api/v1/interactions/"+id+"/password", csrf, map[string]any{"email": email, "password": "wrong wrong wrong"})
+		return st, out.Error
 	}
 	for range 6 {
 		try("vic@example.com")
@@ -225,7 +226,7 @@ func TestSignupTimingIsEven(t *testing.T) {
 		nb := e.browser()
 		id, csrf := nb.loginPage(webReq())
 		start := time.Now()
-		nb.api("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": email, "password": strongPW})
+		nb.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": email, "password": strongPW})
 		return time.Since(start)
 	}
 	var taken, fresh []time.Duration
@@ -250,25 +251,25 @@ func TestUnlinkedIdentityCanSignInAgain(t *testing.T) {
 	b := e.browser()
 	a := webReq()
 	id, _ := b.loginPage(a)
-	_, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
-	e.codeFrom(b.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string)), a)
+	_, ix := b.interaction(id)
+	e.codeFrom(b.follow(ix.Providers[0].LoginURL), a)
 	acc := account(t, b)
-	csrf := acc["csrf"].(string)
-	first := acc["user"].(map[string]any)["id"]
-	if st, out := b.api("POST", "/api/v1/account/password", csrf, map[string]any{"new": strongPW}); st != 204 {
+	csrf := acc.CSRF
+	first := acc.User.ID
+	if st, out := b.call("POST", "/api/v1/account/password", csrf, map[string]any{"new": strongPW}); st != 204 {
 		t.Fatalf("set password %d %v", st, out)
 	}
-	ids := account(t, b)["security"].(map[string]any)["identities"].([]any)
-	if st, _ := b.api("DELETE", "/api/v1/account/identities/"+ids[0].(map[string]any)["id"].(string), csrf, nil); st != 204 {
+	ids := account(t, b).Security.Identities
+	if st, _ := b.call("DELETE", "/api/v1/account/identities/"+ids[0].ID, csrf, nil); st != 204 {
 		t.Fatal("unlink")
 	}
 	nb := e.browser()
 	a2 := webReq()
 	id, _ = nb.loginPage(a2)
-	_, ix = nb.api("GET", "/api/v1/interactions/"+id, "", nil)
-	u := nb.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string))
-	_, tok := e.exchange(a2, e.codeFrom(u, a2))
-	if sub := claims(t, tok["access_token"].(string))["sub"]; sub == first || sub == nil {
+	_, ix = nb.interaction(id)
+	u := nb.follow(ix.Providers[0].LoginURL)
+	_, tok := e.redeemCode(a2, e.codeFrom(u, a2))
+	if sub := atClaims(t, tok.AccessToken).Subject; sub == first || sub == "" {
 		t.Errorf("unlinked provider account reached the old account (%v)", sub)
 	}
 }
@@ -279,13 +280,13 @@ func TestUpstreamEmailCannotCollide(t *testing.T) {
 	e := newEnv(t, accountsYAML)
 	victim := e.browser()
 	victim.signup("victim@example.com")
-	victimID := account(t, victim)["user"].(map[string]any)["id"].(string)
+	victimID := account(t, victim).User.ID
 	signIn := func() {
 		b := e.browser()
 		a := webReq()
 		id, _ := b.loginPage(a)
-		_, ix := b.api("GET", "/api/v1/interactions/"+id, "", nil)
-		e.codeFrom(b.follow(ix["providers"].([]any)[0].(map[string]any)["login_url"].(string)), a)
+		_, ix := b.interaction(id)
+		e.codeFrom(b.follow(ix.Providers[0].LoginURL), a)
 	}
 	e.idp.setUser(fakeUser{Sub: "mallory-sub", Email: "mallory@example.com", Verified: true})
 	signIn()
@@ -327,16 +328,16 @@ func TestAccessTokenEmailNeedsScope(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	a := &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL, scope: "mcp:tools"}
-	tok := e.browser().fullLogin(a)
-	if at := claims(t, tok["access_token"].(string)); at["email"] != nil {
+	tok := e.browser().loginTokens(a)
+	if at := atClaims(t, tok.AccessToken); at.Email != "" {
 		t.Errorf("email without the email scope: %v", at)
 	}
-	tok = e.browser().fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid email"})
-	if at := claims(t, tok["access_token"].(string)); at["email"] != "alice@example.com" {
+	tok = e.browser().loginTokens(&authReq{clientID: "web", redirect: webRedirect, scope: "openid email"})
+	if at := atClaims(t, tok.AccessToken); at.Email != "alice@example.com" {
 		t.Errorf("email scope granted but no email: %v", at)
 	}
 	req, _ := http.NewRequest("GET", e.issuer+"/userinfo", nil)
-	req.Header.Set("Authorization", "Bearer "+tok["access_token"].(string))
+	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	if res, _ := http.DefaultClient.Do(req); res.StatusCode != 200 {
 		t.Errorf("userinfo with the client's own token: %d", res.StatusCode)
 	}
@@ -357,10 +358,10 @@ func TestDCRCap(t *testing.T) {
 				defer wg.Done()
 				res, err := http.Post(e.issuer+"/register", "application/json", strings.NewReader(`{"redirect_uris":["http://127.0.0.1/cb"],"client_name":"Claude"}`))
 				if err == nil && res.StatusCode == 201 {
-					var out map[string]any
+					var out dcrResponse
 					json.NewDecoder(res.Body).Decode(&out)
 					mu.Lock()
-					ids = append(ids, out["client_id"].(string))
+					ids = append(ids, out.ClientID)
 					mu.Unlock()
 				}
 			}()
@@ -392,6 +393,9 @@ func TestDCRCap(t *testing.T) {
 
 // Info: the database is readable by its owner only.
 func TestDatabaseFileMode(t *testing.T) {
+	if storetest.Postgres() {
+		t.Skip("a SQLite file's mode; PostgreSQL keeps its own files")
+	}
 	t.Parallel()
 	e := newEnv(t)
 	fi, err := os.Stat(filepath.Join(filepath.Dir(e.cfg.Database), "gh.db")) // the harness's database
@@ -408,8 +412,8 @@ func TestDatabaseFileMode(t *testing.T) {
 func TestRefreshRace(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	tok := e.browser().fullLogin(&authReq{clientID: "web", redirect: webRedirect, scope: "openid offline_access"})
-	rt := tok["refresh_token"].(string)
+	tok := e.browser().loginTokens(&authReq{clientID: "web", redirect: webRedirect, scope: "openid offline_access"})
+	rt := tok.RefreshToken
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var winners []string
@@ -417,9 +421,9 @@ func TestRefreshRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if st, out := e.refresh("web", rt, ""); st == 200 {
+			if st, out := e.refreshTokens("web", rt, ""); st == 200 {
 				mu.Lock()
-				winners = append(winners, out["refresh_token"].(string))
+				winners = append(winners, out.RefreshToken)
 				mu.Unlock()
 			}
 		}()
@@ -429,7 +433,7 @@ func TestRefreshRace(t *testing.T) {
 		t.Fatalf("%d concurrent refreshes succeeded with one token", len(winners))
 	}
 	for _, w := range winners {
-		if st, _ := e.refresh("web", w, ""); st == 200 {
+		if st, _ := e.refreshTokens("web", w, ""); st == 200 {
 			t.Fatal("family not revoked after concurrent reuse")
 		}
 	}
@@ -476,21 +480,39 @@ func TestRedirectMatchingTricks(t *testing.T) {
 	}
 }
 
-// unverify marks a user's address unconfirmed (a state the API no longer allows).
-func unverify(t *testing.T, e *env, userID string) {
-	execDB(t, e, `UPDATE users SET email_verified = 0 WHERE id = ?`, userID)
+// The authorization response goes to the registered URI as registered: only a loopback
+// port comes from the request, and it is read as a number.
+func TestRegisteredRedirect(t *testing.T) {
+	c := &client{RedirectURIs: []string{"https://app.example.com/cb", "http://127.0.0.1/callback", "http://[::1]/cb"}}
+	for requested, want := range map[string]string{
+		"https://app.example.com/cb":      "https://app.example.com/cb",
+		"http://127.0.0.1/callback":       "http://127.0.0.1/callback",
+		"http://127.0.0.1:51234/callback": "http://127.0.0.1:51234/callback",
+		"http://[::1]:8080/cb":            "http://[::1]:8080/cb",
+		"http://[::1]/cb":                 "http://[::1]/cb",
+		"http://127.0.0.1:0080/callback":  "http://127.0.0.1:80/callback",
+	} {
+		if got, ok := c.registeredRedirect(requested); !ok || got != want {
+			t.Errorf("registeredRedirect(%q) = %q, %v; want %q", requested, got, ok, want)
+		}
+	}
+	for _, bad := range []string{"https://app.example.com/cb/", "http://127.0.0.1:99999/callback", "http://127.0.0.1:0/callback", "http://127.0.0.1:+80/callback", ""} {
+		if got, ok := c.registeredRedirect(bad); ok {
+			t.Errorf("registeredRedirect(%q) = %q; want no match", bad, got)
+		}
+	}
 }
 
-// execDB runs a statement on the harness's database through a second connection, for
-// setting up states the API doesn't produce (old data, the passage of time).
+// unverify marks a user's address unconfirmed (a state the API no longer allows).
+func unverify(t *testing.T, e *env, userID string) {
+	execDB(t, e, `UPDATE users SET email_verified = ? WHERE id = ?`, false, userID)
+}
+
+// execDB runs a statement on the harness's database, for setting up states the API doesn't
+// produce (old data, the passage of time). Write it in portable SQL with ? placeholders.
 func execDB(t *testing.T, e *env, query string, args ...any) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(filepath.Dir(e.cfg.Database), "gh.db")+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(query, args...); err != nil {
+	if err := e.store.DB().Exec(query, args...).Error; err != nil {
 		t.Fatal(err)
 	}
 }

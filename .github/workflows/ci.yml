@@ -1,7 +1,7 @@
 # Gatehouse CI on GitHub-hosted runners.
 #
-#   go     vet, gofmt and the test suite with the race detector (migrations on SQLite and PostgreSQL)
-#   ui     type-check and build the UI, and check the committed ui/dist matches the source
+#   go     vet, gofmt and the test suite with the race detector, once on SQLite and once on PostgreSQL
+#   ui     test, type-check and build the UI, and check the committed ui/dist matches the source
 #   image  build linux/amd64 and linux/arm64 (arm64 under QEMU) images and
 #          publish them to GHCR: main → :edge and :sha-<short>, tag vX.Y.Z → :X.Y.Z, :X.Y,
 #          :latest. Pull requests build the image but publish nothing.
@@ -24,8 +24,9 @@ permissions:
 jobs:
   go:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # The schema migrations also run against PostgreSQL (internal/migrate).
+    timeout-minutes: 25
+    # The tests run once on SQLite and once on PostgreSQL (internal/store/storetest gives
+    # each test its own schema).
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:17-alpine
@@ -35,8 +36,6 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
-    env:
-      GATEHOUSE_TEST_POSTGRES: postgres://postgres:test@localhost:5432/gatehouse_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v6
@@ -48,8 +47,12 @@ jobs:
           if [ -n "$out" ]; then echo "::error::not gofmt'ed:"; echo "$out"; exit 1; fi
       - name: go vet
         run: go vet ./...
-      - name: Tests (race detector)
+      - name: Tests on SQLite (race detector)
         run: CGO_ENABLED=1 go test -race -count=1 ./...
+      - name: Tests on PostgreSQL (race detector)
+        env:
+          GATEHOUSE_TEST_POSTGRES: postgres://postgres:test@localhost:5432/gatehouse_test?sslmode=disable
+        run: CGO_ENABLED=1 go test -race -count=1 ./internal/store/... ./internal/server/...
 
   ui:
     runs-on: ubuntu-latest
@@ -65,6 +68,7 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - run: npm test
       - run: npm run build
       - name: Committed ui/dist is up to date
         working-directory: .
@@ -86,11 +90,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # for git describe
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
         with:
           platforms: arm64
-      # The runner's own Docker builds the image, so nothing (no buildkit image) is pulled from
-      # Docker Hub. Multi-platform builds and the GHA cache need its containerd image store.
+          # From Google's Docker Hub mirror, pinned: it runs privileged.
+          image: mirror.gcr.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      # The runner's own Docker builds the image, so no buildkit image is pulled (the base
+      # images and binfmt come from mirror.gcr.io, not Docker Hub). Multi-platform builds
+      # and the GHA cache need its containerd image store.
       - name: Use the containerd image store
         run: |
           f=/etc/docker/daemon.json
@@ -114,13 +121,13 @@ jobs:
       - name: Version
         id: version
         run: echo "version=$(git describe --tags --always --dirty 2>/dev/null || echo ${GITHUB_SHA::12})" >> "$GITHUB_OUTPUT"
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         if: github.event_name != 'pull_request'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
