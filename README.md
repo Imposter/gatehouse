@@ -298,7 +298,7 @@ docker build -t gatehouse .         # the image
 | `internal/jwks` | Fetching the keys clients publish at a `jwks_uri` |
 | `verifier` | The Go package for resource servers |
 | `ui` | The React UI, with its build in `ui/dist` |
-| `examples` | Resource servers in Go and Python |
+| `examples` | Resource servers and back-channel logout receivers in Go and Python |
 | `scripts/screenshots` | Renders the screenshots above |
 
 </details>

@@ -1074,6 +1074,15 @@ clients:
   retried after 10 s, doubling up to 10 minutes, for up to a day
   (`backchannel_logout_failed` when it gives up).
 - Discovery says `backchannel_logout_supported` and `backchannel_logout_session_supported`.
+- To receive one, the client checks the signature against `<issuer>/jwks.json` (the `alg`
+  must be the key's), `typ` `logout+jwt`, `iss`, `aud` (its `client_id`), `iat` and `exp`,
+  the `events` claim, a `sub` or `sid`, and that there is no `nonce` (spec section 2.6). Then it
+  ends its session with that `sid` (stored from the ID token at sign-in), or every session of
+  `sub` when there is no `sid`. It answers 200, 400 for a bad token, and 5xx if ending the
+  session failed so that Gatehouse retries. In Go, `verifier.VerifyLogout` and
+  `verifier.LogoutHandler` do this (with `Audience` set to the `client_id`):
+  [`examples/backchannel-logout-go`](../examples/backchannel-logout-go/main.go). In Python:
+  [`examples/backchannel-logout-python/logout_token.py`](../examples/backchannel-logout-python/logout_token.py).
 - Logout ends the grants of the session's sign-ins, as before; refresh tokens of
   `offline_access` grants still work after it.
 
