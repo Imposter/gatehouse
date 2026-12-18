@@ -315,7 +315,7 @@ local:
   because the address must be verified.
 - `open`: anyone can sign up.
 - `require_verified_email` refuses password sign-in until the address is verified, and it
-  needs email (`smtp` or `sendgrid`). Without it, an address from open sign-up stays unverified, so it matches no
+  needs email (`smtp`, `sendgrid` or `twilio_email`). Without it, an address from open sign-up stays unverified, so it matches no
   `emails` or `domains` access rule.
 - `password_min_length` is the older name of `passwords.min_length` (below); set one. The
   password policy is under `passwords`.
@@ -605,8 +605,9 @@ sms:
 
 ## Email
 
-Gatehouse sends email through an SMTP server, or through [Twilio SendGrid](#sendgrid)'s
-API. Configure one of `smtp` and `sendgrid`; either turns email on.
+Gatehouse sends email through an SMTP server, through [Twilio SendGrid](#sendgrid)'s API, or
+through the [Twilio Email API](#twilio-email). Configure one of `smtp`, `sendgrid` and
+`twilio_email`; any of them turns email on.
 
 ### SMTP
 
@@ -642,6 +643,33 @@ redirector. The server needs outbound HTTPS to the region's API host.
 - SendGrid's SMTP relay works with `smtp:` too: host `smtp.sendgrid.net`, username
   `apikey`, the API key as the password.
 - The key is redacted in the console's settings view, like every secret.
+
+### Twilio Email
+
+```yaml
+twilio_email:
+  api_key_sid: SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx   # an API key SID, or the account SID (AC...)
+  api_key_secret: ${TWILIO_API_SECRET}               # or api_key_secret_file; the auth token with AC...
+  from: "Gatehouse <gatehouse@example.com>"          # needs a display name; ASCII only
+  timeout: 10s                                       # one API call; default 10s, 1s to 1m
+```
+
+Mail goes out through the Twilio Email API (`POST https://comms.twilio.com/v1/Emails`),
+signed with HTTP Basic auth, as plain text and HTML. The `from` domain must be verified in the
+Twilio Console. The server needs outbound HTTPS to `comms.twilio.com`.
+
+- Twilio renders every subject and body as a Liquid template, and that can't be turned off.
+  Gatehouse escapes each `{` before sending, so text that contains `{{ ... }}` or
+  `{% ... %}` (a realm or organization name, say) arrives as written and is never run.
+- A `400` or `413` (the message was refused) is given up at once. So is a `500`: Twilio's
+  documentation says not to retry it, since the message may have been taken. Wrong
+  credentials or an unverified sender (`401`, `403`), a rate limit (`429`) and an outage
+  (`503`) are retried, so fixing them lets queued mail through.
+- A `202` means Twilio queued the message; Gatehouse doesn't follow it further. Delivery
+  results are in the Twilio Console.
+- The API has no settings for open or click tracking. If your Twilio account rewrites links,
+  turn that off there: reset and sign-in links are one-time links.
+- The secret is redacted in the console's settings view, like every secret.
 
 ### What email is for
 
