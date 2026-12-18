@@ -97,8 +97,10 @@ textarea.gh-admin-code { min-height: 10rem; resize: vertical; white-space: pre; 
 .gh-admin-sidebar-top { display: flex; align-items: center; gap: 0.5rem; }
 .gh-admin-brand { display: flex; align-items: center; gap: 0.625rem; padding: 0.25rem 0.5rem; color: var(--gh-color-text); text-decoration: none; border-radius: var(--gh-radius-control); }
 .gh-admin-brand:hover { text-decoration: none; }
-.gh-admin-brand-mark { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: 9px; background: var(--gh-color-primary); color: var(--gh-color-primary-text); flex: none; }
-.gh-admin-brand-compact .gh-admin-brand-mark { width: 1.75rem; height: 1.75rem; border-radius: 8px; }
+.gh-admin-brand-mark { display: block; width: 2rem; height: 2rem; flex: none; }
+.gh-admin-brand-compact .gh-admin-brand-mark { width: 1.75rem; height: 1.75rem; }
+.gh-admin-brand-mark-tile { fill: var(--gh-color-primary); }
+.gh-admin-brand-mark-glyph { fill: var(--gh-color-primary-text); }
 .gh-admin-brand-logo { display: inline-flex; flex: none; }
 .gh-admin-brand-logo img { display: block; width: auto; height: 2rem; max-width: 8rem; }
 .gh-admin-brand-compact .gh-admin-brand-logo img { height: 1.75rem; }
