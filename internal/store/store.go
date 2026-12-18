@@ -681,12 +681,14 @@ func (s *Store) AuditEvents(ctx context.Context, event string, limit int) ([]*Au
 	return s.AuditPage(ctx, AuditFilter{Event: event, Limit: limit})
 }
 
-// AuditFilter selects audit events: of one event name and one user (when set), older
-// than the event Before (an ID, for the next page), at most Limit, newest first.
+// AuditFilter selects audit events: of one event name, user, client and IP address (each
+// when set), at or after Since and before Until (unix seconds, when set), older than the
+// event Before (an ID, for the next page), at most Limit, newest first.
 type AuditFilter struct {
-	Event, UserID string
-	Before        int64
-	Limit         int
+	Event, UserID, ClientID, IP string
+	Since, Until                int64
+	Before                      int64
+	Limit                       int
 }
 
 // AuditPage lists audit events, newest first.
@@ -697,6 +699,18 @@ func (s *Store) AuditPage(ctx context.Context, f AuditFilter) ([]*AuditEvent, er
 	}
 	if f.UserID != "" {
 		q = q.Where("user_id = ?", f.UserID)
+	}
+	if f.ClientID != "" {
+		q = q.Where("client_id = ?", f.ClientID)
+	}
+	if f.IP != "" {
+		q = q.Where("ip = ?", f.IP)
+	}
+	if f.Since > 0 {
+		q = q.Where("ts >= ?", f.Since)
+	}
+	if f.Until > 0 {
+		q = q.Where("ts < ?", f.Until)
 	}
 	if f.Before > 0 {
 		q = q.Where("id < ?", f.Before)

@@ -575,6 +575,27 @@ var migrations = []*gormigrate.Migration{
 			return nil
 		},
 	},
+	{
+		// The admin console: users paged by creation, the audit log filtered by event (and
+		// counted over a time range), user and client, and what a directory sync last did.
+		ID: "030_admin_console",
+		Migrate: func(tx *gorm.DB) error {
+			for _, q := range []string{
+				`CREATE INDEX IF NOT EXISTS users_realm_created ON users (realm, created_at, id)`,
+				`CREATE INDEX IF NOT EXISTS audit_realm_event ON audit (realm, event, ts)`,
+				`CREATE INDEX IF NOT EXISTS audit_realm_user ON audit (realm, user_id)`,
+				`CREATE INDEX IF NOT EXISTS audit_realm_client ON audit (realm, client_id)`,
+			} {
+				if err := tx.Exec(q).Error; err != nil {
+					return err
+				}
+			}
+			if tx.Migrator().HasColumn("directory_jobs", "last_output") {
+				return nil
+			}
+			return tx.Exec(`ALTER TABLE directory_jobs ADD COLUMN last_output TEXT NOT NULL DEFAULT ''`).Error
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references

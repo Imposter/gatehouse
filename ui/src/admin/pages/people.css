@@ -1,0 +1,84 @@
+/* The People pages (users, groups, organizations, grants): the few looks the component
+   library doesn't have. Only --gh-* tokens, so themes and dark mode follow. */
+
+/* A vertical run of blocks (a tab's panels, a form's fields). */
+.gh-admin-people-stack { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.gh-admin-people-stack > * { margin-block: 0; }
+.gh-admin-people-form { max-width: 40rem; }
+
+/* A form's buttons, at the end of its column. */
+.gh-admin-people-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
+
+/* Two panels side by side, one column on narrow screens. */
+.gh-admin-people-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; align-items: start; }
+
+/* A person (or a thing) over a muted line: a name and an email. */
+.gh-admin-people-person { display: inline-flex; flex-direction: column; min-width: 0; gap: 0.0625rem; }
+.gh-admin-people-person > * { overflow-wrap: break-word; }
+.gh-admin-people-sub { color: var(--gh-color-muted); font-size: 0.8125rem; font-weight: 400; }
+.gh-admin-rowlink .gh-admin-people-sub { color: var(--gh-color-muted); }
+
+/* Values and badges in one wrapping row. */
+.gh-admin-people-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.gh-admin-people-rowactions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.375rem; }
+
+/* A select or switch in a list toolbar, sized like the search box beside it. */
+.gh-admin-people-toolbar-select .gh-admin-field { margin: 0; }
+.gh-admin-people-toolbar-select .gh-select { min-width: 12rem; }
+.gh-admin-people-toolbar-toggle .gh-admin-toggle-row { gap: 0.625rem; min-height: 2.375rem; padding: 0; border: 0; }
+
+/* A one-line note with an icon (fresh sign-in, audit). */
+.gh-admin-people-note { display: flex; align-items: flex-start; gap: 0.5rem; color: var(--gh-color-muted); font-size: 0.875rem; }
+.gh-admin-people-note .gh-admin-icon { flex: none; margin-top: 0.125rem; }
+
+/* A state above a tab's panels: locked out, failed attempts. */
+.gh-admin-people-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--gh-color-border);
+  border-radius: var(--gh-admin-panel-radius);
+  background: var(--gh-color-surface);
+  color: var(--gh-color-text);
+}
+.gh-admin-people-banner-warning { border-color: transparent; background: var(--gh-color-warning-bg); color: var(--gh-color-warning-text); }
+.gh-admin-people-banner .gh-admin-icon { flex: none; }
+
+/* A list of settings rows (password, second factors). */
+.gh-admin-people-rows { list-style: none; margin: 0; padding: 0; }
+.gh-admin-people-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; min-height: 3.25rem; padding: 0.625rem 0; border-bottom: 1px solid var(--gh-color-border); }
+.gh-admin-people-row:last-child { border-bottom: 0; }
+
+/* Scopes as small code chips. */
+.gh-admin-people-scopes { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+.gh-admin-people-scopes code { white-space: nowrap; overflow-wrap: normal; padding: 0.0625rem 0.375rem; border-radius: 4px; background: var(--gh-color-neutral-bg); color: var(--gh-color-neutral-text); font-family: var(--gh-font-mono); font-size: 0.75rem; }
+
+/* Organizations and groups on the overview: two lists side by side. */
+.gh-admin-people-belongs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem 1.5rem; }
+.gh-admin-people-belongs h3, .gh-admin-people-subhead { margin: 0 0 0.5rem; color: var(--gh-color-muted); font-size: 0.8125rem; font-weight: 600; }
+.gh-admin-people-subhead { margin-top: 1.25rem; }
+
+/* Adding a member above a flush table: the picker, a role and Add on one row. */
+.gh-admin-people-panelbar { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 1.25rem; border-bottom: 1px solid var(--gh-color-border); }
+.gh-admin-panel-flush > .gh-admin-panel-body > .gh-admin-people-addrow { padding: 0.875rem 1.25rem; border-bottom: 1px solid var(--gh-color-border); }
+.gh-admin-people-addrow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; }
+.gh-admin-people-addrow .gh-admin-field { margin: 0; flex: 0 1 14rem; min-width: 10rem; }
+.gh-admin-people-addrow .gh-admin-people-picker { flex: 1 1 18rem; }
+.gh-admin-people-addrow .gh-admin-error { flex: 1 0 100%; }
+
+.gh-admin-people-assign { display: flex; flex-direction: column; gap: 0.75rem; }
+
+/* "Grants of one user": the filter as a line with a way out. */
+.gh-admin-people-filtered { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; color: var(--gh-color-muted); font-size: 0.875rem; }
+
+/* An audit event's details in a cell: two lines at most. */
+.gh-admin-people-detail { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--gh-color-muted); font-family: var(--gh-font-mono); font-size: 0.75rem; overflow-wrap: anywhere; }
+
+@media (max-width: 48rem) {
+  .gh-admin-people-toolbar-select, .gh-admin-people-toolbar-select .gh-select { width: 100%; }
+  .gh-admin-people-panelbar, .gh-admin-panel-flush > .gh-admin-panel-body > .gh-admin-people-addrow { padding: 0.75rem 1rem; }
+  .gh-admin-people-addrow .gh-admin-field { flex: 1 1 100%; }
+}
+.gh-admin-people-nowrap { white-space: nowrap; overflow-wrap: normal; }

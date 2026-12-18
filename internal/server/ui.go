@@ -4,8 +4,13 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"slices"
 )
+
+// fontTypes are the content types of the font files the UI bundles (Inter, served from
+// /ui/assets/ and /admin/assets/, since the CSP allows fonts from 'self' only).
+var fontTypes = map[string]string{".woff2": "font/woff2", ".woff": "font/woff"}
 
 // The UI's pages. All are one level below /ui/ so the app can use relative asset URLs
 // whatever the issuer's path is.
@@ -65,5 +70,9 @@ func (s *Server) handleUIAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	// Vite puts a content hash in every asset name, so they can be cached forever.
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	// The bundled fonts: Go's built-in MIME table lacks them, and the host's may too.
+	if ct, ok := fontTypes[path.Ext(name)]; ok {
+		w.Header().Set("Content-Type", ct)
+	}
 	http.ServeFileFS(w, r, s.ui, name)
 }

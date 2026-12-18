@@ -1,9 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 232 64" width="232" height="64" role="img" aria-label="Gatehouse">
-  <g fill="none" stroke="#86c7ad" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M12 54V30a20 20 0 0 1 40 0v24"/>
-    <path d="M22 54V34a10 10 0 0 1 20 0v20"/>
-    <path d="M6 54h52"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40" role="img" aria-label="Gatehouse">
+  <rect width="40" height="40" rx="11" fill="#8b93ff"/>
+  <g fill="none" stroke="#0d0f13" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(9 9) scale(0.9167)">
+    <path d="M4 21V9l8-6 8 6v12"/>
+    <path d="M9 21v-6a3 3 0 0 1 6 0v6"/>
   </g>
-  <path d="M32 14.5l2.75 2.75L32 20l-2.75-2.75z" fill="#86c7ad"/>
-  <text x="74" y="46" fill="#e8e6e0" font-family="'Iowan Old Style', 'Charter', 'Palatino Linotype', Palatino, Georgia, serif" font-size="34" letter-spacing="-0.3">Gatehouse</text>
 </svg>

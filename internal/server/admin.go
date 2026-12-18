@@ -10,20 +10,6 @@ import (
 
 // The admin API's handlers. Who may call each is in routes (server.go) and console.go.
 
-func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
-	users, err := s.store.Users(r.Context(), r.URL.Query().Get("q"))
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return
-	}
-	if users == nil {
-		users = []*store.User{}
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Users []*store.User `json:"users"`
-	}{users})
-}
-
 func (s *Server) adminSetDisabled(disabled bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -123,21 +109,6 @@ func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, store.AuditEvent{Event: "account_deleted", UserID: id, Detail: map[string]any{"by": adminBy(r)}})
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) adminGrants(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	grants, err := s.store.Grants(r.Context(), store.GrantFilter{UserID: q.Get("user_id"), ClientID: q.Get("client_id"), All: q.Get("all") == "true"})
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return
-	}
-	if grants == nil {
-		grants = []*store.Grant{}
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Grants []*store.Grant `json:"grants"`
-	}{grants})
 }
 
 func (s *Server) adminRevokeGrant(w http.ResponseWriter, r *http.Request) {
