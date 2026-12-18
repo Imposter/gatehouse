@@ -804,3 +804,61 @@ func TestCreateEmailTokenConcurrent(t *testing.T) {
 		t.Errorf("%d of the concurrent links worked, want 1", usable)
 	}
 }
+
+// Sign-ins whose provider moves accounts to one address at once: only one account ends up
+// verified at it (the move is the part of LoginIdentityCreated that stays SERIALIZABLE), and
+// none of them fails. A later sign-in to an address another account has confirmed keeps
+// the old address, unverified; repeat sign-ins to one account at once all succeed.
+func TestLoginIdentityAddressChecks(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	const n = 12
+	target := normEmail("t-" + NewID() + "@example.com")
+	profiles := make([]*Profile, n)
+	for i := range profiles {
+		profiles[i] = &Profile{Upstream: "google", Subject: "mv-" + NewID(), Email: fmt.Sprintf("old-%d-%s@example.com", i, NewID()), EmailVerified: true}
+		if _, err := s.LoginIdentity(ctx, profiles[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, other := r7Par(n, func(i int) error {
+		p := *profiles[i]
+		p.Email = target
+		_, err := s.LoginIdentity(ctx, &p)
+		return err
+	})
+	if len(other) > 0 {
+		t.Errorf("%d of %d sign-ins moving to one address failed (first: %v)", len(other), n, other[0])
+	}
+	var verified int64
+	s.db.Model(&User{}).Where("email = ? AND email_verified = ?", target, true).Count(&verified)
+	if verified != 1 {
+		t.Errorf("%d accounts verified at one address after concurrent sign-ins, want 1", verified)
+	}
+
+	// Sequentially: the address is now confirmed by one account, so another keeps its own.
+	p := &Profile{Upstream: "google", Subject: "late-" + NewID(), Email: "late-" + NewID() + "@example.com", EmailVerified: true}
+	if _, err := s.LoginIdentity(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	moved := *p
+	moved.Email = target
+	u, err := s.LoginIdentity(ctx, &moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Email != p.Email || u.EmailVerified {
+		t.Errorf("sign-in to a confirmed address gave %q verified=%v, want %q unverified", u.Email, u.EmailVerified, p.Email)
+	}
+
+	// Repeat sign-ins to one account at once, with a new name: all succeed, one user.
+	again := *p
+	again.Name = "New name"
+	_, _, other = r7Par(n, func(int) error { _, err := s.LoginIdentity(ctx, &again); return err })
+	if len(other) > 0 {
+		t.Errorf("%d of %d repeat sign-ins to one account failed (first: %v)", len(other), n, other[0])
+	}
+	if u, err := s.User(ctx, u.ID); err != nil || u.Name != "New name" {
+		t.Errorf("after repeat sign-ins: %v, %+v", err, u)
+	}
+}

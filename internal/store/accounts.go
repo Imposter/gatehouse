@@ -38,7 +38,66 @@ func (s *Store) LoginIdentity(ctx context.Context, p *Profile) (*User, error) {
 
 // LoginIdentityCreated is LoginIdentity, and also reports whether the sign-in created the
 // user.
+//
+// Most sign-ins need no SERIALIZABLE transaction on PostgreSQL, and there it would make
+// sign-ins of different users cancel each other as serialization conflicts (their reads and
+// writes share index pages). A first sign-in only inserts rows the unique indexes on
+// (realm, upstream, upstream_sub) keep single, and a later one only writes its own
+// account's rows, so both run at READ COMMITTED, the later one under the account's lock
+// (txAccount). Only a sign-in that would move the account to another address reads other
+// accounts (emailVerifiedElsewhere) before it writes, and that one alone runs SERIALIZABLE.
 func (s *Store) LoginIdentityCreated(ctx context.Context, p *Profile) (*User, bool, error) {
+	userID, created, ok, err := s.loginIdentityFast(ctx, p)
+	if err != nil {
+		return nil, false, err
+	}
+	if !ok {
+		if userID, created, err = s.loginIdentitySerializable(ctx, p); err != nil {
+			return nil, false, err
+		}
+	}
+	u, err := s.User(ctx, userID)
+	return u, created, err
+}
+
+// loginIdentityFast is LoginIdentityCreated without SERIALIZABLE. ok is false, with nothing
+// written, when the sign-in needs loginIdentitySerializable: the address changes, or the
+// identity was created or moved by another request at the same moment.
+func (s *Store) loginIdentityFast(ctx context.Context, p *Profile) (userID string, created, ok bool, err error) {
+	var id Identity
+	err = s.q(ctx).Take(&id, "realm = ? AND upstream = ? AND upstream_sub = ?", s.realm, p.Upstream, p.Subject).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		userID = NewID()
+		err = s.txReadCommitted(ctx, func(tx *gorm.DB) error { return s.createIdentityUser(tx, userID, p, now()) })
+		if isUnique(err) { // created by another sign-in just now
+			return "", false, false, nil
+		}
+		return userID, true, err == nil, err
+	}
+	if err != nil {
+		return "", false, false, err
+	}
+	err = s.txAccount(ctx, id.UserID, func(tx *gorm.DB) error {
+		ok = false
+		var cur Identity
+		if err := tx.Take(&cur, "realm = ? AND upstream = ? AND upstream_sub = ?", s.realm, p.Upstream, p.Subject).Error; err != nil || cur.UserID != id.UserID {
+			return ignoreNotFound(err)
+		}
+		var u User
+		if err := tx.Take(&u, "id = ?", cur.UserID).Error; err != nil {
+			return ignoreNotFound(err)
+		}
+		if profileFollows(&u, p) && normEmail(p.Email) != normEmail(u.Email) {
+			return nil // the address changes: that takes the serializable check
+		}
+		ok = true
+		return recordSignIn(tx, &cur, &u, p, p.Email, p.EmailVerified, now())
+	})
+	return id.UserID, false, ok, err
+}
+
+// loginIdentitySerializable is LoginIdentityCreated in one SERIALIZABLE transaction.
+func (s *Store) loginIdentitySerializable(ctx context.Context, p *Profile) (string, bool, error) {
 	var userID string
 	var created bool
 	err := s.txInsert(ctx, func(tx *gorm.DB) error {
@@ -49,32 +108,13 @@ func (s *Store) LoginIdentityCreated(ctx context.Context, p *Profile) (*User, bo
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			userID, created = NewID(), true
-			u := &User{ID: userID, Realm: s.realm, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, EmailVerified: p.EmailVerified, Name: p.Name, Picture: p.Picture, CreatedAt: t, LastLoginAt: t}
-			if err := tx.Create(u).Error; err != nil {
-				return err
-			}
-			return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, Claims: p.Claims, CreatedAt: t, LastLoginAt: t}).Error
+			return s.createIdentityUser(tx, userID, p, t)
 		case err != nil:
 			return err
 		}
 		userID = id.UserID
-		// Only what changed is written: rewriting indexed columns with the same values makes
-		// concurrent sign-ins of different users conflict on PostgreSQL.
-		idUpdate := map[string]any{"last_login_at": t}
-		if id.Email != p.Email {
-			idUpdate["email"] = p.Email
-		}
-		if id.Claims != p.Claims {
-			idUpdate["claims"] = p.Claims
-		}
-		if err := tx.Model(&Identity{}).Where("id = ?", id.ID).Updates(idUpdate).Error; err != nil {
-			return err
-		}
 		var u User
 		if err := tx.Take(&u, "id = ?", userID).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&User{}).Where("id = ?", userID).Update("last_login_at", t).Error; err != nil {
 			return err
 		}
 		// The email follows the provider unless another account has confirmed the address.
@@ -89,18 +129,58 @@ func (s *Store) LoginIdentityCreated(ctx context.Context, p *Profile) (*User, bo
 		} else if taken {
 			email, verified = u.Email, false
 		}
-		if u.Upstream != p.Upstream || u.UpstreamSub != p.Subject || u.ProfileLocked ||
-			u.Email == email && u.EmailVerified == verified && u.Name == p.Name && u.Picture == p.Picture {
-			return nil // the profile doesn't follow this provider, or nothing changed
-		}
-		return tx.Model(&User{}).Where("id = ? AND profile_locked = ?", userID, false).
-			Updates(map[string]any{"email": email, "email_verified": verified, "name": p.Name, "picture": p.Picture}).Error
+		return recordSignIn(tx, &id, &u, p, email, verified, t)
 	})
-	if err != nil {
-		return nil, false, err
+	return userID, created, err
+}
+
+// createIdentityUser creates the user and identity of a first sign-in with a provider account.
+func (s *Store) createIdentityUser(tx *gorm.DB, userID string, p *Profile, t int64) error {
+	u := &User{ID: userID, Realm: s.realm, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, EmailVerified: p.EmailVerified, Name: p.Name, Picture: p.Picture, CreatedAt: t, LastLoginAt: t}
+	if err := tx.Create(u).Error; err != nil {
+		return err
 	}
-	u, err := s.User(ctx, userID)
-	return u, created, err
+	return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, Claims: p.Claims, CreatedAt: t, LastLoginAt: t}).Error
+}
+
+// ignoreNotFound is nil for a missing row, and err otherwise.
+func ignoreNotFound(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	return err
+}
+
+// profileFollows reports whether the user's profile follows this provider account: the one
+// the account was created with, until the user edits the profile.
+func profileFollows(u *User, p *Profile) bool {
+	return u.Upstream == p.Upstream && u.UpstreamSub == p.Subject && !u.ProfileLocked
+}
+
+// recordSignIn writes a later sign-in with an identity: when it happened, the provider's
+// latest details on the identity, and, where the profile follows the provider, its name,
+// picture and the given address.
+func recordSignIn(tx *gorm.DB, id *Identity, u *User, p *Profile, email string, verified bool, t int64) error {
+	// Only what changed is written: rewriting indexed columns with the same values makes
+	// concurrent sign-ins of different users conflict on PostgreSQL.
+	idUpdate := map[string]any{"last_login_at": t}
+	if id.Email != p.Email {
+		idUpdate["email"] = p.Email
+	}
+	if id.Claims != p.Claims {
+		idUpdate["claims"] = p.Claims
+	}
+	if err := tx.Model(&Identity{}).Where("id = ?", id.ID).Updates(idUpdate).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&User{}).Where("id = ?", u.ID).Update("last_login_at", t).Error; err != nil {
+		return err
+	}
+	if !profileFollows(u, p) || u.Email == email && u.EmailVerified == verified && u.Name == p.Name && u.Picture == p.Picture {
+		return nil // the profile doesn't follow this provider, or nothing changed
+	}
+	return tx.Model(&User{}).Where("id = ? AND profile_locked = ?", u.ID, false).
+		Updates(map[string]any{"email": email, "email_verified": verified, "name": p.Name, "picture": p.Picture}).Error
 }
 
 // LinkIdentity adds an upstream sign-in to an existing user. ErrConflict if that provider
