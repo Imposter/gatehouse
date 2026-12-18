@@ -7,7 +7,10 @@ export interface Theme {
   logo_dark: string;
   favicon: string;
   stylesheet: string;
+  /** Message overrides in every language. */
   strings: Record<string, string>;
+  /** Message overrides for one language each, by locale. */
+  locale_strings?: Record<string, Record<string, string>>;
 }
 
 const loaded = new Map<string, Promise<Theme>>();
@@ -40,7 +43,14 @@ function apply(t: Theme) {
     link.dataset.ghTheme = "";
     head.appendChild(link);
   }
-  link.href = t.stylesheet;
+  // Colour transitions wait until the theme has painted, so a load doesn't animate from the
+  // fallback colours to the theme's.
+  const root = document.documentElement;
+  if (link.getAttribute("href") !== t.stylesheet) {
+    delete root.dataset.ghReady;
+    link.onload = () => requestAnimationFrame(() => requestAnimationFrame(() => (root.dataset.ghReady = "")));
+    link.href = t.stylesheet;
+  }
   if (t.favicon) {
     let icon = head.querySelector<HTMLLinkElement>("link[rel=icon]");
     if (!icon) {

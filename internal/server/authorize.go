@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/dpop"
+	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -18,38 +21,119 @@ var standardScopes = []string{"openid", "profile", "email", "roles", "offline_ac
 var pkceChallenge = regexp.MustCompile(`^[A-Za-z0-9_-]{43,128}$`)
 
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
-	authMethods := []string{"none", "client_secret_basic", "client_secret_post"}
-	doc := map[string]any{
-		"issuer":                                         s.cfg.Issuer,
-		"authorization_endpoint":                         s.cfg.URL("/authorize"),
-		"token_endpoint":                                 s.cfg.URL("/token"),
-		"userinfo_endpoint":                              s.cfg.URL("/userinfo"),
-		"jwks_uri":                                       s.cfg.URL("/jwks.json"),
-		"revocation_endpoint":                            s.cfg.URL("/revoke"),
-		"end_session_endpoint":                           s.cfg.URL("/logout"),
-		"scopes_supported":                               s.cfg.AllScopes(),
-		"response_types_supported":                       []string{"code"},
-		"response_modes_supported":                       []string{"query"},
-		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
-		"subject_types_supported":                        []string{"public"},
-		"id_token_signing_alg_values_supported":          s.keys.Algorithms(),
-		"token_endpoint_auth_methods_supported":          authMethods,
-		"revocation_endpoint_auth_methods_supported":     authMethods,
-		"code_challenge_methods_supported":               []string{"S256"},
-		"prompt_values_supported":                        []string{"none", "login", "consent"},
-		"claims_supported":                               []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "email", "email_verified", "name", "picture", "roles"},
-		"claims_parameter_supported":                     false,
-		"request_parameter_supported":                    false,
-		"request_uri_parameter_supported":                false,
-		"client_id_metadata_document_supported":          *s.cfg.CIMD.Enabled,
-		"authorization_response_iss_parameter_supported": true,
+	authMethods := []string{config.AuthNone, config.AuthSecretBasic, config.AuthSecretPost, config.AuthPrivateKeyJWT}
+	if s.cfg().MTLS.Enabled() {
+		if s.cfg().MTLS.Roots() != nil {
+			authMethods = append(authMethods, config.AuthTLS)
+		}
+		authMethods = append(authMethods, config.AuthSelfSignedTLS)
 	}
-	if s.cfg.DCR.Enabled {
-		doc["registration_endpoint"] = s.cfg.URL("/register")
+	assertionAlgs := keys.AssertionAlgorithms()
+	doc := providerMetadata{
+		Issuer:                                 s.cfg().Issuer,
+		AuthorizationEndpoint:                  s.cfg().URL("/authorize"),
+		TokenEndpoint:                          s.cfg().URL("/token"),
+		UserinfoEndpoint:                       s.cfg().URL("/userinfo"),
+		JWKSURI:                                s.cfg().URL("/jwks.json"),
+		RevocationEndpoint:                     s.cfg().URL("/revoke"),
+		EndSessionEndpoint:                     s.cfg().URL("/logout"),
+		ScopesSupported:                        s.cfg().AllScopes(),
+		ResponseTypesSupported:                 []string{"code"},
+		ResponseModesSupported:                 []string{"query", "query.jwt", "jwt"},
+		AuthorizationSigningAlgs:               s.keys.Algorithms(),
+		PAREndpoint:                            s.cfg().URL("/par"),
+		RequirePAR:                             s.cfg().PAR.Required,
+		RequestObjectSigningAlgs:               assertionAlgs,
+		DPoPSigningAlgs:                        dpopAlgs(),
+		GrantTypesSupported:                    []string{config.GrantAuthCode, config.GrantRefresh, config.GrantClientCreds, config.GrantTokenExchange, config.GrantDeviceCode, config.GrantCIBA},
+		DeviceAuthorizationEndpoint:            s.cfg().URL("/device_authorization"),
+		SubjectTypesSupported:                  []string{"public"},
+		IDTokenSigningAlgs:                     s.keys.Algorithms(),
+		TokenAuthMethods:                       authMethods,
+		RevocationAuthMethods:                  authMethods,
+		IntrospectionEndpoint:                  s.cfg().URL("/introspect"),
+		IntrospectionAuthMethods:               authMethods[1:], // not none
+		TokenAuthSigningAlgs:                   assertionAlgs,
+		RevocationAuthSigningAlgs:              assertionAlgs,
+		IntrospectionAuthSigningAlgs:           assertionAlgs,
+		CodeChallengeMethodsSupported:          []string{"S256"},
+		PromptValuesSupported:                  []string{"none", "login", "consent"},
+		UILocalesSupported:                     s.offeredLocales(),
+		ClaimsSupported:                        s.claimsSupported(),
+		ClaimsParameterSupported:               s.cfg().ACREnabled(), // for acr only
+		ACRValuesSupported:                     s.cfg().ACRValues(),
+		RequestParameterSupported:              true,  // signed request objects only
+		RequestURIParameterSupported:           false, // only PAR's URNs: request objects are never fetched
+		ClientIDMetadataDocumentSupported:      *s.cfg().CIMD.Enabled,
+		AuthorizationResponseISSParamSupported: true,
+		CertificateBoundAccessTokens:           s.cfg().MTLS.Enabled(),
+		BackchannelLogoutSupported:             true,
+		BackchannelLogoutSessionSupported:      true,
+		BackchannelAuthenticationEndpoint:      s.cfg().URL("/bc-authorize"),
+		BackchannelTokenDeliveryModes:          []string{store.CIBAPoll, store.CIBAPing},
+		BackchannelUserCodeParameterSupported:  false,
+		BackchannelAuthenticationRequestAlgs:   assertionAlgs,
+	}
+	if s.cfg().DCR.Enabled {
+		doc.RegistrationEndpoint = s.cfg().URL("/register")
 	}
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("Content-Type", "application/json")
 	writeJSONPublic(w, doc)
+}
+
+// providerMetadata is the discovery document: OpenID Provider Metadata (OpenID Connect
+// Discovery 1.0 §3) and OAuth Authorization Server Metadata (RFC 8414), with the
+// extensions of RFC 8628 (device), RFC 8705 (mTLS), RFC 9207 (iss), CIMD, back-channel
+// logout and CIBA.
+type providerMetadata struct {
+	Issuer                                 string   `json:"issuer"`
+	AuthorizationEndpoint                  string   `json:"authorization_endpoint"`
+	TokenEndpoint                          string   `json:"token_endpoint"`
+	UserinfoEndpoint                       string   `json:"userinfo_endpoint"`
+	JWKSURI                                string   `json:"jwks_uri"`
+	RegistrationEndpoint                   string   `json:"registration_endpoint,omitempty"`
+	RevocationEndpoint                     string   `json:"revocation_endpoint"`
+	EndSessionEndpoint                     string   `json:"end_session_endpoint"`
+	IntrospectionEndpoint                  string   `json:"introspection_endpoint"`
+	DeviceAuthorizationEndpoint            string   `json:"device_authorization_endpoint"`
+	ScopesSupported                        []string `json:"scopes_supported"`
+	ResponseTypesSupported                 []string `json:"response_types_supported"`
+	ResponseModesSupported                 []string `json:"response_modes_supported"`
+	AuthorizationSigningAlgs               []string `json:"authorization_signing_alg_values_supported"`
+	PAREndpoint                            string   `json:"pushed_authorization_request_endpoint"`
+	RequirePAR                             bool     `json:"require_pushed_authorization_requests"`
+	RequestObjectSigningAlgs               []string `json:"request_object_signing_alg_values_supported"`
+	DPoPSigningAlgs                        []string `json:"dpop_signing_alg_values_supported"`
+	GrantTypesSupported                    []string `json:"grant_types_supported"`
+	SubjectTypesSupported                  []string `json:"subject_types_supported"`
+	IDTokenSigningAlgs                     []string `json:"id_token_signing_alg_values_supported"`
+	TokenAuthMethods                       []string `json:"token_endpoint_auth_methods_supported"`
+	RevocationAuthMethods                  []string `json:"revocation_endpoint_auth_methods_supported"`
+	IntrospectionAuthMethods               []string `json:"introspection_endpoint_auth_methods_supported"`
+	TokenAuthSigningAlgs                   []string `json:"token_endpoint_auth_signing_alg_values_supported"`
+	RevocationAuthSigningAlgs              []string `json:"revocation_endpoint_auth_signing_alg_values_supported"`
+	IntrospectionAuthSigningAlgs           []string `json:"introspection_endpoint_auth_signing_alg_values_supported"`
+	CodeChallengeMethodsSupported          []string `json:"code_challenge_methods_supported"`
+	PromptValuesSupported                  []string `json:"prompt_values_supported"`
+	UILocalesSupported                     []string `json:"ui_locales_supported"`
+	ClaimsSupported                        []string `json:"claims_supported"`
+	ClaimsParameterSupported               bool     `json:"claims_parameter_supported"`
+	ACRValuesSupported                     []string `json:"acr_values_supported,omitempty"`
+	RequestParameterSupported              bool     `json:"request_parameter_supported"`
+	RequestURIParameterSupported           bool     `json:"request_uri_parameter_supported"`
+	ClientIDMetadataDocumentSupported      bool     `json:"client_id_metadata_document_supported"`
+	AuthorizationResponseISSParamSupported bool     `json:"authorization_response_iss_parameter_supported"`
+	// Present (true) only when mTLS is configured.
+	CertificateBoundAccessTokens bool `json:"tls_client_certificate_bound_access_tokens,omitempty"`
+	// OpenID Connect Back-Channel Logout 1.0: logout tokens carry sid (and sub).
+	BackchannelLogoutSupported        bool `json:"backchannel_logout_supported"`
+	BackchannelLogoutSessionSupported bool `json:"backchannel_logout_session_supported"`
+	// OpenID Connect CIBA Core 1.0.
+	BackchannelAuthenticationEndpoint     string   `json:"backchannel_authentication_endpoint"`
+	BackchannelTokenDeliveryModes         []string `json:"backchannel_token_delivery_modes_supported"`
+	BackchannelUserCodeParameterSupported bool     `json:"backchannel_user_code_parameter_supported"`
+	BackchannelAuthenticationRequestAlgs  []string `json:"backchannel_authentication_request_signing_alg_values_supported"`
 }
 
 func (s *Server) handleJWKS(w http.ResponseWriter, r *http.Request) {
@@ -59,27 +143,38 @@ func (s *Server) handleJWKS(w http.ResponseWriter, r *http.Request) {
 }
 
 // clientRedirectURL builds an authorization response (RFC 6749 §4.1.2) carrying state and
-// the RFC 9207 iss parameter.
-func (s *Server) clientRedirectURL(redirectURI, state string, params url.Values) string {
-	u, err := url.Parse(redirectURI)
+// the RFC 9207 iss parameter, or with response_mode=jwt a JARM response: all of them in
+// one signed JWT, the response parameter.
+func (s *Server) clientRedirectURL(p *store.AuthParams, params url.Values) string {
+	u, err := url.Parse(p.RedirectURI)
 	if err != nil {
 		return s.uiURL("error", url.Values{"code": {"invalid_request"}})
 	}
 	q := u.Query()
+	if p.ResponseMode == responseModeJWT {
+		jwt, err := s.jarmResponse(p, params)
+		if err != nil {
+			s.log.Error("sign authorization response", "err", err)
+			return s.uiURL("error", url.Values{"code": {"server_error"}})
+		}
+		q.Set("response", jwt)
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
 	for k, v := range params {
 		q[k] = v
 	}
-	if state != "" {
-		q.Set("state", state)
+	if p.State != "" {
+		q.Set("state", p.State)
 	}
-	q.Set("iss", s.cfg.Issuer)
+	q.Set("iss", s.cfg().Issuer)
 	u.RawQuery = q.Encode()
 	return u.String()
 }
 
-func (s *Server) redirectToClient(w http.ResponseWriter, r *http.Request, redirectURI, state string, params url.Values) {
+func (s *Server) redirectToClient(w http.ResponseWriter, r *http.Request, p *store.AuthParams, params url.Values) {
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, s.clientRedirectURL(redirectURI, state, params), http.StatusSeeOther)
+	http.Redirect(w, r, s.clientRedirectURL(p, params), http.StatusSeeOther)
 }
 
 func authErrorParams(code, desc string) url.Values {
@@ -91,7 +186,7 @@ func authErrorParams(code, desc string) url.Values {
 }
 
 func (s *Server) authError(w http.ResponseWriter, r *http.Request, p *store.AuthParams, code, desc string) {
-	s.redirectToClient(w, r, p.RedirectURI, p.State, authErrorParams(code, desc))
+	s.redirectToClient(w, r, p, authErrorParams(code, desc))
 }
 
 func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
@@ -104,118 +199,73 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, "invalid_request")
 		return
 	}
-	get := func(k string) (string, bool) { return single(form, k) }
 
 	// Until client and redirect URI are verified, errors are shown here, never redirected.
-	clientID, ok := get("client_id")
-	if !ok {
+	clientID, ok := single(form, "client_id")
+	if !ok || clientID == "" {
 		s.errorPage(w, r, "invalid_request")
 		return
 	}
 	cl, err := s.resolveClient(r.Context(), clientID)
-	if err != nil {
+	if err != nil || !cl.allowsGrant(config.GrantAuthCode) {
 		s.errorPage(w, r, "invalid_client")
 		return
 	}
-	redirectURI, ok := get("redirect_uri")
-	if !ok || redirectURI == "" || !cl.matchRedirect(redirectURI) {
-		s.errorPage(w, r, "invalid_redirect_uri")
-		return
+	var p *store.AuthParams
+	if form.Has("request_uri") {
+		// A pushed request (RFC 9126): its parameters are the only ones that count.
+		uri, ok := single(form, "request_uri")
+		if !ok || form.Has("request") {
+			s.errorPage(w, r, "invalid_request")
+			return
+		}
+		if p, err = s.takePushed(r.Context(), cl, uri); err != nil {
+			s.log.Info("request_uri refused", "client_id", truncate(cl.ID, 256), "reason", err.Error())
+			s.errorPage(w, r, "expired")
+			return
+		}
+		if p.RedirectURI, ok = cl.registeredRedirect(p.RedirectURI); !ok { // (the client's registration changed since)
+			s.errorPage(w, r, "invalid_redirect_uri")
+			return
+		}
+	} else {
+		params, signed := form, false
+		if form.Has("request") {
+			// A request object (RFC 9101): only its parameters count.
+			raw, ok := single(form, "request")
+			if !ok {
+				s.errorPage(w, r, "invalid_request")
+				return
+			}
+			if params, err = s.requestObject(r.Context(), cl, raw); err != nil {
+				s.log.Info("request object refused", "client_id", truncate(cl.ID, 256), "reason", err.Error())
+				s.errorPage(w, r, "invalid_request")
+				return
+			}
+			signed = true
+		}
+		var perr *authReqError
+		if p, perr = s.validateAuthRequest(cl, params); perr != nil {
+			if perr.page {
+				s.errorPage(w, r, perr.code)
+			} else {
+				s.authError(w, r, p, perr.code, perr.desc)
+			}
+			return
+		}
+		if s.cfg().PAR.Required || cl.RequirePAR {
+			s.authError(w, r, p, "invalid_request", "authorization requests must be pushed (PAR, RFC 9126)")
+			return
+		}
+		if cl.RequireSigned && !signed {
+			s.authError(w, r, p, "invalid_request", "authorization requests must be signed request objects (RFC 9101)")
+			return
+		}
 	}
-	state, _ := get("state")
-	p := &store.AuthParams{ClientID: cl.ID, RedirectURI: redirectURI, State: state}
 	fail := func(code, desc string) { s.authError(w, r, p, code, desc) }
 
-	for _, k := range []string{"response_type", "response_mode", "code_challenge", "code_challenge_method", "scope", "nonce", "prompt", "max_age", "resource"} {
-		if _, ok := get(k); !ok && k != "resource" {
-			fail("invalid_request", "duplicate parameter "+k)
-			return
-		}
-	}
-	if _, has := form["request"]; has {
-		fail("request_not_supported", "")
-		return
-	}
-	if _, has := form["request_uri"]; has {
-		fail("request_uri_not_supported", "")
-		return
-	}
-	if rt, _ := get("response_type"); rt != "code" {
-		fail("unsupported_response_type", "only response_type=code is supported")
-		return
-	}
-	if rm, _ := get("response_mode"); rm != "" && rm != "query" {
-		fail("invalid_request", "only response_mode=query is supported")
-		return
-	}
-	challenge, _ := get("code_challenge")
-	method, _ := get("code_challenge_method")
-	if challenge == "" {
-		fail("invalid_request", "PKCE code_challenge is required")
-		return
-	}
-	if method != "S256" {
-		fail("invalid_request", "code_challenge_method must be S256")
-		return
-	}
-	if !pkceChallenge.MatchString(challenge) {
-		fail("invalid_request", "malformed code_challenge")
-		return
-	}
-	p.CodeChallenge = challenge
-
-	resources := form["resource"]
-	if len(resources) > 1 {
-		fail("invalid_target", "only one resource per request is supported")
-		return
-	}
-	var res *config.Resource
-	if len(resources) == 1 {
-		if res = s.cfg.Resource(resources[0]); res == nil || !cl.mayUseResource(res) {
-			fail("invalid_target", "unknown resource")
-			return
-		}
-		p.Resource = res.URL
-	} else if cl.requiresResource() {
-		fail("invalid_target", "the resource parameter (RFC 8707) is required")
-		return
-	}
-
-	scope, _ := get("scope")
-	scopes, err := s.resolveScopes(cl, res, scope)
-	if err != nil {
-		fail("invalid_scope", err.Error())
-		return
-	}
-	p.Scopes = scopes
-	p.Nonce, _ = get("nonce")
-	if len(p.Nonce) > 512 || len(p.State) > 2048 {
-		fail("invalid_request", "state or nonce too long")
-		return
-	}
-	prompt, _ := get("prompt")
-	for _, v := range strings.Fields(prompt) {
-		if !slices.Contains([]string{"none", "login", "consent", "select_account"}, v) {
-			fail("invalid_request", "unsupported prompt value")
-			return
-		}
-	}
-	if strings.Contains(prompt, "none") && len(strings.Fields(prompt)) > 1 {
-		fail("invalid_request", "prompt=none cannot be combined")
-		return
-	}
-	p.Prompt = prompt
-	if ma, _ := get("max_age"); ma != "" {
-		n, err := strconv.ParseInt(ma, 10, 64)
-		if err != nil || n < 0 {
-			fail("invalid_request", "invalid max_age")
-			return
-		}
-		p.MaxAge = &n
-	}
-
 	browser := s.browserID(w, r)
-	id, ix, err := s.store.CreateInteraction(r.Context(), "authorize", *p, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, ix, err := s.store.CreateInteraction(r.Context(), "authorize", *p, store.Hash(browser), s.cfg().Tokens.InteractionTTL.D())
 	if err != nil {
 		s.log.Error("create interaction", "err", err)
 		fail("server_error", "")
@@ -242,18 +292,143 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	s.startLogin(w, r, id)
 }
 
+// authReqError is why an authorization request was refused. With page set, the redirect URI
+// isn't verified, so the error is shown on Gatehouse's error page.
+type authReqError struct {
+	code, desc string
+	page       bool
+}
+
+// validateAuthRequest checks an authorization request's parameters (from the query or form,
+// a request object, or a pushed request) for client cl. The params it returns, even with an
+// error, say where (and how) to send an error, unless the error is for the error page.
+func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthParams, *authReqError) {
+	get := func(k string) (string, bool) { return single(form, k) }
+	requested, ok := get("redirect_uri")
+	if !ok || requested == "" {
+		return nil, &authReqError{code: "invalid_redirect_uri", page: true}
+	}
+	// From here on, the URI the client registered: the response never goes to request text.
+	redirectURI, ok := cl.registeredRedirect(requested)
+	if !ok {
+		return nil, &authReqError{code: "invalid_redirect_uri", page: true}
+	}
+	state, _ := get("state")
+	p := &store.AuthParams{ClientID: cl.ID, RedirectURI: redirectURI, State: state}
+	fail := func(code, desc string) (*store.AuthParams, *authReqError) {
+		return p, &authReqError{code: code, desc: desc}
+	}
+	// The response mode first: later errors are sent the way the client asked.
+	switch rm, ok := get("response_mode"); {
+	case !ok:
+		return fail("invalid_request", "duplicate parameter response_mode")
+	case rm == "" || rm == "query":
+	case rm == responseModeJWT || rm == "query.jwt": // JARM; query.jwt is jwt's default for code
+		p.ResponseMode, p.ResponseAlg = responseModeJWT, s.responseAlg(cl)
+	default:
+		return fail("invalid_request", "response_mode must be query, query.jwt or jwt")
+	}
+	for _, k := range []string{"state", "response_type", "code_challenge", "code_challenge_method", "scope", "nonce", "prompt", "max_age", "dpop_jkt", "ui_locales", "organization", "acr_values", "claims"} {
+		if _, ok := get(k); !ok {
+			return fail("invalid_request", "duplicate parameter "+k)
+		}
+	}
+	if rt, _ := get("response_type"); rt != "code" {
+		return fail("unsupported_response_type", "only response_type=code is supported")
+	}
+	challenge, _ := get("code_challenge")
+	method, _ := get("code_challenge_method")
+	if challenge == "" {
+		return fail("invalid_request", "PKCE code_challenge is required")
+	}
+	if method != "S256" {
+		return fail("invalid_request", "code_challenge_method must be S256")
+	}
+	if !pkceChallenge.MatchString(challenge) {
+		return fail("invalid_request", "malformed code_challenge")
+	}
+	p.CodeChallenge = challenge
+	if jkt, _ := get("dpop_jkt"); jkt != "" {
+		if !dpop.ValidJKT(jkt) {
+			return fail("invalid_request", "malformed dpop_jkt")
+		}
+		p.DPoPJKT = jkt
+	}
+
+	resources := form["resource"]
+	if len(resources) > 1 {
+		return fail("invalid_target", "only one resource per request is supported")
+	}
+	var res *config.Resource
+	if len(resources) == 1 {
+		if res = s.cfg().Resource(resources[0]); res == nil || !cl.mayUseResource(res) {
+			return fail("invalid_target", "unknown resource")
+		}
+		p.Resource = res.URL
+	} else if cl.requiresResource() {
+		return fail("invalid_target", "the resource parameter (RFC 8707) is required")
+	}
+
+	scope, _ := get("scope")
+	scopes, err := s.resolveScopes(cl, res, scope)
+	if err != nil {
+		return fail("invalid_scope", err.Error())
+	}
+	p.Scopes = scopes
+	p.Nonce, _ = get("nonce")
+	if len(p.Nonce) > 512 || len(p.State) > 2048 {
+		return fail("invalid_request", "state or nonce too long")
+	}
+	prompt, _ := get("prompt")
+	for _, v := range strings.Fields(prompt) {
+		if !slices.Contains([]string{"none", "login", "consent", "select_account"}, v) {
+			return fail("invalid_request", "unsupported prompt value")
+		}
+	}
+	if strings.Contains(prompt, "none") && len(strings.Fields(prompt)) > 1 {
+		return fail("invalid_request", "prompt=none cannot be combined")
+	}
+	p.Prompt = prompt
+	acrValues, _ := get("acr_values")
+	claims, _ := get("claims")
+	if msg := s.parseACR(p, acrValues, claims); msg != "" {
+		return fail("invalid_request", msg)
+	}
+	uiLocales, _ := get("ui_locales")
+	p.UILocales = cleanUILocales(uiLocales) // a hint: tags Gatehouse can't read are ignored
+	// The organization the sign-in is for (its ID or slug), for a client with organizations.
+	if org, _ := get("organization"); org != "" && cl.orgMode() != "" {
+		if len(org) > 128 {
+			return fail("invalid_request", "organization too long")
+		}
+		p.Organization = org
+	}
+	if ma, _ := get("max_age"); ma != "" {
+		n, err := strconv.ParseInt(ma, 10, 64)
+		if err != nil || n < 0 {
+			return fail("invalid_request", "invalid max_age")
+		}
+		p.MaxAge = &n
+	}
+	return p, nil
+}
+
 func hasPrompt(p *store.AuthParams, v string) bool {
 	return slices.Contains(strings.Fields(p.Prompt), v)
 }
 
 // startLogin goes straight to the only upstream, or to the UI's provider picker.
 func (s *Server) startLogin(w http.ResponseWriter, r *http.Request, interactionID string) {
-	// Straight to the provider when it's the only way to sign in.
-	if len(s.cfg.Upstreams) == 1 && !s.cfg.LocalEnabled() && !s.cfg.PasskeysEnabled() {
-		http.Redirect(w, r, s.cfg.URL("/login/"+s.cfg.Upstreams[0].ID+"?"+url.Values{"interaction": {interactionID}}.Encode()), http.StatusSeeOther)
-		return
+	http.Redirect(w, r, s.loginURL(interactionID), http.StatusSeeOther)
+}
+
+// loginURL is where a sign-in for the interaction starts: straight at the provider when
+// it's the only way to sign in, else the sign-in page.
+func (s *Server) loginURL(interactionID string) string {
+	if len(s.cfg().Upstreams) == 1 && !s.cfg().LocalEnabled() && !s.cfg().PasskeysEnabled() && !s.cfg().DirectoryPasswords() {
+		return s.cfg().URL("/login/" + s.cfg().Upstreams[0].ID + "?" + url.Values{"interaction": {interactionID}}.Encode())
 	}
-	http.Redirect(w, r, s.uiURL("login", url.Values{"i": {interactionID}}), http.StatusSeeOther)
+	return s.uiURL("login", url.Values{"i": {interactionID}})
 }
 
 func (s *Server) resolveScopes(cl *client, res *config.Resource, raw string) ([]string, error) {
@@ -266,7 +441,8 @@ func (s *Server) resolveScopes(cl *client, res *config.Resource, raw string) ([]
 	}
 	var out []string
 	for _, sc := range requested {
-		ok := slices.Contains(standardScopes, sc) || slices.Contains(cl.ExtraScopes, sc) || (res != nil && slices.Contains(res.Scopes, sc))
+		ok := slices.Contains(standardScopes, sc) || slices.Contains(cl.ExtraScopes, sc) || (res != nil && slices.Contains(res.Scopes, sc)) ||
+			sc == "groups" && cl.groupsFormat() != "" || sc == "organization" && cl.orgMode() != ""
 		if !ok {
 			return nil, &scopeError{sc}
 		}
@@ -286,10 +462,11 @@ func (s *Server) mayUse(cl *client, res *config.Resource, u *store.User) bool {
 	if u.Disabled {
 		return false
 	}
-	if cl.Access != nil && !cl.Access.Allows(u.ID, u.UpstreamSub, u.Email, u.EmailVerified) {
+	p := s.principalOf(context.Background(), u)
+	if cl.Access != nil && !cl.Access.Allows(&p.sub) {
 		return false
 	}
-	if res != nil && !res.Access.Allows(u.ID, u.UpstreamSub, u.Email, u.EmailVerified) {
+	if res != nil && !res.Access.Allows(&p.sub) {
 		return false
 	}
 	return true
@@ -298,11 +475,20 @@ func (s *Server) mayUse(cl *client, res *config.Resource, u *store.User) bool {
 // proceed runs once the user is known: policy, then consent, then the code.
 func (s *Server) proceed(w http.ResponseWriter, r *http.Request, interactionID string, ix *store.Interaction, cl *client, u *store.User, sess *store.Session) {
 	p := &ix.Params
-	res := s.cfg.Resource(p.Resource)
+	res := s.cfg().Resource(p.Resource)
 	if !s.mayUse(cl, res, u) {
 		s.store.CompleteInteraction(r.Context(), ix.IDHash)
 		s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
 		s.authError(w, r, p, "access_denied", "this account may not use this application")
+		return
+	}
+	if !s.proceedACR(w, r, ix, cl, u, sess) {
+		return
+	}
+	if !s.proceedActions(w, r, interactionID, ix, u, sess) {
+		return
+	}
+	if !s.proceedOrg(w, r, interactionID, ix, cl, u, sess) {
 		return
 	}
 	need := !s.skipsConsent(cl, p.RedirectURI)
@@ -347,10 +533,11 @@ func (s *Server) codeRedirect(r *http.Request, ix *store.Interaction, cl *client
 	code, err := s.store.CreateCode(r.Context(), &store.AuthCode{
 		ClientID: cl.ID, UserID: u.ID, SessionHash: sess.IDHash, RedirectURI: p.RedirectURI,
 		CodeChallenge: p.CodeChallenge, Scopes: p.Scopes, Resource: p.Resource, Nonce: p.Nonce, AuthTime: sess.AuthTime, AMR: sess.AMR,
-	}, s.cfg.Tokens.CodeTTL.D())
+		DPoPJKT: p.DPoPJKT, OrgID: p.OrgID,
+	}, s.cfg().Tokens.CodeTTL.D())
 	if err != nil {
-		return s.clientRedirectURL(p.RedirectURI, p.State, authErrorParams("server_error", "")), nil
+		return s.clientRedirectURL(p, authErrorParams("server_error", "")), nil
 	}
 	s.audit(r, store.AuditEvent{Event: "code_issued", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
-	return s.clientRedirectURL(p.RedirectURI, p.State, url.Values{"code": {code}}), nil
+	return s.clientRedirectURL(p, url.Values{"code": {code}}), nil
 }

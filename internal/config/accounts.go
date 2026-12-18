@@ -34,7 +34,7 @@ func (c *Config) RequireVerifiedEmail() bool {
 	if c.Local.RequireVerifiedEmail != nil {
 		return *c.Local.RequireVerifiedEmail
 	}
-	return c.SMTP.Enabled()
+	return c.MailEnabled()
 }
 
 func (c *Config) finishAccounts(baseDir string) error {
@@ -49,15 +49,15 @@ func (c *Config) finishAccounts(baseDir string) error {
 		if len(c.Local.SignupDomains) == 0 {
 			return errors.New("local.signup is domains: list local.signup_domains")
 		}
-		if !c.SMTP.Enabled() {
-			return errors.New("local.signup is domains: configure smtp, since the address must be verified by email")
+		if !c.MailEnabled() {
+			return errors.New("local.signup is domains: configure email (smtp, sendgrid or twilio_email), since the address must be verified by email")
 		}
 	default:
 		return fmt.Errorf("local.signup must be invite, domains or open, not %q", c.Local.Signup)
 	}
 	c.Local.SignupDomains = lowerAll(c.Local.SignupDomains)
-	if c.Local.RequireVerifiedEmail != nil && *c.Local.RequireVerifiedEmail && !c.SMTP.Enabled() {
-		return errors.New("local.require_verified_email needs smtp")
+	if c.Local.RequireVerifiedEmail != nil && *c.Local.RequireVerifiedEmail && !c.MailEnabled() {
+		return errors.New("local.require_verified_email needs email (smtp, sendgrid or twilio_email)")
 	}
 	def(&c.Local.PasswordMinLength, 10)
 	if c.Local.PasswordMinLength < 8 {
@@ -66,6 +66,7 @@ func (c *Config) finishAccounts(baseDir string) error {
 	def(&c.Local.MaxFailedLogins, 5)
 	def(&c.Local.Lockout, Duration(15*time.Minute))
 	def(&c.Local.LinkTTL, Duration(24*time.Hour))
+	def(&c.Local.ResetTTL, Duration(time.Hour))
 	def(&c.Local.InviteTTL, Duration(7*24*time.Hour))
 	def(&c.Account.ReauthWindow, Duration(10*time.Minute))
 
@@ -102,8 +103,78 @@ func (c *Config) finishAccounts(baseDir string) error {
 			c.SMTP.Password = p
 		}
 	}
+	senders := 0
+	for _, on := range []bool{c.SMTP.Enabled(), c.SendGrid.Enabled(), c.TwilioEmail.Enabled()} {
+		if on {
+			senders++
+		}
+	}
+	if senders > 1 {
+		return errors.New("configure one of smtp, sendgrid and twilio_email")
+	}
+	if sg := &c.SendGrid; sg.Enabled() {
+		if sg.APIKey != "" && sg.APIKeyFile != "" {
+			return errors.New("sendgrid: set api_key or api_key_file, not both")
+		}
+		if sg.APIKeyFile != "" {
+			k, err := readSecretFile(baseDir, sg.APIKeyFile)
+			if err != nil {
+				return fmt.Errorf("sendgrid.api_key_file: %w", err)
+			}
+			sg.APIKey = k
+		}
+		if sg.APIKey == "" || strings.ContainsAny(sg.APIKey, " \r\n") {
+			return errors.New("sendgrid.api_key is empty or not a single token")
+		}
+		if _, err := mail.ParseAddress(sg.From); err != nil {
+			return fmt.Errorf("sendgrid.from: %w", err)
+		}
+		def(&sg.Region, "global")
+		if sg.Region != "global" && sg.Region != "eu" {
+			return errors.New("sendgrid.region must be global or eu")
+		}
+		def(&sg.Timeout, Duration(10*time.Second))
+		if sg.Timeout.D() < time.Second || sg.Timeout.D() > time.Minute {
+			return errors.New("sendgrid.timeout must be between 1s and 1m")
+		}
+	}
+	if te := &c.TwilioEmail; te.Enabled() || te.APIKeySecret != "" || te.APIKeySecretFile != "" || te.From != "" {
+		if !twilioSIDRe.MatchString(te.APIKeySID) || (!strings.HasPrefix(te.APIKeySID, "SK") && !strings.HasPrefix(te.APIKeySID, "AC")) {
+			return errors.New("twilio_email.api_key_sid must be an API key SID (SK...) or the account SID (AC...)")
+		}
+		if te.APIKeySecret != "" && te.APIKeySecretFile != "" {
+			return errors.New("twilio_email: set api_key_secret or api_key_secret_file, not both")
+		}
+		if te.APIKeySecretFile != "" {
+			k, err := readSecretFile(baseDir, te.APIKeySecretFile)
+			if err != nil {
+				return fmt.Errorf("twilio_email.api_key_secret_file: %w", err)
+			}
+			te.APIKeySecret = k
+		}
+		if te.APIKeySecret == "" || strings.ContainsAny(te.APIKeySecret, " \r\n") {
+			return errors.New("twilio_email.api_key_secret is empty or not a single token")
+		}
+		from, err := mail.ParseAddress(te.From)
+		if err != nil {
+			return fmt.Errorf("twilio_email.from: %w", err)
+		}
+		// The API requires a sender name, and takes no Unicode in the sender.
+		if strings.TrimSpace(from.Name) == "" {
+			return errors.New(`twilio_email.from needs a display name, as in "Gatehouse <id@example.com>"`)
+		}
+		for _, r := range from.Name + from.Address {
+			if r > 0x7e || r < 0x20 {
+				return errors.New("twilio_email.from must be plain ASCII (the API takes no Unicode in the sender)")
+			}
+		}
+		def(&te.Timeout, Duration(10*time.Second))
+		if te.Timeout.D() < time.Second || te.Timeout.D() > time.Minute {
+			return errors.New("twilio_email.timeout must be between 1s and 1m")
+		}
+	}
 	for _, up := range c.Upstreams {
-		if up.ID == "local" || up.ID == "passkey" {
+		if up.ID == "local" || up.ID == "passkey" || up.ID == "unlinked" {
 			return fmt.Errorf("upstream id %q is reserved", up.ID)
 		}
 	}

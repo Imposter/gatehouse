@@ -10,6 +10,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
 
 // RFC 8414 path insertion: with issuer https://host/auth, metadata is at
@@ -23,7 +24,7 @@ upstreams: [{id: g, issuer: "https://accounts.google.com", client_id: x, client_
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(dir, "db"))
+	st, err := store.Open(storetest.Database(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,9 +41,9 @@ upstreams: [{id: g, issuer: "https://accounts.google.com", client_id: x, client_
 	} {
 		rec := httptest.NewRecorder()
 		gh.ServeHTTP(rec, httptest.NewRequest("GET", "https://id.example.com"+p, nil))
-		var m map[string]any
+		var m metadata
 		json.Unmarshal(rec.Body.Bytes(), &m)
-		if rec.Code != 200 || m["issuer"] != "https://id.example.com/auth" || m["token_endpoint"] != "https://id.example.com/auth/token" {
+		if rec.Code != 200 || m.Issuer != "https://id.example.com/auth" || m.TokenEndpoint != "https://id.example.com/auth/token" {
 			t.Errorf("%s: %d %v", p, rec.Code, m)
 		}
 		if rec.Header().Get("Strict-Transport-Security") == "" {

@@ -3,7 +3,9 @@ package server
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -13,7 +15,10 @@ import (
 
 // secretBox encrypts small secrets at rest (TOTP seeds) with AES-256-GCM. The key lives
 // in secret_key_file, generated on first start; losing it means users re-enrol TOTP.
-type secretBox struct{ aead cipher.AEAD }
+type secretBox struct {
+	aead cipher.AEAD
+	key  []byte
+}
 
 func loadSecretBox(path string) (*secretBox, error) {
 	raw, err := os.ReadFile(path)
@@ -44,7 +49,15 @@ func loadSecretBox(path string) (*secretBox, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &secretBox{aead: aead}, nil
+	return &secretBox{aead: aead, key: key}, nil
+}
+
+// subkey derives a key for another purpose from the secret key, so the secret key itself
+// is only ever used to encrypt.
+func (b *secretBox) subkey(purpose string) []byte {
+	m := hmac.New(sha256.New, b.key)
+	m.Write([]byte("gatehouse/" + purpose))
+	return m.Sum(nil)
 }
 
 // seal binds the ciphertext to context (the user ID), so rows can't be swapped.

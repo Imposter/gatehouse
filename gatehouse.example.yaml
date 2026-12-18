@@ -10,11 +10,21 @@ issuer: https://auth.example.com
 listen: ":8080"
 data_dir: data                 # SQLite database, signing keys, secret.key. Leave out in Docker (uses /data)
 # database: data/gatehouse.db  # default <data_dir>/gatehouse.db
+# Or PostgreSQL, for several instances or a database you already run (put the password in an
+# environment variable and reference it with a dollar sign and braces, as for the secrets below):
+# database: postgres://gatehouse:PASSWORD@db.internal:5432/gatehouse?sslmode=verify-full
 # secret_key_file: data/secret.key   # encrypts TOTP secrets; generated if missing
 
 # When behind a reverse proxy, the proxies whose X-Forwarded-For is trusted (for rate limits
 # and the audit log). CIDRs or single addresses.
 trusted_proxies: [172.16.0.0/12]
+
+# TLS client certificates (mTLS client authentication, certificate-bound tokens), passed on by
+# the TLS proxy in a header. Read only from trusted_proxies; the proxy must overwrite the
+# header on every request. See docs/configuration.md#mtls-client-certificates.
+# mtls:
+  # client_cert_header: X-Client-Cert   # PEM, URL-encoded PEM, base64 DER, RFC 9440 or Envoy XFCC
+  # ca_file: client-ca.pem              # CAs that tls_client_auth certificates must chain to
 
 # JWT signing. Only asymmetric algorithms exist: ES256/384/512, EdDSA (Ed25519),
 # RS256/384/512, PS256/384/512. Each enabled algorithm has its own key file in keys_dir
@@ -26,8 +36,8 @@ signing:
   # Retired keys that stay in the JWKS after a rotation, so tokens they signed still verify:
   # previous_keys: ["ES256:data/keys/old-es256.pem"]   # "ALG:path", or "path" (RSA means RS256)
 
-# Upstream OpenID Connect providers people can sign in with. Any OIDC issuer works; the
-# login page lists every one. Redirect URI to register at the provider:
+# Upstream providers people can sign in with: any OpenID Connect issuer, or a plain OAuth 2.0
+# provider (type: oauth2, or a preset such as github). The login page lists every one. Redirect URI to register at the provider:
 #   <issuer>/callback/<id>      e.g. https://auth.example.com/callback/google
 # The ids "local" and "passkey" are reserved.
 upstreams:
@@ -37,18 +47,126 @@ upstreams:
     client_id: ${GOOGLE_CLIENT_ID}
     client_secret: ${GOOGLE_CLIENT_SECRET}   # or client_secret_file: secrets/google
     # scopes: [openid, email, profile]
+  # Plain OAuth 2.0 providers (no ID token): a preset fills in endpoints, scopes and which
+  # user info fields hold the account ID, email and name. Presets: github, gitlab (OIDC),
+  # discord, facebook, x. See docs/configuration.md for type: oauth2 without a preset.
+  # - id: github
+  #   preset: github
+  #   client_id: ${GITHUB_CLIENT_ID}
+  #   client_secret: ${GITHUB_CLIENT_SECRET}
+  # - id: example
+  #   type: oauth2
+  #   client_id: ${EXAMPLE_CLIENT_ID}
+  #   client_secret: ${EXAMPLE_CLIENT_SECRET}
+  #   authorization_endpoint: https://example.com/oauth/authorize
+  #   token_endpoint: https://example.com/oauth/token
+  #   userinfo_endpoint: https://api.example.com/me
+  #   # token_endpoint_auth_method: client_secret_basic   # | client_secret_post | none
+  #   # pkce: true
+  #   claims: {sub: id, email: email, email_verified: email_verified, name: name, picture: avatar_url}
+  #   # trust_email: false   # only for a provider without email_verified that only returns confirmed addresses
+  # A SAML 2.0 identity provider (ADFS, Okta, Entra ID, Shibboleth), with Gatehouse as the
+  # service provider. Register at the IdP: entity ID / metadata <issuer>/saml/sp/<id>, ACS
+  # <issuer>/saml/acs/<id> (HTTP-POST). See docs/saml.md.
+  # - id: corp
+  #   type: saml
+  #   saml:
+  #     metadata_url: https://idp.corp.example/metadata   # or metadata_file
+  #     subject: employeeID      # a stable ID attribute; default the NameID (persistent or unspecified)
+  #     email: mail
+  #     name: displayName
+  #     # require_signed: either  # | response | assertion | both
+  #     # trust_email: false
 
 # Password accounts kept in Gatehouse itself.
 local:
   enabled: true                # default true
-  signup: invite               # invite (admins create accounts) | domains (needs smtp) | open
+  signup: invite               # invite (admins create accounts) | domains (needs email) | open
   # signup_domains: [example.com]        # for signup: domains
-  # require_verified_email: true         # default: true when smtp is set; needs smtp
-  # password_min_length: 10              # at least 8
-  # max_failed_logins: 5                 # then the account is locked for `lockout`
+  # require_verified_email: true         # default: true when email is set up; needs email
+  # password_min_length: 10              # at least 8 (or passwords.min_length below)
+  # max_failed_logins: 5                 # then password sign-in pauses from that network for `lockout`
   # lockout: 15m
+  # notify_user: true                   # email the owner when guessing pauses new networks or piles up
   # link_ttl: 24h                        # verify, email-change and admin reset links
+  # reset_ttl: 1h                        # forgot-password links
   # invite_ttl: 168h                     # invite links (7 days)
+  # email_code:                          # "Email me a code": passwordless sign-in; needs email
+  #   enabled: true
+  #   ttl: 10m                           # 1m to 1h
+  #   length: 6                          # 6 to 8 digits
+  #   second_factor: false               # also offer an emailed code as a second step (weaker)
+  # magic_link:                          # a sign-in link in the same email; works only in the
+  #   enabled: true                      # browser that asked, otherwise the code is needed
+  #   ttl: 15m
+
+# Ask people to set up a second factor after signing in, and to accept terms of service.
+# mfa:
+#   required_for: {domains: [example.com]}   # an access rule
+# terms:
+#   version: "2026-01"                       # a new version asks everyone again
+#   url: https://example.com/terms
+#   required: true
+
+# Levels of assurance (acr): tokens say which one the sign-in reached; apps ask for one with
+# acr_values, and clients or resources can require one (require_acr). A short session is
+# stepped up with a second factor.
+# acr:
+#   levels:
+#     - {value: "urn:example:acr:basic"}
+#     - {value: "urn:example:acr:mfa", amr: [mfa]}
+
+# Codes by text message, as a second factor (off by default; NIST calls SMS restricted).
+# sms:
+#   provider: twilio                     # twilio_verify | twilio | webhook
+#   allowed_prefixes: ["+1"]             # required: where messages may go (toll fraud)
+#   # blocked_prefixes: ["+1900"]
+#   # limits: {per_number_per_hour: 3, per_number_per_day: 10, per_account_per_day: 10, per_network_per_hour: 10, daily_cap: 500}
+#   twilio:
+#     account_sid: ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#     auth_token_file: /run/secrets/twilio
+#     from: "+14155550199"               # or messaging_service_sid; verify_service_sid for twilio_verify
+#   # webhook: {url: https://sms.internal/send, secret_file: /run/secrets/sms-webhook}
+
+# The policy for new passwords (NIST SP 800-63B rev. 4): length, not common, not built from
+# the account's email or name, optionally not known from breaches. No composition rules.
+# passwords:
+#   min_length: 10             # default 10, at least 8
+#   max_length: 512            # default 512 characters
+#   # require_classes: 0       # 1-4 kinds of characters to mix; NIST advises against it
+#   # common_list: true        # the bundled 10,000 common passwords
+#   # context_words: true      # the account's email and name, the realm, the issuer's host
+#   # deny_words: [acme]
+#   breach_check:              # Have I Been Pwned range API (k-anonymity: 5 hex digits of the SHA-1)
+#     enabled: true
+#     # min_count: 1
+#     # fail_open: true        # accept the password if the API can't be reached in time
+#     # timeout: 3s
+#   wrong_password:
+#     notify_user: true        # email the owner when a wrong password is entered (default false)
+#     # notify_every: 1h       # at most one such email per account this often; 5m to 24h
+
+# Lock an account after too many wrong passwords and codes from anywhere. Off by default:
+# anyone who knows an address can then lock its owner out for a while. Prefer the per-network
+# throttle above and a captcha with mode: after_failures.
+# lockout:
+#   max_failures: 10           # 0 (default) is off; at least 3
+#   window: 15m
+#   duration: 15m              # at most 24h
+#   notify_user: true          # email the owner when it locks
+
+# A captcha in front of sign-up, password sign-in, reset requests and device codes.
+# captcha:
+#   provider: turnstile        # turnstile (Cloudflare) | recaptcha_v2 | recaptcha_v3 (Google)
+#   site_key: 0x4AAAAAAA...
+#   secret_file: secrets/captcha   # or secret_key: (an environment variable reference)
+#   # on: [signup, password_login, password_forgot, device_code, email_code]   # default: all
+#   # mode: after_failures     # default always; after_failures asks only after `failures`
+#   # failures: 3              #   failures from a network (or for an address) in failure_window
+#   # failure_window: 1h
+#   # min_score: 0.5           # recaptcha_v3
+#   # invisible: true          # recaptcha_v2: the invisible widget
+#   # recaptcha_net: true      # load reCAPTCHA from www.recaptcha.net
 
 # Passkeys (WebAuthn): a sign-in method on their own, and a second factor after a password.
 # rp_id must be a domain (the issuer's host or a parent of it). With an IP-address issuer,
@@ -68,6 +186,77 @@ smtp:
   password: ${SMTP_PASSWORD}   # or password_file: secrets/smtp
   from: "Gatehouse <gatehouse@example.com>"
 
+# Or send through Twilio SendGrid's API, or the Twilio Email API, instead of smtp (use one).
+# sendgrid:
+#   api_key: ${SENDGRID_API_KEY}   # or api_key_file; needs the Mail Send permission
+#   from: "Gatehouse <gatehouse@example.com>"   # a verified sender or authenticated domain
+#   region: global               # global | eu
+#   timeout: 10s
+# twilio_email:
+#   api_key_sid: SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx   # or the account SID (AC...)
+#   api_key_secret: ${TWILIO_API_SECRET}   # or api_key_secret_file
+#   from: "Gatehouse <gatehouse@example.com>"   # display name required; domain verified in Twilio
+
+# Optional, for several instances: share the request rate limits, email quota and notices in
+# Redis (6+ or Valkey). Without it each instance counts on its own. See docs/configuration.md.
+# redis:
+#   url: rediss://redis.internal:6380/0
+#   password: ${REDIS_PASSWORD}  # or password_file: secrets/redis
+
+# Send audited events (sign-ups, sign-ins, deletions, revocations, ...) to your endpoints,
+# signed as Standard Webhooks. See docs/observability.md for the event types and verifying.
+# webhooks:
+#   - id: crm
+#     url: https://hooks.example.com/gatehouse
+#     secret_file: secrets/webhook-crm   # whsec_..., from `gatehouse webhooks secret`
+#     events: [user.created, user.deleted, login.failed, grant.revoked]   # or ["*"]
+#     # include_pii: false     # true adds the user's email and name, and the client's IP
+#     # timeout: 10s           # each attempt, at most 30s
+#     # retry_for: 24h         # retried with exponential backoff, then given up
+
+# Gatehouse as a SAML 2.0 identity provider for applications that only speak SAML. Its
+# metadata is at <issuer>/saml/metadata. See docs/saml.md.
+# saml:
+#   idp:
+#     enabled: true
+#     # key_type: rsa          # | ecdsa; saml-idp.key/.crt in signing.keys_dir, generated
+#     # assertion_ttl: 5m
+# saml_service_providers:
+#   - entity_id: https://wiki.example.com/saml/metadata
+#     name: Wiki
+#     metadata_url: https://wiki.example.com/saml/metadata   # or metadata_file, or acs_urls + certificate_file
+#     acs_urls: [https://wiki.example.com/saml/acs]          # compared exactly
+#     access: {groups: [staff]}
+#     # name_id_format: persistent   # pairwise and opaque | email
+#     # encrypt_assertion: false
+#     # want_authn_requests_signed: false
+#     # allow_idp_initiated: false   # unsolicited responses: login CSRF risk, see docs/saml.md
+#     # attributes:                  # default: mail and displayName
+#     #   - {name: roles, roles: realm}
+
+# Prometheus metrics (/metrics), /healthz and /readyz on a private listener of their own.
+# Server-wide. Off unless listen is set.
+# metrics:
+#   listen: 127.0.0.1:9090
+
+# OpenTelemetry over OTLP: the same metrics pushed to a collector, and traces (off unless
+# traces.enabled). Server-wide. Spans never hold paths, queries, headers, addresses or
+# user identifiers.
+# telemetry:
+#   service_name: gatehouse
+#   resource_attributes: {deployment.environment.name: production}
+#   otlp:
+#     endpoint: https://otel.example.com:4318   # http/protobuf; grpc takes host:port
+#     # protocol: http/protobuf
+#     headers_file: secrets/otlp-headers        # "Authorization: Bearer ..." lines
+#     # insecure: false        # plain http/gRPC, to a collector on localhost only
+#     # timeout: 10s
+#   metrics: {export_interval: 60s}             # enabled: false to send traces only
+#   traces:
+#     enabled: true
+#     sample_ratio: 0.1        # traceparent from outside is continued, sampled by this ratio
+#     # db_statements: false   # SQL text (no values) on database spans
+
 # What people may do on their account page.
 account:
   allow_delete: true           # default true
@@ -76,46 +265,134 @@ account:
 
 # Roles go into access tokens as "roles": [...] (and into ID tokens with the roles scope).
 # Rules (here and in every `access`) match any of: emails, domains (both need a verified
-# email), subjects (Gatehouse user IDs or upstream "sub" values), any_user.
+# email), subjects (Gatehouse user IDs, or "<upstream id>:<sub>" of a linked provider sign-in),
+# groups (inherited ones too), any_user. Roles are also assigned to users with
+# `gatehouse users grant-role` or the admin API.
 roles:
   admin: {emails: [you@example.com]}
+  # admin: {emails: [you@example.com], includes: [editor]}   # composite: admins are editors
+  # editor: {groups: [writers]}
+  # auditor: {}                  # no rule: assigned only
 
-# APIs and MCP servers that accept Gatehouse access tokens. The URL is the token audience
+# Groups: configured here (members by rule), or kept in the database (`gatehouse groups`,
+# the admin API). A group's members are in its parent too.
+# groups:
+#   - {name: staff, members: {domains: [example.com]}}
+#   - {name: writers, parent: staff, members: {emails: [pat@example.com]}}
+
+# Custom user attributes: typed values per user. Clients put them in tokens with claims.
+# attributes:
+#   - {name: department, label: Department, user_editable: true, pattern: "[A-Za-z ]+"}
+#   - {name: cost_center, type: int}           # string, bool, int or string_list
+
+# Organizations (B2B): members with owner/admin/member and custom roles, invitations,
+# email domains and a provider per organization. See docs/organizations.md.
+# organizations: {enabled: true, roles: [billing]}
+
+# APIs that accept Gatehouse access tokens. The URL is the token audience
 # (aud) and must be exactly what the resource server checks. Each needs an access rule.
 resources:
-  - url: https://mcp.example.com/mcp
-    name: My MCP server
-    scopes: [mcp:tools]
+  - url: https://api.example.com/notes
+    name: Notes API
+    scopes: [notes:read, notes:write]
     access: {domains: [example.com]}
     # signing_alg: RS256       # for a resource server that can only verify RSA
     # theme: mine
+    # Credentials for the resource server to call <issuer>/introspect (RFC 7662):
+    # introspection: {client_id: notes-api, secret_hash: "sha256:..."}
 
-# OAuth/OIDC clients you register yourself (web apps, SPAs, native apps, CLIs). MCP clients
-# such as Claude don't need an entry: they identify themselves with a client metadata
-# document (CIMD). Redirect URIs match exactly; http://localhost or 127.0.0.1 URIs match on
+# OAuth/OIDC clients you register yourself (web apps, SPAs, native apps, CLIs). Clients can
+# also identify themselves with a client metadata document (cimd below) or register
+# themselves (dcr below). Redirect URIs match exactly; http://localhost or 127.0.0.1 URIs match on
 # any port (RFC 8252).
 clients:
-  - client_id: cairn
-    name: Cairn
-    secret_hash: ${CAIRN_SECRET_HASH}   # "sha256:<hex>" from `gatehouse secret`; or secret_file;
+  - client_id: notes
+    name: Notes
+    secret_hash: ${NOTES_SECRET_HASH}   # "sha256:<hex>" from `gatehouse secret`; or secret_file;
                                         # omit both for a public client (SPA, native app)
-    redirect_uris: [https://cairn.example.com/auth/callback]
-    post_logout_redirect_uris: [https://cairn.example.com/]
+    redirect_uris: [https://notes.example.com/auth/callback]
+    post_logout_redirect_uris: [https://notes.example.com/]
     access: {any_user: true}
     first_party: true          # skip the consent screen
-    # scopes: [cairn:admin]    # extra scopes besides openid profile email roles offline_access
-    # resources: [https://mcp.example.com/mcp]   # resources it may request; default any
+    # scopes: [notes:admin]    # extra scopes besides openid profile email roles offline_access
+    # resources: [https://api.example.com/notes]   # resources it may request; default any
     # signing_alg: EdDSA       # its ID tokens (and access tokens without a resource)
-    # theme: cairn
+    # theme: notes
+    # roles: {editor: {groups: [writers]}}   # its own roles, in resource_access
+    # groups_claim: names        # the groups scope puts "groups" in its tokens (or paths)
+    # claims:                    # claim mappers: attribute, groups, upstream_claim or value
+    #   - {claim: department, attribute: department}
+    #   - {claim: hd, upstream_claim: hd, upstream: google, tokens: [id_token]}
+    # organization: required     # every sign-in is for one of the user's organizations (or optional)
+    # grant_types: [authorization_code, refresh_token]   # the default; add client_credentials for a service
+    # Instead of a secret, sign client assertions (private_key_jwt) with keys published here:
+    # jwks_uri: https://notes.example.com/.well-known/jwks.json   # or jwks: {keys: [...]}
+    # token_endpoint_auth_method: private_key_jwt   # or tls_client_auth, self_signed_tls_client_auth;
+    #                                               # default: from what is set
+    # Hardening (each off by default):
+    # require_pushed_authorization_requests: true   # authorization requests only through <issuer>/par
+    # require_signed_request_object: true           # only as request objects signed with its jwks/jwks_uri
+    # dpop_bound_access_tokens: true                # every token request carries a DPoP proof (RFC 9449)
+    # Back-channel logout: told server to server when a user's session ends.
+    # backchannel_logout_uri: https://notes.example.com/backchannel-logout
+    # backchannel_logout_session_required: true     # every logout token carries sid
+  # A service that calls an API as itself (client credentials): no user, no redirect URIs.
+  # - client_id: billing-worker
+  #   grant_types: [client_credentials]
+  #   jwks_uri: https://worker.example.com/.well-known/jwks.json   # or secret_hash, or:
+  #   # tls_client_auth_subject_dn: "CN=billing-worker,O=Example"  # (needs mtls above)
+  #   # tls_client_certificate_bound_access_tokens: true           # cnf-bound tokens (needs mtls)
+  #   scopes: [notes:read]                         # what it may get, of the resources' scopes
+  #   resources: [https://api.example.com/notes]   # required for client_credentials
+  # An API that calls another API for the user (token exchange, RFC 8693). Default deny:
+  # only the clients and resources listed here.
+  # - client_id: notes-api
+  #   secret_hash: sha256:...                      # confidential clients only
+  #   grant_types: [client_credentials, urn:ietf:params:oauth:grant-type:token-exchange]
+  #   scopes: [search:read]
+  #   resources: [https://api.example.com/search]
+  #   token_exchange:
+  #     from_clients: [notes]                      # whose users' tokens it may exchange
+  #     resources: [https://api.example.com/search]
+  #     # impersonation: true                      # allow exchanges without an actor_token
+  # A TV app or CLI that signs people in on another device (device authorization, RFC 8628):
+  # users go to <issuer>/device and enter the code it shows. No redirect URIs.
+  # - client_id: notes-tv
+  #   name: Notes for TV
+  #   grant_types: [urn:ietf:params:oauth:grant-type:device_code, refresh_token]
+  #   access: {any_user: true}
+  #   # first_party: true        # skip the approval page after the code and sign-in (own apps only)
+  # A backend that asks to sign a user in, who approves on their account page (CIBA).
+  # Confidential configured clients only.
+  # - client_id: helpdesk
+  #   secret_hash: sha256:...
+  #   grant_types: [urn:openid:params:grant-type:ciba]
+  #   access: {domains: [example.com]}
+  #   backchannel_token_delivery_mode: poll        # or ping, with:
+  #   # backchannel_client_notification_endpoint: https://helpdesk.example.com/ciba-ping
+  #   # ciba_require_mfa: true                     # approve only after a second factor
+  #   # ciba_require_recent_login: true            # approve only soon after signing in
 
-# Client ID metadata documents (how claude.ai and Claude Code register). Only these hosts
-# may publish client metadata Gatehouse will fetch.
-cimd:
-  # enabled: true
-  allowed_hosts: [claude.ai]
-  consent_skip_hosts: [claude.ai]   # no consent screen; never for loopback redirects
+# Pushed authorization requests (RFC 9126) at <issuer>/par. Always available; required with
+# required: true (or per client, require_pushed_authorization_requests).
+# par:
+  # required: false
+  # request_uri_ttl: 60s       # how long a request_uri works (once); 5s to 10m
+
+# DPoP (RFC 9449): clients that send a DPoP proof get tokens bound to their key. Always
+# available; dpop_bound_access_tokens on a client requires it.
+# dpop:
+  # require_nonce: false       # proofs must carry a nonce Gatehouse handed out (DPoP-Nonce)
+  # nonce_ttl: 5m
+  # proof_max_age: 5m          # how old a proof's iat may be
+
+# Client ID metadata documents: a client_id that is an https URL is fetched and used as the
+# client's registration. Off until allowed_hosts names the hosts you trust to publish them.
+# cimd:
+  # allowed_hosts: [apps.example.com]
+  # consent_skip_hosts: []          # treated as first party; never for loopback redirects
   # redirect_hosts: []              # extra hosts redirect URIs may use besides the client_id host
-  # allow_loopback_redirects: true  # Claude Code listens on http://localhost:<port>/callback
+  # allow_loopback_redirects: true  # native apps and CLIs listening on http://localhost:<port>
   # theme: mine
   # max_bytes: 16384
   # timeout: 5s
@@ -123,13 +400,13 @@ cimd:
   # cache_max: 24h
   # negative_cache: 1m
 
-# Dynamic client registration (RFC 7591) at <issuer>/register. Off: CIMD covers Claude.
-# Turn on only for MCP clients that need it.
-dcr:
-  enabled: false
-  redirect_hosts: [claude.ai, claude.com]
+# Dynamic client registration (RFC 7591) at <issuer>/register. Off by default: anyone can
+# register, so prefer configured clients or metadata documents.
+# dcr:
+  # enabled: true
+  # redirect_hosts: [apps.example.com]   # https redirect hosts allowed; default none
   # allow_loopback_redirects: true
-  max_clients: 50
+  # max_clients: 50
 
 tokens:
   access_ttl: 10m
@@ -139,6 +416,8 @@ tokens:
   session_idle_ttl: 24h        # SSO session cookie
   session_max_ttl: 336h
   # code_ttl: 2m
+  # device_code_ttl: 10m       # how long a device code waits for the user
+  # ciba_request_ttl: 5m       # how long a CIBA sign-in request waits for the user
   # interaction_ttl: 15m       # how long a sign-in page stays valid
 
 ui:
@@ -146,8 +425,65 @@ ui:
   # themes_dir: themes         # your own themes: themes/<name>/theme.json (see README)
   # dir: ui-build              # replace the whole UI with your own build
 
-rate_limits: {authorize: 60, token: 120, api: 120, register: 10, login: 20}   # per IP per minute
+# LDAP or Active Directory: sign in with the directory's username and password, groups and
+# attributes from the directory, and an optional sync. See docs/directory.md.
+# ldap:
+#   - id: corp
+#     preset: active_directory   # active_directory | openldap | freeipa
+#     url: ldaps://dc1.corp.example.com      # or ldap:// (StartTLS, always)
+#     bind_dn: CN=gatehouse,OU=Service Accounts,DC=corp,DC=example,DC=com
+#     bind_password_file: secrets/ldap-bind
+#     users: {base_dn: "OU=People,DC=corp,DC=example,DC=com"}
+#     groups:
+#       map: {"CN=Engineering,OU=Groups,DC=corp,DC=example,DC=com": engineering}
+#     trust_email: true
+#     sync: {interval: 1h}       # disables accounts whose entry is gone or disabled
+
+# SCIM 2.0 at <issuer>/scim/v2: Entra ID or Okta create, update and remove users and groups.
+# scim:
+#   clients:
+#     - id: entra
+#       token_hash: ${SCIM_ENTRA_TOKEN_HASH}   # from `gatehouse secret`; or token_file
+#   delete: disable              # disable (default) | delete
+#   link_upstream: entra-oidc    # the externalId is the subject at this upstream
+#   local_passwords: false       # true: provisioned accounts may have a Gatehouse password
+#   attributes: {department: "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department"}
+
+# The languages of the pages and emails (docs/localization.md). A page's is the app's
+# ui_locales, the user's saved choice, the picker's cookie, Accept-Language, then the default.
+# i18n:
+#   default_locale: en
+#   locales: [en, de, es, fr, pt-BR, ja, zh-Hans, ar]   # default: every shipped language
+#   picker: true               # language picker on the sign-in pages
+
+rate_limits: {authorize: 60, token: 120, api: 120, register: 10, login: 20, scim: 600}   # per IP per minute
 
 # The admin API (/admin/api/v1/...). Create a token with `gatehouse secret`.
 admin:
   token_hash: ${GATEHOUSE_ADMIN_TOKEN_HASH}   # or token_file: secrets/admin-token
+  # runtime_config: true       # clients, resources and roles added at runtime (API, CLI, console)
+  # The admin console at <issuer>/admin/: users sign in with their own account and get the
+  # level of the first rule that matches them. See docs/admin.md#admin-console.
+  # console:
+  #   access: {emails: [you@example.com]}    # admin: everything
+  #   operators: {groups: [support]}         # support work: disable, unlock, resets, sessions
+  #   viewers: {domains: [example.com]}      # read-only
+  #   require_mfa: true                      # default: a second factor or a passkey
+  #   reauth_window: 10m                     # sensitive changes need a sign-in this recent
+  #   impersonation:                         # sign in as a user, for support (off without it)
+  #     access: {groups: [support]}
+  #     ttl: 15m                             # 1m to 1h
+  #     notify_user: true                    # email the user when it starts
+
+# Several tenants from one server: move issuer, clients, resources and roles into a list of
+# realms. Everything else above is inherited by each realm, which can override it (mappings
+# key by key, lists whole). Keep the existing issuer as `id: default`: data from before realms
+# is in that realm. See docs/configuration.md#realms.
+# realms:
+#   - id: default
+#     issuer: https://auth.example.com
+#     clients: [...]
+#   - id: acme
+#     issuer: https://auth.example.com/realms/acme
+#     local: {signup: open}
+#     clients: [...]
