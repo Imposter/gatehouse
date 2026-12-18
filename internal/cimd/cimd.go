@@ -186,10 +186,25 @@ func (f *Fetcher) CheckURL(clientID string) (string, error) {
 		return "", refuse("client_id must have a plain path")
 	}
 	host := strings.ToLower(u.Hostname())
-	if !slices.Contains(f.cfg.AllowedHosts, host) {
+	i := slices.Index(f.cfg.AllowedHosts, host)
+	if i < 0 {
 		return "", refuse("client_id host %q is not allowlisted", host)
 	}
-	return host, nil
+	return f.cfg.AllowedHosts[i], nil
+}
+
+// documentURL is the URL a client_id's document is fetched from: the allowlisted host
+// itself (as configured, not as the client_id spells it) and the client_id's checked path.
+func (f *Fetcher) documentURL(clientID string) (string, error) {
+	host, err := f.CheckURL(clientID)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(clientID)
+	if err != nil {
+		return "", refuse("invalid client_id URL")
+	}
+	return "https://" + host + "/" + strings.TrimPrefix(u.EscapedPath(), "/"), nil
 }
 
 // Get returns the validated document for a client_id, from cache or by fetching it.
@@ -282,7 +297,11 @@ func (f *Fetcher) Get(ctx context.Context, clientID string) (*Document, error) {
 var maxAgeRe = regexp.MustCompile(`(?i)\bmax-age=(\d+)`)
 
 func (f *Fetcher) fetch(ctx context.Context, clientID string) ([]byte, time.Duration, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, clientID, nil)
+	target, err := f.documentURL(clientID)
+	if err != nil {
+		return nil, 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, 0, refuse("invalid client_id URL")
 	}
