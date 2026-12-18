@@ -197,7 +197,8 @@ so every guess that counted was checked, and a right one among them never locks 
   /64), password sign-in for that account is paused from that network for `lockout`. A
   stranger elsewhere can't lock the owner out.
 - Ten times `max_failed_logins` across all networks pauses password sign-in from networks
-  the owner hasn't signed in from in the last 90 days, and emails the owner. The owner's
+  the owner hasn't signed in from in the last 90 days, and emails the owner (unless
+  `local.notify_user: false`). The owner's
   usual networks, passkeys and linked providers keep working. An account remembers its five
   most recent networks, and a password reset or change forgets them all.
 - Second-factor codes have their own budget: `max_failed_logins` for the whole account per
@@ -209,7 +210,9 @@ so every guess that counted was checked, and a right one among them never locks 
 - Guess counts are forgotten after a quiet `lockout` period. Wrong guesses are also counted
   per day (a fixed 24 hours from the first): the first time a day the count reaches ten
   times `max_failed_logins` wrong passwords (or twice `max_failed_logins` wrong codes), the
-  owner is emailed, without a lock.
+  owner is emailed, without a lock. `local.notify_user: false` turns off the emails for
+  wrong passwords; the one for wrong codes always goes, since whoever enters them has the
+  password.
 - A paused account answers exactly like a wrong password, so the answer doesn't reveal
   which addresses have accounts.
 - Optionally, [`lockout`](configuration.md#account-lockout) locks the whole account after
@@ -221,9 +224,9 @@ so every guess that counted was checked, and a right one among them never locks 
   mode is the better defence against automated guessing, since it slows the guesser without
   locking out the owner. The owner's reset link, `gatehouse users unlock ID` and the admin
   API end a lock.
-- Optionally, [`wrong_password_alerts`](configuration.md#wrong-password-alerts) emails the
-  owner when a wrong password is entered for their account, with the network it came from,
-  at most once per `every` (default an hour) per account.
+- Optionally, [`passwords.wrong_password.notify_user`](configuration.md#wrong-passwords)
+  emails the owner when a wrong password is entered for their account, with the network it
+  came from, at most once per `notify_every` (default an hour) per account.
 - Behind a proxy, list it in `trusted_proxies`. Otherwise every client looks like the
   proxy, and the per-network pause becomes a pause for everyone.
 

@@ -353,6 +353,11 @@ type Local struct {
 	PasswordMinLength    int      `yaml:"password_min_length"` // default 10
 	MaxFailedLogins      int      `yaml:"max_failed_logins"`   // default 5
 	Lockout              Duration `yaml:"lockout"`             // default 15m
+	// NotifyUser emails the owner when guessing trips the account's throttle: password
+	// sign-in from new networks is paused, or a day's wrong passwords reach the alert
+	// level. Default true. (A wrong second-factor code always emails: whoever enters one
+	// has the password.)
+	NotifyUser *bool `yaml:"notify_user"`
 	// LinkTTL is how long email links (verify, reset, invite) work. Default 24h; invites 7d.
 	LinkTTL Duration `yaml:"link_ttl"`
 	// ResetTTL is how long a forgot-password link works. Default 1h.
@@ -362,6 +367,9 @@ type Local struct {
 	EmailCode EmailCode `yaml:"email_code"`
 	MagicLink MagicLink `yaml:"magic_link"`
 }
+
+// Notify says whether the owner is emailed when guessing trips the account's throttle.
+func (l *Local) Notify() bool { return l.NotifyUser == nil || *l.NotifyUser }
 
 // Passkeys are WebAuthn credentials: a sign-in method on their own and a second factor.
 type Passkeys struct {
@@ -408,45 +416,44 @@ type Redis struct {
 func (r *Redis) Enabled() bool { return r.URL != "" }
 
 type Config struct {
-	Issuer              string              `yaml:"issuer"`
-	Listen              string              `yaml:"listen"`
-	DataDir             string              `yaml:"data_dir"`
-	Database            string              `yaml:"database"`
-	Signing             Signing             `yaml:"signing"`
-	TrustedProxies      []string            `yaml:"trusted_proxies"`
-	Upstreams           []*Upstream         `yaml:"upstreams"`
-	Clients             []*Client           `yaml:"clients"`
-	Resources           []*Resource         `yaml:"resources"`
-	Roles               RoleSet             `yaml:"roles"`
-	Groups              []*Group            `yaml:"groups"`
-	Attributes          []*Attribute        `yaml:"attributes"`
-	Organizations       Organizations       `yaml:"organizations"`
-	CIMD                CIMD                `yaml:"cimd"`
-	DCR                 DCR                 `yaml:"dcr"`
-	Tokens              Tokens              `yaml:"tokens"`
-	UI                  UI                  `yaml:"ui"`
-	RateLimits          RateLimits          `yaml:"rate_limits"`
-	Admin               Admin               `yaml:"admin"`
-	Local               Local               `yaml:"local"`
-	Passkeys            Passkeys            `yaml:"passkeys"`
-	Account             Account             `yaml:"account"`
-	SMTP                SMTP                `yaml:"smtp"`
-	MTLS                MTLS                `yaml:"mtls"`
-	Redis               Redis               `yaml:"redis"`
-	PAR                 PAR                 `yaml:"par"`
-	DPoP                DPoP                `yaml:"dpop"`
-	Passwords           Passwords           `yaml:"passwords"`
-	Lockout             Lockout             `yaml:"lockout"`
-	WrongPasswordAlerts WrongPasswordAlerts `yaml:"wrong_password_alerts"`
-	Captcha             Captcha             `yaml:"captcha"`
-	SMS                 SMS                 `yaml:"sms"`
-	MFA                 MFA                 `yaml:"mfa"`
-	ACR                 ACR                 `yaml:"acr"`
-	Terms               Terms               `yaml:"terms"`
-	I18n                I18n                `yaml:"i18n"`
-	Webhooks            []*Webhook          `yaml:"webhooks"`
-	Metrics             Metrics             `yaml:"metrics"`
-	Telemetry           Telemetry           `yaml:"telemetry"`
+	Issuer         string        `yaml:"issuer"`
+	Listen         string        `yaml:"listen"`
+	DataDir        string        `yaml:"data_dir"`
+	Database       string        `yaml:"database"`
+	Signing        Signing       `yaml:"signing"`
+	TrustedProxies []string      `yaml:"trusted_proxies"`
+	Upstreams      []*Upstream   `yaml:"upstreams"`
+	Clients        []*Client     `yaml:"clients"`
+	Resources      []*Resource   `yaml:"resources"`
+	Roles          RoleSet       `yaml:"roles"`
+	Groups         []*Group      `yaml:"groups"`
+	Attributes     []*Attribute  `yaml:"attributes"`
+	Organizations  Organizations `yaml:"organizations"`
+	CIMD           CIMD          `yaml:"cimd"`
+	DCR            DCR           `yaml:"dcr"`
+	Tokens         Tokens        `yaml:"tokens"`
+	UI             UI            `yaml:"ui"`
+	RateLimits     RateLimits    `yaml:"rate_limits"`
+	Admin          Admin         `yaml:"admin"`
+	Local          Local         `yaml:"local"`
+	Passkeys       Passkeys      `yaml:"passkeys"`
+	Account        Account       `yaml:"account"`
+	SMTP           SMTP          `yaml:"smtp"`
+	MTLS           MTLS          `yaml:"mtls"`
+	Redis          Redis         `yaml:"redis"`
+	PAR            PAR           `yaml:"par"`
+	DPoP           DPoP          `yaml:"dpop"`
+	Passwords      Passwords     `yaml:"passwords"`
+	Lockout        Lockout       `yaml:"lockout"`
+	Captcha        Captcha       `yaml:"captcha"`
+	SMS            SMS           `yaml:"sms"`
+	MFA            MFA           `yaml:"mfa"`
+	ACR            ACR           `yaml:"acr"`
+	Terms          Terms         `yaml:"terms"`
+	I18n           I18n          `yaml:"i18n"`
+	Webhooks       []*Webhook    `yaml:"webhooks"`
+	Metrics        Metrics       `yaml:"metrics"`
+	Telemetry      Telemetry     `yaml:"telemetry"`
 	// LDAP are directories people sign in to with the password form (directory.go).
 	LDAP []*LDAP `yaml:"ldap"`
 	// SCIM is the provisioning service at /scim/v2 (directory.go).
