@@ -155,7 +155,8 @@ export function useList<T, F extends Record<string, string | boolean | undefined
     size: limit,
     count: items.length,
     // Past the last page the total is known even when the API doesn't count ("1–18 of 18").
-    total: page?.total ?? (page && !page.next ? pageIndex(stack) * limit + items.length : undefined),
+    // Only once the page for this stack has arrived: while one loads, page is the old one.
+    total: page?.total ?? (page && !page.next && !loading ? pageIndex(stack) * limit + items.length : undefined),
     hasNewer: stack.length > 1,
     hasOlder: !!page?.next,
     busy: loading,
