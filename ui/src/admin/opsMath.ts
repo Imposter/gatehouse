@@ -267,3 +267,37 @@ export function factMatches(f: SettingFact, q: string): boolean {
   const s = q.trim().toLowerCase();
   return !s || f.path.toLowerCase().includes(s) || f.value.toLowerCase().includes(s);
 }
+
+// ---- editable settings ----------------------------------------------------------------------
+
+/** What a setting's badge says about where the realm's value comes from. */
+export type SettingOrigin = "realm" | "inherited" | "server" | "file" | "default";
+
+/** Where the realm's value of a setting comes from, as the badge says it. */
+export function settingOrigin(s: { source: string; scope: string }, multi: boolean): SettingOrigin {
+  if (s.source === "default") return "default";
+  if (s.source === "realm") return "realm";
+  if (!multi) return "file";
+  return s.scope === "server" ? "server" : "inherited";
+}
+
+/** Where a change to a setting goes by default, and whether the admin may choose. */
+export function settingTarget(s: { source: string; scope: string }, multi: boolean): { at: "top" | "realm"; choose: boolean } {
+  if (!multi || s.scope === "server") return { at: "top", choose: false };
+  if (s.scope === "realm") return { at: "realm", choose: false };
+  return { at: s.source === "top" ? "top" : "realm", choose: true };
+}
+
+/** The file's YAML for a setting at a level: what the editor starts from. */
+export function settingText(s: { realm_yaml?: string; top_yaml?: string }, at: "top" | "realm"): string {
+  return (at === "realm" ? s.realm_yaml : s.top_yaml) ?? "";
+}
+
+/** A diff line's kind, for its colour: added, removed, a hunk header, the file names, or context. */
+export function diffLineKind(line: string): "add" | "remove" | "hunk" | "file" | "context" {
+  if (line.startsWith("+++") || line.startsWith("---")) return "file";
+  if (line.startsWith("@@")) return "hunk";
+  if (line.startsWith("+")) return "add";
+  if (line.startsWith("-")) return "remove";
+  return "context";
+}

@@ -377,3 +377,144 @@ func TestValue(t *testing.T) {
 		t.Errorf("got\n%s", got)
 	}
 }
+
+func TestMerge(t *testing.T) {
+	d := doc(t, sample)
+	// The realm's local block, as shown, with one change and one new key: the comment
+	// on the key that stays is kept.
+	if err := d.Merge("local", "signup: open\nrequire_verified_email: false\nsignup_domains: [example.com]\n"); err != nil {
+		t.Fatal(err)
+	}
+	// smtp as written, ${SMTP_PASSWORD} included, with the host changed.
+	if err := d.Merge("smtp", "host: mail.example.com\npassword: ${SMTP_PASSWORD}\nfrom: \"Gatehouse <id@example.com>\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	text := out(t, d)
+	for _, want := range []string{"signup: open", "# unverified addresses can't sign in", "signup_domains: [example.com]", "host: mail.example.com", "password: ${SMTP_PASSWORD}", "# Sign-in with a password", "# the issuer"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q:\n%s", want, text)
+		}
+	}
+	// A new ${...}, a changed alias or anchor: refused.
+	for path, src := range map[string]string{
+		"smtp":     "host: ${HOME}\npassword: ${SMTP_PASSWORD}\n",
+		"defaults": "scopes: [openid, email]\n",
+		"clients":  "- client_id: notes\n- client_id: wiki\n  extra: {scopes: [x]}\n",
+	} {
+		if err := d.Merge(path, src); err == nil {
+			t.Errorf("%s: accepted", path)
+		}
+	}
+	// Unchanged, it is left alone, alias and all; empty removes it.
+	before := out(t, d)
+	src := "- client_id: notes\n  name: Notes\n  redirect_uris: [https://notes.example.com/cb]\n- client_id: wiki\n  name: Wiki\n  extra: {scopes: [openid]}\n"
+	if err := d.Merge("clients", src); err != nil || out(t, d) != before {
+		t.Errorf("an unchanged merge: %v", err)
+	}
+	if err := d.Merge("sendgrid_like", ""); err != nil || strings.Contains(out(t, d), "sendgrid_like") {
+		t.Errorf("removing: %v", err)
+	}
+	if err := d.Merge("passkeys", "rp_name: Example\n"); err != nil || !strings.Contains(out(t, d), "rp_name: Example") {
+		t.Errorf("a new key: %v", err)
+	}
+}
+
+func TestDiff(t *testing.T) {
+	a := "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n"
+	b := "a\nB\nc\nd\ne\nf\ng\nh\ni\nj\nk\n"
+	want := `--- f
++++ f (edited)
+@@ -1,4 +1,4 @@
+ a
+-b
++B
+ c
+ d
+@@ -9,2 +9,3 @@
+ i
+ j
++k
+`
+	if got := Diff("f", []byte(a), []byte(b), 2); got != want {
+		t.Errorf("got\n%s", got)
+	}
+	if Diff("f", []byte(a), []byte(a), 3) != "" {
+		t.Error("no change, a diff")
+	}
+}
+
+func TestSpliceKeepsTheRest(t *testing.T) {
+	src := `# Gatehouse
+issuer: https://id.example.com   # the public address
+
+# Apps
+clients:
+  # The single-page app
+  - id: spa
+    redirect_uris: [https://spa.example.com/cb]
+    public: true
+
+  - id: api
+    redirect_uris: [https://api.example.com/cb]
+passkeys: {enabled: false}
+smtp:
+  host: mail.example.com
+  port: 587
+`
+	d := doc(t, src)
+	if err := d.Set("smtp.port", 2525); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Set(`clients[id=api].public`, true); err != nil {
+		t.Fatal(err)
+	}
+	got := out(t, d)
+	want := strings.Replace(src, "port: 587", "port: 2525", 1)
+	want = strings.Replace(want, "  - id: api\n    redirect_uris: [https://api.example.com/cb]\n",
+		"  - id: api\n    redirect_uris: [https://api.example.com/cb]\n    public: true\n", 1)
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s\n%s", got, want, Diff("f", []byte(want), []byte(got), 2))
+	}
+	// A deeper change: a realm's setting, its list of clients left as written.
+	nested := `realms:
+  - id: default
+    # Its clients
+    clients:
+      - client_id: spa
+        redirect_uris: [https://spa.example.com/cb]
+    lockout:
+      max_failures: 3
+  - id: acme
+`
+	d = doc(t, nested)
+	if err := d.Merge(`realms[id=default].passkeys`, "enabled: true\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Set(`realms[id=default].lockout.max_failures`, 4); err != nil {
+		t.Fatal(err)
+	}
+	want = strings.Replace(nested, "      max_failures: 3\n", "      max_failures: 4\n    passkeys:\n      enabled: true\n", 1)
+	if got := out(t, d); got != want {
+		t.Fatalf("got:\n%s\n%s", got, Diff("f", []byte(want), []byte(got), 2))
+	}
+	// The key on an entry's "-" line taken out: that entry is written anew, the rest kept.
+	d = doc(t, nested)
+	if err := d.Delete(`realms[id=acme].id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Set(`realms[1].issuer`, "https://acme.example"); err != nil {
+		t.Fatal(err)
+	}
+	want = strings.Replace(nested, "  - id: acme\n", "  - issuer: https://acme.example\n", 1)
+	if got := out(t, d); got != want {
+		t.Fatalf("got:\n%s\n%s", got, Diff("f", []byte(want), []byte(got), 2))
+	}
+	// Taking a whole setting out leaves the rest as it was.
+	d = doc(t, src)
+	if err := d.Delete("passkeys"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out(t, d), strings.Replace(src, "passkeys: {enabled: false}\n", "", 1); got != want {
+		t.Fatalf("got:\n%s", got)
+	}
+}

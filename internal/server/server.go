@@ -506,6 +506,8 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("GET "+p+"/admin/api/v1/attributes", needView, s.adminAttributes)
 		admin("GET "+p+"/admin/api/v1/stats", needView, s.adminStats)
 		admin("GET "+p+"/admin/api/v1/settings", needView, s.adminSettings)
+		admin("POST "+p+"/admin/api/v1/settings/preview", needAdminFresh, s.adminPreviewSetting)
+		admin("PUT "+p+"/admin/api/v1/settings", needAdminFresh, s.adminPutSetting)
 		admin("GET "+p+"/admin/api/v1/clients", needView, s.adminClients)
 		admin("POST "+p+"/admin/api/v1/clients", needAdminFresh, s.adminPutEntity(config.KindClient, true))
 		admin("GET "+p+"/admin/api/v1/clients/{id}", needView, s.adminGetClient)
