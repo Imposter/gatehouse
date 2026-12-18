@@ -144,7 +144,7 @@ unless they need a primitive the layer doesn't wrap. Each view calls `usePage({ 
 - `Toggle`: an on/off row with a switch (`role="switch"`).
 - `Checkbox`: a checkbox with a label and an optional description.
 - `Fieldset`: a legend over a group of controls.
-- `RadioCards`: one choice of several, as cards (a radio group).
+- `RadioCards`: one choice of several, as cards (a radio group); an option's `code` shows its raw value (`client_secret_basic`) as small mono text under the label.
 - `ListField`: a list of values with add, remove and an error per row (redirect URIs).
 - `ChipsField`: tokens with remove, an input to add, and suggestions (scopes, domains).
 - `SectionNav`: the sections of a long form, with error counts, marking the one in view.

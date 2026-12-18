@@ -114,7 +114,7 @@ function label(t: Translate, group: string, id: string | undefined, raw: string)
 
 const plainId = (v: string) => (/^[a-z0-9_]+$/.test(v) ? v : undefined);
 
-/** A token endpoint auth method: client_secret_basic -> "Client secret (Basic)". */
+/** A token endpoint auth method: client_secret_basic -> "Secret (basic)". */
 export function authMethodLabel(t: Translate, method: string): string {
   return label(t, "auth_method", plainId(method), method);
 }
