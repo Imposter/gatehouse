@@ -1,11 +1,15 @@
 package server
 
 import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
 	"io/fs"
 	"net/http"
 	"os"
 	"path"
 	"slices"
+	"strings"
 )
 
 // fontTypes are the content types of the font files the UI bundles (Inter, served from
@@ -47,11 +51,46 @@ func (s *Server) handleUIPageNamed(w http.ResponseWriter, r *http.Request, page 
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	csp := contentSecurityPolicy
 	if s.captcha != nil && slices.Contains(captchaPages, page) {
 		// Only the pages that may show the widget allow the provider's origins.
-		w.Header().Set("Content-Security-Policy", captchaCSP(&s.cfg().Captcha))
+		csp = captchaCSP(&s.cfg().Captcha)
 	}
-	w.Write(s.localizePage(w, r, b))
+	nonce := styleNonce()
+	w.Header().Set("Content-Security-Policy", withStyleNonce(csp, nonce))
+	w.Write(addStyleNonce(s.localizePage(w, r, b), nonce))
+}
+
+// styleNonce is a fresh nonce for one page's <style> elements. The UI's components add a
+// few at runtime (a dialog's scroll lock, which measures the scrollbar), so they can't be
+// hashed; everything else stays in the stylesheet, and inline style attributes stay blocked.
+func styleNonce() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// withStyleNonce lets a policy's style-src take <style> elements that carry the nonce.
+func withStyleNonce(csp, nonce string) string {
+	return strings.Replace(csp, "style-src 'self'", "style-src 'self' 'nonce-"+nonce+"'", 1)
+}
+
+// addStyleNonce hands the nonce to the page, which gives it to the <style> elements it adds.
+func addStyleNonce(page []byte, nonce string) []byte {
+	meta := []byte(`<meta name="gh-style-nonce" content="` + nonce + `">`)
+	at := bytes.Index(page, []byte("</head>"))
+	if at < 0 {
+		// No head element: right after <html ...>, where the parser opens one.
+		if h := bytes.Index(page, []byte("<html")); h >= 0 {
+			if end := bytes.IndexByte(page[h:], '>'); end >= 0 {
+				at = h + end + 1
+			}
+		}
+	}
+	if at < 0 {
+		return page
+	}
+	return slices.Concat(page[:at], meta, page[at:])
 }
 
 func (s *Server) handleUIAsset(w http.ResponseWriter, r *http.Request) {
