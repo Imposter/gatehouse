@@ -1,30 +1,51 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useUI } from "../../App";
+import { cn } from "@/lib/utils";
 import { useOps, type OpsApi } from "../api/ops";
-import { durationParts, sameDay } from "../opsMath";
+import { durationParts } from "../opsMath";
 import { link } from "../route";
-import "./ops.css";
+import { Muted } from "../components";
 
-// Pieces the Operations pages share: stat tiles, the "needs attention" list, times and
-// durations, event badges and user names in place of IDs.
+// Pieces the Operations pages share: stat tiles, the "needs attention" list, headings between
+// panels, code blocks, durations, and user names in place of IDs. Dates are the components'
+// WhenCell and useFormat().when.
 
-/** A tile: a label, a big number and a note under it; a link when href is given. */
+const tileClass = "flex h-full min-w-0 flex-col gap-1 rounded-xl border bg-card px-5 py-4.5 text-card-foreground shadow-panel max-md:px-4 max-md:py-3.5";
+
+/** A tile: a label, a big number and a note under it ("12 disabled"); a link when href is given. */
 export function StatTile({ label, value, note, href, danger }: { label: string; value: ReactNode; note?: ReactNode; href?: string; danger?: boolean }) {
-  const cls = danger ? "gh-admin-ops-stat gh-admin-ops-stat-danger" : "gh-admin-ops-stat";
   const body = (
     <>
-      <span className="gh-admin-ops-stat-label">{label}</span>
-      <span className="gh-admin-ops-stat-value">{value}</span>
-      {note && <span className="gh-admin-ops-stat-note">{note}</span>}
+      <span className="text-[0.8125rem] font-medium text-muted-foreground">{label}</span>
+      <span className={cn("text-[1.75rem] leading-tight font-semibold tracking-tight tabular-nums max-md:text-[1.375rem]", danger ? "text-danger-foreground" : "text-foreground")}>{value}</span>
+      {note && <span className="text-[0.8125rem] text-muted-foreground">{note}</span>}
     </>
   );
-  return <li className="gh-admin-ops-statitem">{href ? <a className={cls} href={href}>{body}</a> : <div className={cls}>{body}</div>}</li>;
+  return (
+    <li className="min-w-0">
+      {href ? (
+        <a className={cn(tileClass, "font-normal text-card-foreground no-underline transition-colors hover:border-border-strong hover:no-underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none")} href={href}>
+          {body}
+        </a>
+      ) : (
+        <div className={tileClass}>{body}</div>
+      )}
+    </li>
+  );
 }
 
-/** A row of StatTiles (a list, so screen readers count them). */
-export function StatTiles({ label, children }: { label: string; children: ReactNode }) {
+/** A row of StatTiles (a list, so screen readers count them); columns on wide screens. */
+export function StatTiles({ label, children, columns = 4 }: { label: string; children: ReactNode; columns?: 1 | 3 | 4 }) {
   return (
-    <ul className="gh-admin-ops-stats" aria-label={label}>
+    <ul
+      className={cn(
+        "m-0 grid list-none grid-cols-2 gap-3 p-0 md:gap-4",
+        columns === 4 && "lg:grid-cols-4",
+        columns === 3 && "md:grid-cols-3",
+        columns === 1 && "grid-cols-1 md:grid-cols-1",
+      )}
+      aria-label={label}
+    >
       {children}
     </ul>
   );
@@ -33,46 +54,82 @@ export function StatTiles({ label, children }: { label: string; children: ReactN
 export interface Attention {
   key: string;
   tone: "danger" | "warning" | "success" | "neutral";
+  /** What is wrong, as a sentence ("billing-portal is not in use"). */
   title: ReactNode;
+  /** Why, or what it means, in words. */
   detail?: ReactNode;
+  /** The raw error behind it, if any: small, mono and wrapped under the sentence. */
+  raw?: string;
   href?: string;
   action?: string;
 }
 
+const dot = { danger: "bg-destructive", warning: "bg-warning-foreground", success: "bg-success-foreground", neutral: "bg-muted-foreground" };
+
 /** What needs someone's attention, one row each with a link to deal with it. */
 export function AttentionList({ label, items }: { label: string; items: Attention[] }) {
   return (
-    <ul className="gh-admin-ops-attention" aria-label={label}>
+    <ul className="m-0 list-none overflow-clip rounded-xl border bg-card p-0 shadow-panel" aria-label={label}>
       {items.map((x) => (
-        <li key={x.key}>
-          <span className={`gh-admin-ops-dot gh-admin-ops-dot-${x.tone}`} aria-hidden="true" />
-          <strong>{x.title}</strong>
-          {x.detail && <span className="gh-admin-muted">{x.detail}</span>}
-          {x.href && x.action && <a href={x.href}>{x.action}</a>}
+        <li key={x.key} className="flex items-start gap-3 border-b border-border-subtle px-4 py-3 text-sm last:border-b-0">
+          <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", dot[x.tone])} aria-hidden="true" />
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <strong className="font-semibold text-foreground">{x.title}</strong>
+            {x.detail && <span className="text-muted-foreground">{x.detail}</span>}
+            {x.raw && <span className="basis-full font-mono text-xs break-words whitespace-pre-wrap text-muted-foreground">{x.raw}</span>}
+          </div>
+          {x.href && x.action && (
+            <a href={x.href} className="shrink-0 font-semibold whitespace-nowrap no-underline hover:underline">
+              {x.action}
+            </a>
+          )}
         </li>
       ))}
     </ul>
   );
 }
 
-/** Formats times the way the Operations pages show them. */
-export function useWhen() {
-  const { t, fmt } = useUI();
-  const now = Math.floor(Date.now() / 1000);
-  return {
-    /** Today: the time; another day: date and time; none: "—". */
-    short: (ts?: number) => (!ts ? "—" : sameDay(ts, now) ? fmt.time(ts) : fmt.dateTime(ts)),
-    full: (ts?: number) => (ts ? fmt.dateTime(ts) : "—"),
-    /** "15 min", "8 s", "3 d". */
-    duration: (seconds: number) => {
-      const d = durationParts(seconds);
-      return t(`admin.ops.dur.${d.unit}`, { n: String(d.n) });
-    },
-  };
+/** A section heading between panels, with a muted note beside it ("2 directories"). */
+export function OpsHeading({ id, title, note }: { id?: string; title: ReactNode; note?: ReactNode }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <h2 id={id} className="m-0 font-heading text-[0.9375rem] font-semibold text-foreground">
+        {title}
+      </h2>
+      {note && <p className="m-0 text-[0.8125rem] text-muted-foreground">{note}</p>}
+    </div>
+  );
 }
 
-/** An audit event's human label as a badge (now one of the components). */
-export { EventBadge } from "../components";
+/** A small uppercase label over a block inside a panel ("Request body"). */
+export function BlockLabel({ children }: { children: ReactNode }) {
+  return <h3 className="m-0 text-xs font-semibold tracking-wider text-muted-foreground uppercase">{children}</h3>;
+}
+
+/** A block of machine text (a JSON body, YAML), scrolling rather than overflowing. */
+export function CodeBlock({ children, label, className }: { children: ReactNode; label?: string; className?: string }) {
+  return (
+    <pre
+      tabIndex={0}
+      aria-label={label}
+      className={cn(
+        "m-0 max-h-[40rem] w-full overflow-auto rounded-md border border-border-subtle bg-surface-sunken px-3.5 py-3 font-mono text-[0.8125rem] leading-relaxed whitespace-pre text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        className,
+      )}
+    >
+      {children}
+    </pre>
+  );
+}
+
+/** Durations in the page's language: "15 min", "8 s", "3 d". */
+export function useDuration() {
+  const { t } = useUI();
+  return (seconds: number) => {
+    const d = durationParts(seconds);
+    return t(`admin.ops.dur.${d.unit}`, { n: String(d.n) });
+  };
+}
 
 // Names for user IDs, fetched once per page load and shared by every view.
 const names = new Map<string, Promise<string | undefined>>();
@@ -107,18 +164,21 @@ export function useUserNames(ids: (string | undefined)[]): Record<string, string
   return got;
 }
 
-/** A link to a user, by email when known, else by ID (mono). */
+/** A link to a user, by email when known, else by ID (mono); a muted "—" for none. */
 export function UserLink({ id, name }: { id?: string; name?: string }) {
-  if (!id) return <span className="gh-admin-muted">—</span>;
-  return <a href={link("users", id)}>{name ?? <span className="gh-admin-mono">{id}</span>}</a>;
+  if (!id) return <Muted>—</Muted>;
+  return (
+    <a href={link("users", id)} className="inline-block max-w-full truncate align-bottom" title={name ? undefined : id}>
+      {name ?? <span className="font-mono text-[0.8125rem]">{id}</span>}
+    </a>
+  );
 }
 
-/** A section heading between panels, with a muted note. */
-export function OpsHeading({ id, title, note }: { id?: string; title: ReactNode; note?: ReactNode }) {
+/** A link at the end of a panel's heading ("Open the audit log"). */
+export function PanelLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <div className="gh-admin-ops-heading">
-      <h2 id={id}>{title}</h2>
-      {note && <p>{note}</p>}
-    </div>
+    <a href={href} className="text-[0.8125rem] font-semibold whitespace-nowrap no-underline hover:underline">
+      {children}
+    </a>
   );
 }

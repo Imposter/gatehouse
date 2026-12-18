@@ -1,90 +1,52 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useUI } from "../App";
 import { useOps } from "./api/ops";
-import { useConsole, useRoute, usePage } from "./context";
-import { Badge, Button, Checkbox, EmptyState, Facts, Icon, ListToolbar, PageHeader, Panel, Pending, SectionNav, Tabs, activeTab, useCopy, useFormat, useLoad, type TabItem } from "./components";
-import {
-  factMatches,
-  flatFacts,
-  itemName,
-  parseYaml,
-  redactedCount,
-  sectionOfKey,
-  settingsSections,
-  topLevelBlocks,
-  type SettingFact,
-  type YamlMap,
-  type YamlValue,
-} from "./opsMath";
+import { useConsole, usePage } from "./context";
+import { Button, EmptyState, Icon, ListToolbar, PageHeader, Panel, Pending, SectionNav, useCopy, useFormat, useLoad } from "./components";
+import { redacted, redactedCount, sectionOfKey, settingsSections, topLevelBlocks } from "./opsMath";
 import { link } from "./route";
-import "./pages/ops.css";
+import { CodeBlock } from "./pages/opsParts";
 
-/** One part of a section: the settings of a key, or of one item of a list (an upstream). */
-interface Group {
-  key: string;
-  title?: string;
-  facts: SettingFact[];
-}
-
+/** One section of the file: the top-level keys it holds and their YAML, as the server wrote it. */
 interface Section {
   id: string;
-  /** Every top-level key it holds, for the heading. */
   keys: string[];
   yaml: string;
-  groups: Group[];
 }
 
-/** Reads the YAML into the view's sections: settings that are set, as facts, and the YAML they come from. */
-function sectionsOf(doc: string, skipOff: boolean): Section[] {
+/** Splits the YAML into the view's sections, in the view's order. */
+function sectionsOf(doc: string): Section[] {
   const byId = new Map<string, Section>();
   for (const b of topLevelBlocks(doc)) {
     const id = sectionOfKey(b.key);
     let s = byId.get(id);
-    if (!s) byId.set(id, (s = { id, keys: [], yaml: "", groups: [] }));
+    if (!s) byId.set(id, (s = { id, keys: [], yaml: "" }));
     s.keys.push(b.key);
     s.yaml += (s.yaml ? "\n" : "") + b.yaml;
-    const parsed = parseYaml(b.yaml);
-    const v: YamlValue = typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as YamlMap)[b.key] ?? "" : "";
-    if (Array.isArray(v) && v.some((x) => typeof x === "object" && !Array.isArray(x))) {
-      v.forEach((item, i) => {
-        if (typeof item !== "object" || Array.isArray(item)) return;
-        s!.groups.push({ key: `${b.key}.${i}`, title: `${b.key}: ${itemName(item, i)}`, facts: flatFacts(item, "", skipOff) });
-      });
-    } else {
-      const facts = flatFacts(v, b.key, skipOff);
-      if (facts.length) s.groups.push({ key: b.key, facts });
-    }
   }
   const order = [...settingsSections.map((s) => s.id), "other"];
   return order.map((id) => byId.get(id)).filter((s): s is Section => !!s);
 }
 
-/** Settings: the redacted effective configuration, by section, as facts with the YAML beside; read-only. */
+/** Settings: the redacted effective configuration, by section, as the YAML file it is; read-only. */
 export function Settings() {
   const { t } = useUI();
   const ops = useOps();
-  const route = useRoute();
   const { session } = useConsole();
   usePage({ title: t("admin.nav.settings") });
   const { data, err, reload } = useLoad(() => ops.settings());
-  const tabs: TabItem[] = [
-    { id: "sections", label: t("admin.ops.set.tab_sections") },
-    { id: "yaml", label: t("admin.ops.set.tab_yaml") },
-  ];
-  const tab = activeTab(tabs, route.id);
   const realm = data?.realm || session.realm;
   return (
     <>
       <PageHeader title={t("admin.nav.settings")} subtitle={t("admin.ops.set.subtitle")} />
-      <div className="gh-admin-ops-banner" role="note">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl bg-neutral px-4 py-3 text-sm text-neutral-foreground" role="note">
         <Icon name="lock" size={16} />
-        <strong>{t("admin.ops.set.readonly")}</strong>
+        <strong className="font-semibold">{t("admin.ops.set.readonly")}</strong>
         <span>{t("admin.ops.set.readonly_body")}</span>
-        <span className="gh-admin-grow" />
-        {realm && <span className="gh-admin-muted">{t("admin.ops.set.realm", { realm })}</span>}
+        <span className="min-w-0 flex-1" />
+        {realm && <span className="text-[0.8125rem]">{t("admin.ops.set.realm", { realm })}</span>}
       </div>
-      <Tabs label={t("admin.ops.set.tabs")} tabs={tabs} current={route.id} base={["settings"]} />
-      {!data ? <Pending err={err} onRetry={reload} /> : tab === "yaml" ? <RawYaml yaml={data.yaml} /> : <Sections yaml={data.yaml} />}
+      {!data ? <Pending err={err} onRetry={reload} /> : <Sections yaml={data.yaml} />}
     </>
   );
 }
@@ -99,67 +61,106 @@ function CopyYaml({ yaml }: { yaml: string }) {
   );
 }
 
-function RawYaml({ yaml }: { yaml: string }) {
-  const { t } = useUI();
-  return (
-    <Panel title={t("admin.ops.set.tab_yaml")} actions={<CopyYaml yaml={yaml} />}>
-      <pre className="gh-admin-code" tabIndex={0} aria-label={t("admin.ops.set.tab_yaml")}>
-        {yaml}
-      </pre>
-    </Panel>
-  );
+/** The text with each case-insensitive match of q marked. */
+function marked(text: string, q: string, key: string): ReactNode[] {
+  if (!q) return [text];
+  const out: ReactNode[] = [];
+  const lower = text.toLowerCase();
+  let at = 0;
+  for (let i = lower.indexOf(q); i >= 0; i = lower.indexOf(q, at)) {
+    if (i > at) out.push(text.slice(at, i));
+    out.push(
+      <mark key={`${key}-${i}`} className="rounded-sm bg-warning text-warning-foreground">
+        {text.slice(i, i + q.length)}
+      </mark>,
+    );
+    at = i + q.length;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
 }
 
-function sectionLabel(t: (k: string) => string, id: string) {
-  return t(`admin.ops.set.section.${id}`);
+const keyLine = /^(\s*(?:- )?)([^\s#:'"][^:]*?)(:)(?=\s|$)(.*)$/;
+
+/** YAML with its keys in the accent colour, redacted secrets in the warning colour, and search matches marked. */
+function YamlText({ yaml, q }: { yaml: string; q: string }) {
+  const lines = yaml.split("\n");
+  return (
+    <>
+      {lines.map((line, i) => {
+        const m = keyLine.exec(line);
+        const value = (v: string, k: string) => {
+          const parts = v.split(redacted);
+          return parts.flatMap((p, j) => [
+            ...marked(p, q, `${k}-${j}`),
+            j < parts.length - 1 ? (
+              <span key={`${k}-r${j}`} className="text-warning-foreground">
+                {redacted}
+              </span>
+            ) : null,
+          ]);
+        };
+        return (
+          <span key={i}>
+            {m ? (
+              <>
+                {m[1]}
+                <span className="text-primary">{marked(m[2], q, `${i}k`)}</span>
+                {m[3]}
+                {value(m[4], `${i}v`)}
+              </>
+            ) : (
+              value(line, `${i}l`)
+            )}
+            {i < lines.length - 1 ? "\n" : null}
+          </span>
+        );
+      })}
+    </>
+  );
 }
 
 function Sections({ yaml }: { yaml: string }) {
   const { t } = useUI();
   const f = useFormat();
   const [q, setQ] = useState("");
-  const [showOff, setShowOff] = useState(false);
-  const all = useMemo(() => sectionsOf(yaml, !showOff), [yaml, showOff]);
+  const all = useMemo(() => sectionsOf(yaml), [yaml]);
   const secrets = redactedCount(yaml);
-  const shown = all
-    .map((s) => ({ ...s, groups: s.groups.map((g) => ({ ...g, facts: g.facts.filter((f) => factMatches(f, q)) })).filter((g) => g.facts.length > 0 || (q && g.title?.toLowerCase().includes(q.toLowerCase()))) }))
-    .filter((s) => !q || s.groups.length > 0);
+  const label = (id: string) => t(`admin.ops.set.section.${id}`);
+  const needle = q.trim().toLowerCase();
+  const shown = needle ? all.filter((s) => s.yaml.toLowerCase().includes(needle) || label(s.id).toLowerCase().includes(needle)) : all;
   return (
-    <div className="gh-admin-ops-settings">
-      <SectionNav label={t("admin.ops.set.sections")} sections={shown.map((s) => ({ id: `set-${s.id}`, label: sectionLabel(t, s.id) }))} />
-      <div className="gh-admin-ops-settings-main">
+    <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-[11.5rem_minmax(0,1fr)]">
+      <SectionNav label={t("admin.ops.set.sections")} sections={shown.map((s) => ({ id: `set-${s.id}`, label: label(s.id) }))} />
+      <div className="flex min-w-0 flex-col gap-4">
         <ListToolbar
           search={{ label: t("admin.ops.set.search"), placeholder: t("admin.ops.set.search_placeholder"), value: q, onChange: setQ }}
-          count={all.length}
+          count={needle ? shown.length : all.length}
           noun="sections"
           note={secrets ? f.count(secrets, "secrets_redacted") : undefined}
         >
-          <Checkbox label={t("admin.ops.set.show_off")} checked={showOff} onChange={setShowOff} />
           <CopyYaml yaml={yaml} />
         </ListToolbar>
         {shown.length === 0 && <EmptyState title={t("admin.ops.set.no_match")} action={<Button onClick={() => setQ("")}>{t("admin.ops.set.clear_search")}</Button>} />}
         {shown.map((s) => (
-          <Panel key={s.id} id={`set-${s.id}`} title={sectionLabel(t, s.id)} note={s.keys.length <= 3 ? <code>{s.keys.map((k) => k + ":").join(" ")}</code> : undefined}>
+          <Panel
+            key={s.id}
+            id={`set-${s.id}`}
+            title={label(s.id)}
+            note={s.keys.length <= 3 ? <code className="font-mono text-xs">{s.keys.map((k) => k + ":").join(" ")}</code> : undefined}
+          >
             {(s.id === "clients" || s.id === "resources") && (
-              <p className="gh-admin-ops-note">
+              <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-info px-3 py-2 text-[0.8125rem] text-info-foreground">
                 <Icon name="info" size={16} />
-                {t(s.id === "clients" ? "admin.ops.set.clients_note" : "admin.ops.set.resources_note")}
-                <a href={link(s.id)}>{t(s.id === "clients" ? "admin.ops.set.open_clients" : "admin.ops.set.open_resources")}</a>
+                <span>{t(s.id === "clients" ? "admin.ops.set.clients_note" : "admin.ops.set.resources_note")}</span>
+                <a href={link(s.id)} className="font-semibold text-info-foreground">
+                  {t(s.id === "clients" ? "admin.ops.set.open_clients" : "admin.ops.set.open_resources")}
+                </a>
               </p>
             )}
-            {s.groups.length === 0 && <p className="gh-admin-muted">{t("admin.ops.set.all_default")}</p>}
-            {s.groups.map((g) => (
-              <div key={g.key} className="gh-admin-ops-item">
-                {g.title && <h3>{g.title}</h3>}
-                <div className="gh-admin-ops-facts">
-                  <Facts items={g.facts.map((f) => ({ label: f.path, value: f.secret ? <Badge tone="neutral">{t("admin.ops.set.redacted")}</Badge> : f.value }))} />
-                </div>
-              </div>
-            ))}
-            <details className="gh-admin-ops-yaml">
-              <summary>{t("admin.ops.set.show_yaml")}</summary>
-              <pre className="gh-admin-code">{s.yaml}</pre>
-            </details>
+            <CodeBlock label={t("admin.ops.set.yaml_of", { section: label(s.id) })}>
+              <YamlText yaml={s.yaml} q={needle} />
+            </CodeBlock>
           </Panel>
         ))}
       </div>
