@@ -51,7 +51,7 @@ func (s *Server) accountChange(w http.ResponseWriter, r *http.Request, recent bo
 // be someone else's pre-registration of the address, and the owner's password reset would
 // have to remove whatever was added (see apiSetPassword).
 //
-// Without SMTP no address can be confirmed, and no reset link can reach anyone (admins hand
+// Without email no address can be confirmed, and no reset link can reach anyone (admins hand
 // them out), so the rule doesn't apply.
 func (s *Server) confirmedForNewSignIn(w http.ResponseWriter, u *store.User) bool {
 	if s.mailer != nil && u.Email != "" && !u.EmailVerified {
@@ -313,7 +313,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		ok := checkPasswordHeld(hash, body.Current)
 		release()
 		if !ok {
-			s.failed(r, user, store.ThrottlePassword)
+			s.wrongPassword(r, user)
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return
 		}

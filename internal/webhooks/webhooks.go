@@ -144,7 +144,7 @@ var notSent = []string{
 	"mail_failed", "mail_dropped", "sms_sent", "sms_failed", "sms_dropped",
 	"backchannel_logout_delivered", "backchannel_logout_failed", "ciba_ping_delivered", "ciba_ping_failed",
 	"email_code_sent", "email_change_requested", "password_reset_link",
-	"saml_assertion_issued",
+	"saml_assertion_issued", "wrong_password_notified",
 }
 
 // AuditEvents are the names of every audit event Gatehouse writes (those sent to webhooks

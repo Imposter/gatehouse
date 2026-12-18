@@ -344,15 +344,20 @@ func subtleEqual(a, b []byte) bool { return subtle.ConstantTimeCompare(a, b) == 
 type Local struct {
 	Enabled *bool `yaml:"enabled"` // default true
 	// Signup: "invite" (only admins create accounts: CLI or admin API), "domains" (anyone
-	// with a verified address at signup_domains; needs smtp), or "open".
+	// with a verified address at signup_domains; needs email), or "open".
 	Signup        string   `yaml:"signup"`
 	SignupDomains []string `yaml:"signup_domains"`
 	// RequireVerifiedEmail refuses password sign-in until the address is verified.
-	// Default: true when smtp is configured.
+	// Default: true when email is configured.
 	RequireVerifiedEmail *bool    `yaml:"require_verified_email"`
 	PasswordMinLength    int      `yaml:"password_min_length"` // default 10
 	MaxFailedLogins      int      `yaml:"max_failed_logins"`   // default 5
 	Lockout              Duration `yaml:"lockout"`             // default 15m
+	// NotifyUser emails the owner when guessing trips the account's throttle: password
+	// sign-in from new networks is paused, or a day's wrong passwords reach the alert
+	// level. Default true. (A wrong second-factor code always emails: whoever enters one
+	// has the password.)
+	NotifyUser *bool `yaml:"notify_user"`
 	// LinkTTL is how long email links (verify, reset, invite) work. Default 24h; invites 7d.
 	LinkTTL Duration `yaml:"link_ttl"`
 	// ResetTTL is how long a forgot-password link works. Default 1h.
@@ -362,6 +367,9 @@ type Local struct {
 	EmailCode EmailCode `yaml:"email_code"`
 	MagicLink MagicLink `yaml:"magic_link"`
 }
+
+// Notify says whether the owner is emailed when guessing trips the account's throttle.
+func (l *Local) Notify() bool { return l.NotifyUser == nil || *l.NotifyUser }
 
 // Passkeys are WebAuthn credentials: a sign-in method on their own and a second factor.
 type Passkeys struct {
@@ -391,6 +399,45 @@ type SMTP struct {
 }
 
 func (s *SMTP) Enabled() bool { return s.Host != "" }
+
+// SendGrid sends the account emails through Twilio SendGrid's Mail Send API instead of
+// SMTP. (SendGrid's SMTP relay works with smtp: too: host smtp.sendgrid.net, username
+// apikey, the API key as the password.)
+type SendGrid struct {
+	// APIKey (or APIKeyFile) is a key with the Mail Send permission.
+	APIKey     string `yaml:"api_key"`
+	APIKeyFile string `yaml:"api_key_file"`
+	// From is the sender, a verified sender or an address on an authenticated domain.
+	From string `yaml:"from"`
+	// Region is "global" (default: api.sendgrid.com) or "eu" (api.eu.sendgrid.com, for
+	// an EU-pinned subuser).
+	Region string `yaml:"region"`
+	// Timeout bounds one call to the API. Default 10s, at most 1m.
+	Timeout Duration `yaml:"timeout"`
+}
+
+func (s *SendGrid) Enabled() bool { return s.APIKey != "" || s.APIKeyFile != "" }
+
+// TwilioEmail sends the account emails through the Twilio Email API
+// (https://comms.twilio.com/v1/Emails) instead of SMTP.
+type TwilioEmail struct {
+	// APIKeySID and APIKeySecret (or APIKeySecretFile) sign each request (HTTP Basic). An
+	// API key (SK...) and its secret, or the account SID (AC...) and its auth token.
+	APIKeySID        string `yaml:"api_key_sid"`
+	APIKeySecret     string `yaml:"api_key_secret"`
+	APIKeySecretFile string `yaml:"api_key_secret_file"`
+	// From is the sender, with a display name, on a domain verified in the Twilio Console.
+	From string `yaml:"from"`
+	// Timeout bounds one call to the API. Default 10s, at most 1m.
+	Timeout Duration `yaml:"timeout"`
+}
+
+func (t *TwilioEmail) Enabled() bool { return t.APIKeySID != "" }
+
+// MailEnabled reports whether Gatehouse can send email (smtp, sendgrid or twilio_email).
+func (c *Config) MailEnabled() bool {
+	return c.SMTP.Enabled() || c.SendGrid.Enabled() || c.TwilioEmail.Enabled()
+}
 
 // Redis is optional state shared by several instances: the request rate limits, the hourly
 // email allowances and the once-per-period security notices, which are otherwise counted in
@@ -431,6 +478,8 @@ type Config struct {
 	Passkeys       Passkeys      `yaml:"passkeys"`
 	Account        Account       `yaml:"account"`
 	SMTP           SMTP          `yaml:"smtp"`
+	SendGrid       SendGrid      `yaml:"sendgrid"`
+	TwilioEmail    TwilioEmail   `yaml:"twilio_email"`
 	MTLS           MTLS          `yaml:"mtls"`
 	Redis          Redis         `yaml:"redis"`
 	PAR            PAR           `yaml:"par"`
