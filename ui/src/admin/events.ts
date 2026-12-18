@@ -70,7 +70,7 @@ export function eventTone(name: string): EventTone {
 
 // First match wins: [group, exact names or prefixes ending in "_"].
 const groupRules: [EventGroup, string[]][] = [
-  ["signin", ["login", "login_", "logout", "signup", "step_up", "many_failed_logins", "captcha_failed", "account_locked", "account_locked_out", "account_unlocked", "second_factor_locked", "terms_accepted", "session_revoked", "sessions_revoked"]],
+  ["signin", ["login", "login_", "logout", "signup", "step_up", "many_failed_logins", "wrong_password_notified", "captcha_failed", "account_locked", "account_locked_out", "account_unlocked", "second_factor_locked", "terms_accepted", "session_revoked", "sessions_revoked"]],
   ["mfa", ["mfa_", "passkey_", "recovery_code", "recovery_codes_", "phone_"]],
   ["users", ["user_", "account_", "profile_", "attributes_", "email_", "password_", "required_actions_", "identity_", "impersonation_"]],
   ["access", ["group_", "org_", "role_assigned", "role_unassigned"]],

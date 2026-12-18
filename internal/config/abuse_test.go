@@ -21,6 +21,9 @@ func TestPasswordsAndLockout(t *testing.T) {
 	if c.Lockout.Enabled() || !c.Lockout.Notify() {
 		t.Errorf("lockout defaults: %+v", c.Lockout)
 	}
+	if a := c.WrongPasswordAlerts; a.Enabled || a.Every.D() != time.Hour {
+		t.Errorf("wrong password alert defaults: %+v", a)
+	}
 	// The legacy local.password_min_length still sets the minimum.
 	c, err = Parse([]byte(base+"local: {password_min_length: 14}\n"), t.TempDir())
 	if err != nil || c.Passwords.MinLength != 14 {
@@ -45,6 +48,8 @@ func TestPasswordsAndLockout(t *testing.T) {
 		"lockout tiny":      "lockout: {max_failures: 5, window: 1s}\n",
 		"unknown password":  "passwords: {composition: true}\n",
 		"lockout negative":  "lockout: {max_failures: -1}\n",
+		"alerts too often":  "wrong_password_alerts: {enabled: true, every: 1m}\n",
+		"alerts too rarely": "wrong_password_alerts: {enabled: true, every: 48h}\n",
 		"breach slow":       "passwords: {breach_check: {enabled: true, timeout: 1m}}\n",
 	} {
 		if _, err := Parse([]byte(base+raw), t.TempDir()); err == nil {

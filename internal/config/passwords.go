@@ -72,6 +72,17 @@ type Lockout struct {
 	NotifyUser *bool `yaml:"notify_user"`
 }
 
+// WrongPasswordAlerts emails an account's owner when a wrong password is entered for it, so
+// they hear of a guess long before it adds up to a lockout or the day's many-failures alert.
+// Off by default: a typo of the owner's own is a wrong password too.
+type WrongPasswordAlerts struct {
+	// Enabled turns the emails on. Default false.
+	Enabled bool `yaml:"enabled"`
+	// Every is the least time between two emails to one account: whoever is guessing can't
+	// use them to fill the owner's inbox. Default 1h; between 5m and 24h.
+	Every Duration `yaml:"every"`
+}
+
 // Enabled says whether accounts are locked after failures.
 func (l *Lockout) Enabled() bool { return l.MaxFailures > 0 }
 
@@ -116,6 +127,12 @@ func (c *Config) finishPasswords() error {
 	}
 	if b.Timeout.D() > 30*time.Second {
 		return errors.New("passwords.breach_check.timeout must be at most 30s")
+	}
+
+	a := &c.WrongPasswordAlerts
+	def(&a.Every, Duration(time.Hour))
+	if a.Every.D() < 5*time.Minute || a.Every.D() > 24*time.Hour {
+		return errors.New("wrong_password_alerts.every must be between 5m and 24h")
 	}
 
 	l := &c.Lockout

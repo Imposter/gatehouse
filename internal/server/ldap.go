@@ -474,7 +474,7 @@ func (s *Server) directoryPassword(w http.ResponseWriter, r *http.Request, ix *s
 		if existing != nil {
 			ev.UserID = existing.ID
 			if reason == "password" {
-				s.failed(r, existing, store.ThrottlePassword)
+				s.wrongPassword(r, existing)
 			}
 		}
 		s.audit(r, ev)
