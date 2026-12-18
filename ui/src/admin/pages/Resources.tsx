@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useUI } from "../../App";
 import type { ResourceEntity, ResourceSpec } from "../api/apps";
-import { useConsole, usePage, useRoute } from "../context";
+import { usePage, useRoute } from "../context";
 import { link } from "../route";
 import {
   activeTab,
@@ -50,10 +50,13 @@ import {
   ToggleRows,
   useApps,
   useCanEdit,
+  useEditableSource,
+  useFileWrites,
   useChangedBy,
   useEntityList,
   useProblemSummary,
   useProblemText,
+  useWhereChangesGo,
 } from "./appsShared";
 
 // Resources (protected APIs): a list, and one resource's typed form with its JSON in the
@@ -64,7 +67,8 @@ export function Resources() {
   const apps = useApps();
   const canEdit = useCanEdit();
   const summary = useProblemSummary();
-  const { session } = useConsole();
+  const whereChangesGo = useWhereChangesGo();
+  const fileWrites = useFileWrites();
   usePage({ title: t("admin.nav.resources"), crumbs: [{ label: t("admin.nav.group.applications") }, { label: t("admin.nav.resources") }] });
   const { all, list, filters, setFilters, counts } = useEntityList("resources", apps.resources, (r: ResourceEntity) => ({ id: r.name, name: r.spec.name, source: r.source, problem: r.problem }));
   const cols: Column<ResourceEntity>[] = [
@@ -104,7 +108,7 @@ export function Resources() {
     <>
       <PageHeader
         title={t("admin.nav.resources")}
-        subtitle={t(session.runtime_config ? "admin.apps.runtime_on" : "admin.apps.runtime_off")}
+        subtitle={t(whereChangesGo)}
         actions={
           canEdit && (
             <ButtonLink variant="primary" icon="plus" href={link("resources", NEW)}>
@@ -152,7 +156,7 @@ export function Resources() {
         )}
       </Panel>
       <Pager {...list.pager} />
-      {counts.config > 0 && <AppsNote>{t("admin.apps.config_list_note")}</AppsNote>}
+      {counts.config > 0 && !fileWrites && <AppsNote>{t("admin.apps.config_list_note")}</AppsNote>}
     </>
   );
 }
@@ -188,7 +192,8 @@ function ResourceForm({ id, entity, reload, groups }: { id: string; entity?: Res
   const changedBy = useChangedBy();
   const canEdit = useCanEdit();
   const create = !entity;
-  const readOnly = !canEdit || entity?.source === "config";
+  const editableSource = useEditableSource();
+  const readOnly = !canEdit || (entity !== undefined && !editableSource(entity.source));
   const original = useMemo<ResourceSpec>(() => entity?.spec ?? { url: "", name: "", access: { any_user: true } }, [entity]);
   const [draft, setDraft] = useState<ResourceSpec>(original);
   const [jsonOK, setJsonOK] = useState(true);

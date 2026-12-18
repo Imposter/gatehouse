@@ -401,6 +401,14 @@ func entityEvent(kind, what string) string { return kind + "_" + what }
 // client_secret_basic or _post gets a secret, as does a resource with introspection: made
 // here and returned this once.
 func (s *Server) PutEntity(ctx context.Context, kind, name string, raw []byte, create bool, by string) (*EntityChange, error) {
+	if !kindOK(kind) {
+		return nil, store.ErrNotFound
+	}
+	if file, err := s.toFile(ctx, kind, name, create); err != nil {
+		return nil, err
+	} else if file {
+		return s.putFileEntity(ctx, kind, name, raw, create, by)
+	}
 	if !s.base.RuntimeEnabled() {
 		return nil, refused(http.StatusForbidden, "runtime_config_disabled", "admin.runtime_config is false: change the config file")
 	}
@@ -462,6 +470,14 @@ func (s *Server) PutEntity(ctx context.Context, kind, name string, raw []byte, c
 // RotateEntitySecret gives a runtime-defined client (or resource's introspection) a new
 // secret, returned this once. The old one stops working at once.
 func (s *Server) RotateEntitySecret(ctx context.Context, kind, name, by string) (*EntityChange, error) {
+	if !kindOK(kind) {
+		return nil, store.ErrNotFound
+	}
+	if file, err := s.toFile(ctx, kind, name, false); err != nil {
+		return nil, err
+	} else if file {
+		return s.rotateFileSecret(ctx, kind, entityName(kind, name), by)
+	}
 	if !s.base.RuntimeEnabled() {
 		return nil, refused(http.StatusForbidden, "runtime_config_disabled", "admin.runtime_config is false: change the config file")
 	}
@@ -496,6 +512,14 @@ func (s *Server) RotateEntitySecret(ctx context.Context, kind, name, by string) 
 
 // DeleteEntity removes a runtime-defined entity, unless another one depends on it.
 func (s *Server) DeleteEntity(ctx context.Context, kind, name, by string) error {
+	if !kindOK(kind) {
+		return store.ErrNotFound
+	}
+	if file, err := s.toFile(ctx, kind, name, false); err != nil {
+		return err
+	} else if file {
+		return s.deleteFileEntity(ctx, kind, entityName(kind, name), by)
+	}
 	if !s.base.RuntimeEnabled() {
 		return refused(http.StatusForbidden, "runtime_config_disabled", "admin.runtime_config is false: change the config file")
 	}

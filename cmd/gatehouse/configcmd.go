@@ -18,6 +18,7 @@ const configUsage = `usage: gatehouse config get PATH
        gatehouse config set-secret PATH             reads the secret from standard input
        gatehouse config append PATH VALUE
        gatehouse config unset PATH
+       gatehouse config adopt [--dry-run]           move the database's clients, resources and roles into the file
 
 PATH names a place in the file: local.signup, clients[client_id=notes].name,
 upstreams[0].scopes, roles["app.admin"].description.`
@@ -33,8 +34,18 @@ func configCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs.SetOutput(io.Discard)
 	path := configFlag(fs)
 	asString := fs.Bool("string", false, "set VALUE as a string, not YAML")
+	dryRun := fs.Bool("dry-run", false, "adopt: print the file as it would be, and change nothing")
 	if err := parseArgs(fs, args[1:]); err != nil {
 		return err
+	}
+	if sub == "adopt" {
+		if fs.NArg() != 0 || *asString {
+			return errors.New(configUsage)
+		}
+		return adopt(*path, *dryRun, stdout, stderr)
+	}
+	if *dryRun {
+		return errors.New("--dry-run goes with adopt")
 	}
 	want := map[string]int{"get": 1, "set": 2, "set-secret": 1, "append": 2, "unset": 1}
 	n, ok := want[sub]

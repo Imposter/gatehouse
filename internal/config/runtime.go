@@ -62,6 +62,16 @@ var ErrDefinedInConfig = errors.New("is defined in the config file: change it th
 // runtimeNames are the names of a snapshot's runtime entities, by kind.
 type runtimeNames map[string]map[string]bool
 
+// RuntimeChosen reports whether admin.runtime_config is set to true, not just left unset:
+// then new clients, resources and roles go in the database even where the server can edit
+// its config file.
+func (c *Config) RuntimeChosen() bool {
+	if c.Admin.RuntimeConfig != nil {
+		return *c.Admin.RuntimeConfig
+	}
+	return c.serverAdmin != nil && c.serverAdmin.RuntimeConfig != nil && *c.serverAdmin.RuntimeConfig
+}
+
 // RuntimeEnabled reports whether clients, resources and roles may be managed at run time
 // (admin.runtime_config, default true).
 func (c *Config) RuntimeEnabled() bool {

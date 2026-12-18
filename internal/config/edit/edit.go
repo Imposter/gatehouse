@@ -341,3 +341,28 @@ func keepComments(old, nn *yaml.Node) {
 		nn.FootComment = old.FootComment
 	}
 }
+
+// Value parses YAML or JSON into a node to Set or Append, in block style: JSON's braces,
+// brackets and quotes become the file's usual layout.
+func Value(src []byte) (*yaml.Node, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(src, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 {
+		return nil, errors.New("empty value")
+	}
+	var block func(*yaml.Node)
+	block = func(n *yaml.Node) {
+		n.Style &^= yaml.FlowStyle
+		if n.Kind == yaml.ScalarNode {
+			// The encoder quotes a string only where it would read as something else.
+			n.Style &^= yaml.DoubleQuotedStyle | yaml.SingleQuotedStyle
+		}
+		for _, c := range n.Content {
+			block(c)
+		}
+	}
+	block(doc.Content[0])
+	return doc.Content[0], nil
+}
