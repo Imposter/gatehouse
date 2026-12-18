@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -94,10 +95,47 @@ var envOnly = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
 const redactedValue = "[redacted]"
 
 // isSecretKey is a setting whose value is a secret. A _file is the path of one, and a
-// hash isn't one; both are shown.
+// hash isn't one; both are shown. So is a key whose value is never text (a number, a switch,
+// a section: password_min_length, scim.local_passwords, passwords).
 func isSecretKey(k string) bool {
-	return secretKey.MatchString(k) && !strings.HasSuffix(k, "_file")
+	return secretKey.MatchString(k) && !strings.HasSuffix(k, "_file") && !nonTextKeys()[k]
 }
+
+// nonTextKeys are the keys of the config types whose values are never text (nor a list of
+// text, nor any YAML), wherever they are.
+var nonTextKeys = sync.OnceValue(func() map[string]bool {
+	kinds := map[string][]string{}
+	var walk func(f config.Field)
+	walk = func(f config.Field) {
+		if f.Name != "" {
+			k := f.Kind
+			if f.Kind == config.KindList && f.Item != nil {
+				k = "list of " + f.Item.Kind
+			}
+			kinds[f.Name] = append(kinds[f.Name], k)
+		}
+		for _, c := range f.Fields {
+			walk(c)
+		}
+		if f.Item != nil {
+			walk(*f.Item)
+		}
+		if f.Value != nil {
+			walk(*f.Value)
+		}
+	}
+	for _, f := range config.Schema(nil) {
+		walk(f)
+	}
+	out := map[string]bool{}
+	for name, ks := range kinds {
+		text := slices.ContainsFunc(ks, func(k string) bool {
+			return k == config.KindString || k == config.KindAny || k == "list of "+config.KindString || k == "list of "+config.KindAny || k == config.KindMap
+		})
+		out[name] = !text
+	}
+	return out
+})
 
 // redactFile redacts the config file's own text: secrets, but not ${NAME} references or
 // paths to files.
@@ -260,6 +298,17 @@ func (s *Server) adminSettings(w http.ResponseWriter, r *http.Request) {
 		out.Settings = append(out.Settings, v)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// settingsSchema is the shape of every top-level setting, from the config types: what the
+// console's forms are made from.
+type settingsSchema struct {
+	Settings []config.Field `json:"settings"`
+}
+
+// adminSettingsSchema answers the settings' shapes.
+func (s *Server) adminSettingsSchema(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, settingsSchema{Settings: config.Schema(isSecretKey)})
 }
 
 func hasAnchors(n *yaml.Node) bool {
