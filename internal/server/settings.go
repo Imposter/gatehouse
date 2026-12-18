@@ -397,7 +397,94 @@ func (s *Server) planSetting(c settingChange) (*edit.Doc, []byte, string, error)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	return d, before, edit.Diff(filepath.Base(s.configFile), before, after, 3), nil
+	return d, before, edit.Diff(filepath.Base(s.configFile), redactText(before), redactText(after), 3), nil
+}
+
+// redactText is the config file's text with its secrets redacted where they stand (as
+// redactFile redacts the document), every other line as it is: for a diff that shows no
+// secret, in its context lines either. Text it can't read is left out whole.
+func redactText(raw []byte) []byte {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return []byte("[redacted]\n")
+	}
+	lines := strings.SplitAfter(string(raw), "\n")
+	at := func(n *yaml.Node) (int, int, bool) { // the line and byte where a scalar starts
+		l, c := n.Line-1, n.Column-1
+		if l < 0 || l >= len(lines) || c < 0 || c > len(lines[l]) {
+			return 0, 0, false
+		}
+		return l, c, true
+	}
+	// put replaces a scalar's text with v: a block scalar's lines, or its text on its line.
+	put := func(n *yaml.Node, v string) {
+		l, c, ok := at(n)
+		if !ok {
+			return
+		}
+		line := lines[l]
+		if n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+			lines[l] = line[:c] + v + "\n"
+			// The block's own lines are those after it, indented more than its key.
+			key := len(line) - len(strings.TrimLeft(line, " -"))
+			for i := l + 1; i < len(lines); i++ {
+				t := strings.TrimRight(lines[i], "\n")
+				if strings.TrimSpace(t) != "" && len(t)-len(strings.TrimLeft(t, " ")) <= key {
+					break
+				}
+				lines[i] = ""
+			}
+			return
+		}
+		end := len(strings.TrimRight(line, "\n"))
+		rest := line[c:end]
+		switch {
+		case strings.HasPrefix(rest, "'") || strings.HasPrefix(rest, `"`):
+			q := rest[0]
+			for i := 1; i < len(rest); i++ {
+				if q == '"' && rest[i] == '\\' {
+					i++
+					continue
+				}
+				if rest[i] == q {
+					if q == '\'' && i+1 < len(rest) && rest[i+1] == '\'' {
+						i++
+						continue
+					}
+					end = c + i + 1
+					break
+				}
+			}
+		case strings.HasPrefix(rest, n.Value):
+			end = c + len(n.Value)
+		}
+		lines[l] = line[:c] + v + line[end:]
+	}
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				k, v := n.Content[i], n.Content[i+1]
+				if v.Kind == yaml.ScalarNode && v.Value != "" && isSecretKey(k.Value) && !envOnly.MatchString(v.Value) && !strings.HasPrefix(v.Value, "sha256:") {
+					put(v, redactedValue)
+					continue
+				}
+				walk(v)
+			}
+			return
+		}
+		if n.Kind == yaml.ScalarNode && strings.Contains(n.Value, "://") {
+			if r := redactUserinfo(n.Value); r != n.Value {
+				put(n, r)
+			}
+			return
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(&doc)
+	return []byte(strings.Join(lines, ""))
 }
 
 // restoreSecrets puts back the values shown as [redacted] (the file's own, at the same

@@ -247,3 +247,24 @@ func TestSettingsNotSecrets(t *testing.T) {
 		}
 	}
 }
+
+// The file's secrets aren't shown in a diff, in its context lines either.
+func TestRedactText(t *testing.T) {
+	src := "smtp:\n  host: mail.example.com\n  password: hunter2-not-real   # the relay's\n" +
+		"sendgrid: {api_key: 'abc''xyz', from: a@example.com}\n" +
+		"upstreams:\n  - id: x\n    client_secret: \"q\\\"z\"\n    client_secret_file: secrets/x\n" +
+		"database: postgres://gh:pw-not-real@db/gh\n" +
+		"admin:\n  token_hash: sha256:00\n  key: ${ADMIN_KEY}\n" +
+		"signing:\n  private_key: |\n    line one\n    line two\n  default: ES256\n"
+	got := string(redactText([]byte(src)))
+	for _, leak := range []string{"hunter2", "abc", "xyz", `q\"z`, "pw-not-real", "line one", "line two"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%q shown:\n%s", leak, got)
+		}
+	}
+	for _, kept := range []string{"# the relay's", "from: a@example.com", "client_secret_file: secrets/x", "sha256:00", "${ADMIN_KEY}", "default: ES256", "mail.example.com", "postgres://gh:redacted@db/gh"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("%q not kept:\n%s", kept, got)
+		}
+	}
+}
