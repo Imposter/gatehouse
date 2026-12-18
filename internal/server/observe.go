@@ -267,11 +267,13 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 // RegisterMetrics adds the instruments observed at each collection (a scrape, or an OTLP
 // export) to m: each realm's outbox queues (how many wait, and the oldest's age), the
 // database connection pool (the realms share one), and whether the database and Redis
-// answer.
-func RegisterMetrics(m *metrics.Metrics, realms ...*Server) error {
+// answer. unregister removes them again, for a configuration reload that replaces the
+// realms' servers.
+func RegisterMetrics(m *metrics.Metrics, realms ...*Server) (unregister func() error, err error) {
+	none := func() error { return nil }
 	meter := m.Meter()
 	if meter == nil || len(realms) == 0 {
-		return nil
+		return none, nil
 	}
 	var errs []error
 	gauge := func(name, desc, unit string) metric.Float64ObservableGauge {
@@ -294,10 +296,10 @@ func RegisterMetrics(m *metrics.Metrics, realms ...*Server) error {
 	waits := counter("db.client.connection.wait_count", "Times a statement waited for a free connection.", "{wait}")
 	waited := counter("db.client.connection.wait_time", "Total time statements waited for a free connection.", "s")
 	if err := errors.Join(errs...); err != nil {
-		return err
+		return none, err
 	}
 	pool := metric.WithAttributes(attribute.String("db.client.connection.pool.name", "gatehouse"))
-	_, err := meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
+	reg, err := meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		now := time.Now().Unix()
@@ -342,7 +344,10 @@ func RegisterMetrics(m *metrics.Metrics, realms ...*Server) error {
 		}
 		return nil
 	}, pending, age, dbUp, redisUp, conns, maxConns, waits, waited)
-	return err
+	if err != nil {
+		return none, err
+	}
+	return reg.Unregister, nil
 }
 
 // ReadyHandler answers /readyz for the metrics listener.

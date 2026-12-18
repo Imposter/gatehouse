@@ -456,7 +456,7 @@ func TestMetricsListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := newHandler(cfg, st, slog.New(slog.DiscardHandler), m, nil)
+	h, _, err := newHandler(cfg, st, slog.New(slog.DiscardHandler), m, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

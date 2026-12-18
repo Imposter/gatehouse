@@ -40,7 +40,23 @@ gatehouse config unset 'roles["app.admin"]'
   changed: change it where it comes from. A new value can't contain `${`.
 - Each save keeps the file's earlier version beside it (`gatehouse.yaml.bak-<time>`, the newest
   five), and fails if the file changed since it was read.
-- A running server reads the change when it restarts.
+- A running server applies the change within seconds: see [Reloading](#reloading).
+
+## Reloading
+
+A running server watches its config file and applies a change within a couple of seconds,
+without a restart. `kill -HUP <pid>` (or `docker kill --signal HUP`) applies it at once, and
+also rereads the files that secrets come from (`*_file`), which the watcher doesn't look at.
+
+- If the changed file doesn't load, the error is logged and the running configuration stays.
+  Run `gatehouse check-config` to see the error.
+- `listen`, `data_dir`, `database`, `secret_key_file`, `metrics` and `telemetry` need a restart.
+  A change to one of them is logged, and nothing in that change is applied until the restart.
+- Everything else is applied, including adding and removing realms. Requests already in progress
+  finish on the old configuration.
+- Without [Redis](#redis), the rate-limit and captcha counters start again from zero after a
+  reload, as they do after a restart.
+- With several instances, each one watches its own copy of the file.
 
 ## Issuer, listen, data
 
