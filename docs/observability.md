@@ -113,6 +113,7 @@ Without it an event names a user only by their Gatehouse ID (their `sub`).
 | `client.created`, `client.updated`, `client.deleted`, `client.secret_rotated` | the `client_*` events of [runtime clients](admin.md#clients-resources-and-roles) |
 | `resource.created`, `resource.updated`, `resource.deleted`, `resource.secret_rotated` | the `resource_*` events |
 | `role.created`, `role.updated`, `role.deleted` | `role_created`, `role_updated`, `role_deleted` (runtime roles) |
+| `config.settings_changed` | `settings_changed`: a setting changed in the config file from the [admin console](admin.md#settings) |
 | `impersonation.started`, `impersonation.ended`, `impersonation.token_issued` | the `impersonation_*` events ([impersonation](admin.md#impersonation)) |
 | `device.approved`, `device.denied` | `device_approved`, `device_denied` |
 | `ciba.approved`, `ciba.denied` | `ciba_approved`, `ciba_denied` |

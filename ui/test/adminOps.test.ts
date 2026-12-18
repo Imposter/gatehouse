@@ -14,7 +14,11 @@ import {
   noAuditFilters,
   parseYaml,
   redactedCount,
+  diffLineKind,
   sectionOfKey,
+  settingOrigin,
+  settingTarget,
+  settingText,
   topLevelBlocks,
 } from "../src/admin/opsMath.ts";
 
@@ -158,4 +162,26 @@ test("webhook event types take their audit event's label", () => {
   assert.deepEqual(describeSubscription(["login.succeeded", "login.failed", "user.created"], t, known), { all: false, groups: ["signin"], types: ["User created"], count: 3 });
   // Without the catalog of types, each is listed.
   assert.deepEqual(describeSubscription(["login.failed", "login.succeeded"], t).types, ["Sign-in failed", "Signed in"]);
+});
+
+test("editable settings: origin, target, text, diff lines", () => {
+  assert.equal(settingOrigin({ source: "default", scope: "shared" }, true), "default");
+  assert.equal(settingOrigin({ source: "realm", scope: "shared" }, true), "realm");
+  assert.equal(settingOrigin({ source: "top", scope: "shared" }, true), "inherited");
+  assert.equal(settingOrigin({ source: "top", scope: "server" }, true), "server");
+  assert.equal(settingOrigin({ source: "top", scope: "shared" }, false), "file");
+
+  assert.deepEqual(settingTarget({ source: "top", scope: "shared" }, false), { at: "top", choose: false });
+  assert.deepEqual(settingTarget({ source: "top", scope: "server" }, true), { at: "top", choose: false });
+  assert.deepEqual(settingTarget({ source: "default", scope: "realm" }, true), { at: "realm", choose: false });
+  assert.deepEqual(settingTarget({ source: "top", scope: "shared" }, true), { at: "top", choose: true });
+  assert.deepEqual(settingTarget({ source: "default", scope: "shared" }, true), { at: "realm", choose: true });
+
+  assert.equal(settingText({ realm_yaml: "a: 1\n", top_yaml: "a: 2\n" }, "realm"), "a: 1\n");
+  assert.equal(settingText({ top_yaml: "a: 2\n" }, "realm"), "");
+
+  assert.deepEqual(
+    ["--- f", "+++ f (edited)", "@@ -1 +1 @@", "+a", "-b", " c"].map(diffLineKind),
+    ["file", "file", "hunk", "add", "remove", "context"],
+  );
 });

@@ -112,7 +112,9 @@ of two ways, and the same handlers serve both:
 | `GET /admin/api/v1/audit/events` | V | Every audit event name Gatehouse writes, sorted, for a picker: `{"events": [{"name", "webhook_type"}]}` (`webhook_type` is the [webhook](observability.md#webhooks) event it is sent as, or `""`). |
 | `GET /admin/api/v1/attributes` | V | The realm's [attribute definitions](configuration.md#custom-user-attributes): `{"attributes": [{"name", "type", "label", "description", "user_editable", "required_at_signup", "pattern", "max_length", "max_items"}]}` (`type` is `string`, `bool`, `int` or `string_list`). |
 | `GET /admin/api/v1/stats` | V | The dashboard: `counts` (users, disabled users, live sessions and grants, groups, organizations), how many clients, resources and roles, the outboxes' backlog, each webhook's pending and failed deliveries, the latest audit events, runtime definitions left out (`problems`), and from the audit log over the last 24 hours `logins_24h` (completed sign-ins; each starts a session), `active_users_24h` (the users who signed in) and `failed_logins_24h` ([shape](#dashboard)). |
-| `GET /admin/api/v1/settings` | V | `{"realm", "yaml"}`: the configuration as loaded, with every secret, hash, key and password replaced by `[redacted]`. |
+| `GET /admin/api/v1/settings` | V | The realm's settings, one per top-level key ([shape](#settings)), and `yaml`: the configuration as loaded, with every secret, hash, key and password replaced by `[redacted]`. |
+| `POST /admin/api/v1/settings/preview` | A, fresh | `{"key", "at", "yaml", "hash"}`: what a change would do to the config file, without making it. `200 {"diff", "problem", "restart"}`: a unified diff (empty: the file stays as it is), why the server wouldn't load the file with it (if it wouldn't), and whether the setting waits for a restart. Refused as `PUT` refuses. |
+| `PUT /admin/api/v1/settings` | A, fresh | The same body: make the change. The file is saved (with a backup, as `gatehouse config` saves it) and reloaded at once, unless the setting needs a restart. `200 {"changed", "hash", "restart_required"}`. `409 stale` when the file changed since `hash` was read; `400 invalid_definition` (the server wouldn't load it), `invalid_yaml`, `invalid_scope` or `secret_value`; `409 managed_elsewhere` (`clients`, `resources`, `roles`: their own calls) or `config_file` (the value comes from the environment or a file, or is shared through YAML anchors); `403 no_config_file`; `500 not_applied` (saved, but the reload failed: the log says why). Audited as `settings_changed`. |
 | `GET /admin/api/v1/webhooks` | V | The realm's [webhooks](observability.md#webhooks) (`id`, `url`, `events`, `include_pii`; never the secret), with how many deliveries are `pending` and how many of the last week's `failed`. |
 | `GET /admin/api/v1/webhooks/{id}/deliveries?status=&limit=&payload=true` | V | The delivery log, newest first (up to 1000, default 100): `id`, `msg_id`, `event_type`, `status` (`pending`, `delivered`, `failed`), `attempts`, `last_status`, `last_error`, `next_at`, `delivered_at`, and with `payload=true` the body sent. |
 | `POST /admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver` | O | Send a delivery again now, with the same `webhook-id`, retried for the webhook's `retry_for`. `204`. |
@@ -440,7 +442,7 @@ admin:
 |---|---|
 | Viewer | See the dashboard, users (with their sessions, grants, groups, roles and attributes), groups, organizations, clients, resources, roles, webhooks and their deliveries, the audit log, and the settings (redacted). |
 | Operator | Also invite, disable and enable users, unlock them, reset their second factors, remove their passkeys and linked sign-ins, make reset links, end their sessions, revoke grants, add and remove group members, send webhook deliveries again and send test events, and (with permission) [sign in as a user](#impersonation). |
-| Admin | Also edit users' names and addresses, create, change and delete groups, organizations and their members, attributes, role assignments, users, and runtime clients, resources and roles. |
+| Admin | Also edit users' names and addresses, create, change and delete groups, organizations and their members, attributes, role assignments, users, runtime clients, resources and roles, and the [settings](#settings). |
 
 The console is on when any of the three rules is set (a rule can't be `any_user`). A
 realm's own `admin.console` applies to that realm; otherwise the top-level one does, read
@@ -460,13 +462,70 @@ activity); users (search, details, every operator and admin action above); group
 organizations (members, roles, invitations); clients, resources and roles (the config
 file's read-only, runtime ones edited as JSON, secrets shown once); webhooks (deliveries,
 send again, test); the audit log (filter by event or user, page back through it); and the
-settings (the configuration as loaded, every secret redacted). The console is in the same
-languages as the rest of the UI.
+settings (see below). The console is in the same languages as the rest of the UI. With
+realms, the realm picker in the sidebar opens another realm's console (signed in there on
+its own).
 
 The console's calls are the admin API's, made with the session cookie and its CSRF token
 (`GET /admin/api/v1/console/session` hands out the token, the user and their level, to the
 console's own page only). The admin token isn't needed for the console, and `admin` routes
 work with the console alone: an admin token is optional once the console is configured.
+
+### Settings
+
+The Settings page shows each top-level setting of the realm, where its value comes from and
+what the realm ends up with:
+
+| Badge | The value |
+|---|---|
+| This realm | Set in the realm's entry of `realms`, over the value every realm shares. |
+| Inherited | Set at the top level of the file, for every realm that doesn't set its own. |
+| Server-wide | One of the server's own settings (`listen`, `database`, `redis`, ...), the same for every realm. |
+| In the file | Set in a file without `realms`. |
+| Default | Not in the file: the defaults apply. |
+
+Admins change a setting there when the server was started with a config file: they edit the
+YAML that goes under the key (only that), and for a setting a realm may set on its own,
+choose whether the change is the realm's or every realm's. **Preview** shows the change to
+the file as a diff, and whether the server would load the file with it; **Save** writes it.
+Only what changed is written: the rest of the file, its comments, spacing and quotes stay
+as they were. A backup is kept beside it, and the change is applied at once, except for
+`listen`, `data_dir`, `database`, `secret_key_file`, `metrics` and `telemetry`, which
+wait for a restart ([reloading](configuration.md#reloading)). Saving needs a recent
+sign-in, like the other **fresh** changes.
+
+Secrets are shown as `[redacted]`, and left as they are when they stay so; a new one isn't
+typed into the page but put in a file (`client_secret_file`) or set with `gatehouse config
+set-secret`. A value written as an environment variable reference stays a reference.
+Settings shared through YAML anchors, and `clients`, `resources` and `roles` (on their own
+pages), aren't changed here. Two admins changing the file at once can't overwrite each
+other: a change made against a file that has changed since is refused (`stale`), and the page
+asks to reload.
+
+The `GET /admin/api/v1/settings` answer:
+
+```json
+{
+  "realm": "acme",
+  "realms": [{"id": "default", "issuer": "https://id.example.com", "console": "https://id.example.com/admin/"},
+             {"id": "acme", "issuer": "https://id.example.com/acme", "console": "https://id.example.com/acme/admin/"}],
+  "editable": true,
+  "multi": true,
+  "hash": "9f2c...",
+  "settings": [
+    {"key": "lockout", "scope": "shared", "source": "realm",
+     "realm_yaml": "max_failures: 3\n", "top_yaml": "max_failures: 7\n", "effective": "max_failures: 3\nwindow: 15m0s\n..."},
+    {"key": "listen", "scope": "server", "source": "top", "top_yaml": ":8080\n", "effective": ":8080\n", "restart": true},
+    {"key": "clients", "scope": "realm", "source": "realm", "realm_yaml": "...", "effective": "...", "locked": "elsewhere"}
+  ],
+  "yaml": "..."
+}
+```
+
+`scope` is `server` (the server's own), `realm` (each realm's: `issuer`, `clients`, ...) or
+`shared`; `source` is where the realm's value comes from (`realm`, `top` or `default`);
+`locked` says why it isn't changed here (`elsewhere`, `anchors`). A change's `at` is `top`
+or `realm` (a file with `realms` only); `hash` is the answer's.
 
 ## Impersonation
 

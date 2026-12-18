@@ -15,8 +15,10 @@ Gatehouse reads one YAML file. [`gatehouse.example.yaml`](../gatehouse.example.y
 
 ## Editing from the command line
 
-`gatehouse config` changes the file in place. Comments, layout and `${NAME}` references stay
-as they are, and a change is saved only if the whole file still passes `check-config`.
+`gatehouse config` changes the file in place. Only the lines a change touches are written
+anew: comments, layout, quoting and `${NAME}` references elsewhere stay exactly as they are,
+and a change is saved only if the whole file still passes `check-config`. The admin
+console's [Settings](admin.md#settings) page makes the same changes.
 
 ```sh
 gatehouse config get local.signup

@@ -26,17 +26,13 @@ import (
 // new ones have started. A change that doesn't load is logged, and the running
 // configuration stays.
 
-// restartKeys are the settings a reload can't apply: the process's listeners, its
-// database and the key that encrypts it, and its telemetry.
-var restartKeys = []string{"listen", "data_dir", "database", "secret_key_file", "metrics", "telemetry"}
-
 func restartNeeded(old, cur *config.Config) []string {
 	values := func(c *config.Config) []any {
 		return []any{c.Listen, c.DataDir, c.Database, c.SecretKeyFile, c.Metrics, c.Telemetry}
 	}
 	var changed []string
 	a, b := values(old), values(cur)
-	for i, k := range restartKeys {
+	for i, k := range config.RestartKeys {
 		x, _ := yaml.Marshal(a[i])
 		y, _ := yaml.Marshal(b[i])
 		if !bytes.Equal(x, y) {

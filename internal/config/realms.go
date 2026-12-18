@@ -410,3 +410,27 @@ func checkKnownFields(n *yaml.Node, t reflect.Type, path string) error {
 	}
 	return nil
 }
+
+// RestartKeys are the server settings a running server can't apply (its listeners, its
+// database and the key that encrypts it, its telemetry): a change needs a restart.
+var RestartKeys = []string{"listen", "data_dir", "database", "secret_key_file", "metrics", "telemetry"}
+
+// SettingKeys are the config file's top-level settings, in the order of the Config type.
+func SettingKeys() []string {
+	t := reflect.TypeOf(Config{})
+	var keys []string
+	for i := range t.NumField() {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("yaml"), ",")
+		if name != "" && name != "-" {
+			keys = append(keys, name)
+		}
+	}
+	return keys
+}
+
+// IsServerKey reports whether a top-level setting is the server's, never a realm's.
+func IsServerKey(k string) bool { return slices.Contains(serverKeys, k) }
+
+// IsRealmKey reports whether a setting is only ever a realm's own (with a realms list, it
+// is refused at the top level).
+func IsRealmKey(k string) bool { return slices.Contains(realmKeys, k) }
