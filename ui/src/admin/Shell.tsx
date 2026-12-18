@@ -120,12 +120,20 @@ export function Shell({ route, crumbs, stats, children }: { route: Route; crumbs
 }
 
 function Brand({ compact }: { compact?: boolean }) {
-  const { t } = useUI();
+  const { t, theme } = useUI();
   return (
     <a className={compact ? "gh-admin-brand gh-admin-brand-compact" : "gh-admin-brand"} href={link("dashboard")}>
-      <span className="gh-admin-brand-mark">
-        <Icon name="brand" size={compact ? 16 : 18} />
-      </span>
+      {theme?.logo ? (
+        // The realm theme's own logo, as on the sign-in pages; the name beside it says what it is.
+        <picture className="gh-admin-brand-logo">
+          {theme.logo_dark && <source srcSet={theme.logo_dark} media="(prefers-color-scheme: dark)" />}
+          <img src={theme.logo} alt="" />
+        </picture>
+      ) : (
+        <span className="gh-admin-brand-mark">
+          <Icon name="brand" size={compact ? 16 : 18} />
+        </span>
+      )}
       <span className="gh-admin-brand-text">
         <span className="gh-admin-brand-name">{t("app.name")}</span>
         {!compact && <span className="gh-admin-brand-sub">{t("admin.title")}</span>}

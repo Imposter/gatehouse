@@ -70,8 +70,8 @@ var (
 // lists are used, and anything else keeps Gatehouse's own.
 func (s *Server) mailStyle() mailStyle {
 	st := mailStyle{
-		Bg: "#f6f7f9", Surface: "#ffffff", Text: "#16181d", Muted: "#5b6270", Border: "#e3e6eb",
-		Primary: "#4f46e5", PrimaryText: "#ffffff",
+		Bg: "#f5f6f4", Surface: "#ffffff", Text: "#161a18", Muted: "#5a625e", Border: "#e2e5e0",
+		Primary: "#1f5c4a", PrimaryText: "#ffffff",
 		Font:    `-apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`,
 		Heading: `-apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`,
 	}
