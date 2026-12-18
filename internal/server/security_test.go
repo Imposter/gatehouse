@@ -480,6 +480,29 @@ func TestRedirectMatchingTricks(t *testing.T) {
 	}
 }
 
+// The authorization response goes to the registered URI as registered: only a loopback
+// port comes from the request, and it is read as a number.
+func TestRegisteredRedirect(t *testing.T) {
+	c := &client{RedirectURIs: []string{"https://app.example.com/cb", "http://127.0.0.1/callback", "http://[::1]/cb"}}
+	for requested, want := range map[string]string{
+		"https://app.example.com/cb":      "https://app.example.com/cb",
+		"http://127.0.0.1/callback":       "http://127.0.0.1/callback",
+		"http://127.0.0.1:51234/callback": "http://127.0.0.1:51234/callback",
+		"http://[::1]:8080/cb":            "http://[::1]:8080/cb",
+		"http://[::1]/cb":                 "http://[::1]/cb",
+		"http://127.0.0.1:0080/callback":  "http://127.0.0.1:80/callback",
+	} {
+		if got, ok := c.registeredRedirect(requested); !ok || got != want {
+			t.Errorf("registeredRedirect(%q) = %q, %v; want %q", requested, got, ok, want)
+		}
+	}
+	for _, bad := range []string{"https://app.example.com/cb/", "http://127.0.0.1:99999/callback", "http://127.0.0.1:0/callback", "http://127.0.0.1:+80/callback", ""} {
+		if got, ok := c.registeredRedirect(bad); ok {
+			t.Errorf("registeredRedirect(%q) = %q; want no match", bad, got)
+		}
+	}
+}
+
 // unverify marks a user's address unconfirmed (a state the API no longer allows).
 func unverify(t *testing.T, e *env, userID string) {
 	execDB(t, e, `UPDATE users SET email_verified = ? WHERE id = ?`, false, userID)
