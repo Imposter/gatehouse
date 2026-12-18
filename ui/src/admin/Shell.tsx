@@ -119,6 +119,21 @@ export function Shell({ route, crumbs, stats, children }: { route: Route; crumbs
   );
 }
 
+// The Gatehouse mark, as in the default theme's logo.svg: a tile with the gatehouse cut out of it,
+// drawn in the theme's primary colours for a theme that has no logo of its own.
+function BrandMark() {
+  return (
+    <svg className="gh-admin-brand-mark" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+      <rect className="gh-admin-brand-mark-tile" width="40" height="40" rx="9" />
+      <path
+        className="gh-admin-brand-mark-glyph"
+        d="M9 29V11h2.6v2.2h2.2V11h2.6v6h7.2v-6h2.6v2.2h2.2V11H31v18zM17.4 29v-5.2a2.6 2.6 0 0 1 5.2 0V29z"
+        fillRule="evenodd"
+      />
+    </svg>
+  );
+}
+
 function Brand({ compact }: { compact?: boolean }) {
   const { t, theme } = useUI();
   return (
@@ -130,9 +145,7 @@ function Brand({ compact }: { compact?: boolean }) {
           <img src={theme.logo} alt="" />
         </picture>
       ) : (
-        <span className="gh-admin-brand-mark">
-          <Icon name="brand" size={compact ? 16 : 18} />
-        </span>
+        <BrandMark />
       )}
       <span className="gh-admin-brand-text">
         <span className="gh-admin-brand-name">{t("app.name")}</span>
