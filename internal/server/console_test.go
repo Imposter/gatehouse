@@ -226,7 +226,7 @@ func TestConsolePageAndSettings(t *testing.T) {
 	}
 	body, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if res.StatusCode != 200 || !strings.Contains(string(body), "<html") || res.Header.Get("Content-Security-Policy") != contentSecurityPolicy {
+	if res.StatusCode != 200 || !strings.Contains(string(body), "<html") || !strings.HasPrefix(res.Header.Get("Content-Security-Policy"), "default-src 'none'; script-src 'self'; style-src 'self' 'nonce-") {
 		t.Errorf("console page %d %q %q", res.StatusCode, body, res.Header.Get("Content-Security-Policy"))
 	}
 	if res, _ := http.Get(e.issuer + "/admin/assets/app-1.js"); res.StatusCode != 200 {

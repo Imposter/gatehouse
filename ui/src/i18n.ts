@@ -49,9 +49,18 @@ export function formatter(locale: string) {
   const dateTime = make({ dateStyle: "medium", timeStyle: "short" });
   const date = make({ dateStyle: "medium" });
   const time = make({ timeStyle: "short" });
+  const dayTime = make({ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const day = make({ month: "short", day: "numeric", year: "numeric" });
   return {
     dateTime: (unix: number) => dateTime.format(new Date(unix * 1000)),
     date: (unix: number) => (unix ? date.format(new Date(unix * 1000)) : "—"),
     time: (unix: number) => time.format(new Date(unix * 1000)),
+    /** Short, for one line in a list: today the time, this year the day and time, else the date. */
+    short: (unix: number, now = new Date()) => {
+      if (!unix) return "—";
+      const d = new Date(unix * 1000);
+      if (d.toDateString() === now.toDateString()) return time.format(d);
+      return d.getFullYear() === now.getFullYear() ? dayTime.format(d) : day.format(d);
+    },
   };
 }

@@ -1,0 +1,132 @@
+/* Tailwind and shadcn/ui, bridged to the realm theme.
+
+   Every colour, font and radius below reads a --gh-* token from the theme's stylesheet
+   (/theme/<name>/theme.css), which also switches them for dark mode. So shadcn's variables
+   (--primary, --border, ...) and the Tailwind classes built on them (bg-primary,
+   border-border, ...) follow whatever theme the realm or client picks. The fallbacks are
+   the default theme's light values, for the moment before the theme loads.
+
+   Tailwind's layers sit below the unlayered gh-* rules in base.css, so a theme's extra CSS,
+   which targets those stable class names, still wins. */
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./shadcn-tailwind.css";
+
+/* Dark mode is the system setting, as the theme's own dark tokens are. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+:root {
+  --background: var(--gh-color-bg, #f5f6f4);
+  --foreground: var(--gh-color-text, #161a18);
+  --card: var(--gh-color-surface, #ffffff);
+  --card-foreground: var(--gh-color-text, #161a18);
+  --popover: var(--gh-color-surface, #ffffff);
+  --popover-foreground: var(--gh-color-text, #161a18);
+  --primary: var(--gh-color-primary, #1f5c4a);
+  --primary-foreground: var(--gh-color-primary-text, #ffffff);
+  --primary-hover: var(--gh-color-primary-hover, #174a3b);
+  --secondary: var(--gh-color-neutral-bg, #eff1ee);
+  --secondary-foreground: var(--gh-color-neutral-text, #4b534f);
+  --muted: var(--gh-color-surface-sunken, #f8f9f7);
+  --muted-foreground: var(--gh-color-muted, #5a625e);
+  --accent: var(--gh-color-border-subtle, #eceeea);
+  --accent-foreground: var(--gh-color-text, #161a18);
+  --destructive: var(--gh-color-danger, #b42318);
+  --destructive-foreground: var(--gh-color-danger-solid-text, #ffffff);
+  --border: var(--gh-color-border, #e2e5e0);
+  --input: var(--gh-color-border-strong, #cbd1ca);
+  --input-background: var(--gh-color-input, #ffffff);
+  --ring: var(--gh-color-primary, #1f5c4a);
+  --focus: var(--gh-color-focus, rgba(31, 92, 74, 0.3));
+  --radius: var(--gh-radius-control, 8px);
+
+  /* Gatehouse's own tones, beyond shadcn's set. */
+  --soft-foreground: var(--gh-color-text-soft, #3a403c);
+  --border-subtle: var(--gh-color-border-subtle, #eceeea);
+  --border-strong: var(--gh-color-border-strong, #cbd1ca);
+  --surface-sunken: var(--gh-color-surface-sunken, #f8f9f7);
+  --bg-accent: var(--gh-color-bg-accent, #e9f0eb);
+  --success: var(--gh-color-success-bg, #e7f6ee);
+  --success-foreground: var(--gh-color-success-text, #067647);
+  --warning: var(--gh-color-warning-bg, #fef4e6);
+  --warning-foreground: var(--gh-color-warning-text, #93370d);
+  --danger: var(--gh-color-danger-bg, #fef3f2);
+  --danger-foreground: var(--gh-color-danger-text, #b42318);
+  --info: var(--gh-color-info-bg, #eff8ff);
+  --info-foreground: var(--gh-color-info-text, #175cd3);
+  --neutral: var(--gh-color-neutral-bg, #eff1ee);
+  --neutral-foreground: var(--gh-color-neutral-text, #4b534f);
+  --inverse: var(--gh-color-inverse-bg, #161a18);
+  --inverse-foreground: var(--gh-color-inverse-text, #f5f6f4);
+  --inverse-link: var(--gh-color-inverse-link, #9fd3bd);
+}
+
+@theme inline {
+  --font-sans: var(--gh-font-family, system-ui, sans-serif);
+  --font-heading: var(--gh-font-heading, var(--gh-font-family, system-ui, sans-serif));
+  --font-mono: var(--gh-font-mono, ui-monospace, monospace);
+  --font-brand: var(--gh-font-brand, Georgia, serif);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: var(--gh-radius-panel, 12px);
+  --radius-2xl: var(--gh-radius, 16px);
+
+  --shadow-xs: var(--gh-shadow-panel, 0 1px 2px rgba(16, 24, 40, 0.05));
+  --shadow-panel: var(--gh-shadow-panel, 0 1px 2px rgba(16, 24, 40, 0.05));
+  --shadow-card: var(--gh-shadow, 0 1px 2px rgba(16, 24, 40, 0.05));
+  --shadow-dialog: var(--gh-shadow-dialog, 0 20px 40px -12px rgba(16, 24, 40, 0.25));
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-input-background: var(--input-background);
+  --color-ring: var(--ring);
+  --color-focus: var(--focus);
+
+  --color-soft-foreground: var(--soft-foreground);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-bg-accent: var(--bg-accent);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-neutral: var(--neutral);
+  --color-neutral-foreground: var(--neutral-foreground);
+  --color-inverse: var(--inverse);
+  --color-inverse-foreground: var(--inverse-foreground);
+  --color-inverse-link: var(--inverse-link);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
+}

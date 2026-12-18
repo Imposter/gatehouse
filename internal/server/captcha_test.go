@@ -33,7 +33,7 @@ func TestCaptchaTurnstile(t *testing.T) {
 
 	// The provider's origins are allowed on the pages that show the widget, and nowhere else.
 	csp := e.pageCSP("login")
-	for _, want := range []string{"script-src 'self' https://challenges.cloudflare.com;", "frame-src https://challenges.cloudflare.com;", "style-src 'self';", "default-src 'none'"} {
+	for _, want := range []string{"script-src 'self' https://challenges.cloudflare.com;", "frame-src https://challenges.cloudflare.com;", "style-src 'self' 'nonce-", "default-src 'none'"} {
 		if !strings.Contains(csp, want) {
 			t.Errorf("login CSP lacks %q: %s", want, csp)
 		}

@@ -1,31 +1,55 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { useUI } from "../../App";
+import { Checkbox as CheckboxBox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { Badge, IconButton } from "./basics";
 import { Icon } from "./Icon";
 
-// Form controls. Each has a visible label (or a screen-reader one), its hint and error tied
-// to it with aria-describedby, and aria-invalid when there is an error.
+// Form controls on shadcn/ui. Each has a visible label (or a screen-reader one), its hint
+// and error tied to it with aria-describedby, and aria-invalid when there is an error.
 
 function described(id: string, hint?: ReactNode, error?: ReactNode) {
   const ids = [hint ? id + "-hint" : "", error ? id + "-err" : ""].filter(Boolean).join(" ");
   return ids || undefined;
 }
 
+/** A field's muted help text. */
+export function Hint({ id, children }: { id?: string; children: ReactNode }) {
+  return (
+    <span id={id} className="text-[0.8125rem] text-muted-foreground">
+      {children}
+    </span>
+  );
+}
+
+/** A field's error, in the danger colour. */
+export function FieldError({ id, children }: { id?: string; children: ReactNode }) {
+  return (
+    <span id={id} className="text-[0.8125rem] text-destructive">
+      {children}
+    </span>
+  );
+}
+
 function HintAndError({ id, hint, error }: { id: string; hint?: ReactNode; error?: ReactNode }) {
   return (
     <>
-      {hint && (
-        <span id={id + "-hint"} className="gh-admin-hint">
-          {hint}
-        </span>
-      )}
-      {error && (
-        <span id={id + "-err"} className="gh-admin-field-error">
-          {error}
-        </span>
-      )}
+      {hint && <Hint id={id + "-hint"}>{hint}</Hint>}
+      {error && <FieldError id={id + "-err"}>{error}</FieldError>}
     </>
   );
 }
+
+const fieldClass = "gh-admin-field flex min-w-0 flex-col gap-1.5";
+const labelClass = "text-sm font-semibold leading-snug";
+const monoClass = "font-mono text-[0.8125rem]";
+const controlClass = "bg-input-background";
 
 export interface FieldProps {
   label: string;
@@ -58,7 +82,7 @@ export function Field(p: FieldProps) {
   const id = p.id ?? auto;
   const common = {
     id,
-    className: p.mono ? "gh-input gh-admin-mono" : "gh-input",
+    className: cn(controlClass, p.mono && monoClass, p.readOnly && "bg-muted"),
     value: p.value,
     required: p.required,
     readOnly: p.readOnly,
@@ -66,23 +90,24 @@ export function Field(p: FieldProps) {
     placeholder: p.placeholder,
     maxLength: p.maxLength,
     autoFocus: p.autoFocus,
+    spellCheck: p.mono ? false : undefined,
     "aria-invalid": p.error ? true : undefined,
     "aria-describedby": described(id, p.hint, p.error),
   };
   const control = p.rows ? (
-    <textarea {...common} rows={p.rows} onChange={(e) => p.onChange(e.target.value)} spellCheck={p.mono ? false : undefined} />
+    <Textarea {...common} rows={p.rows} className={cn(common.className, "min-h-20 resize-y [field-sizing:fixed]")} onChange={(e) => p.onChange(e.target.value)} />
   ) : (
-    <input {...common} type={p.type ?? "text"} autoComplete={p.autoComplete} onChange={(e) => p.onChange(e.target.value)} spellCheck={p.mono ? false : undefined} />
+    <Input {...common} type={p.type ?? "text"} autoComplete={p.autoComplete} onChange={(e) => p.onChange(e.target.value)} />
   );
   return (
-    <div className="gh-admin-field">
-      <label htmlFor={id} className={p.hideLabel ? "gh-admin-sr" : undefined}>
+    <div className={fieldClass}>
+      <Label htmlFor={id} className={cn(labelClass, p.hideLabel && "sr-only")}>
         {p.label}
-        {p.required && <span aria-hidden="true"> *</span>}
-      </label>
+        {p.required && <span aria-hidden="true">*</span>}
+      </Label>
       {p.suffix ? (
-        <div className="gh-admin-copyrow">
-          {control}
+        <div className="flex items-stretch gap-2">
+          <div className="min-w-0 flex-1">{control}</div>
           {p.suffix}
         </div>
       ) : (
@@ -97,10 +122,12 @@ export interface Option<V extends string = string> {
   value: V;
   label: string;
   description?: string;
+  /** The raw value behind the label (client_secret_basic), as small mono text under it (RadioCards). */
+  code?: string;
   disabled?: boolean;
 }
 
-/** A labelled native select. */
+/** A labelled native select (shadcn's NativeSelect): keyboard and screen readers as the platform does them. */
 export function Select<V extends string>(p: {
   label: string;
   value: V;
@@ -113,13 +140,13 @@ export function Select<V extends string>(p: {
 }) {
   const id = useId();
   return (
-    <div className="gh-admin-field">
-      <label htmlFor={id} className={p.hideLabel ? "gh-admin-sr" : undefined}>
+    <div className={fieldClass}>
+      <Label htmlFor={id} className={cn(labelClass, p.hideLabel && "sr-only")}>
         {p.label}
-      </label>
-      <select
+      </Label>
+      <NativeSelect
         id={id}
-        className="gh-select"
+        className={cn(controlClass, "w-full")}
         value={p.value}
         disabled={p.disabled}
         onChange={(e) => p.onChange(e.target.value as V)}
@@ -127,11 +154,11 @@ export function Select<V extends string>(p: {
         aria-describedby={described(id, p.hint, p.error)}
       >
         {p.options.map((o) => (
-          <option key={o.value} value={o.value} disabled={o.disabled}>
+          <NativeSelectOption key={o.value} value={o.value} disabled={o.disabled}>
             {o.label}
-          </option>
+          </NativeSelectOption>
         ))}
-      </select>
+      </NativeSelect>
       <HintAndError id={id} hint={p.hint} error={p.error} />
     </div>
   );
@@ -141,74 +168,93 @@ export function Select<V extends string>(p: {
 export function Toggle(p: { label: string; description?: ReactNode; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   const id = useId();
   return (
-    <div className="gh-admin-toggle-row">
-      <div className="gh-admin-toggle-text">
-        <span id={id + "-l"} className="gh-admin-toggle-label">
+    <div className="gh-admin-toggle-row flex items-center justify-between gap-3 border-t py-2.5">
+      <div className="flex min-w-0 flex-col">
+        <label id={id + "-l"} htmlFor={id} className="font-semibold">
           {p.label}
-        </span>
-        {p.description && (
-          <span id={id + "-d"} className="gh-admin-hint">
-            {p.description}
-          </span>
-        )}
+        </label>
+        {p.description && <Hint id={id + "-d"}>{p.description}</Hint>}
       </div>
-      <button
-        type="button"
-        role="switch"
-        className="gh-admin-switch"
-        aria-checked={p.checked}
+      <Switch
+        id={id}
+        checked={p.checked}
+        onCheckedChange={p.onChange}
+        disabled={p.disabled}
         aria-labelledby={id + "-l"}
         aria-describedby={p.description ? id + "-d" : undefined}
-        disabled={p.disabled}
-        onClick={() => p.onChange(!p.checked)}
-      >
-        <span className="gh-admin-switch-knob" />
-      </button>
+      />
     </div>
   );
 }
 
-/** A checkbox with its label, and an optional description under it. */
+/** A checkbox with its label, and an optional description under it (then as a card). */
 export function Checkbox(p: { label: ReactNode; description?: ReactNode; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  const id = useId();
   return (
-    <label className={p.description ? "gh-admin-check gh-admin-check-card" : "gh-admin-check"}>
-      <input type="checkbox" checked={p.checked} disabled={p.disabled} onChange={(e) => p.onChange(e.target.checked)} />
-      <span className="gh-admin-check-text">
-        <span>{p.label}</span>
-        {p.description && <span className="gh-admin-hint">{p.description}</span>}
+    <div
+      className={cn(
+        "flex items-start gap-2.5",
+        p.description ? "rounded-md border px-3 py-2.5 has-[button[data-state=checked]]:border-primary has-[button[data-state=checked]]:bg-bg-accent" : "min-h-9 py-2",
+        p.disabled && "opacity-60",
+      )}
+    >
+      <CheckboxBox id={id} className="mt-0.5" checked={p.checked} disabled={p.disabled} onCheckedChange={(v) => p.onChange(v === true)} aria-describedby={p.description ? id + "-d" : undefined} />
+      <span className="flex min-w-0 flex-col">
+        <label htmlFor={id} className="cursor-pointer leading-snug">
+          {p.label}
+        </label>
+        {p.description && <Hint id={id + "-d"}>{p.description}</Hint>}
       </span>
-    </label>
+    </div>
   );
 }
 
 /** A group of controls under a legend (a list of Checkboxes). */
 export function Fieldset({ legend, children, hint }: { legend: string; children: ReactNode; hint?: ReactNode }) {
   return (
-    <fieldset className="gh-admin-fieldset">
-      <legend>{legend}</legend>
-      {hint && <span className="gh-admin-hint">{hint}</span>}
-      <div className="gh-admin-fieldset-body">{children}</div>
+    <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+      <legend className="mb-1.5 p-0 text-sm font-semibold">{legend}</legend>
+      {hint && <Hint>{hint}</Hint>}
+      <div className="flex flex-col gap-2">{children}</div>
     </fieldset>
   );
 }
 
-/** One choice of several, as cards in a grid (radio inputs, so arrow keys move between them). */
+/** One choice of several, as cards in a grid (a radio group, so arrow keys move between them). */
 export function RadioCards<V extends string>(p: { legend: string; value: V; onChange: (v: V) => void; options: Option<V>[]; disabled?: boolean }) {
-  const name = useId();
+  const id = useId();
   return (
-    <fieldset className="gh-admin-fieldset">
-      <legend>{p.legend}</legend>
-      <div className="gh-admin-radiocards">
-        {p.options.map((o) => (
-          <label key={o.value} className="gh-admin-radiocard">
-            <input type="radio" name={name} value={o.value} checked={p.value === o.value} disabled={p.disabled || o.disabled} onChange={() => p.onChange(o.value)} />
-            <span className="gh-admin-check-text">
-              <span className="gh-admin-strong">{o.label}</span>
-              {o.description && <span className="gh-admin-hint">{o.description}</span>}
-            </span>
-          </label>
-        ))}
-      </div>
+    <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+      <legend id={id} className="mb-1.5 p-0 text-sm font-semibold">
+        {p.legend}
+      </legend>
+      <RadioGroup aria-labelledby={id} value={p.value} onValueChange={(v) => p.onChange(v as V)} disabled={p.disabled} className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-2">
+        {p.options.map((o) => {
+          const oid = `${id}-${o.value}`;
+          return (
+            <label
+              key={o.value}
+              htmlFor={oid}
+              className={cn(
+                "flex min-h-12 cursor-pointer items-start gap-2.5 rounded-md border border-border-strong bg-card px-3 py-2.5 transition-colors hover:bg-muted",
+                "has-[button[data-state=checked]]:border-primary has-[button[data-state=checked]]:bg-bg-accent has-[button:focus-visible]:ring-[3px] has-[button:focus-visible]:ring-ring/50",
+                (p.disabled || o.disabled) && "cursor-default opacity-60",
+              )}
+            >
+              <RadioGroupItem id={oid} value={o.value} disabled={o.disabled} className="mt-0.5" aria-describedby={o.description ? oid + "-d" : undefined} />
+              <span className="flex min-w-0 flex-col">
+                <span className="font-semibold">{o.label}</span>
+                {o.code && (
+                  <span className="truncate font-mono text-xs text-muted-foreground" title={o.code}>
+                    {o.code}
+                  </span>
+                )}
+                {o.description && <Hint id={oid + "-d"}>{o.description}</Hint>}
+              </span>
+            </label>
+          );
+        })}
+      </RadioGroup>
     </fieldset>
   );
 }
@@ -236,48 +282,47 @@ export function ListField(p: {
   const remove = (i: number) => p.onChange(p.values.filter((_, j) => j !== i));
   const add = () => {
     p.onChange([...p.values, ""]);
-    requestAnimationFrame(() => box.current?.querySelector<HTMLInputElement>(".gh-admin-listfield-row:last-of-type input")?.focus());
+    requestAnimationFrame(() => box.current?.querySelector<HTMLInputElement>("[data-row]:last-of-type input")?.focus());
   };
   return (
-    <div className="gh-admin-field" role="group" aria-labelledby={id}>
-      <span id={id} className="gh-admin-label">
+    <div className={fieldClass} role="group" aria-labelledby={id}>
+      <span id={id} className={labelClass}>
         {p.label}
       </span>
-      {p.hint && <span className="gh-admin-hint">{p.hint}</span>}
-      <div className="gh-admin-listfield" ref={box}>
+      {p.hint && <Hint>{p.hint}</Hint>}
+      <div className="flex flex-col gap-2" ref={box}>
         {p.values.map((v, i) => {
           const err = p.errors?.[i];
           const rid = `${id}-${i}`;
           return (
-            <div key={i} className="gh-admin-listfield-item">
-              <div className="gh-admin-listfield-row">
-                <input
-                  className={p.mono ? "gh-input gh-admin-mono" : "gh-input"}
+            <div key={i} data-row className="flex flex-col gap-1">
+              <div className="flex gap-2">
+                <Input
+                  className={cn(controlClass, "min-w-0 flex-1", p.mono && monoClass)}
                   value={v}
                   placeholder={p.placeholder}
                   disabled={p.disabled}
+                  spellCheck={p.mono ? false : undefined}
                   aria-label={`${p.label} ${i + 1}`}
                   aria-invalid={err ? true : undefined}
                   aria-describedby={err ? rid + "-err" : undefined}
                   onChange={(e) => set(i, e.target.value)}
                 />
-                <button type="button" className="gh-button gh-admin-iconbutton-boxed" aria-label={t("admin.remove_named", { name: v || `${p.label} ${i + 1}` })} disabled={p.disabled} onClick={() => remove(i)}>
-                  <Icon name="close" size={16} />
-                </button>
+                <IconButton outline icon="close" label={t("admin.remove_named", { name: v || `${p.label} ${i + 1}` })} disabled={p.disabled} onClick={() => remove(i)} />
               </div>
-              {err && (
-                <span id={rid + "-err"} className="gh-admin-field-error">
-                  {err}
-                </span>
-              )}
+              {err && <FieldError id={rid + "-err"}>{err}</FieldError>}
             </div>
           );
         })}
       </div>
-      {p.error && <span className="gh-admin-field-error">{p.error}</span>}
+      {p.error && <FieldError>{p.error}</FieldError>}
       {!p.disabled && (
-        <button type="button" className="gh-admin-addrow" onClick={add}>
-          <Icon name="plus" size={16} />
+        <button
+          type="button"
+          className="inline-flex min-h-8 items-center gap-1.5 self-start rounded-md border border-dashed border-border-strong px-2.5 text-sm font-medium text-primary hover:border-primary hover:bg-bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          onClick={add}
+        >
+          <Icon name="plus" />
           {p.addLabel}
         </button>
       )}
@@ -312,24 +357,45 @@ export function ChipsField(p: {
     setText("");
   };
   return (
-    <div className="gh-admin-field">
-      <label htmlFor={id}>{p.label}</label>
-      <div className={p.error ? "gh-admin-chips gh-admin-chips-invalid" : "gh-admin-chips"}>
-        {p.values.map((v) => (
-          <span key={v} className="gh-admin-chip">
-            {v}
-            {!p.disabled && (
-              <button type="button" aria-label={t("admin.remove_named", { name: v })} onClick={() => p.onChange(p.values.filter((x) => x !== v))}>
-                <Icon name="close" size={12} />
+    <div className={fieldClass}>
+      <Label htmlFor={id} className={labelClass}>
+        {p.label}
+      </Label>
+      <div
+        className={cn(
+          "flex min-h-9 flex-wrap items-center gap-1 rounded-md border border-input px-2 py-1 shadow-xs",
+          controlClass,
+          "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30",
+          p.error && "border-destructive",
+          p.disabled && "bg-muted",
+        )}
+      >
+        {p.values.map((v) =>
+          p.disabled ? (
+            <Badge key={v} mono>
+              {v}
+            </Badge>
+          ) : (
+            <span key={v} className="inline-flex items-center gap-0.5 rounded-full bg-neutral py-0.5 ps-2 pe-0.5 font-mono text-xs font-medium whitespace-nowrap text-neutral-foreground">
+              {v}
+              <button
+                type="button"
+                className="inline-flex size-4 items-center justify-center rounded-full hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                aria-label={t("admin.remove_named", { name: v })}
+                onClick={() => p.onChange(p.values.filter((x) => x !== v))}
+              >
+                <Icon name="close" size={12} className="size-3" />
               </button>
-            )}
-          </span>
-        ))}
+            </span>
+          ),
+        )}
         {!p.disabled && (
           <input
             id={id}
+            className="min-h-7 min-w-32 flex-1 border-0 bg-transparent px-1 font-mono text-[0.8125rem] text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground"
             value={text}
             placeholder={p.placeholder}
+            spellCheck={false}
             list={p.suggestions?.length ? id + "-list" : undefined}
             aria-invalid={p.error ? true : undefined}
             aria-describedby={described(id, p.hint, p.error)}

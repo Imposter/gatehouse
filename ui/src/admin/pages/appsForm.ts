@@ -460,3 +460,75 @@ export function parseSpec<T extends object>(text: string): { spec?: T; error?: s
     return { error: e instanceof Error ? e.message : String(e) };
   }
 }
+
+// ---- problem summaries ----------------------------------------------------------------------
+
+/** The client editor's sections and the fields in each (for SectionNav counts and summaries). */
+export const CLIENT_SECTIONS: Record<string, string[]> = {
+  general: ["client_id", "name", "theme", "first_party"],
+  signin: ["redirect_uris", "post_logout_redirect_uris"],
+  tokens: ["grant_types", "token_endpoint_auth_method", "jwks_uri", "tls_identity", "scopes", "resources"],
+  security: ["require_pushed_authorization_requests", "require_signed_request_object", "dpop_bound_access_tokens", "tls_client_certificate_bound_access_tokens", "signing_alg", "require_acr"],
+  logout: ["backchannel_logout_uri", "backchannel_logout_session_required"],
+  access: ["access"],
+  advanced: ["groups_claim", "organization", "backchannel_token_delivery_mode", "backchannel_client_notification_endpoint", "token_exchange"],
+};
+
+export const RESOURCE_SECTIONS: Record<string, string[]> = {
+  general: ["url", "name", "theme"],
+  tokens: ["scopes", "signing_alg", "require_acr"],
+  introspection: ["introspection"],
+  access: ["access"],
+};
+
+export const ROLE_SECTIONS: Record<string, string[]> = { general: ["name"], members: ["rule"], includes: ["includes"] };
+
+/**
+ * Why a definition is left out, as a short sentence: a message key under
+ * admin.apps.problem, with its placeholders. n: a row number (from 1); section: a section
+ * ID whose label the sentence names.
+ */
+export interface ProblemSummary {
+  key: string;
+  n?: number;
+  section?: string;
+}
+
+/** What the server says that the form's checks can't know (themes, other definitions, server settings). */
+const serverPatterns: [RegExp, string][] = [
+  [/\btheme \S+ is not defined/, "theme"],
+  [/is defined in the config file/, "config_name"],
+  [/includes "[^"]*", which is not defined/, "role_missing"],
+  [/include each other in a cycle/, "cycle"],
+  [/\bmtls\./, "mtls"],
+  [/organizations\.enabled/, "organizations"],
+  [/is not a configured client|is not configured|not in the client's resources/, "exchange_targets"],
+];
+
+/**
+ * A short sentence for why a definition isn't in use ("Redirect URI 2 must use https"), from
+ * the server's raw problem and the form's own checks of the definition (local: its
+ * clientProblems, resourceProblems or roleProblems). The raw text stays available for a
+ * title or a details line.
+ */
+export function problemSummary(raw: string, local: Problems, sections: Record<string, string[]>): ProblemSummary {
+  for (const [re, key] of serverPatterns) if (re.test(raw)) return { key };
+  const first = Object.entries(local)[0];
+  if (!first) return { key: "other" };
+  const [field, prob] = first;
+  const row = /^(redirect_uris|post_logout_redirect_uris)\.(\d+)$/.exec(field);
+  if (row) {
+    const n = Number(row[2]) + 1;
+    if (row[1] === "post_logout_redirect_uris") return { key: "logout_uri", n };
+    return { key: prob.key === "http_loopback" ? "redirect_https" : "redirect_uri", n };
+  }
+  if (prob.key === "redirect_required") return { key: "redirect_required" };
+  if (prob.key === "needs_keys") return { key: "keys" };
+  if (prob.key === "needs_confidential" || prob.key.endsWith("_public")) return { key: "confidential" };
+  if (prob.key === "credentials_resources") return { key: "resources" };
+  if (prob.key === "access_required" || prob.key === "access_empty") return { key: "access" };
+  if (field === "grant_types") return { key: "grants" };
+  const top = field.split(".")[0];
+  const section = Object.entries(sections).find(([, fields]) => fields.includes(top))?.[0];
+  return section ? { key: "section", section } : { key: "other" };
+}

@@ -1,14 +1,22 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useUI } from "../App";
 import { api as uiApi, ApiError, go, type Redirect } from "../api";
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Kbd } from "@/components/ui/kbd";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
 import type { Dashboard, Level } from "./adminApi";
 import { useConsole, type Crumb } from "./context";
-import { Avatar, Icon, type IconName } from "./components";
+import { Avatar, BrandMark, Icon, IconButton, type IconName } from "./components";
+import { formatNumber } from "./format";
 import { link, type Route } from "./route";
 import { moveActive, rank, type SearchItem, type SearchKind } from "./searchRank";
 
 // The console's shell: the sidebar (brand, realm, grouped navigation, the signed-in user),
-// the top bar (breadcrumbs, search, links), and at phone width the sidebar as a drawer.
+// the top bar (breadcrumbs, search, links), and at phone width the sidebar in a drawer
+// (shadcn's Sheet). The sidebar is a full-height column, so its background runs the whole
+// page however long; its contents stick to the viewport.
 
 interface NavItem {
   section: string;
@@ -61,19 +69,18 @@ export function sectionLabel(section: string): string | undefined {
   return undefined;
 }
 
-/** Below this width the sidebar is a drawer (matches the CSS breakpoint). */
-const phoneQuery = "(max-width: 48rem)";
+/** Below this width the sidebar is a drawer (Tailwind's md breakpoint, 48rem). */
+const phoneQuery = "(width < 48rem)";
 
 export function Shell({ route, crumbs, stats, children }: { route: Route; crumbs: Crumb[]; stats?: Dashboard; children: ReactNode }) {
   const { t } = useUI();
   const [drawer, setDrawer] = useState(false);
-  const [phone, setPhone] = useState(() => window.matchMedia(phoneQuery).matches);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const sidebar = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
+  const navigated = useRef(false);
+  // Back at desktop width, the drawer has nothing to hold.
   useEffect(() => {
     const mq = window.matchMedia(phoneQuery);
-    const on = () => setPhone(mq.matches);
+    const on = () => !mq.matches && setDrawer(false);
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
   }, []);
@@ -85,33 +92,54 @@ export function Shell({ route, crumbs, stats, children }: { route: Route; crumbs
       first.current = false;
       return;
     }
+    navigated.current = drawer;
     setDrawer(false);
     main.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }, [path]);
-  useEffect(() => {
-    if (!drawer) return;
-    sidebar.current?.querySelector<HTMLElement>("a, button")?.focus();
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setDrawer(false);
-        menuButton.current?.focus();
-      }
-    };
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [drawer]);
-  const open = phone && drawer;
+  const rtl = document.documentElement.dir === "rtl";
   return (
-    <div className={open ? "gh-admin gh-admin-drawer-open" : "gh-admin"}>
-      <button type="button" className="gh-admin-skip" onClick={() => main.current?.focus()}>
+    <div className="gh-admin flex min-h-svh bg-background text-sm text-foreground">
+      <button
+        type="button"
+        className="fixed start-3 top-3 z-[100] -translate-y-[200%] rounded-md border border-primary bg-card px-4 py-2 font-semibold text-primary focus:translate-y-0 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+        onClick={() => main.current?.focus()}
+      >
         {t("admin.shell.skip")}
       </button>
-      <Sidebar ref_={sidebar} route={route} stats={stats} drawer={phone} open={open} onClose={() => setDrawer(false)} />
-      {open && <div className="gh-admin-scrim" onClick={() => setDrawer(false)} />}
-      <div className="gh-admin-column" inert={open || undefined}>
-        <Topbar crumbs={crumbs} onMenu={() => setDrawer(true)} menuRef={menuButton} drawerOpen={open} />
-        <main ref={main} id="gh-admin-main" className="gh-admin-main" tabIndex={-1}>
+      {/* The column stretches with the page; its contents stick to the viewport. */}
+      <aside className="hidden w-62 shrink-0 border-e bg-card md:block">
+        <div className="sticky top-0 flex h-svh flex-col overflow-y-auto">
+          <SidebarContent route={route} stats={stats} />
+        </div>
+      </aside>
+      <Sheet open={drawer} onOpenChange={setDrawer}>
+        <SheetContent
+          id="gh-admin-sidebar"
+          side={rtl ? "right" : "left"}
+          showCloseButton={false}
+          className="w-[min(18rem,85vw)] gap-0 overflow-y-auto bg-card p-0 sm:max-w-none"
+          onCloseAutoFocus={(e) => {
+            // After choosing a page, focus is on the page; otherwise back on the menu button.
+            if (navigated.current) {
+              e.preventDefault();
+              navigated.current = false;
+            }
+          }}
+        >
+          <SheetTitle className="sr-only">{t("admin.shell.navigation")}</SheetTitle>
+          <SheetDescription className="sr-only">{t("admin.title")}</SheetDescription>
+          <SidebarContent route={route} stats={stats} onClose={() => setDrawer(false)} />
+        </SheetContent>
+      </Sheet>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Topbar crumbs={crumbs} onMenu={() => setDrawer(true)} drawerOpen={drawer} />
+        <main
+          ref={main}
+          id="gh-admin-main"
+          tabIndex={-1}
+          className="gh-admin-main flex w-full max-w-[77.5rem] flex-col gap-6 px-7 pt-7 pb-14 outline-none max-md:gap-4 max-md:px-4 max-md:pt-4.5 max-md:pb-12"
+        >
           {children}
         </main>
       </div>
@@ -119,61 +147,61 @@ export function Shell({ route, crumbs, stats, children }: { route: Route; crumbs
   );
 }
 
-// The Gatehouse mark, as in the default theme's logo.svg: a tile with the gatehouse cut out of it,
-// drawn in the theme's primary colours for a theme that has no logo of its own.
-function BrandMark() {
-  return (
-    <svg className="gh-admin-brand-mark" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
-      <rect className="gh-admin-brand-mark-tile" width="40" height="40" rx="9" />
-      <path
-        className="gh-admin-brand-mark-glyph"
-        d="M9 29V11h2.6v2.2h2.2V11h2.6v6h7.2v-6h2.6v2.2h2.2V11H31v18zM17.4 29v-5.2a2.6 2.6 0 0 1 5.2 0V29z"
-        fillRule="evenodd"
-      />
-    </svg>
-  );
-}
-
 function Brand({ compact }: { compact?: boolean }) {
   const { t, theme } = useUI();
   return (
-    <a className={compact ? "gh-admin-brand gh-admin-brand-compact" : "gh-admin-brand"} href={link("dashboard")}>
+    <a
+      className="flex min-w-0 items-center gap-2.5 rounded-md p-1 text-foreground no-underline outline-none hover:no-underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      href={link("dashboard")}
+    >
       {theme?.logo ? (
         // The realm theme's own logo, as on the sign-in pages; the name beside it says what it is.
-        <picture className="gh-admin-brand-logo">
+        <picture className="inline-flex shrink-0">
           {theme.logo_dark && <source srcSet={theme.logo_dark} media="(prefers-color-scheme: dark)" />}
-          <img src={theme.logo} alt="" />
+          <img src={theme.logo} alt="" className={cn("block w-auto max-w-32", compact ? "h-7" : "h-8")} />
         </picture>
       ) : (
-        <BrandMark />
+        <BrandMark className={compact ? "size-7" : "size-8"} />
       )}
-      <span className="gh-admin-brand-text">
-        <span className="gh-admin-brand-name">{t("app.name")}</span>
-        {!compact && <span className="gh-admin-brand-sub">{t("admin.title")}</span>}
+      <span className="flex min-w-0 flex-col leading-tight">
+        <span className="truncate font-brand text-[1.0625rem] font-semibold tracking-[0.01em]">{t("app.name")}</span>
+        {!compact && <span className="truncate text-xs text-muted-foreground">{t("admin.title")}</span>}
       </span>
     </a>
   );
 }
 
-function Sidebar({
-  ref_,
-  route,
-  stats,
-  drawer,
-  open,
-  onClose,
-}: {
-  ref_: RefObject<HTMLElement | null>;
-  route: Route;
-  stats?: Dashboard;
-  drawer: boolean;
-  open: boolean;
-  onClose: () => void;
-}) {
+/** The realm this console manages: a switcher listing the realms the session can reach (one today). */
+function RealmSwitcher() {
+  const { t } = useUI();
+  const { session } = useConsole();
+  const realm = session.realm || session.issuer;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger className="flex h-10 w-full min-w-0 items-center gap-2 rounded-md border bg-background px-2.5 text-start outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:bg-muted">
+        <span className="text-xs text-muted-foreground">{t("admin.shell.realm")}</span>
+        <strong className="min-w-0 flex-1 truncate font-semibold">{realm}</strong>
+        <Icon name="updown" className="text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg p-1.5 shadow-dialog">
+        <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">{t("admin.shell.realm")}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={realm}>
+          <DropdownMenuRadioItem value={realm} className="items-start py-2">
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate font-medium">{realm}</span>
+              <span className="truncate font-mono text-xs text-muted-foreground">{session.issuer}</span>
+            </span>
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function SidebarContent({ route, stats, onClose }: { route: Route; stats?: Dashboard; onClose?: () => void }) {
   const { t, locale } = useUI();
   const { session, can } = useConsole();
   const [signOutErr, setSignOutErr] = useState(false);
-  const num = new Intl.NumberFormat(locale);
   const who = session.user.name || session.user.email || session.user.id;
   const signOut = async () => {
     try {
@@ -185,45 +213,42 @@ function Sidebar({
     }
   };
   return (
-    <aside
-      ref={ref_}
-      id="gh-admin-sidebar"
-      className={drawer ? (open ? "gh-admin-sidebar gh-admin-sidebar-drawer gh-admin-sidebar-open" : "gh-admin-sidebar gh-admin-sidebar-drawer") : "gh-admin-sidebar"}
-      aria-label={drawer ? t("admin.shell.navigation") : undefined}
-      aria-modal={open || undefined}
-      role={open ? "dialog" : undefined}
-    >
-      <div className="gh-admin-sidebar-top">
-        <Brand />
-        {drawer && (
-          <button type="button" className="gh-admin-iconbutton" aria-label={t("admin.shell.close_nav")} onClick={onClose}>
-            <Icon name="close" />
-          </button>
-        )}
+    <div className="flex min-h-full flex-1 flex-col gap-5 px-3 py-4">
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <Brand />
+        </div>
+        {onClose && <IconButton icon="close" label={t("admin.shell.close_nav")} onClick={onClose} />}
       </div>
-      <div className="gh-admin-realm">
-        <span className="gh-admin-realm-label">{t("admin.shell.realm")}</span>
-        <strong>{session.realm || session.issuer}</strong>
-      </div>
-      <nav className="gh-admin-nav" aria-label={t("admin.title")}>
+      <RealmSwitcher />
+      <nav className="flex flex-1 flex-col gap-4" aria-label={t("admin.title")}>
         {navGroups.map((g, gi) => {
           const items = g.items.filter((it) => can(it.level));
           if (!items.length) return null;
-          const hid = `gh-admin-nav-${gi}`;
+          const hid = `gh-admin-nav-${gi}${onClose ? "-d" : ""}`;
           return (
-            <div key={gi} className="gh-admin-nav-group" role="group" aria-labelledby={g.label ? hid : undefined}>
+            <div key={gi} className="flex flex-col gap-px" role="group" aria-labelledby={g.label ? hid : undefined}>
               {g.label && (
-                <p id={hid} className="gh-admin-nav-label">
+                <p id={hid} className="m-0 mb-1 px-2.5 text-[0.6875rem] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
                   {t(g.label)}
                 </p>
               )}
               {items.map((it) => {
                 const n = stats && it.count?.(stats);
+                const current = route.section === it.section;
                 return (
-                  <a key={it.section} href={link(it.section)} aria-current={route.section === it.section ? "page" : undefined}>
-                    <Icon name={it.icon} />
-                    <span className="gh-admin-grow">{t(it.label)}</span>
-                    {n !== undefined && <span className="gh-admin-nav-count">{num.format(n)}</span>}
+                  <a
+                    key={it.section}
+                    href={link(it.section)}
+                    aria-current={current ? "page" : undefined}
+                    className={cn(
+                      "flex h-9 items-center gap-2.5 rounded-md px-2.5 font-medium text-soft-foreground no-underline transition-colors outline-none hover:bg-muted hover:text-foreground hover:no-underline focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                      current && "bg-bg-accent font-semibold text-primary hover:bg-bg-accent hover:text-primary",
+                    )}
+                  >
+                    <Icon name={it.icon} className={current ? "text-primary" : "text-muted-foreground"} />
+                    <span className="min-w-0 flex-1 truncate">{t(it.label)}</span>
+                    {n !== undefined && <span className={cn("text-xs font-medium tabular-nums", current ? "text-primary" : "text-muted-foreground")}>{formatNumber(n, locale)}</span>}
                   </a>
                 );
               })}
@@ -231,78 +256,75 @@ function Sidebar({
           );
         })}
       </nav>
-      <div className="gh-admin-me">
-        <Avatar name={who} size="s" />
-        <span className="gh-admin-me-text">
-          <span className="gh-admin-me-name" title={session.user.email || who}>
-            {session.user.email || who}
+      <div className="flex flex-col gap-1 border-t pt-2.5">
+        <div className="flex items-center gap-2.5 px-1">
+          <Avatar name={who} size="s" />
+          <span className="flex min-w-0 flex-1 flex-col leading-tight">
+            <span className="truncate text-[0.8125rem] font-semibold" title={session.user.email || who}>
+              {session.user.email || who}
+            </span>
+            <span className="text-xs text-muted-foreground">{t(`admin.level.${session.level}`)}</span>
           </span>
-          <span className="gh-admin-me-level">{t(`admin.level.${session.level}`)}</span>
-        </span>
-        <span className="gh-admin-grow" />
-        <button type="button" className="gh-admin-iconbutton" aria-label={t("admin.shell.sign_out")} title={t("admin.shell.sign_out")} onClick={signOut}>
-          <Icon name="signOut" />
-        </button>
+          <IconButton icon="signOut" label={t("admin.shell.sign_out")} onClick={signOut} />
+        </div>
+        {signOutErr && (
+          <p className="m-0 px-1 text-[0.8125rem] text-destructive" role="alert">
+            {t("error.server_error")}
+          </p>
+        )}
       </div>
-      {signOutErr && (
-        <p className="gh-admin-field-error" role="alert">
-          {t("error.server_error")}
-        </p>
-      )}
-    </aside>
+    </div>
   );
 }
 
-function Topbar({ crumbs, onMenu, menuRef, drawerOpen }: { crumbs: Crumb[]; onMenu: () => void; menuRef: RefObject<HTMLButtonElement | null>; drawerOpen: boolean }) {
+function Topbar({ crumbs, onMenu, drawerOpen }: { crumbs: Crumb[]; onMenu: () => void; drawerOpen: boolean }) {
   const { t } = useUI();
   const { session } = useConsole();
   const [searchOpen, setSearchOpen] = useState(false);
+  const linkClass =
+    "rounded-sm text-[0.8125rem] font-medium whitespace-nowrap text-soft-foreground no-underline outline-none hover:text-foreground hover:no-underline focus-visible:ring-[3px] focus-visible:ring-ring/50";
   return (
-    <header className={searchOpen ? "gh-admin-topbar gh-admin-topbar-searching" : "gh-admin-topbar"}>
-      <button
-        ref={menuRef}
-        type="button"
-        className="gh-admin-iconbutton gh-admin-iconbutton-boxed gh-admin-phone-only"
-        aria-label={t("admin.shell.open_nav")}
+    <header className={cn("sticky top-0 z-20 flex min-h-14 items-center gap-4 border-b bg-card px-7 py-2 max-md:gap-2.5 max-md:px-3", searchOpen && "max-md:flex-wrap")}>
+      <IconButton
+        outline
+        icon="menu"
+        className="md:hidden"
+        label={t("admin.shell.open_nav")}
         aria-expanded={drawerOpen}
-        aria-controls="gh-admin-sidebar"
+        aria-controls={drawerOpen ? "gh-admin-sidebar" : undefined}
         onClick={onMenu}
-      >
-        <Icon name="menu" size={20} />
-      </button>
-      <span className="gh-admin-phone-only">
+      />
+      <span className="min-w-0 md:hidden">
         <Brand compact />
       </span>
-      <nav className="gh-admin-crumbs" aria-label={t("admin.shell.breadcrumb")}>
-        <ol>
-          {crumbs.map((c, i) =>
-            i < crumbs.length - 1 && c.href ? (
-              <li key={i}>
-                <a href={c.href}>{c.label}</a>
-              </li>
-            ) : (
-              <li key={i} aria-current={i === crumbs.length - 1 ? "page" : undefined}>
-                {c.label}
-              </li>
-            ),
-          )}
-        </ol>
-      </nav>
-      <span className="gh-admin-grow" />
+      <Breadcrumb aria-label={t("admin.shell.breadcrumb")} className="min-w-0 max-md:hidden">
+        <BreadcrumbList className="flex-nowrap text-muted-foreground">
+          {crumbs.map((c, i) => {
+            const last = i === crumbs.length - 1;
+            return (
+              <Fragment key={i}>
+                {i > 0 && <BreadcrumbSeparator className="text-border-strong rtl:[&>svg]:rotate-180" />}
+                <BreadcrumbItem className="min-w-0">
+                  {!last && c.href ? (
+                    <BreadcrumbLink href={c.href} className="font-normal whitespace-nowrap text-muted-foreground no-underline hover:text-foreground">
+                      {c.label}
+                    </BreadcrumbLink>
+                  ) : (
+                    <BreadcrumbPage className={cn("max-w-96 truncate", last ? "font-semibold text-foreground" : "text-muted-foreground")}>{c.label}</BreadcrumbPage>
+                  )}
+                </BreadcrumbItem>
+              </Fragment>
+            );
+          })}
+        </BreadcrumbList>
+      </Breadcrumb>
+      <span className="min-w-0 flex-1" />
       <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />
-      <button
-        type="button"
-        className="gh-admin-iconbutton gh-admin-iconbutton-boxed gh-admin-phone-only"
-        aria-label={t("admin.search.open")}
-        aria-expanded={searchOpen}
-        onClick={() => setSearchOpen(!searchOpen)}
-      >
-        <Icon name={searchOpen ? "close" : "search"} size={20} />
-      </button>
-      <a className="gh-admin-toplink" href="https://github.com/Imposter/gatehouse/blob/main/docs/admin.md" target="_blank" rel="noreferrer">
+      <IconButton outline className="md:hidden" icon={searchOpen ? "close" : "search"} label={t("admin.search.open")} aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)} />
+      <a className={cn(linkClass, "max-md:hidden")} href="https://github.com/Imposter/gatehouse/blob/main/docs/admin.md" target="_blank" rel="noreferrer">
         {t("admin.shell.docs")}
       </a>
-      <a className="gh-admin-toplink" href={session.account_url}>
+      <a className={cn(linkClass, "max-md:hidden")} href={session.account_url}>
         {t("admin.your_account")}
       </a>
     </header>
@@ -323,12 +345,12 @@ function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (v:
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [active, setActive] = useState(-1);
-  // "/" focuses the search from anywhere but a text field.
+  // "/" focuses the search from anywhere but a text field, a dialog or a menu.
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
       const el = e.target as HTMLElement;
-      if (el.closest("input, textarea, select, [contenteditable=true], dialog")) return;
+      if (el.closest("input, textarea, select, [contenteditable=true], dialog, [role=dialog], [role=alertdialog], [role=menu]")) return;
       e.preventDefault();
       onOpenChange(true);
       requestAnimationFrame(() => input.current?.focus());
@@ -390,22 +412,22 @@ function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (v:
   return (
     <form
       role="search"
-      className={open ? "gh-admin-search gh-admin-search-open" : "gh-admin-search"}
+      className={cn("relative m-0 flex-[0_1_22.5rem]", open ? "max-md:order-10 max-md:block max-md:flex-[1_0_100%]" : "max-md:hidden")}
       onSubmit={(e) => {
         e.preventDefault();
         const r = ordered[active] ?? ordered[0];
         if (r) choose(r);
       }}
     >
-      <label htmlFor={id} className="gh-admin-sr">
+      <label htmlFor={id} className="sr-only">
         {t("admin.search.label")}
       </label>
-      <Icon name="search" size={16} className="gh-admin-search-icon" />
+      <Icon name="search" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
       <input
         ref={input}
         id={id}
         type="search"
-        className="gh-admin-search-input"
+        className="peer h-9 w-full rounded-md border bg-background ps-9 pe-10 text-sm text-foreground shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:bg-input-background focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:h-11 [&::-webkit-search-cancel-button]:hidden"
         placeholder={t("admin.search.placeholder")}
         value={q}
         autoComplete="off"
@@ -439,13 +461,18 @@ function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (v:
           }
         }}
       />
-      <kbd className="gh-admin-search-kbd" aria-hidden="true">
+      <Kbd aria-hidden="true" className="absolute end-2 top-1/2 -translate-y-1/2 border bg-card peer-focus:hidden">
         /
-      </kbd>
+      </Kbd>
       {show && (
-        <div id={id + "-list"} role="listbox" aria-label={t("admin.search.results")} className="gh-admin-search-results">
+        <div
+          id={id + "-list"}
+          role="listbox"
+          aria-label={t("admin.search.results")}
+          className="absolute inset-x-0 top-[calc(100%+0.375rem)] z-30 max-h-96 overflow-y-auto rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-dialog"
+        >
           {ordered.length === 0 ? (
-            <p className="gh-admin-search-empty" role="presentation">
+            <p className="m-0 p-3 text-muted-foreground" role="presentation">
               {busy ? t("admin.search.searching") : t("admin.search.none")}
             </p>
           ) : (
@@ -454,7 +481,7 @@ function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (v:
               if (!rs.length) return null;
               return (
                 <div key={k} role="group" aria-label={t(`admin.search.kind.${k}`)}>
-                  <p className="gh-admin-search-kind" role="presentation">
+                  <p className="mx-2 mt-1.5 mb-1 text-[0.6875rem] font-semibold tracking-[0.06em] text-muted-foreground uppercase" role="presentation">
                     {t(`admin.search.kind.${k}`)}
                   </p>
                   {rs.map((r) => {
@@ -465,13 +492,13 @@ function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (v:
                         id={`${id}-opt-${i}`}
                         role="option"
                         aria-selected={i === active}
-                        className="gh-admin-search-option"
+                        className="flex min-h-10 cursor-pointer flex-col justify-center rounded-md px-2.5 py-1.5 aria-selected:bg-bg-accent aria-selected:text-primary"
                         onMouseDown={(e) => e.preventDefault()}
                         onMouseEnter={() => setActive(i)}
                         onClick={() => choose(r)}
                       >
-                        <span className="gh-admin-search-label">{r.label}</span>
-                        {r.detail && <span className="gh-admin-search-detail">{r.detail}</span>}
+                        <span className="truncate font-medium">{r.label}</span>
+                        {r.detail && <span className="truncate text-xs text-muted-foreground">{r.detail}</span>}
                       </div>
                     );
                   })}
