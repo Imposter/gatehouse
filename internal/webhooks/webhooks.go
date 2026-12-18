@@ -110,6 +110,7 @@ var eventTypes = map[string]string{
 	"resource_updated":        "resource.updated",
 	"resource_deleted":        "resource.deleted",
 	"resource_secret_rotated": "resource.secret_rotated",
+	"settings_changed":        "config.settings_changed",
 	"role_created":            "role.created",
 	"role_updated":            "role.updated",
 	"role_deleted":            "role.deleted",

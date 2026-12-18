@@ -32,7 +32,7 @@ var WebhookEventTypes = []string{
 	"org.invitation_created", "org.invitation_accepted", "org.invitation_declined", "org.invitation_revoked",
 	"client.registered", "client.created", "client.updated", "client.deleted", "client.secret_rotated",
 	"resource.created", "resource.updated", "resource.deleted", "resource.secret_rotated",
-	"role.created", "role.updated", "role.deleted",
+	"role.created", "role.updated", "role.deleted", "config.settings_changed",
 	"impersonation.started", "impersonation.ended", "impersonation.token_issued",
 	"device.approved", "device.denied", "ciba.approved", "ciba.denied",
 	"directory.synced", "directory.sync_failed",

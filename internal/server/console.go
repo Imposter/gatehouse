@@ -259,6 +259,8 @@ type consoleSession struct {
 	// ConfigFile: clients, resources and roles are changed in the config file.
 	ConfigFile bool   `json:"config_file"`
 	Theme      string `json:"theme"`
+	// Realms are the server's realms, each with its own console (and its own sign-in).
+	Realms []realmLink `json:"realms"`
 }
 
 func (s *Server) adminConsoleSession(w http.ResponseWriter, r *http.Request) {
@@ -271,6 +273,7 @@ func (s *Server) adminConsoleSession(w http.ResponseWriter, r *http.Request) {
 		User: toAPIUser(c.user), Level: c.level.String(), Impersonate: c.impersonate, CSRF: c.sess.CSRF,
 		Realm: cfg.RealmID(), Issuer: cfg.Issuer, RecentAuth: s.consoleRecent(c.sess), ReauthURL: cfg.URL("/admin/login?reauth=1"),
 		AccountURL: cfg.URL("/account"), RuntimeConfig: s.base.RuntimeEnabled(), ConfigFile: s.fileWrites(), Theme: cfg.UI.Theme,
+		Realms: s.realmLinks(),
 	})
 }
 
@@ -566,28 +569,6 @@ func (s *Server) adminRotateSecret(kind string) http.HandlerFunc {
 
 // secretKey are the settings whose values the settings view never shows.
 var secretKey = regexp.MustCompile(`(?i)(secret|password|token_hash|token_file|private|_key$|^key$)`)
-
-// adminSettings is the realm's effective configuration as YAML (the config file's
-// settings with their defaults filled in), secrets redacted.
-func (s *Server) adminSettings(w http.ResponseWriter, r *http.Request) {
-	raw, err := yaml.Marshal(s.base)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return
-	}
-	// The document's own shape, walked as YAML nodes: any setting can hold a secret.
-	var doc yaml.Node
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return
-	}
-	redactNode(&doc)
-	out, _ := yaml.Marshal(&doc)
-	writeJSON(w, http.StatusOK, struct {
-		Realm string `json:"realm"`
-		YAML  string `json:"yaml"`
-	}{s.cfg().RealmID(), string(out)})
-}
 
 func redactNode(n *yaml.Node) {
 	if n.Kind == yaml.MappingNode {

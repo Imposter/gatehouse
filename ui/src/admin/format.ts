@@ -72,6 +72,7 @@ export type CountNoun =
   | "roles"
   | "service_providers"
   | "sections"
+  | "settings"
   | "events"
   | "webhooks"
   | "deliveries"

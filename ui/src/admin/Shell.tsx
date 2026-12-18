@@ -171,11 +171,12 @@ function Brand({ compact }: { compact?: boolean }) {
   );
 }
 
-/** The realm this console manages: a switcher listing the realms the session can reach (one today). */
+/** The realm this console manages, and the server's other realms: each has its own console, and its own sign-in. */
 function RealmSwitcher() {
   const { t } = useUI();
   const { session } = useConsole();
   const realm = session.realm || session.issuer;
+  const realms = session.realms?.length ? session.realms : [{ id: realm, issuer: session.issuer, console: "" }];
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className="flex h-10 w-full min-w-0 items-center gap-2 rounded-md border bg-background px-2.5 text-start outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:bg-muted">
@@ -185,14 +186,23 @@ function RealmSwitcher() {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg p-1.5 shadow-dialog">
         <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">{t("admin.shell.realm")}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={realm}>
-          <DropdownMenuRadioItem value={realm} className="items-start py-2">
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate font-medium">{realm}</span>
-              <span className="truncate font-mono text-xs text-muted-foreground">{session.issuer}</span>
-            </span>
-          </DropdownMenuRadioItem>
+        <DropdownMenuRadioGroup
+          value={realm}
+          onValueChange={(id) => {
+            const r = realms.find((x) => x.id === id);
+            if (r?.console && id !== realm) window.location.assign(r.console + window.location.hash);
+          }}
+        >
+          {realms.map((r) => (
+            <DropdownMenuRadioItem key={r.id} value={r.id} className="items-start py-2">
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate font-medium">{r.id}</span>
+                <span className="truncate font-mono text-xs text-muted-foreground">{r.issuer}</span>
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
         </DropdownMenuRadioGroup>
+        {realms.length > 1 && <p className="m-0 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">{t("admin.shell.realm_sign_in")}</p>}
       </DropdownMenuContent>
     </DropdownMenu>
   );
