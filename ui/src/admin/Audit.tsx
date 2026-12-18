@@ -1,13 +1,36 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { useUI } from "../App";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
 import type { AuditEvent } from "./adminApi";
 import { useOps } from "./api/ops";
 import { useRoute, usePage } from "./context";
-import { Button, ButtonLink, DataTable, EmptyState, Facts, PageHeader, Pager, Panel, Pending, SidePanel, Split, useList, useLoad, type Column, type Fact } from "./components";
+import {
+  Button,
+  ButtonLink,
+  DataTable,
+  EmptyState,
+  EventBadge,
+  Facts,
+  Muted,
+  PageHeader,
+  Pager,
+  Panel,
+  Pending,
+  SidePanel,
+  Split,
+  useFormat,
+  useList,
+  useLoad,
+  WhenCell,
+  type Column,
+  type Fact,
+} from "./components";
 import { eventLabel, groupEvents } from "./events";
 import { anyAuditFilter, auditFiltersFrom, auditQuery, auditRange, noAuditFilters, type AuditFilters } from "./opsMath";
 import { link, linkWith } from "./route";
-import { EventBadge, UserLink, useUserNames, useWhen } from "./pages/opsParts";
+import { BlockLabel, UserLink, useUserNames } from "./pages/opsParts";
 
 const pageSize = 50;
 
@@ -17,7 +40,7 @@ const pageSize = 50;
  * opening one keeps the list where it is).
  */
 export function Audit() {
-  const { t, fmt } = useUI();
+  const { t } = useUI();
   const ops = useOps();
   const route = useRoute();
   usePage({ title: t("admin.nav.audit") });
@@ -44,7 +67,6 @@ export function Audit() {
     if (JSON.stringify(list.filters) !== fkey) list.setFilters(filters);
   }, [fkey]);
   const names = useOptional(() => ops.auditEvents().then((r) => r.events.map((e) => e.name)));
-  const when = useWhen();
   const users = useUserNames(list.items.map((e) => e.user_id));
   const ev = route.query.ev ?? route.id;
   const selectedId = ev && /^\d+$/.test(ev) ? Number(ev) : undefined;
@@ -52,24 +74,22 @@ export function Audit() {
   const close = () => (window.location.hash = linkWith(q, "audit"));
 
   const cols: Column<AuditEvent>[] = [
-    { key: "time", header: t("admin.col.time"), cell: (e) => when.short(e.ts), width: "s" },
-    { key: "event", header: t("admin.col.event"), cell: (e) => <EventBadge name={e.event} />, width: "m" },
-    { key: "user", header: t("admin.col.user"), cell: (e) => <UserLink id={e.user_id} name={e.user_id ? users[e.user_id] : undefined} /> },
-    { key: "client", header: t("admin.col.client"), cell: (e) => e.client_id ?? "—", width: "s" },
-    { key: "ip", header: t("admin.ops.col.ip"), cell: (e) => (e.ip ? <span className="gh-admin-mono">{e.ip}</span> : "—"), width: "s", hideOnPhone: true },
+    { key: "time", header: t("admin.col.time"), cell: (e) => <WhenCell unix={e.ts} />, width: "s" },
+    { key: "event", header: t("admin.col.event"), cell: (e) => <EventBadge name={e.event} />, nowrap: true },
+    { key: "user", header: t("admin.col.user"), cell: (e) => (e.user_id ? <UserLink id={e.user_id} name={users[e.user_id]} /> : null), truncate: (e) => (e.user_id ? users[e.user_id] ?? e.user_id : undefined) },
+    { key: "client", header: t("admin.col.client"), cell: (e) => e.client_id, truncate: (e) => e.client_id },
+    { key: "ip", header: t("admin.ops.col.ip"), cell: (e) => (e.ip ? <span className="font-mono text-[0.8125rem]">{e.ip}</span> : null), nowrap: true, hideOnPhone: true },
   ];
-  const sinceText = filters.since ? fmt.date(Math.floor(new Date(filters.since + "T00:00:00").getTime() / 1000)) : "";
   return (
     <>
       <PageHeader title={t("admin.nav.audit")} subtitle={t("admin.ops.audit.subtitle")} />
       <AuditFilterForm key={fkey} value={filters} events={names} onApply={(f) => (window.location.hash = linkWith(auditQuery(f), "audit"))} />
       <Split side={selectedId !== undefined ? <EventPanel key={selectedId} id={selectedId} fromPage={list.items.find((e) => e.id === selectedId)} query={q} onClose={close} /> : undefined}>
-        <p className="gh-admin-ops-count" aria-live="polite">
-          {sinceText ? t("admin.ops.audit.count_since", { date: sinceText }) : t("admin.ops.audit.count")}
-        </p>
         <Panel flush>
           {!list.ready ? (
-            <Pending err={list.err} onRetry={list.reload} />
+            <div className="px-4">
+              <Pending err={list.err} onRetry={list.reload} />
+            </div>
           ) : (
             <DataTable
               caption={t("admin.nav.audit")}
@@ -78,11 +98,13 @@ export function Audit() {
               rowKey={(e) => String(e.id)}
               rowHref={(e) => linkWith({ ...q, ev: String(e.id) }, "audit")}
               empty={
-                <EmptyState
-                  title={t("admin.ops.audit.none")}
-                  body={anyAuditFilter(filters) ? t("admin.ops.audit.none_body") : undefined}
-                  action={anyAuditFilter(filters) ? <ButtonLink href={link("audit")}>{t("admin.list.clear_filters")}</ButtonLink> : undefined}
-                />
+                <div className="p-4">
+                  <EmptyState
+                    title={t("admin.ops.audit.none")}
+                    body={anyAuditFilter(filters) ? t("admin.ops.audit.none_body") : undefined}
+                    action={anyAuditFilter(filters) ? <ButtonLink href={link("audit")}>{t("admin.list.clear_filters")}</ButtonLink> : undefined}
+                  />
+                </div>
               }
             />
           )}
@@ -99,6 +121,8 @@ function useOptional<T>(load: () => Promise<T>): T | undefined {
   return data ?? undefined;
 }
 
+const controlClass = "bg-input-background";
+
 /** The filter row. Edits are a draft until Apply; Clear empties the hash query. */
 function AuditFilterForm({ value, events, onApply }: { value: AuditFilters; events?: string[]; onApply: (f: AuditFilters) => void }) {
   const { t } = useUI();
@@ -112,30 +136,34 @@ function AuditFilterForm({ value, events, onApply }: { value: AuditFilters; even
   // The current event stays choosable even when it isn't in the list (an older name).
   const names = events && value.event && !events.includes(value.event) ? [...events, value.event] : events;
   return (
-    <form className="gh-admin-ops-filters" role="search" aria-label={t("admin.ops.audit.filters")} onSubmit={submit}>
-      <div className="gh-admin-field">
-        <label htmlFor={id + "-event"}>{t("admin.col.event")}</label>
-        <select id={id + "-event"} className="gh-select" value={draft.event} onChange={(e) => set("event")(e.target.value)}>
-          <option value="">{t("admin.ops.audit.all_events")}</option>
+    <form
+      className="grid grid-cols-2 items-end gap-3 rounded-xl border bg-card p-4 shadow-panel md:grid-cols-3 xl:grid-cols-[minmax(11rem,1.4fr)_repeat(3,minmax(7rem,1fr))_repeat(2,minmax(8.5rem,1fr))_auto]"
+      role="search"
+      aria-label={t("admin.ops.audit.filters")}
+      onSubmit={submit}
+    >
+      <FilterField id={id + "-event"} label={t("admin.col.event")} wide>
+        <NativeSelect id={id + "-event"} className={controlClass} value={draft.event} onChange={(e) => set("event")(e.target.value)}>
+          <NativeSelectOption value="">{t("admin.ops.audit.all_events")}</NativeSelectOption>
           {names
             ? groupEvents(names, t).map((g) => (
-                <optgroup key={g.group} label={t(`admin.ops.event_group.${g.group}`)}>
+                <NativeSelectOptGroup key={g.group} label={t(`admin.ops.event_group.${g.group}`)}>
                   {g.events.map((ev) => (
-                    <option key={ev.name} value={ev.name}>
+                    <NativeSelectOption key={ev.name} value={ev.name}>
                       {ev.label}
-                    </option>
+                    </NativeSelectOption>
                   ))}
-                </optgroup>
+                </NativeSelectOptGroup>
               ))
-            : value.event && <option value={value.event}>{eventLabel(value.event, t)}</option>}
-        </select>
-      </div>
+            : value.event && <NativeSelectOption value={value.event}>{eventLabel(value.event, t)}</NativeSelectOption>}
+        </NativeSelect>
+      </FilterField>
       <TextFilter id={id + "-user"} label={t("admin.col.user")} value={draft.user_id} onChange={set("user_id")} placeholder={t("admin.ops.audit.user_placeholder")} />
-      <TextFilter id={id + "-client"} label={t("admin.col.client")} value={draft.client_id} onChange={set("client_id")} placeholder="client_id" />
+      <TextFilter id={id + "-client"} label={t("admin.col.client")} value={draft.client_id} onChange={set("client_id")} placeholder={t("admin.ops.audit.client_placeholder")} />
       <TextFilter id={id + "-ip"} label={t("admin.ops.col.ip")} value={draft.ip} onChange={set("ip")} placeholder="203.0.113.24" />
       <TextFilter id={id + "-since"} type="date" label={t("admin.ops.audit.since")} value={draft.since} onChange={set("since")} />
       <TextFilter id={id + "-until"} type="date" label={t("admin.ops.audit.until")} value={draft.until} onChange={set("until")} />
-      <div className="gh-admin-ops-filters-buttons">
+      <div className="col-span-full flex gap-2 xl:col-span-1">
         <Button type="submit" variant="primary">
           {t("admin.ops.audit.apply")}
         </Button>
@@ -153,32 +181,25 @@ function AuditFilterForm({ value, events, onApply }: { value: AuditFilters; even
   );
 }
 
-/** A labelled input for one filter (text or a date, which Field doesn't offer). */
-function TextFilter({ id, label, value, onChange, placeholder, type = "text" }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; type?: "text" | "date" }) {
+/** One filter: its label over the control. wide: the whole row at phone width. */
+function FilterField({ id, label, wide, children }: { id: string; label: string; wide?: boolean; children: ReactNode }) {
   return (
-    <div className="gh-admin-field">
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        className={type === "text" ? "gh-input" : "gh-input gh-admin-ops-date"}
-        type={type}
-        value={value}
-        placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)}
-        autoComplete="off"
-        spellCheck={false}
-      />
+    <div className={wide ? "col-span-full flex min-w-0 flex-col gap-1.5 md:col-span-1 [&_[data-slot=native-select-wrapper]]:w-full" : "flex min-w-0 flex-col gap-1.5"}>
+      <Label htmlFor={id} className="text-sm font-semibold">
+        {label}
+      </Label>
+      {children}
     </div>
   );
 }
 
-/** A detail value as text: strings as they are, lists joined, anything else as JSON. */
-function detailValue(v: unknown): ReactNode {
-  if (v === null || v === undefined || v === "") return "—";
-  if (typeof v === "string" || typeof v === "number") return String(v);
-  if (typeof v === "boolean") return v ? "true" : "false";
-  if (Array.isArray(v) && v.every((x) => typeof x === "string" || typeof x === "number")) return v.join(", ");
-  return <span className="gh-admin-mono">{JSON.stringify(v)}</span>;
+/** A labelled input for one filter (text or a date, which Field doesn't offer). */
+function TextFilter({ id, label, value, onChange, placeholder, type = "text" }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; type?: "text" | "date" }) {
+  return (
+    <FilterField id={id} label={label}>
+      <Input id={id} className={controlClass} type={type} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} autoComplete="off" spellCheck={false} />
+    </FilterField>
+  );
 }
 
 /** Who made a change, from the detail's "by": the admin token, or a console user. */
@@ -191,7 +212,8 @@ function Actor({ by, name }: { by: string; name?: string }) {
 
 /** One event in full: what, who, from where, and its own detail fields. */
 function EventPanel({ id, fromPage, query, onClose }: { id: number; fromPage?: AuditEvent; query: Record<string, string | undefined>; onClose: () => void }) {
-  const { t, fmt } = useUI();
+  const { t } = useUI();
+  const f = useFormat();
   const ops = useOps();
   // A deep link to an event on another page: fetch just that one.
   const { data, err } = useLoad(async () => fromPage ?? (await ops.audit({ before: id + 1, limit: 1 })).events.find((e) => e.id === id) ?? null, [id]);
@@ -206,8 +228,17 @@ function EventPanel({ id, fromPage, query, onClose }: { id: number; fromPage?: A
       </SidePanel>
     );
   }
+  /** A detail value as text: strings as they are, yes or no, lists joined, anything else as JSON. */
+  const detailValue = (v: unknown): ReactNode => {
+    if (v === null || v === undefined || v === "") return null;
+    if (typeof v === "string") return v;
+    if (typeof v === "number") return f.number(v);
+    if (typeof v === "boolean") return t(v ? "admin.ops.yes" : "admin.ops.no");
+    if (Array.isArray(v) && v.every((x) => typeof x === "string" || typeof x === "number")) return v.join(", ");
+    return <span className="font-mono text-[0.8125rem] break-all">{JSON.stringify(v)}</span>;
+  };
   const facts: Fact[] = [
-    { label: t("admin.col.time"), value: fmt.dateTime(ev.ts) },
+    { label: t("admin.col.time"), value: f.when(ev.ts).full },
     { label: t("admin.col.user"), value: <UserLink id={ev.user_id} name={ev.user_id ? users[ev.user_id] : undefined} />, hidden: !ev.user_id },
     { label: t("admin.ops.audit.actor"), value: by ? <Actor by={by} name={byUser ? users[byUser] : undefined} /> : null, hidden: !by },
     { label: t("admin.col.client"), value: ev.client_id ? <a href={link("clients", ev.client_id)}>{ev.client_id}</a> : null, hidden: !ev.client_id },
@@ -219,22 +250,24 @@ function EventPanel({ id, fromPage, query, onClose }: { id: number; fromPage?: A
   const detail = Object.entries(ev.detail ?? {}).filter(([k]) => k !== "by");
   return (
     <SidePanel title={eventLabel(ev.event, t)} onClose={onClose}>
-      <code className="gh-admin-muted">{ev.event}</code>
+      <Muted mono className="-mt-3">
+        {ev.event}
+      </Muted>
       <Facts items={facts} />
       {detail.length > 0 && (
-        <>
-          <h3 className="gh-admin-ops-label">{t("admin.col.detail")}</h3>
-          <div className="gh-admin-ops-detail">
-            <Facts items={detail.map(([k, v]) => ({ label: k, value: detailValue(v) }))} />
-          </div>
-        </>
+        <div className="flex flex-col gap-2 border-t border-border-subtle pt-3.5">
+          <BlockLabel>{t("admin.col.detail")}</BlockLabel>
+          <Facts items={detail.map(([k, v]) => ({ label: <span className="font-mono text-[0.8125rem]">{k}</span>, value: detailValue(v) }))} />
+        </div>
       )}
       {ev.user_id && (
-        <div className="gh-admin-ops-actions">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border-subtle pt-3.5">
           <ButtonLink small href={link("users", ev.user_id)}>
             {t("admin.ops.audit.open_user")}
           </ButtonLink>
-          <a href={linkWith({ ...query, user_id: ev.user_id }, "audit")}>{t("admin.ops.audit.user_events")}</a>
+          <a href={linkWith({ ...query, user_id: ev.user_id }, "audit")} className="text-sm">
+            {t("admin.ops.audit.user_events")}
+          </a>
         </div>
       )}
     </SidePanel>
