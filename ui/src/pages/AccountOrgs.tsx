@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { useUI } from "../App";
 import { api, ApiError, go, type Account, type AccountOrgs, type OrgMembership, type OrgPanel } from "../api";
-import { Alert, errorCode, Field, Form } from "../ui";
+import { Alert, Btn, ConfirmButton, errorCode, Field, Form, Item, List, Muted, Pill, Pills, Section, SelectField, SubHeading, WhenIn } from "../ui";
 import { AttributeInputs, attributeDrafts, attributeValues } from "../attributes";
-import { Section } from "./Security";
 
 /** The user's own custom attributes (those the realm lets users edit). */
 export function AccountAttributes({ data, reload }: { data: Account; reload: () => Promise<void> }) {
@@ -64,71 +63,74 @@ export function Organizations({ data }: { data: Account }) {
       setBusy(false);
     }
   };
-  const roles = (m: { role: string; roles: string[] }) => [m.role, ...m.roles].map(roleName).join(", ");
+  const roles = (m: { role: string; roles: string[] }) => [m.role, ...m.roles].map(roleName);
   return (
     <Section title={t("account.organizations")}>
       <Alert code={err} />
       {orgs.invitations.length > 0 && (
         <>
-          <h3>{t("account.org_invitations")}</h3>
-          <ul className="gh-list">
+          <SubHeading>{t("account.org_invitations")}</SubHeading>
+          <List>
             {orgs.invitations.map((inv) => (
-              <li key={inv.id}>
-                <div className="gh-strong">{t("account.org_invitation", { org: inv.organization.name, role: roles(inv) })}</div>
-                <div className="gh-actions">
-                  <button
-                    className="gh-button gh-button-small gh-button-secondary"
-                    disabled={busy}
-                    onClick={() => run(() => api.del(`/api/v1/account/invitations/${encodeURIComponent(inv.id)}`, data.csrf))}
-                  >
-                    {t("account.org_decline")}
-                  </button>
-                  <button
-                    className="gh-button gh-button-small gh-button-primary"
-                    disabled={busy}
-                    onClick={() => run(() => api.post(`/api/v1/account/invitations/${encodeURIComponent(inv.id)}/accept`, data.csrf))}
-                  >
-                    {t("account.org_accept")}
-                  </button>
-                </div>
-              </li>
+              <Item
+                key={inv.id}
+                title={inv.organization.name}
+                pills={<Pills items={roles(inv)} />}
+                actions={
+                  <>
+                    <Btn
+                      small
+                      tone="primary"
+                      disabled={busy}
+                      onClick={() => run(() => api.post(`/api/v1/account/invitations/${encodeURIComponent(inv.id)}/accept`, data.csrf))}
+                    >
+                      {t("account.org_accept")}
+                    </Btn>
+                    <Btn small disabled={busy} onClick={() => run(() => api.del(`/api/v1/account/invitations/${encodeURIComponent(inv.id)}`, data.csrf))}>
+                      {t("account.org_decline")}
+                    </Btn>
+                  </>
+                }
+              />
             ))}
-          </ul>
+          </List>
         </>
       )}
       {orgs.memberships.length === 0 ? (
-        <p className="gh-muted">{t("account.org_empty")}</p>
+        <Muted>{t("account.org_empty")}</Muted>
       ) : (
-        <ul className="gh-list">
+        <List>
           {orgs.memberships.map((m) => (
-            <li key={m.organization.id}>
-              <div>
-                <div className="gh-strong">{m.organization.name}</div>
-                <div className="gh-muted gh-small">{roles(m)}</div>
-              </div>
-              <div className="gh-actions">
-                {m.manage && (
-                  <button
-                    className="gh-button gh-button-small gh-button-secondary"
-                    aria-expanded={open === m.organization.id}
-                    onClick={() => setOpen(open === m.organization.id ? undefined : m.organization.id)}
-                  >
-                    {t("account.org_manage")}
-                  </button>
-                )}
-                <button
-                  className="gh-button gh-button-small gh-button-danger"
-                  disabled={busy}
-                  onClick={() =>
-                    run(() => api.del(`/api/v1/account/organizations/${encodeURIComponent(m.organization.id)}/members/${encodeURIComponent(data.user.id)}`, data.csrf))
-                  }
-                >
-                  {t("account.org_leave")}
-                </button>
-              </div>
-            </li>
+            <Item
+              key={m.organization.id}
+              title={m.organization.name}
+              pills={<Pills items={roles(m)} />}
+              actions={
+                <>
+                  {m.manage && (
+                    <Btn
+                      small
+                      aria-expanded={open === m.organization.id}
+                      onClick={() => setOpen(open === m.organization.id ? undefined : m.organization.id)}
+                    >
+                      {t("account.org_manage")}
+                    </Btn>
+                  )}
+                  <ConfirmButton
+                    small
+                    label={t("account.org_leave")}
+                    title={t("account.org_leave_title", { org: m.organization.name })}
+                    body={t("account.org_leave_body", { org: m.organization.name })}
+                    disabled={busy}
+                    onConfirm={() =>
+                      run(() => api.del(`/api/v1/account/organizations/${encodeURIComponent(m.organization.id)}/members/${encodeURIComponent(data.user.id)}`, data.csrf))
+                    }
+                  />
+                </>
+              }
+            />
           ))}
-        </ul>
+        </List>
       )}
       {orgs.memberships
         .filter((m) => m.manage && m.organization.id === open)
@@ -141,7 +143,7 @@ export function Organizations({ data }: { data: Account }) {
 
 /** An organization's members and invitations, for its owners and admins. */
 function ManageOrg({ m, csrf, self }: { m: OrgMembership; csrf: string; self: string }) {
-  const { t, fmt } = useUI();
+  const { t } = useUI();
   const roleName = useRoleName();
   const [panel, setPanel] = useState<OrgPanel>();
   const [err, setErr] = useState<string>();
@@ -167,60 +169,65 @@ function ManageOrg({ m, csrf, self }: { m: OrgMembership; csrf: string; self: st
   const baseRoles = m.role === "owner" ? ["owner", "admin", "member"] : ["admin", "member"];
   if (!panel) return err ? <Alert code={err} /> : null;
   return (
-    <div className="gh-section-body">
-      <h3>{t("account.org_members", { org: m.organization.name })}</h3>
+    <div className="gh-panel flex flex-col gap-4 rounded-xl border border-border bg-muted p-4">
+      <SubHeading>{t("account.org_members", { org: m.organization.name })}</SubHeading>
       <Alert code={err} />
       <Alert code={note} kind="info" />
-      <ul className="gh-list">
-        {panel.members.map((x) => (
-          <li key={x.user.id}>
-            <div>
-              <div className="gh-strong">{x.user.name || x.user.email}</div>
-              <div className="gh-muted gh-small">{[x.user.name ? x.user.email : "", ...x.roles.map(roleName)].filter(Boolean).join(" · ")}</div>
-            </div>
-            <div className="gh-actions">
-              <select
-                className="gh-select"
-                aria-label={t("account.org_role")}
-                value={x.role}
-                disabled={x.user.id === self || (x.role === "owner" && m.role !== "owner")}
-                onChange={(e) => run(() => api.put(`${base}/members/${encodeURIComponent(x.user.id)}`, csrf, { role: e.target.value, roles: x.roles }))}
-              >
-                {(x.role === "owner" && m.role !== "owner" ? ["owner"] : baseRoles).map((r) => (
-                  <option key={r} value={r}>
-                    {roleName(r)}
-                  </option>
-                ))}
-              </select>
-              {x.user.id !== self && (
-                <button
-                  className="gh-button gh-button-small gh-button-danger"
-                  disabled={x.role === "owner" && m.role !== "owner"}
-                  onClick={() => run(() => api.del(`${base}/members/${encodeURIComponent(x.user.id)}`, csrf))}
-                >
-                  {t("account.org_remove")}
-                </button>
-              )}
-            </div>
-          </li>
-        ))}
+      <List>
+        {panel.members.map((x) => {
+          const locked = x.user.id === self || (x.role === "owner" && m.role !== "owner");
+          const name = x.user.name || x.user.email || x.user.id;
+          return (
+            <Item
+              key={x.user.id}
+              title={<span title={name}>{name}</span>}
+              pills={x.roles.length > 0 && <Pills items={x.roles.map(roleName)} />}
+              meta={[x.user.name ? x.user.email : ""]}
+              actions={
+                <>
+                  <SelectField
+                    id={`f-org-member-${x.user.id}`}
+                    ariaLabel={t("account.org_role")}
+                    value={x.role}
+                    disabled={locked}
+                    onChange={(v) => run(() => api.put(`${base}/members/${encodeURIComponent(x.user.id)}`, csrf, { role: v, roles: x.roles }))}
+                    options={(x.role === "owner" && m.role !== "owner" ? ["owner"] : baseRoles).map((r) => ({ value: r, label: roleName(r) }))}
+                    small
+                  />
+                  {x.user.id !== self && (
+                    <ConfirmButton
+                      small
+                      label={t("account.org_remove")}
+                      title={t("account.org_remove_title", { name, org: m.organization.name })}
+                      body={t("account.org_remove_body", { org: m.organization.name })}
+                      disabled={x.role === "owner" && m.role !== "owner"}
+                      onConfirm={() => run(() => api.del(`${base}/members/${encodeURIComponent(x.user.id)}`, csrf))}
+                    />
+                  )}
+                </>
+              }
+            />
+          );
+        })}
         {panel.invitations.map((inv) => (
-          <li key={inv.id}>
-            <div>
-              <div className="gh-strong">
-                {inv.email}
-                <span className="gh-badge">{t("account.org_pending")}</span>
-              </div>
-              <div className="gh-muted gh-small">
-                {[inv.role, ...inv.roles].map(roleName).join(", ")} · {t("account.org_expires", { when: fmt.dateTime(inv.expires_at) })}
-              </div>
-            </div>
-            <button className="gh-button gh-button-small gh-button-secondary" onClick={() => run(() => api.del(`${base}/invitations/${encodeURIComponent(inv.id)}`, csrf))}>
-              {t("account.org_revoke")}
-            </button>
-          </li>
+          <Item
+            key={inv.id}
+            title={<span title={inv.email}>{inv.email}</span>}
+            pills={
+              <>
+                <Pill tone="info">{t("account.org_pending")}</Pill>
+                <Pills items={[inv.role, ...inv.roles].map(roleName)} />
+              </>
+            }
+            meta={[<WhenIn text={t("account.org_expires", { when: WhenIn.mark })} unix={inv.expires_at} />]}
+            actions={
+              <Btn small onClick={() => run(() => api.del(`${base}/invitations/${encodeURIComponent(inv.id)}`, csrf))}>
+                {t("account.org_revoke")}
+              </Btn>
+            }
+          />
         ))}
-      </ul>
+      </List>
       <Form
         submit={t("account.org_invite")}
         onSubmit={async () => {
@@ -232,16 +239,13 @@ function ManageOrg({ m, csrf, self }: { m: OrgMembership; csrf: string; self: st
         }}
       >
         <Field label={t("account.org_invite_email")} type="email" value={email} onChange={setEmail} autoComplete="off" inputMode="email" />
-        <div className="gh-field">
-          <label htmlFor={`f-org-role-${m.organization.id}`}>{t("account.org_role")}</label>
-          <select id={`f-org-role-${m.organization.id}`} className="gh-select" value={role} onChange={(e) => setRole(e.target.value)}>
-            {baseRoles.map((r) => (
-              <option key={r} value={r}>
-                {roleName(r)}
-              </option>
-            ))}
-          </select>
-        </div>
+        <SelectField
+          id={`f-org-role-${m.organization.id}`}
+          label={t("account.org_role")}
+          value={role}
+          onChange={setRole}
+          options={baseRoles.map((r) => ({ value: r, label: roleName(r) }))}
+        />
       </Form>
     </div>
   );

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Card, useUI } from "../App";
 import { api, ApiError, basePath, go, type Interaction, type Redirect } from "../api";
 import { ErrorPage } from "./ErrorPage";
+import { Btn, CardActions } from "../ui";
 
 export function Logout({ ix, id }: { ix: Interaction; id: string }) {
   const { t } = useUI();
@@ -19,19 +20,15 @@ export function Logout({ ix, id }: { ix: Interaction; id: string }) {
   }
   if (err) return <ErrorPage code={err} />;
   return (
-    <Card>
-      <h1>{t("logout.title")}</h1>
-      <p className="gh-muted">
-        {ix.client ? t("logout.body", { client: ix.client.name }) : t("logout.body_plain")}
-      </p>
-      <div className="gh-actions">
-        <a className="gh-button gh-button-secondary" href={`${basePath}/account`}>
-          {t("logout.cancel")}
-        </a>
-        <button className="gh-button gh-button-primary" disabled={busy} onClick={confirm}>
+    <Card title={t("logout.title")} description={ix.client ? t("logout.body", { client: ix.client.name }) : t("logout.body_plain")}>
+      <CardActions>
+        <Btn asChild>
+          <a href={`${basePath}/account`}>{t("logout.cancel")}</a>
+        </Btn>
+        <Btn tone="primary" disabled={busy} onClick={confirm}>
           {t("logout.confirm")}
-        </button>
-      </div>
+        </Btn>
+      </CardActions>
     </Card>
   );
 }

@@ -16,6 +16,10 @@ import { EmailLogin } from "./pages/EmailLogin";
 import { ActionsPage } from "./pages/Actions";
 import { api, ApiError, go, isConsole, type Impersonation, type Interaction, type Redirect, type UIConfig } from "./api";
 import { Console } from "./admin/Console";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Card as CardBox } from "@/components/ui/card";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
 interface Ctx {
   theme?: Theme;
@@ -28,6 +32,9 @@ interface Ctx {
 }
 
 const boot = readBoot();
+
+// The console still uses some of base.css's older rules; they apply only under this mark.
+document.documentElement.toggleAttribute("data-gh-console", isConsole);
 
 const ThemeCtx = createContext<Ctx>({ t: makeStrings(), setTheme: () => {}, locale: "en", boot, fmt: formatter("en") });
 export const useUI = () => useContext(ThemeCtx);
@@ -86,15 +93,21 @@ export function LanguagePicker() {
   const { t, locale, boot: b } = useUI();
   if (!b.picker || b.locales.length < 2) return null;
   return (
-    <div className="gh-language">
+    <div className="gh-language mt-5 flex items-center justify-center gap-2 text-sm text-muted-foreground max-[30rem]:m-0 max-[30rem]:p-4">
       <label htmlFor="gh-language">{t("language.label")}</label>
-      <select id="gh-language" className="gh-select" value={locale} onChange={(e) => chooseLocale(e.target.value).catch(() => {})}>
+      <NativeSelect
+        id="gh-language"
+        size="sm"
+        className="gh-select bg-transparent dark:bg-transparent"
+        value={locale}
+        onChange={(e) => chooseLocale(e.target.value).catch(() => {})}
+      >
         {b.locales.map((l) => (
-          <option key={l} value={l} lang={l}>
+          <NativeSelectOption key={l} value={l} lang={l}>
             {languageName(l)}
-          </option>
+          </NativeSelectOption>
         ))}
-      </select>
+      </NativeSelect>
     </div>
   );
 }
@@ -108,14 +121,19 @@ function ImpersonationBanner() {
   }, []);
   if (!imp) return null;
   return (
-    <div className="gh-impersonation" role="status">
+    <div
+      className="gh-impersonation sticky top-0 z-10 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b border-destructive/30 bg-danger px-4 py-2.5 text-sm font-medium text-foreground"
+      role="status"
+    >
       <span>{t("impersonation.banner", { admin: imp.admin, time: fmt.dateTime(imp.expires_at) })}</span>
-      <button
-        className="gh-button gh-button-small"
+      <Button
+        variant="outline"
+        size="sm"
+        className="gh-button gh-button-small border-input bg-card dark:bg-card"
         onClick={() => api.post<Redirect>("/api/v1/account/impersonation/end", imp.csrf).then((r) => go(r.redirect), () => go(`${window.location.pathname}`))}
       >
         {t("impersonation.end")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -195,30 +213,62 @@ export function Loading() {
   const { t } = useUI();
   return (
     <Card>
-      <p className="gh-muted" aria-live="polite">
+      <p className="gh-muted text-center text-sm text-muted-foreground" aria-live="polite">
         {t("loading")}
       </p>
     </Card>
   );
 }
 
-export function Card({ children, wide }: { children: ReactNode; wide?: boolean }) {
+const CardCtx = createContext({ wide: false });
+/** Whether the page's card is the wide one (the account page) or a sign-in card. */
+export const useCard = () => useContext(CardCtx);
+
+/**
+ * The page: the theme's logo (or its name, in the brand font), the page's heading and a
+ * line under it, then the content. A sign-in card is narrow and centred; `wide` is the
+ * account page's. On a phone the card is the page.
+ */
+export function Card({ children, wide, title, description }: { children?: ReactNode; wide?: boolean; title?: ReactNode; description?: ReactNode }) {
   const { theme, t } = useUI();
   return (
-    <main className="gh-page">
-      <div className={wide ? "gh-card gh-card-wide" : "gh-card"}>
-        <header className="gh-brand">
-          {theme?.logo ? (
-            <picture>
-              {theme.logo_dark && <source srcSet={theme.logo_dark} media="(prefers-color-scheme: dark)" />}
-              <img className="gh-logo" src={theme.logo} alt={theme.name || t("app.name")} />
-            </picture>
-          ) : (
-            <span className="gh-brand-name">{theme?.name || t("app.name")}</span>
+    <main
+      className={cn(
+        "gh-page flex min-h-svh flex-col items-center px-4 py-12 text-[length:var(--gh-font-size,16px)] leading-normal",
+        "bg-[radial-gradient(70rem_36rem_at_50%_-12rem,var(--bg-accent),transparent_70%)] bg-fixed",
+        wide ? "justify-start" : "justify-center",
+        "max-[30rem]:items-stretch max-[30rem]:p-0",
+      )}
+    >
+      <CardCtx.Provider value={{ wide: !!wide }}>
+        <CardBox
+          className={cn(
+            "gh-card w-full rounded-2xl border-border bg-card p-8 shadow-card",
+            wide ? "gh-card-wide max-w-[calc(var(--gh-card-width,26rem)*1.6)] gap-6 min-[44rem]:px-12 min-[44rem]:pt-11 min-[44rem]:pb-10" : "max-w-[var(--gh-card-width,25rem)] gap-5",
+            "max-[30rem]:min-h-svh max-[30rem]:rounded-none max-[30rem]:border-0 max-[30rem]:px-5 max-[30rem]:shadow-none",
           )}
-        </header>
-        {children}
-      </div>
+        >
+          <header className={cn("flex flex-col gap-3.5", wide ? "items-start" : "items-center text-center")}>
+            <div className="gh-brand flex items-center">
+              {theme?.logo ? (
+                <picture>
+                  {theme.logo_dark && <source srcSet={theme.logo_dark} media="(prefers-color-scheme: dark)" />}
+                  <img className="gh-logo block h-[var(--gh-logo-height,48px)] w-auto" src={theme.logo} alt={theme.name || t("app.name")} />
+                </picture>
+              ) : (
+                <span className="gh-brand-name font-brand text-[1.375rem] font-semibold tracking-[0.01em]">{theme?.name || t("app.name")}</span>
+              )}
+            </div>
+            {title && (
+              <div className={cn(wide && "mt-2")}>
+                <h1 className="font-heading text-[1.375rem] leading-tight font-semibold tracking-[-0.01em] text-balance">{title}</h1>
+                {description && <div className="gh-subtitle mt-1 text-sm text-muted-foreground">{description}</div>}
+              </div>
+            )}
+          </header>
+          {children}
+        </CardBox>
+      </CardCtx.Provider>
       {!wide && <LanguagePicker />}
     </main>
   );

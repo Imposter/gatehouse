@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { useUI } from "../App";
 import { api, ApiError, go, type CIBARequest, type CIBARequests } from "../api";
-import { Alert, errorCode } from "../ui";
-import { Section } from "./Security";
+import { Alert, Btn, errorCode, Item, List, Muted, Pills, scopeLabel, Section } from "../ui";
 
 /**
  * Sign-in requests (OpenID Connect CIBA): apps that asked to sign the user in from
@@ -10,7 +9,6 @@ import { Section } from "./Security";
  */
 export function SignInRequests({ csrf }: { csrf: string }) {
   const { t, fmt } = useUI();
-  const when = fmt.time;
   const [data, setData] = useState<CIBARequests>();
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -42,46 +40,51 @@ export function SignInRequests({ csrf }: { csrf: string }) {
   };
 
   return (
-    <div id="sign-in-requests">
+    <div id="sign-in-requests" className="rounded-xl border border-border bg-muted px-5 py-1">
       <Section title={t("account.ciba")}>
-        <p className="gh-muted">{t("account.ciba_body")}</p>
+        <Muted>{t("account.ciba_body")}</Muted>
         <Alert code={err} />
-        <ul className="gh-list">
+        <List>
           {data.requests.map((r) => {
-            const scopes = r.scopes.filter((s) => s !== "openid").map((s) => (t(`scope.${s}`) === `scope.${s}` ? s : t(`scope.${s}`)));
+            const scopes = r.scopes.filter((s) => s !== "openid").map((s) => scopeLabel(t, s));
             return (
-              <li key={r.id}>
-                <div className="gh-push">
-                  <div className="gh-strong">{t("account.ciba_from", { client: r.client.name })}</div>
-                  {r.binding_message && (
-                    <div>
-                      {t("account.ciba_code")} <code className="gh-secret">{r.binding_message}</code>
-                    </div>
-                  )}
-                  <div className="gh-muted gh-small">
-                    {[r.resource?.name, scopes.join(", "), t("account.ciba_expires", { when: when(r.expires_at) })].filter(Boolean).join(" · ")}
+              <Item
+                key={r.id}
+                title={t("account.ciba_from", { client: r.client.name })}
+                meta={[r.resource?.name, <span className="whitespace-nowrap">{t("account.ciba_expires", { when: fmt.time(r.expires_at) })}</span>]}
+                actions={
+                  <>
+                    {r.needs ? (
+                      <Btn small tone="primary" disabled={busy} onClick={() => go(data.reauth_url)}>
+                        {t("account.reauth_button")}
+                      </Btn>
+                    ) : (
+                      <Btn small tone="primary" disabled={busy} onClick={() => decide(r, "allow")}>
+                        {t("account.ciba_allow")}
+                      </Btn>
+                    )}
+                    <Btn small disabled={busy} onClick={() => decide(r, "deny")}>
+                      {t("account.ciba_deny")}
+                    </Btn>
+                  </>
+                }
+              >
+                {r.binding_message && (
+                  <div className="mt-1 text-sm">
+                    {t("account.ciba_code")} <code className="gh-secret rounded-md bg-card px-1.5 py-0.5 font-mono tracking-[0.04em]">{r.binding_message}</code>
                   </div>
-                  {r.needs === "mfa" && <p className="gh-muted gh-small">{t("account.ciba_needs_mfa")}</p>}
-                  {r.needs === "reauth" && <p className="gh-muted gh-small">{t("account.ciba_needs_reauth")}</p>}
-                </div>
-                <div className="gh-actions">
-                  {r.needs ? (
-                    <button className="gh-button gh-button-small" disabled={busy} onClick={() => go(data.reauth_url)}>
-                      {t("account.reauth_button")}
-                    </button>
-                  ) : (
-                    <button className="gh-button gh-button-small" disabled={busy} onClick={() => decide(r, "allow")}>
-                      {t("account.ciba_allow")}
-                    </button>
-                  )}
-                  <button className="gh-button gh-button-small gh-button-danger" disabled={busy} onClick={() => decide(r, "deny")}>
-                    {t("account.ciba_deny")}
-                  </button>
-                </div>
-              </li>
+                )}
+                {scopes.length > 0 && (
+                  <div className="mt-1.5">
+                    <Pills items={scopes} max={4} />
+                  </div>
+                )}
+                {r.needs === "mfa" && <Muted className="mt-1">{t("account.ciba_needs_mfa")}</Muted>}
+                {r.needs === "reauth" && <Muted className="mt-1">{t("account.ciba_needs_reauth")}</Muted>}
+              </Item>
             );
           })}
-        </ul>
+        </List>
       </Section>
     </div>
   );
