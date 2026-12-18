@@ -20,6 +20,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 
 /**
@@ -142,7 +143,9 @@ export function Field(props: {
   aside?: ReactNode;
 }) {
   const { wide } = useCard();
-  const id = "f-" + props.label.replace(/\W+/g, "-").toLowerCase();
+  // useId, not the label: \W strips every non-Latin letter, so in ja, zh-Hans or ar
+  // two labels could give the same id.
+  const id = "f-" + useId().replace(/[^\w-]/g, "");
   return (
     <FieldBox className="gh-field gap-1.5">
       {props.aside ? (
@@ -477,9 +480,12 @@ export function ConfirmButton({
         if (!o) (setErr(undefined), setTyped(""));
       }}
     >
-      <Btn tone="danger" small={small} disabled={disabled} onClick={() => setOpen(true)}>
-        {label}
-      </Btn>
+      {/* A Trigger, so Radix hands focus back to this button when the dialog closes. */}
+      <AlertDialogTrigger asChild>
+        <Btn tone="danger" small={small} disabled={disabled}>
+          {label}
+        </Btn>
+      </AlertDialogTrigger>
       <AlertDialogContent className="gap-5 rounded-2xl bg-card shadow-dialog">
         <AlertDialogHeader>
           <AlertDialogTitle className="font-heading">{title}</AlertDialogTitle>

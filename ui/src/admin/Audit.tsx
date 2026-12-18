@@ -232,7 +232,8 @@ function EventPanel({ id, fromPage, query, onClose }: { id: number; fromPage?: A
   const detailValue = (v: unknown): ReactNode => {
     if (v === null || v === undefined || v === "") return null;
     if (typeof v === "string") return v;
-    if (typeof v === "number") return f.number(v);
+    // As stored: ports, status codes, timestamps and IDs must not get digit grouping.
+    if (typeof v === "number") return String(v);
     if (typeof v === "boolean") return t(v ? "admin.ops.yes" : "admin.ops.no");
     if (Array.isArray(v) && v.every((x) => typeof x === "string" || typeof x === "number")) return v.join(", ");
     return <span className="font-mono text-[0.8125rem] break-all">{JSON.stringify(v)}</span>;
