@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { request } from "../../api";
-import type { AuditEvent, Dashboard, User, Webhook, WebhookDelivery } from "../adminApi";
+import type { AuditEvent, Dashboard, RealmLink, User, Webhook, WebhookDelivery } from "../adminApi";
 import { useConsole } from "../context";
 import { base, query as q } from "../paths";
 
@@ -108,9 +108,58 @@ export interface Delivery extends WebhookDelivery {
   payload?: WebhookPayload;
 }
 
+/** One top-level setting, as GET /settings describes it for the realm. */
+export interface Setting {
+  key: string;
+  /** server: the server's, for every realm; realm: only ever a realm's own; shared: set for every realm, and a realm may set its own. */
+  scope: "server" | "realm" | "shared";
+  /** Where the realm's value comes from: its entry in realms, the file's top level, or the defaults. */
+  source: "realm" | "top" | "default";
+  /** The file's text for it, secrets redacted: in the realm's entry, and at the top level. */
+  realm_yaml?: string;
+  top_yaml?: string;
+  /** What the realm uses, defaults filled in, secrets redacted. */
+  effective: string;
+  /** A change is applied when the server restarts. */
+  restart?: boolean;
+  /** Why it isn't changed here: elsewhere (its own page), anchors (YAML anchors share it). */
+  locked?: string;
+}
+
 export interface SettingsDoc {
   realm: string;
+  realms: RealmLink[];
+  /** The server has a config file to change. */
+  editable: boolean;
+  /** The file has a realms list: a setting can be the realm's own or every realm's. */
+  multi: boolean;
+  /** The file as read; a change is made against it. */
+  hash?: string;
+  settings: Setting[];
+  /** The whole effective configuration, secrets redacted. */
   yaml: string;
+}
+
+/** A change to one setting: its YAML (what goes under the key; empty removes it) at the top level or in the realm's entry. */
+export interface SettingChange {
+  key: string;
+  at: "top" | "realm";
+  yaml: string;
+  hash: string;
+}
+
+export interface SettingPreview {
+  /** A unified diff of the file; empty when the change leaves it as it is. */
+  diff: string;
+  /** Why the server wouldn't load the file with the change. */
+  problem?: string;
+  restart?: boolean;
+}
+
+export interface SettingSaved {
+  changed: boolean;
+  hash: string;
+  restart_required?: boolean;
 }
 
 const e = encodeURIComponent;
@@ -139,6 +188,8 @@ export function opsApi(csrf: string) {
     testWebhook: (id: string) => call<{ msg_id: string }>("POST", `${base}/webhooks/${e(id)}/test`, {}),
 
     settings: () => call<SettingsDoc>("GET", `${base}/settings`),
+    previewSetting: (c: SettingChange) => call<SettingPreview>("POST", `${base}/settings/preview`, c),
+    saveSetting: (c: SettingChange) => call<SettingSaved>("PUT", `${base}/settings`, c),
   };
 }
 

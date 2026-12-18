@@ -44,6 +44,9 @@ type Doc struct {
 	// no longer has it.
 	Hash string
 	root *yaml.Node // the document node
+	// The file as read, and each node of root as it was then (splice.go).
+	raw  []byte
+	orig map[*yaml.Node]*yaml.Node
 	// secrets are the secret files SetSecret will write: path relative to the config's
 	// directory, and value.
 	secrets map[string]string
@@ -79,11 +82,26 @@ func parse(raw []byte) (*Doc, error) {
 	if root.Kind != yaml.DocumentNode || len(root.Content) != 1 || root.Content[0].Kind != yaml.MappingNode {
 		return nil, errors.New("config: the file is not a YAML mapping")
 	}
-	return &Doc{Hash: hashOf(raw), root: &root, secrets: map[string]string{}}, nil
+	d := &Doc{Hash: hashOf(raw), root: &root, secrets: map[string]string{}, raw: raw, orig: map[*yaml.Node]*yaml.Node{}}
+	snapshot(&root, d.orig)
+	return d, nil
 }
 
-// Bytes is the edited document as YAML (2-space indents).
+// Bytes is the edited document as YAML. What wasn't changed is written as it was read,
+// byte for byte; what was is written anew (2-space indents).
 func (d *Doc) Bytes() ([]byte, error) {
+	full, err := d.encode()
+	if err != nil {
+		return nil, err
+	}
+	if b, ok := d.splice(full); ok {
+		return b, nil
+	}
+	return full, nil
+}
+
+// encode writes the whole document out anew.
+func (d *Doc) encode() ([]byte, error) {
 	var b bytes.Buffer
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(2)

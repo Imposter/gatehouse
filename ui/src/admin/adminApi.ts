@@ -21,6 +21,15 @@ export interface ConsoleSession {
   /** Clients, resources and roles are changed in the configuration file. */
   config_file: boolean;
   theme: string;
+  /** The server's realms, each with its own console (and its own sign-in). */
+  realms?: RealmLink[];
+}
+
+export interface RealmLink {
+  id: string;
+  issuer: string;
+  /** The realm's own console. */
+  console: string;
 }
 
 export interface APIUser {
