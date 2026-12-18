@@ -391,7 +391,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	if gh.mailer != nil {
 		e.startMail(t)
 	}
-	if err := RegisterMetrics(e.metrics, gh); err != nil {
+	if _, err := RegisterMetrics(e.metrics, gh); err != nil {
 		t.Fatal(err)
 	}
 	e.srv = &httptest.Server{Listener: ln, Config: &http.Server{Handler: Instrument(gh, e.metrics, tp)}}

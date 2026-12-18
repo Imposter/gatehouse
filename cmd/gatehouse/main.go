@@ -92,33 +92,50 @@ type handler interface {
 	Close() error
 }
 
-func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics, tp trace.TracerProvider) (handler, error) {
+// newHandler builds the servers for cfg's realms. unregister removes their metrics
+// callbacks; Close the handler too once it is no longer used.
+func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics, tp trace.TracerProvider) (h handler, unregister func() error, err error) {
 	realms := cfg.Realms()
 	if len(realms) == 1 {
 		srv, ks, err := newServer(realms[0], st, log, m, tp)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		log.Info("realm", "realm", realms[0].RealmID(), "issuer", realms[0].Issuer, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
-		if err := server.RegisterMetrics(m, srv); err != nil {
+		unregister, err := server.RegisterMetrics(m, srv)
+		if err != nil {
 			srv.Close()
-			return nil, err
+			return nil, nil, err
 		}
-		return srv, nil
+		return srv, unregister, nil
 	}
 	var servers []*server.Server
+	closeAll := func() {
+		for _, s := range servers {
+			s.Close()
+		}
+	}
 	for _, rc := range realms {
 		srv, ks, err := newServer(rc, st, log.With("realm", rc.RealmID()), m, tp)
 		if err != nil {
-			return nil, err
+			closeAll()
+			return nil, nil, err
 		}
 		log.Info("realm", "realm", rc.RealmID(), "issuer", rc.Issuer, "algorithms", ks.Algorithms(), "default_alg", ks.Default())
 		servers = append(servers, srv)
 	}
-	if err := server.RegisterMetrics(m, servers...); err != nil {
-		return nil, err
+	unregister, err = server.RegisterMetrics(m, servers...)
+	if err != nil {
+		closeAll()
+		return nil, nil, err
 	}
-	return server.NewRouter(servers...)
+	rt, err := server.NewRouter(servers...)
+	if err != nil {
+		unregister()
+		servers[0].Close() // NewRouter gave the realms the first one's Redis client
+		return nil, nil, err
+	}
+	return rt, unregister, nil
 }
 
 // pickRealm is the realm a command acts on: the one --realm names, else the only one.
@@ -349,7 +366,15 @@ func openStore(cfg *config.Config) (*store.Store, error) {
 
 func serve(args []string) error {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	cfg, err := loadConfig(args)
+	fs := flag.NewFlagSet("gatehouse serve", flag.ContinueOnError)
+	path := configFlag(fs)
+	if err := parseArgs(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	cfg, hash, err := loadFile(*path)
 	if err != nil {
 		return err
 	}
@@ -379,7 +404,11 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv, err := newHandler(cfg, st, log, m, tel.Tracer)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	srv, err := newReloader(ctx, *path, cfg, hash, log, func(c *config.Config) (handler, func() error, error) {
+		return newHandler(c, st, log, m, tel.Tracer)
+	})
 	if err != nil {
 		return err
 	}
@@ -393,30 +422,13 @@ func serve(args []string) error {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	go func() {
-		t := time.NewTicker(10 * time.Minute)
-		defer t.Stop()
-		for {
-			if err := srv.Prune(ctx); err != nil && ctx.Err() == nil {
-				log.Warn("prune failed", "err", err)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-			}
-		}
-	}()
-	// Queued mail is sent by every instance's worker. At shutdown it finishes the messages
-	// it is sending; anything left is sent by another instance, or after the restart.
-	mailDone := make(chan struct{})
-	go func() { srv.RunMail(ctx); close(mailDone) }()
-	// Queued back-channel notifications (logout tokens, CIBA pings) are delivered by every
-	// instance's worker; at shutdown it finishes the ones it is delivering.
-	deliveriesDone := make(chan struct{})
-	go func() { srv.RunDeliveries(ctx); close(deliveriesDone) }()
+	srv.run()
+	// A change to the config file is applied within seconds; SIGHUP applies it at once,
+	// and rereads the files secrets come from.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	go srv.watch(ctx, 2*time.Second, hup)
 	errc := make(chan error, 2)
 	go func() { errc <- hs.ListenAndServe() }()
 	log.Info("gatehouse listening", "addr", cfg.Listen, "realms", len(cfg.Realms()), "version", version)
@@ -440,15 +452,10 @@ func serve(args []string) error {
 	if ms != nil {
 		ms.Shutdown(shutdown)
 	}
-	select {
-	case <-mailDone:
-	case <-shutdown.Done():
-		log.Warn("stopped while sending email; it is sent again later")
-	}
-	select {
-	case <-deliveriesDone:
-	case <-shutdown.Done():
-		log.Warn("stopped while delivering notifications; they are delivered again later")
+	// The workers finish the messages they are sending; anything left is sent by another
+	// instance, or after the restart.
+	if !srv.wait(shutdown) {
+		log.Warn("stopped while sending email or delivering notifications; they are sent again later")
 	}
 	return err
 }
@@ -1039,7 +1046,7 @@ func audit(args []string) error {
 }
 
 // metricsMux serves /metrics, /healthz and /readyz on the metrics listener.
-func metricsMux(h handler, prom http.Handler) http.Handler {
+func metricsMux(h interface{ ReadyHandler() http.Handler }, prom http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", prom)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
