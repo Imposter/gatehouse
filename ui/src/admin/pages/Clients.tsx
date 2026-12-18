@@ -1,10 +1,10 @@
 import { useUI } from "../../App";
 import type { ClientEntity } from "../api/apps";
-import { useConsole, usePage } from "../context";
+import { usePage } from "../context";
 import { link } from "../route";
 import { BadgeList, Button, ButtonLink, DataTable, EmptyState, PageHeader, Pager, Panel, Pending, useFormat, WhenCell, type Column } from "../components";
 import { authMethodOf, CLIENT_SECTIONS, clientKind, clientProblems, grantShorts } from "./appsForm";
-import { AppsNote, byName, EntityToolbar, NameCell, PillRow, SourceCell, StatusCell, useApps, useCanEdit, useEntityList, useProblemSummary } from "./appsShared";
+import { AppsNote, byName, EntityToolbar, NameCell, PillRow, SourceCell, StatusCell, useApps, useCanEdit, useEntityList, useFileWrites, useProblemSummary, useWhereChangesGo } from "./appsShared";
 
 /** The route segment of a new entity's editor: "~" can't start a client ID, role name or URL. */
 export const NEW = "~new";
@@ -23,7 +23,8 @@ export function useGrantShort() {
 export function Clients() {
   const { t } = useUI();
   const f = useFormat();
-  const { session } = useConsole();
+  const whereChangesGo = useWhereChangesGo();
+  const fileWrites = useFileWrites();
   const apps = useApps();
   const canEdit = useCanEdit();
   const summary = useProblemSummary();
@@ -83,7 +84,7 @@ export function Clients() {
     <>
       <PageHeader
         title={t("admin.nav.clients")}
-        subtitle={t(session.runtime_config ? "admin.apps.runtime_on" : "admin.apps.runtime_off")}
+        subtitle={t(whereChangesGo)}
         actions={
           canEdit && (
             <ButtonLink variant="primary" icon="plus" href={link("clients", NEW)}>
@@ -131,7 +132,7 @@ export function Clients() {
         )}
       </Panel>
       <Pager {...list.pager} />
-      {counts.config > 0 && <AppsNote>{t("admin.apps.client.config_list_note")}</AppsNote>}
+      {counts.config > 0 && !fileWrites && <AppsNote>{t("admin.apps.client.config_list_note")}</AppsNote>}
     </>
   );
 }

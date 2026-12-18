@@ -272,6 +272,27 @@ func TestSave(t *testing.T) {
 	}
 }
 
+// Saves in the same instant keep a backup each.
+func TestBackupNames(t *testing.T) {
+	dir := t.TempDir()
+	p := write(t, dir, minimal)
+	now := func() time.Time { return time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC) }
+	for i := range 3 {
+		d, _ := Open(p)
+		d.Set("issuer", fmt.Sprintf("https://id%d.example.com", i))
+		if err := d.Save(Options{Now: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baks, _ := filepath.Glob(p + ".bak-*")
+	if len(baks) != 3 {
+		t.Fatalf("backups: %v", baks)
+	}
+	if b, _ := os.ReadFile(baks[0]); string(b) != minimal {
+		t.Errorf("the oldest backup (sorted first) holds %q", b)
+	}
+}
+
 func TestSetSecret(t *testing.T) {
 	dir := t.TempDir()
 	p := write(t, dir, minimal+"smtp:\n  host: smtp.example.com\n  from: id@example.com\n  username: id\n  password: old\n")
@@ -332,5 +353,27 @@ func TestEmptyFile(t *testing.T) {
 	}
 	if _, err := parse([]byte("- a list\n")); err == nil {
 		t.Error("a list document")
+	}
+}
+
+func TestValue(t *testing.T) {
+	n, err := Value([]byte(`{"client_id":"wiki","redirect_uris":["https://wiki.example.com/cb"],"name":"true","pkce":true,"note":"a: b"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := doc(t, "clients: []\n")
+	if err := d.Set("clients", []*yaml.Node{n}); err != nil {
+		t.Fatal(err)
+	}
+	want := `clients:
+  - client_id: wiki
+    redirect_uris:
+      - https://wiki.example.com/cb
+    name: "true"
+    pkce: true
+    note: 'a: b'
+`
+	if got := out(t, d); got != want {
+		t.Errorf("got\n%s", got)
 	}
 }

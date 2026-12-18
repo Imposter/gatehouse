@@ -79,6 +79,11 @@ type Options struct {
 	// ConfigSyncInterval is how often the runtime configuration's version is read.
 	// Default 2s.
 	ConfigSyncInterval time.Duration
+	// ConfigFile is the config file the server was loaded from. With it, clients, resources
+	// and roles made through the admin API and the CLI are written to the file (unless
+	// admin.runtime_config is true), and Reload applies the file once written.
+	ConfigFile string
+	Reload     func() error
 	// SAMLMetadataTransport fetches SAML metadata documents (metadata_url). nil: the
 	// address-guarded transport.
 	SAMLMetadataTransport http.RoundTripper
@@ -133,6 +138,9 @@ type Server struct {
 	ldapDirs map[string]*directory
 	ldapDial func(*directory) (*ldap.Conn, error)
 	saml     *samlState
+	// The config file that entity changes are written to, and how the change is applied.
+	configFile   string
+	reloadConfig func() error
 }
 
 // cfg is the realm's configuration in use. A request that reads it more than once may see
@@ -155,6 +163,9 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		upHTTP:    opts.UpstreamHTTPClient,
 		upstreams: map[string]*upstreamClient{},
 		metrics:   opts.Metrics,
+
+		configFile:   opts.ConfigFile,
+		reloadConfig: opts.Reload,
 	}
 	s.conf.Store(cfg)
 	// Every audited action can go on to the realm's webhooks: the store queues it with

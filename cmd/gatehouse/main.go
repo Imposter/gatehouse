@@ -3,7 +3,7 @@
 //	gatehouse serve            run the server
 //	gatehouse check-config     load and validate the config, then exit
 //	gatehouse config get PATH | set PATH VALUE [--string] | set-secret PATH | append PATH VALUE
-//	                 | unset PATH    edit the config file, keeping its comments
+//	                 | unset PATH | adopt [--dry-run]    edit the config file, keeping its comments
 //	gatehouse keygen ALG FILE  write a new signing key (ES256, EdDSA, RS256, PS384, ...)
 //	gatehouse secret           generate a client secret or admin token and print its hash
 //	gatehouse users  list [QUERY] | disable ID | enable ID | invite EMAIL [NAME] | unlock ID
@@ -70,12 +70,19 @@ func main() {
 }
 
 // newServer builds the server of one realm, over the realm's part of the store.
-func newServer(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics, tp trace.TracerProvider) (*server.Server, *keys.Set, error) {
+// configFile is the config file a server was loaded from, and how a change written to it
+// is applied (nil: by the running server's watcher).
+type configFile struct {
+	path   string
+	reload func() error
+}
+
+func newServer(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics, tp trace.TracerProvider, file configFile) (*server.Server, *keys.Set, error) {
 	ks, err := keys.Load(cfg.Signing.KeysDir, cfg.Signing.Algs(), cfg.Signing.DefaultAlg(), cfg.Signing.Previous())
 	if err != nil {
 		return nil, nil, fmt.Errorf("realm %s: %w", cfg.RealmID(), err)
 	}
-	srv, err := server.New(cfg, st.Realm(cfg.RealmID()), ks, server.Options{UI: ui.FS(), Logger: log, Metrics: m, TracerProvider: tp})
+	srv, err := server.New(cfg, st.Realm(cfg.RealmID()), ks, server.Options{UI: ui.FS(), Logger: log, Metrics: m, TracerProvider: tp, ConfigFile: file.path, Reload: file.reload})
 	if err != nil {
 		return nil, nil, fmt.Errorf("realm %s: %w", cfg.RealmID(), err)
 	}
@@ -94,10 +101,10 @@ type handler interface {
 
 // newHandler builds the servers for cfg's realms. unregister removes their metrics
 // callbacks; Close the handler too once it is no longer used.
-func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics, tp trace.TracerProvider) (h handler, unregister func() error, err error) {
+func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics, tp trace.TracerProvider, file configFile) (h handler, unregister func() error, err error) {
 	realms := cfg.Realms()
 	if len(realms) == 1 {
-		srv, ks, err := newServer(realms[0], st, log, m, tp)
+		srv, ks, err := newServer(realms[0], st, log, m, tp, file)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -116,7 +123,7 @@ func newHandler(cfg *config.Config, st *store.Store, log *slog.Logger, m *metric
 		}
 	}
 	for _, rc := range realms {
-		srv, ks, err := newServer(rc, st, log.With("realm", rc.RealmID()), m, tp)
+		srv, ks, err := newServer(rc, st, log.With("realm", rc.RealmID()), m, tp, file)
 		if err != nil {
 			closeAll()
 			return nil, nil, err
@@ -406,8 +413,18 @@ func serve(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	srv, err := newReloader(ctx, *path, cfg, hash, log, func(c *config.Config) (handler, func() error, error) {
-		return newHandler(c, st, log, m, tel.Tracer)
+	// A client, resource or role changed in the console is written to the config file and
+	// applied at once.
+	var srv *reloader
+	reload := func() error {
+		changed, err := srv.Reload(false)
+		if changed {
+			log.Info("config reloaded", "file", *path, "after", "a change through the admin API")
+		}
+		return err
+	}
+	srv, err = newReloader(ctx, *path, cfg, hash, log, func(c *config.Config) (handler, func() error, error) {
+		return newHandler(c, st, log, m, tel.Tracer, configFile{path: *path, reload: reload})
 	})
 	if err != nil {
 		return err
@@ -496,7 +513,7 @@ func withServer(args []string, fn func(*store.Store, *server.Server, *flag.FlagS
 	}
 	var srv *server.Server
 	if needServer {
-		if srv, _, err = newServer(cfg, root, slog.New(slog.DiscardHandler), nil, nil); err != nil {
+		if srv, _, err = newServer(cfg, root, slog.New(slog.DiscardHandler), nil, nil, configFile{path: *path}); err != nil {
 			return err
 		}
 		defer srv.Close()

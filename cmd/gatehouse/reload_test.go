@@ -49,7 +49,7 @@ func TestReload(t *testing.T) {
 	builds := 0
 	r, err := newReloader(ctx, path, cfg, hash, slog.New(slog.DiscardHandler), func(c *config.Config) (handler, func() error, error) {
 		builds++
-		return newHandler(c, st, slog.New(slog.DiscardHandler), m, nil)
+		return newHandler(c, st, slog.New(slog.DiscardHandler), m, nil, configFile{})
 	})
 	if err != nil {
 		t.Fatal(err)

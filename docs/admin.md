@@ -179,11 +179,28 @@ See [Organizations](organizations.md). `{org}` is an organization's ID or slug.
 
 ### Clients, resources and roles
 
-Clients, resources and realm roles can be defined at runtime, in the database, beside the
-ones in the config file. The config file stays the source of its own entries: they are
-listed with `"source": "config"` and can't be changed or deleted here (`409
-configured_entity`), and a runtime entry can't take a name the file uses. Runtime entries
-have `"source": "database"`.
+Clients, resources and realm roles can be added, changed and deleted here, in the console
+and with the CLI. Where a change goes depends on `admin.runtime_config`:
+
+| `admin.runtime_config` | New entries | Entries in the config file | Entries in the database |
+|---|---|---|---|
+| not set (the default) | Written to the config file | Changed in the file | Still used, and changed there, until `gatehouse config adopt` moves them into the file |
+| `true` | Kept in the database | Read-only here (`409 configured_entity`) | Changed there |
+| `false` | Written to the config file | Changed in the file | Ignored |
+
+A change to the file is written the way `gatehouse config` writes it: its comments and
+`${NAME}` references stay, a value that comes from `${NAME}`, a `_file` or a YAML anchor isn't
+overwritten (`409 config_file`), the file must still load, and the earlier file is kept
+beside it as a backup. The server then applies the change at once (see
+[Reloading](configuration.md#reloading)). If the file can't be written, for example because it
+is mounted read-only, the change fails and nothing is changed. Entries are listed with
+`"source": "config"` or `"source": "database"`, and a database entry can't take a name the
+file uses.
+
+`gatehouse config adopt` moves every realm's database entries into the file: each realm's go
+in its own `realms` entry, and secrets go in as their hashes. If `admin.runtime_config` isn't
+set, it then sets it to `false`. `--dry-run` prints the file as it would be and changes
+nothing. Run it once after upgrading.
 
 A definition is the config file's entry, as JSON: the same keys (`client_id`,
 `redirect_uris`, `access`, `token_endpoint_auth_method`, ... for a client; `url`, `name`,
@@ -197,8 +214,8 @@ are refused too, as are `secret_hash` and `secret_file`: secrets are made by Gat
 | `GET /admin/api/v1/clients` | V | Every client: `client_id`, `name`, `public`, `redirect_uris`, `first_party`, and `source`, `spec` (its definition), `has_secret`, `created_at`/`updated_at` and `created_by`/`updated_by` (runtime ones), `problem` for one left out, and `active_grants` (grants neither revoked nor expired). |
 | `POST /admin/api/v1/clients` | A, fresh | A definition: add a client. `201 {"entity", "secret"}`. |
 | `GET /admin/api/v1/clients/{id}` | V | One client: the list's fields and `active_grants` ([shape](#one-client)). |
-| `PUT /admin/api/v1/clients/{id}` | A, fresh | Replace a runtime client's definition. Its secret is kept. |
-| `DELETE /admin/api/v1/clients/{id}` | A, fresh | Delete a runtime client. Its grants stop refreshing. |
+| `PUT /admin/api/v1/clients/{id}` | A, fresh | Replace a client's definition. Its secret is kept. |
+| `DELETE /admin/api/v1/clients/{id}` | A, fresh | Delete a client. Its grants stop refreshing. |
 | `POST /admin/api/v1/clients/{id}/secret` | A, fresh | A new secret, returned once; the old one stops working at once. |
 | `GET /admin/api/v1/resources` | V | Every resource, as for clients. |
 | `POST /admin/api/v1/resources` | A, fresh | Add a resource. |
@@ -209,9 +226,14 @@ are refused too, as are `secret_hash` and `secret_file`: secrets are made by Gat
 
 **Secrets.** A client that authenticates with `client_secret_basic` or `client_secret_post`,
 and a resource with `introspection`, get a secret when they are created: it is in the
-response that one time, and only its hash is kept. Copy it then, or make a new one later.
+response that one time, and only its hash is kept (in the file, as `secret_hash`). Copy it
+then, or make a new one later. A client in the file that names no
+`token_endpoint_auth_method` keeps its secret when it is changed. A new secret for a client in
+the file that has a `secret_file` replaces the `secret_file` with a `secret_hash`.
 
-**Taking effect.** A change is in use on the instance that made it at once, and on every
+**Taking effect.** A change to the file is applied at once by the server that made it, and by
+other instances as soon as they see the file change (each watches its own copy). A change to
+the database is in use on the instance that made it at once, and on every
 other instance within a couple of seconds: each keeps a version number of the realm's
 runtime entries in the database and checks it every 2 seconds, and with [Redis](configuration.md#redis)
 a change is also announced on `<key_prefix>config:<realm>`, so the others reload straight
@@ -226,8 +248,8 @@ Every change is audited (`client_created`, `client_updated`, `client_deleted`,
 `client_secret_rotated`, and the same for `resource_*` and `role_created`/`updated`/`deleted`)
 and sent to [webhooks](observability.md#webhooks) as `client.created`, `resource.updated`,
 `role.deleted`, and so on. The CLI does the same with `gatehouse clients|resources|roles`.
-`admin.runtime_config: false` turns runtime entries off: the API refuses changes (`403
-runtime_config_disabled`) and entries already in the database are ignored.
+A server embedded without a config file to write to keeps the old behaviour:
+`admin.runtime_config: false` makes the API refuse changes (`403 runtime_config_disabled`).
 
 **Not upstreams or realms.** Upstreams hold a client secret Gatehouse must send to the
 provider, so it would have to keep it decryptable in the database, where every other

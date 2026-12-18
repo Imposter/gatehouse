@@ -35,7 +35,25 @@ export function useApps() {
 /** Whether this console user may change runtime definitions (admins, with runtime_config on). */
 export function useCanEdit() {
   const { can, session } = useConsole();
-  return can("admin") && session.runtime_config;
+  return can("admin") && (session.runtime_config || session.config_file);
+}
+
+/** Whether an entity from this source can be changed here: the database's always, the
+ * configuration file's when changes are saved to it. */
+export function useEditableSource() {
+  const { session } = useConsole();
+  return (source?: string) => source !== "config" || session.config_file;
+}
+
+/** Whether clients, resources and roles are changed in the configuration file. */
+export function useFileWrites() {
+  return useConsole().session.config_file;
+}
+
+/** The apps pages' subtitle: where changes go. */
+export function useWhereChangesGo() {
+  const { session } = useConsole();
+  return session.config_file ? "admin.apps.file_on" : session.runtime_config ? "admin.apps.runtime_on" : "admin.apps.runtime_off";
 }
 
 /** A field's problem in the user's language. */
@@ -128,7 +146,7 @@ export function EntityNotes({ source, problem, summary, kind }: { source: string
           </div>
         </div>
       )}
-      {source === "config" ? <AppsNote>{t(`admin.apps.${kind}.config_note`)}</AppsNote> : !session.runtime_config && <AppsNote icon="info">{t("admin.apps.runtime_off_note")}</AppsNote>}
+      {session.config_file ? null : source === "config" ? <AppsNote>{t(`admin.apps.${kind}.config_note`)}</AppsNote> : !session.runtime_config && <AppsNote icon="info">{t("admin.apps.runtime_off_note")}</AppsNote>}
     </>
   );
 }

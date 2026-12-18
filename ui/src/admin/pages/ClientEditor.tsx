@@ -63,6 +63,7 @@ import {
   ToggleRows,
   useApps,
   useCanEdit,
+  useEditableSource,
   useChangedBy,
   useProblemSummary,
   useProblemText,
@@ -142,7 +143,8 @@ function Editor({
   const changedBy = useChangedBy();
   const create = !entity;
   const canEdit = useCanEdit();
-  const readOnly = !canEdit || entity?.source === "config";
+  const editableSource = useEditableSource();
+  const readOnly = !canEdit || (entity !== undefined && !editableSource(entity.source));
   const original = useMemo<ClientSpec>(() => entity?.spec ?? newClient("web"), [entity]);
   const [draft, setDraft] = useState<ClientSpec>(original);
   const [jsonOK, setJsonOK] = useState(true);

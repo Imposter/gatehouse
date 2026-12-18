@@ -208,18 +208,22 @@ func defaultCIMD() *cimdDocs {
 // ---- Gatehouse under test -----------------------------------------------------------------
 
 type env struct {
-	t       *testing.T
-	idp     *fakeIdP
-	srv     *httptest.Server
-	gh      *Server
-	cfg     *config.Config
-	store   *store.Store
-	keys    *keys.Set
-	cimd    *cimdDocs
-	jwks    *cimdDocs // documents served at jwks_uri URLs
-	mail    *fakeMailer
-	issuer  string
-	webCSec string // the web client's secret
+	// With "#configfile" in the YAML, the config is written to configFile and the server
+	// changes entities there; reloads counts the changes applied (each a load of the file).
+	configFile string
+	reloads    int
+	t          *testing.T
+	idp        *fakeIdP
+	srv        *httptest.Server
+	gh         *Server
+	cfg        *config.Config
+	store      *store.Store
+	keys       *keys.Set
+	cimd       *cimdDocs
+	jwks       *cimdDocs // documents served at jwks_uri URLs
+	mail       *fakeMailer
+	issuer     string
+	webCSec    string // the web client's secret
 	// hooks receives back-channel notifications: at {hooks} in the test's YAML, and as the
 	// transport of metadata-document and registered clients' ones.
 	hooks *hookServer
@@ -381,6 +385,18 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	}
 	if e.cfg.SMTP.Enabled() {
 		opts.Mailer = e.mail
+	}
+	if strings.Contains(yaml, "#configfile") {
+		e.configFile = filepath.Join(dir, "gatehouse.yaml")
+		if err := os.WriteFile(e.configFile, []byte(yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		opts.ConfigFile = e.configFile
+		opts.Reload = func() error {
+			e.reloads++
+			_, err := config.Load(e.configFile)
+			return err
+		}
 	}
 	gh, err := New(cfg, st, ks, opts)
 	if err != nil {
