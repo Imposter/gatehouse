@@ -13,6 +13,35 @@ Gatehouse reads one YAML file. [`gatehouse.example.yaml`](../gatehouse.example.y
 - Secrets can come from files (`client_secret_file`, `secret_file`, `password_file`,
   `token_file`), which suits Docker secrets.
 
+## Editing from the command line
+
+`gatehouse config` changes the file in place. Comments, layout and `${NAME}` references stay
+as they are, and a change is saved only if the whole file still passes `check-config`.
+
+```sh
+gatehouse config get local.signup
+gatehouse config set local.signup open
+gatehouse config set local.signup_domains '[example.com, example.org]'
+gatehouse config set passkeys.rp_name 'Example' --string   # a string, not YAML
+gatehouse config append clients '{client_id: wiki, name: Wiki, redirect_uris: [https://wiki.example.com/cb]}'
+gatehouse config set 'clients[client_id=wiki].name' 'Team wiki'
+echo "$SMTP_PASSWORD" | gatehouse config set-secret smtp.password
+gatehouse config unset 'roles["app.admin"]'
+```
+
+- A path is keys joined by dots. `[N]` picks a list entry by position and
+  `[field=value]` by a field, such as `clients[client_id=wiki]` or `realms[id=acme]`. Write a key
+  with dots in it in quotes: `roles["app.admin"]`.
+- `set` reads VALUE as YAML, so `true`, `30s` and `[a, b]` keep their type. `--string` sets it as
+  text.
+- `set-secret` writes the secret to a new file under `secrets/` next to the config, readable only
+  by its owner, and points `KEY_file` at it. The secret never goes in the config file.
+- A value written as `${NAME}`, read from a `_file`, or shared through a YAML alias is not
+  changed: change it where it comes from. A new value can't contain `${`.
+- Each save keeps the file's earlier version beside it (`gatehouse.yaml.bak-<time>`, the newest
+  five), and fails if the file changed since it was read.
+- A running server reads the change when it restarts.
+
 ## Issuer, listen, data
 
 | Key | Default | |
