@@ -223,7 +223,7 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		if login != nil {
 			ev.UserID = login.User.ID
 			if reason == "password" {
-				s.failed(r, login.User, store.ThrottlePassword)
+				s.wrongPassword(r, login.User)
 			}
 		}
 		s.audit(r, ev)

@@ -393,6 +393,9 @@ lockout:
   notify_user: true            # default true: email the owner when the account locks
 ```
 
+To email the owner at the first wrong password, long before a lock, see
+[wrong-password alerts](#wrong-password-alerts).
+
 After `max_failures` wrong passwords and second-factor codes together within `window`, from
 anywhere, password and code sign-in for the account is locked for `duration`. Passkeys and
 linked providers still work. A locked account answers exactly like a wrong password, so the
@@ -406,6 +409,33 @@ it is off by default and always temporary. The per-network throttle (`local.max_
 already stops guessing without that risk, and a [captcha](#captcha) with
 `mode: after_failures` slows automated guessing without locking anyone out. Prefer those;
 use `lockout` where a policy demands one. See [Security](security.md#lockout).
+
+## Wrong-password alerts
+
+```yaml
+wrong_password_alerts:
+  enabled: false               # default false: email the owner when a wrong password is entered
+  every: 1h                    # at most one email per account this often; default 1h, 5m to 24h
+```
+
+With `enabled`, a wrong password for an account emails its owner: someone tried to sign in
+with a wrong password, from which network (the client's IP address), and a link to reset the
+password (when password sign-in and email are set up). It covers the sign-in page, a
+directory's (LDAP) sign-in, the password asked for when an emailed link is opened without a
+session, and the current password when changing it on the account page. Wrong second-factor and emailed codes have their own email
+(someone has the password), as before.
+
+- At most one email per account per `every`, however many wrong passwords there are, so
+  whoever is guessing can't use it to fill the owner's inbox. The emails are security mail
+  and count against its [limits](security.md#email-limits).
+- A wrong password that locks the account ([`lockout`](#account-lockout)) or reaches the
+  day's alert level sends that email instead, not both.
+- Nothing is sent for an address without an account, or for a locked account (whose
+  password isn't checked). The tried password is never in the email.
+- Each email is audited as `wrong_password_notified`.
+
+It is off by default because the owner's own typo is a wrong password too: turn it on where
+users would rather hear of every attempt.
 
 ## Captcha
 
