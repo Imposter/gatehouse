@@ -124,7 +124,7 @@ function UserHeader({ data, reload }: { data: UserFull; reload: () => Promise<un
       {u.email && !u.email_verified && <Badge tone="warning">{t("admin.people.email_unverified")}</Badge>}
       {data.directory && <DirectoryBadge kind={data.directory.kind} id={data.directory.id} />}
       {!u.disabled && !locked && (u.email_verified || !u.email) && <Badge tone="success">{t("admin.users.active")}</Badge>}
-      {data.console && <Badge tone="accent">{t("admin.people.console_level", { level: t(`admin.level.${data.console}`) })}</Badge>}
+      {data.console && <Badge tone="primary">{t("admin.people.console_level", { level: t(`admin.level.${data.console}`) })}</Badge>}
     </>
   );
   const shown = items.filter((x) => x === "separator" || !x.hidden);

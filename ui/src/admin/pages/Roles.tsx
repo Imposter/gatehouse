@@ -86,7 +86,7 @@ export function Roles() {
         setFilters={setFilters}
         counts={counts}
         total={list.ready ? list.total : undefined}
-        noun={t("admin.nav.roles")}
+        noun="roles"
       />
       <Panel flush>
         {!list.ready || !all.data ? (

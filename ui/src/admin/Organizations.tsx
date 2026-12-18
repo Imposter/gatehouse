@@ -49,7 +49,7 @@ function useUpstreams() {
 
 /** Organizations: searched, and New organization (admins). */
 export function Orgs() {
-  const { t, fmt, locale } = useUI();
+  const { t, fmt } = useUI();
   const { api, can } = useConsole();
   const route = useRoute();
   usePage({ title: t("admin.nav.organizations") });
@@ -64,7 +64,6 @@ export function Orgs() {
     },
   });
   useEffect(() => replaceHash(linkWith({ q: list.filters.q.trim() || undefined }, "organizations")), [list.filters.q]);
-  const n = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const cols: Column<Organization>[] = [
     { key: "name", header: t("admin.col.name"), cell: (o) => o.name, width: "m" },
     { key: "slug", header: t("admin.col.slug"), cell: (o) => <span className="gh-admin-mono">{o.slug}</span>, width: "s" },
@@ -94,7 +93,8 @@ export function Orgs() {
         <div className="gh-admin-people-stack">
           <ListToolbar
             search={{ label: t("admin.people.search_orgs"), value: list.filters.q, onChange: (q) => list.setFilters({ q }) }}
-            count={list.total !== undefined ? t("admin.people.orgs_count", { n: n.format(list.total) }) : undefined}
+            count={list.total}
+            noun="organizations"
           />
           <Panel flush>
             {!list.ready ? (
@@ -302,7 +302,7 @@ function OrgMembers({ org, reload, onInvite }: { org: OrgFull; reload: () => Pro
       cell: (m) => (
         <span className="gh-admin-people-inline">
           {[m.role, ...m.roles].map((r) => (
-            <Badge key={r} tone={r === "owner" ? "accent" : "neutral"}>
+            <Badge key={r} tone={r === "owner" ? "primary" : "neutral"}>
               {orgRole(r)}
             </Badge>
           ))}
@@ -334,7 +334,7 @@ function OrgMembers({ org, reload, onInvite }: { org: OrgFull; reload: () => Pro
     <>
       <Panel title={t("admin.orgs.members")} flush id="members">
         <div className="gh-admin-people-panelbar">
-          <ListToolbar search={{ label: t("admin.people.filter_members"), value: list.filters.q, onChange: (q) => list.setFilters({ q }) }} count={t("admin.people.members_count", { n: String(list.total ?? org.members.length) })} />
+          <ListToolbar search={{ label: t("admin.people.filter_members"), value: list.filters.q, onChange: (q) => list.setFilters({ q }) }} count={list.total ?? org.members.length} noun="members" />
           {admin && (
             <form
               className="gh-admin-people-addrow"

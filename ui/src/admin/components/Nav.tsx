@@ -1,6 +1,10 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useUI } from "../../App";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import { link } from "../route";
+import { formatNumber } from "../format";
+import { buttonClass, IconButton } from "./basics";
 import { Icon } from "./Icon";
 
 // In-page navigation: Tabs (in the URL), SectionNav (sections of one long form), Menu (an
@@ -16,20 +20,29 @@ export interface TabItem {
 }
 
 /**
- * A detail page's tabs, as links: base is the page's route parts (["users", id]), so a tab
- * is link(...base, tab.id) ("#/users/u1/security") and Back works. current is the route's tab
- * (useRoute().tab), undefined for the first. A nav with aria-current, not role=tablist,
- * because each tab is a page of its own.
+ * A detail page's tabs, as links styled like shadcn's line Tabs: base is the page's route
+ * parts (["users", id]), so a tab is link(...base, tab.id) ("#/users/u1/security") and Back
+ * works. current is the route's tab (useRoute().tab), undefined for the first. A nav with
+ * aria-current, not role=tablist, because each tab is a page of its own.
  */
 export function Tabs({ label, tabs, current, base }: { label: string; tabs: TabItem[]; current?: string; base: string[] }) {
+  const { locale } = useUI();
   const shown = tabs.filter((t) => !t.hidden);
-  const active = current && shown.some((t) => t.id === current) ? current : shown[0]?.id;
+  const active = activeTab(tabs, current);
   return (
-    <nav className="gh-admin-tabs" aria-label={label}>
+    <nav className="flex gap-1 overflow-x-auto border-b [scrollbar-width:none]" aria-label={label}>
       {shown.map((tab, i) => (
-        <a key={tab.id} href={i === 0 ? link(...base) : link(...base, tab.id)} aria-current={tab.id === active ? "page" : undefined}>
+        <a
+          key={tab.id}
+          href={i === 0 ? link(...base) : link(...base, tab.id)}
+          aria-current={tab.id === active ? "page" : undefined}
+          className={cn(
+            "relative -mb-px inline-flex h-10 items-center gap-1.5 border-b-2 border-transparent px-3 text-sm font-medium whitespace-nowrap text-muted-foreground no-underline transition-colors outline-none hover:text-foreground hover:no-underline focus-visible:rounded-md focus-visible:ring-[3px] focus-visible:ring-ring/50",
+            "aria-[current=page]:border-primary aria-[current=page]:font-semibold aria-[current=page]:text-foreground",
+          )}
+        >
           {tab.label}
-          {tab.count !== undefined && <span className="gh-admin-tabs-count">{tab.count}</span>}
+          {tab.count !== undefined && <span className="rounded-full bg-neutral px-1.5 text-xs font-medium text-neutral-foreground tabular-nums">{formatNumber(tab.count, locale)}</span>}
         </a>
       ))}
     </nav>
@@ -83,12 +96,24 @@ export function SectionNav({ label, sections }: { label: string; sections: Secti
     setCurrent(id);
   };
   return (
-    <nav className="gh-admin-sectionnav" aria-label={label}>
+    <nav
+      className="gh-admin-sectionnav flex gap-px self-start overflow-x-auto max-md:flex-row md:sticky md:top-18 md:flex-col"
+      aria-label={label}
+    >
       {sections.map((s) => (
-        <button key={s.id} type="button" aria-current={current === s.id ? "true" : undefined} onClick={() => go(s.id)}>
-          <span className="gh-admin-grow">{s.label}</span>
+        <button
+          key={s.id}
+          type="button"
+          aria-current={current === s.id ? "true" : undefined}
+          onClick={() => go(s.id)}
+          className={cn(
+            "flex min-h-9 shrink-0 items-center gap-2 rounded-e-md border-s-2 border-transparent px-3 text-start text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
+            "aria-[current=true]:border-primary aria-[current=true]:bg-bg-accent aria-[current=true]:text-primary",
+          )}
+        >
+          <span className="min-w-0 flex-1">{s.label}</span>
           {!!s.errors && (
-            <span className="gh-admin-sectionnav-errors" aria-label={t("admin.sections.errors", { n: String(s.errors) })}>
+            <span className="min-w-5 rounded-full bg-danger px-1.5 text-center text-xs text-danger-foreground" aria-label={t("admin.sections.errors", { n: String(s.errors) })}>
               {s.errors}
             </span>
           )}
@@ -111,117 +136,35 @@ export type MenuEntry =
   | "separator";
 
 /**
- * An Actions dropdown: a button (aria-haspopup, aria-expanded) and a role=menu list. Arrow
- * keys, Home and End move; Enter or Space chooses; Esc and Tab close and focus returns to
- * the button. Danger items are red and usually open a ConfirmDialog.
+ * An Actions dropdown (shadcn's DropdownMenu on Radix): a button (aria-haspopup,
+ * aria-expanded) and a role=menu list. Arrow keys, Home and End move; Enter or Space
+ * chooses; Esc closes and focus returns to the button. Danger items are red and usually
+ * open a ConfirmDialog.
  */
 export function Menu({ label, items, variant = "secondary" }: { label: string; items: MenuEntry[]; variant?: "secondary" | "primary" }) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const button = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
   const shown = items.filter((x) => x === "separator" || !x.hidden);
-  const focusItem = (i: number) => {
-    const els = Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []);
-    if (!els.length) return;
-    els[(i + els.length) % els.length].focus();
-  };
-  const current = () => {
-    const els = Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []);
-    return els.indexOf(document.activeElement as HTMLButtonElement);
-  };
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (!list.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
-  const openAt = (i: number) => {
-    setOpen(true);
-    requestAnimationFrame(() => focusItem(i));
-  };
-  const close = (refocus = true) => {
-    setOpen(false);
-    if (refocus) button.current?.focus();
-  };
-  const onListKey = (e: KeyboardEvent) => {
-    switch (e.key) {
-      case "ArrowDown":
-        e.preventDefault();
-        focusItem(current() + 1);
-        break;
-      case "ArrowUp":
-        e.preventDefault();
-        focusItem(current() - 1);
-        break;
-      case "Home":
-        e.preventDefault();
-        focusItem(0);
-        break;
-      case "End":
-        e.preventDefault();
-        focusItem(-1);
-        break;
-      case "Escape":
-        e.preventDefault();
-        close();
-        break;
-      case "Tab":
-        close(false);
-        break;
-    }
-  };
+  // The choice runs once the menu has closed and focus is back on its button, so a dialog it
+  // opens returns focus there. No separator first, last or twice in a row once hidden items are gone.
+  const tidy = shown.filter((x, i) => x !== "separator" || (i > 0 && i < shown.length - 1 && shown[i - 1] !== "separator"));
   return (
-    <div className="gh-admin-menu">
-      <button
-        ref={button}
-        type="button"
-        className={variant === "primary" ? "gh-button gh-button-primary" : "gh-button"}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => (open ? close() : openAt(0))}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            openAt(0);
-          } else if (e.key === "ArrowUp") {
-            e.preventDefault();
-            openAt(-1);
-          }
-        }}
-      >
+    <DropdownMenu>
+      <DropdownMenuTrigger className={buttonClass(variant)}>
         {label}
-        <Icon name="chevronDown" size={16} />
-      </button>
-      {open && (
-        <div ref={list} id={id} role="menu" aria-label={label} className="gh-admin-menu-list" onKeyDown={onListKey}>
-          {shown.map((x, i) =>
-            x === "separator" ? (
-              <div key={i} role="separator" className="gh-admin-menu-sep" />
-            ) : (
-              <button
-                key={i}
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                disabled={x.disabled}
-                className={x.danger ? "gh-admin-menu-item gh-admin-menu-danger" : "gh-admin-menu-item"}
-                onClick={() => {
-                  close();
-                  x.onSelect();
-                }}
-              >
-                <span className="gh-admin-grow">{x.label}</span>
-                {x.note && <span className="gh-admin-menu-note">{x.note}</span>}
-              </button>
-            ),
-          )}
-        </div>
-      )}
-    </div>
+        <Icon name="chevronDown" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-68 rounded-lg p-1.5 shadow-dialog" aria-label={label}>
+        {tidy.map((x, i) =>
+          x === "separator" ? (
+            <DropdownMenuSeparator key={i} />
+          ) : (
+            <DropdownMenuItem key={i} variant={x.danger ? "destructive" : "default"} disabled={x.disabled} onSelect={() => window.setTimeout(x.onSelect, 0)} className="min-h-9 gap-3 px-2.5 font-medium">
+              <span className="min-w-0 flex-1">{x.label}</span>
+              {x.note && <span className="text-xs font-normal whitespace-nowrap text-muted-foreground">{x.note}</span>}
+            </DropdownMenuItem>
+          ),
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -238,7 +181,7 @@ export function SidePanel({ title, onClose, children, id }: { title: ReactNode; 
     <aside
       ref={ref}
       id={id}
-      className="gh-admin-sidepanel"
+      className="min-w-0 overflow-y-auto rounded-xl border bg-card shadow-panel md:sticky md:top-18 md:max-h-[calc(100svh-6rem)]"
       aria-labelledby={hid}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -247,16 +190,13 @@ export function SidePanel({ title, onClose, children, id }: { title: ReactNode; 
         }
       }}
     >
-      <div className="gh-admin-sidepanel-head">
-        <h2 id={hid} tabIndex={-1}>
+      <div className="flex items-center gap-2 ps-4 pe-2 pt-3 pb-2">
+        <h2 id={hid} tabIndex={-1} className="m-0 min-w-0 flex-1 font-heading text-[0.9375rem] font-semibold break-words text-foreground outline-none">
           {title}
         </h2>
-        <span className="gh-admin-grow" />
-        <button type="button" className="gh-admin-iconbutton" aria-label={t("admin.side.close")} onClick={onClose}>
-          <Icon name="close" size={16} />
-        </button>
+        <IconButton icon="close" label={t("admin.side.close")} small onClick={onClose} />
       </div>
-      <div className="gh-admin-sidepanel-body">{children}</div>
+      <div className="flex flex-col gap-3.5 px-4 pb-4">{children}</div>
     </aside>
   );
 }
@@ -264,8 +204,8 @@ export function SidePanel({ title, onClose, children, id }: { title: ReactNode; 
 /** A list with an optional SidePanel beside it (under it at narrow widths). */
 export function Split({ children, side }: { children: ReactNode; side?: ReactNode }) {
   return (
-    <div className={side ? "gh-admin-split gh-admin-split-open" : "gh-admin-split"}>
-      <div className="gh-admin-split-main">{children}</div>
+    <div className={cn("grid grid-cols-1 items-start gap-5", side && "lg:grid-cols-[minmax(0,1fr)_minmax(18rem,22.5rem)]")}>
+      <div className="flex min-w-0 flex-col gap-4">{children}</div>
       {side}
     </div>
   );

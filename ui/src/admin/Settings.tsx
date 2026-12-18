@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useUI } from "../App";
 import { useOps } from "./api/ops";
 import { useConsole, useRoute, usePage } from "./context";
-import { Badge, Button, Checkbox, EmptyState, Facts, Icon, ListToolbar, PageHeader, Panel, Pending, SectionNav, Tabs, activeTab, useCopy, useLoad, type TabItem } from "./components";
+import { Badge, Button, Checkbox, EmptyState, Facts, Icon, ListToolbar, PageHeader, Panel, Pending, SectionNav, Tabs, activeTab, useCopy, useFormat, useLoad, type TabItem } from "./components";
 import {
   factMatches,
   flatFacts,
@@ -116,6 +116,7 @@ function sectionLabel(t: (k: string) => string, id: string) {
 
 function Sections({ yaml }: { yaml: string }) {
   const { t } = useUI();
+  const f = useFormat();
   const [q, setQ] = useState("");
   const [showOff, setShowOff] = useState(false);
   const all = useMemo(() => sectionsOf(yaml, !showOff), [yaml, showOff]);
@@ -129,7 +130,9 @@ function Sections({ yaml }: { yaml: string }) {
       <div className="gh-admin-ops-settings-main">
         <ListToolbar
           search={{ label: t("admin.ops.set.search"), placeholder: t("admin.ops.set.search_placeholder"), value: q, onChange: setQ }}
-          count={t("admin.ops.set.counts", { sections: String(all.length), secrets: String(secrets) })}
+          count={all.length}
+          noun="sections"
+          note={secrets ? f.count(secrets, "secrets_redacted") : undefined}
         >
           <Checkbox label={t("admin.ops.set.show_off")} checked={showOff} onChange={setShowOff} />
           <CopyYaml yaml={yaml} />

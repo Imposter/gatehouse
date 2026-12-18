@@ -113,7 +113,7 @@ export function Resources() {
         setFilters={setFilters}
         counts={counts}
         total={list.ready ? list.total : undefined}
-        noun={t("admin.nav.resources")}
+        noun="resources"
       />
       <Panel flush>
         {!list.ready || !all.data ? (

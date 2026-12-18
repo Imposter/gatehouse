@@ -4,7 +4,7 @@ import { appsApi } from "../api/apps";
 import type { AccessRule } from "../api/apps";
 import { useConsole, useRoute } from "../context";
 import { linkWith } from "../route";
-import { ActionError, Badge, Button, ChipsField, FilterChips, Icon, ListToolbar, localPage, RadioCards, SourceBadge, useList, useLoad } from "../components";
+import { ActionError, Badge, Button, ChipsField, FilterChips, Icon, ListToolbar, localPage, RadioCards, SourceBadge, useList, useLoad, type CountNoun } from "../components";
 import { accessMode, filtersFromQuery, matchesFilters, parseSpec, queryFromFilters, type AccessMode, type ClientFilters, type FilterRow, type Problem, type Problems } from "./appsForm";
 import "./apps.css";
 
@@ -358,11 +358,11 @@ export function EntityToolbar({
   setFilters: (f: Partial<ClientFilters>) => void;
   counts: { all: number; database: number; config: number; problems: number };
   total?: number;
-  noun: string;
+  noun: CountNoun;
 }) {
   const { t } = useUI();
   return (
-    <ListToolbar search={{ label, placeholder, value: filters.q, onChange: (q) => setFilters({ q }) }} count={total !== undefined ? t("admin.apps.count", { n: String(total), what: noun }) : undefined}>
+    <ListToolbar search={{ label, placeholder, value: filters.q, onChange: (q) => setFilters({ q }) }} count={total} noun={noun}>
       <FilterChips
         label={t("admin.col.source")}
         value={filters.source}

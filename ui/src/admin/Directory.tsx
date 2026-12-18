@@ -36,7 +36,7 @@ type GroupFilters = { q: string; source: "" | "config" | "database" };
 
 /** Groups: the configuration's (members by rule) and the database's, searched, and New group. */
 export function Groups() {
-  const { t, locale } = useUI();
+  const { t } = useUI();
   const { api, can } = useConsole();
   const route = useRoute();
   usePage({ title: t("admin.nav.groups") });
@@ -55,7 +55,6 @@ export function Groups() {
   });
   const f = list.filters;
   useEffect(() => replaceHash(linkWith({ q: f.q.trim() || undefined, source: f.source || undefined }, "groups")), [f.q, f.source]);
-  const n = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const cols: Column<Group>[] = [
     { key: "name", header: t("admin.col.name"), cell: (g) => <span className="gh-admin-people-person"><span>{g.name}</span>{g.path !== g.name && <span className="gh-admin-people-sub gh-admin-mono">{g.path}</span>}</span>, width: "m" },
     { key: "desc", header: t("admin.col.description"), cell: (g) => g.description || <span className="gh-admin-muted">—</span>, hideOnPhone: true },
@@ -82,7 +81,7 @@ export function Groups() {
       />
       <Split side={side}>
         <div className="gh-admin-people-stack">
-          <ListToolbar search={{ label: t("admin.people.search_groups"), value: f.q, onChange: (q) => list.setFilters({ q }) }} count={list.total !== undefined ? t("admin.people.groups_count", { n: n.format(list.total) }) : undefined}>
+          <ListToolbar search={{ label: t("admin.people.search_groups"), value: f.q, onChange: (q) => list.setFilters({ q }) }} count={list.total} noun="groups">
             <FilterChips
               label={t("admin.col.source")}
               value={f.source}

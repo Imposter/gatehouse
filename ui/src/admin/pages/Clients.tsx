@@ -97,7 +97,7 @@ export function Clients() {
         setFilters={setFilters}
         counts={counts}
         total={list.ready ? list.total : undefined}
-        noun={t("admin.nav.clients")}
+        noun="clients"
       />
       <Panel flush>
         {!list.ready || !all.data ? (
