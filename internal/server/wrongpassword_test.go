@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -67,5 +68,35 @@ func TestWrongPasswordNoticeYieldToLockout(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if n := e.mail.countTo("ash@example.com"); n != 3 { // confirmation, first wrong password, lock
 		t.Errorf("mails: %d", n)
+	}
+}
+
+// local.notify_user: false keeps the throttle's own emails (the pause for new networks, the
+// day's many-failures alert) from the owner; the pause itself still works and is audited,
+// and a wrong-password email, when on, still goes.
+func TestThrottleNoticesOff(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, `
+local: {signup: open, max_failed_logins: 3, notify_user: false}
+smtp: {host: mail.test, from: "Gatehouse <gatehouse@example.com>"}
+passwords: {wrong_password: {notify_user: true}}
+`, proxyYAML)
+	tok := e.from("198.51.100.1").signup("sam@example.com")
+	uid := idtClaims(t, tok.IDToken).Subject
+	for n := range 11 {
+		for i := range 3 {
+			e.from(fmt.Sprintf("10.%d.0.%d", n, i+1)).tryPassword("sam@example.com", "wrong wrong wrong")
+		}
+	}
+	e.mail.waitFor(t, "sam@example.com", "wrong password was entered")
+	time.Sleep(200 * time.Millisecond)
+	if n := mailsAbout(e, "sam@example.com", "Too many sign-in attempts") + mailsAbout(e, "sam@example.com", "Many failed sign-in attempts"); n != 0 {
+		t.Errorf("throttle emails with notify_user off: %d", n)
+	}
+	if n := e.auditCount("account_locked", uid); n == 0 {
+		t.Error("the pause wasn't audited")
+	}
+	if st, _ := e.from("10.99.0.1").tryPassword("sam@example.com", strongPW); st != 401 {
+		t.Errorf("a new network signed in while paused: %d", st)
 	}
 }

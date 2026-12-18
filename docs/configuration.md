@@ -295,6 +295,8 @@ local:
   password_min_length: 10      # default 10, at least 8
   max_failed_logins: 5         # default 5
   lockout: 15m                 # default 15m
+  notify_user: true            # default true: email the owner when guessing pauses password
+                               # sign-in from new networks, or a day's wrong passwords pile up
   link_ttl: 24h                # verify, email-change and admin reset links; default 24h
   reset_ttl: 1h                # forgot-password links; default 1h
   invite_ttl: 168h             # invite links; default 7 days

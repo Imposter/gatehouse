@@ -21,6 +21,9 @@ func TestPasswordsAndLockout(t *testing.T) {
 	if c.Lockout.Enabled() || !c.Lockout.Notify() {
 		t.Errorf("lockout defaults: %+v", c.Lockout)
 	}
+	if !c.Local.Notify() {
+		t.Error("local.notify_user should default to true")
+	}
 	if w := p.WrongPassword; w.NotifyUser || w.NotifyEvery.D() != time.Hour {
 		t.Errorf("wrong password defaults: %+v", w)
 	}
