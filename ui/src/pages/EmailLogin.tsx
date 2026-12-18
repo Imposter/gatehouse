@@ -27,19 +27,9 @@ export function EmailLogin() {
   if (err) return <ErrorPage code={err} />;
   if (state === "busy")
     return (
-      <Card>
-        <h1>{t("email_login.title")}</h1>
-        <p className="gh-muted" aria-live="polite">
-          {t("loading")}
-        </p>
-      </Card>
+      <Card title={t("email_login.title")} description={<span aria-live="polite">{t("loading")}</span>} />
     );
   return (
-    <Card>
-      <h1>{t("email_login.other_browser_title")}</h1>
-      <p className="gh-muted" role="status">
-        {t("email_login.other_browser")}
-      </p>
-    </Card>
+    <Card title={t("email_login.other_browser_title")} description={<span role="status">{t("email_login.other_browser")}</span>} />
   );
 }

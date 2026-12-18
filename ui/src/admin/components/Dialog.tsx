@@ -1,23 +1,113 @@
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useId, useRef, useState, type ReactNode } from "react";
+import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "radix-ui";
 import { useUI } from "../../App";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import { signIn } from "../context";
 import { typedMatches } from "../typed";
 import { ActionError } from "./ActionError";
-import { Button } from "./basics";
+import { Button, IconButton } from "./basics";
+import { Hint } from "./Fields";
 import { Icon, type IconName } from "./Icon";
 import { SecretOnce } from "./Secret";
 import { useAsyncAction } from "./hooks";
 
-// Dialogs on the native <dialog> (showModal): the browser traps focus and makes the rest
-// of the page inert. Focus starts on the safe choice, Esc and the backdrop close, and focus
-// goes back where it was. Every dialog has a title (aria-labelledby).
+// Dialogs on shadcn's Dialog and AlertDialog (Radix): focus is trapped and the rest of the
+// page inert. Focus starts on the safe choice, Esc closes, and focus goes back to the
+// control that opened it. Every dialog has a title. Confirms are alert dialogs (a click
+// outside doesn't dismiss them); the others close on a click outside too.
 
 export type DialogTone = "danger" | "accent" | "warning" | "info";
 
 const toneIcon: Record<DialogTone, IconName> = { danger: "warning", accent: "lock", warning: "key", info: "eye" };
+const toneClass: Record<DialogTone, string> = {
+  danger: "bg-danger text-danger-foreground",
+  accent: "bg-bg-accent text-primary",
+  warning: "bg-warning text-warning-foreground",
+  info: "bg-info text-info-foreground",
+};
+
+const overlayClass = "fixed inset-0 z-50 bg-black/45 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0";
+const contentClass =
+  "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100svh-2rem)] w-[calc(100vw-2rem)] max-w-[28.75rem] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-2xl border bg-card text-sm text-card-foreground shadow-dialog outline-none duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95";
 
 /**
- * A modal dialog. open/onClose control it (Esc, the close button and the backdrop call
+ * A dialog's button row: a sunken bar at the bottom, the safe choice first. Put it last in
+ * the dialog's body (a Dialog's footer prop does that for you); focus starts on its first
+ * enabled button unless an element has data-autofocus.
+ */
+export function DialogFooter({ children }: { children: ReactNode }) {
+  return <div data-dialog-foot className="-mx-5 mt-1.5 -mb-5 flex flex-wrap justify-end gap-2 border-t border-border-subtle bg-surface-sunken px-5 py-3.5">{children}</div>;
+}
+
+/** Where focus starts: data-autofocus, else the footer's first enabled button. */
+function focusSafe(e: Event, content: HTMLElement | null) {
+  const first = content?.querySelector<HTMLElement>("[data-autofocus]") ?? content?.querySelector<HTMLElement>("[data-dialog-foot] button:not(:disabled)");
+  if (first) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+function DialogFrame({
+  alert,
+  open,
+  onClose,
+  title,
+  tone,
+  children,
+}: {
+  alert?: boolean;
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  tone?: DialogTone;
+  children?: ReactNode;
+}) {
+  const { t } = useUI();
+  const P = alert ? AlertDialogPrimitive : DialogPrimitive;
+  const content = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const bodyId = useId();
+  return (
+    <P.Root open={open} onOpenChange={(o) => !o && onClose()}>
+      <P.Portal>
+        <P.Overlay className={overlayClass} />
+        <P.Content
+          ref={content}
+          className={contentClass}
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => {
+            // Still the control that opened the dialog: focus comes back to it.
+            opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            focusSafe(e, content.current);
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (opener.current?.isConnected) opener.current.focus();
+          }}
+        >
+          <div className="flex items-start gap-3 px-5 pt-5">
+            {tone && (
+              <span className={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full", toneClass[tone])}>
+                <Icon name={toneIcon[tone]} size={18} className="size-[18px]" />
+              </span>
+            )}
+            <P.Title className="m-0 min-w-0 flex-1 pt-1 font-heading text-xl leading-snug font-semibold tracking-tight break-words text-foreground">{title}</P.Title>
+            <IconButton icon="close" small label={t("admin.close")} onClick={onClose} className="-me-1.5" />
+          </div>
+          <div id={bodyId} className="flex flex-col gap-3.5 px-5 pt-3 pb-5 text-soft-foreground">
+            {children}
+          </div>
+        </P.Content>
+      </P.Portal>
+    </P.Root>
+  );
+}
+
+/**
+ * A modal dialog. open/onClose control it (Esc, the close button and a click outside call
  * onClose). The body mounts while open, so its state starts fresh each time. footer holds
  * the buttons, safe choice first: it gets focus unless an element has data-autofocus.
  */
@@ -37,61 +127,11 @@ export function Dialog({
   children?: ReactNode;
   footer?: ReactNode;
 }) {
-  const { t } = useUI();
-  const ref = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
-  const titleId = useId();
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) {
-      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      d.showModal();
-      const first = d.querySelector<HTMLElement>("[data-autofocus]") ?? d.querySelector<HTMLElement>(".gh-admin-dialog-foot button:not(:disabled)");
-      first?.focus();
-    } else if (!open && d.open) {
-      d.close();
-    }
-  }, [open]);
-  // Back to the control that opened it, when it closes or goes away.
-  useEffect(() => {
-    const d = ref.current;
-    const restore = () => opener.current?.isConnected && opener.current.focus();
-    d?.addEventListener("close", restore);
-    return () => {
-      d?.removeEventListener("close", restore);
-      if (d?.open) restore();
-    };
-  }, []);
   return (
-    <dialog
-      ref={ref}
-      className="gh-admin-dialog"
-      aria-labelledby={titleId}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onClick={(e) => e.target === ref.current && onClose()}
-    >
-      {open && (
-        <div className="gh-admin-dialog-box">
-          <div className="gh-admin-dialog-head">
-            {tone && (
-              <span className={`gh-admin-dialog-icon gh-admin-tone-${tone}`}>
-                <Icon name={toneIcon[tone]} />
-              </span>
-            )}
-            <h2 id={titleId}>{title}</h2>
-            <button type="button" className="gh-admin-iconbutton" aria-label={t("admin.close")} onClick={onClose}>
-              <Icon name="close" size={16} />
-            </button>
-          </div>
-          <div className="gh-admin-dialog-body">{children}</div>
-          {footer && <div className="gh-admin-dialog-foot">{footer}</div>}
-        </div>
-      )}
-    </dialog>
+    <DialogFrame open={open} onClose={onClose} title={title} tone={tone}>
+      {children}
+      {footer && <DialogFooter>{footer}</DialogFooter>}
+    </DialogFrame>
   );
 }
 
@@ -115,7 +155,7 @@ interface ConfirmProps {
 function Consequences({ items }: { items?: ReactNode[] }) {
   if (!items?.length) return null;
   return (
-    <ul className="gh-admin-consequences">
+    <ul className="m-0 flex list-disc flex-col gap-1 ps-5">
       {items.map((c, i) => (
         <li key={i}>{c}</li>
       ))}
@@ -129,7 +169,11 @@ function Consequences({ items }: { items?: ReactNode[] }) {
  * confirm (primary button, accent icon) instead.
  */
 export function ConfirmDialog(props: ConfirmProps & { primary?: boolean }) {
-  return <Dialog open={props.open} onClose={props.onClose} title={props.title} tone={props.primary ? "accent" : "danger"}>{props.open && <ConfirmBody {...props} />}</Dialog>;
+  return (
+    <DialogFrame alert open={props.open} onClose={props.onClose} title={props.title} tone={props.primary ? "accent" : "danger"}>
+      {props.open && <ConfirmBody {...props} />}
+    </DialogFrame>
+  );
 }
 
 function ConfirmBody({ onClose, body, consequences, confirmLabel, cancelLabel, onConfirm, success, primary }: ConfirmProps & { primary?: boolean }) {
@@ -137,17 +181,17 @@ function ConfirmBody({ onClose, body, consequences, confirmLabel, cancelLabel, o
   const act = useAsyncAction();
   return (
     <>
-      {body && <p>{body}</p>}
+      {body && <p className="m-0">{body}</p>}
       <Consequences items={consequences} />
       <ActionError err={act.err} />
-      <div className="gh-admin-dialog-foot">
+      <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
           {cancelLabel ?? t("admin.cancel")}
         </Button>
         <Button variant={primary ? "primary" : "danger"} busy={act.busy} onClick={() => act.run(onConfirm, { success, then: onClose, inline: true })}>
           {confirmLabel}
         </Button>
-      </div>
+      </DialogFooter>
     </>
   );
 }
@@ -158,9 +202,9 @@ function ConfirmBody({ onClose, body, consequences, confirmLabel, cancelLabel, o
  */
 export function TypedConfirmDialog(props: ConfirmProps & { expected: string }) {
   return (
-    <Dialog open={props.open} onClose={props.onClose} title={props.title} tone="danger">
+    <DialogFrame alert open={props.open} onClose={props.onClose} title={props.title} tone="danger">
       {props.open && <TypedBody {...props} />}
-    </Dialog>
+    </DialogFrame>
   );
 }
 
@@ -172,23 +216,32 @@ function TypedBody({ onClose, body, consequences, confirmLabel, cancelLabel, onC
   const ok = typedMatches(typed, expected);
   return (
     <form
-      className="gh-admin-typed"
+      className="flex flex-col gap-3.5"
       onSubmit={(e) => {
         e.preventDefault();
         if (ok) act.run(onConfirm, { success, then: onClose, inline: true });
       }}
     >
-      {body && <p>{body}</p>}
+      {body && <p className="m-0">{body}</p>}
       <Consequences items={consequences} />
-      <div className="gh-admin-field">
-        <label htmlFor={id}>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={id} className="inline font-semibold leading-relaxed text-foreground">
           {t("admin.confirm.typed", { name: "\u0000" })
             .split("\u0000")
-            .map((part, i) => (i === 0 ? part : [<code key={i}>{expected}</code>, part]))}
-        </label>
-        <input
+            .map((part, i) =>
+              i === 0
+                ? part
+                : [
+                    <code key={i} className="rounded bg-neutral px-1.5 py-0.5 font-mono text-[0.8125rem] break-all text-foreground">
+                      {expected}
+                    </code>,
+                    part,
+                  ],
+            )}
+        </Label>
+        <Input
           id={id}
-          className="gh-input"
+          className="bg-input-background font-mono text-[0.8125rem]"
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
           autoComplete="off"
@@ -196,19 +249,17 @@ function TypedBody({ onClose, body, consequences, confirmLabel, cancelLabel, onC
           spellCheck={false}
           aria-describedby={id + "-hint"}
         />
-        <span id={id + "-hint"} className="gh-admin-hint">
-          {t("admin.confirm.typed_hint")}
-        </span>
+        <Hint id={id + "-hint"}>{t("admin.confirm.typed_hint")}</Hint>
       </div>
       <ActionError err={act.err} />
-      <div className="gh-admin-dialog-foot">
+      <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
           {cancelLabel ?? t("admin.cancel")}
         </Button>
         <Button type="submit" variant="danger-solid" disabled={!ok} busy={act.busy}>
           {confirmLabel}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
@@ -237,8 +288,8 @@ export function ReauthDialog({ open, onClose, url, mfa, action }: { open: boolea
         </>
       }
     >
-      <p>{mfa ? t("admin.reauth.mfa_body") : action ? t("admin.reauth.body", { action }) : t("admin.reauth.body_plain")}</p>
-      <p className="gh-admin-muted">{t("admin.reauth.after")}</p>
+      <p className="m-0">{mfa ? t("admin.reauth.mfa_body") : action ? t("admin.reauth.body", { action }) : t("admin.reauth.body_plain")}</p>
+      <p className="m-0 text-muted-foreground">{t("admin.reauth.after")}</p>
     </Dialog>
   );
 }
@@ -272,9 +323,9 @@ export function ReauthProvider({ children }: { children: ReactNode }) {
  */
 export function SecretDialog({ open, onClose, title, body, secret }: { open: boolean; onClose: () => void; title: ReactNode; body?: ReactNode; secret: string }) {
   return (
-    <Dialog open={open} onClose={onClose} title={title} tone="warning">
+    <DialogFrame alert open={open} onClose={onClose} title={title} tone="warning">
       {open && <SecretBody body={body} secret={secret} onClose={onClose} />}
-    </Dialog>
+    </DialogFrame>
   );
 }
 
@@ -283,13 +334,13 @@ function SecretBody({ body, secret, onClose }: { body?: ReactNode; secret: strin
   const [saved, setSaved] = useState(false);
   return (
     <>
-      {body && <p>{body}</p>}
+      {body && <p className="m-0">{body}</p>}
       <SecretOnce value={secret} saved={saved} onSavedChange={setSaved} autoFocus />
-      <div className="gh-admin-dialog-foot">
+      <DialogFooter>
         <Button variant="primary" disabled={!saved} onClick={onClose}>
           {t("admin.done")}
         </Button>
-      </div>
+      </DialogFooter>
     </>
   );
 }

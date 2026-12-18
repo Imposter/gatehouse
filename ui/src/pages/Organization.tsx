@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Card, useUI } from "../App";
 import { api, go, type Interaction, type Redirect } from "../api";
-import { Alert, errorCode } from "../ui";
+import { Alert, Btn, errorCode, Stack } from "../ui";
 
 /** The organization picker: the user belongs to several, and the app needs one. */
 export function OrganizationPicker({ ix, id }: { ix: Interaction; id: string }) {
@@ -21,18 +21,23 @@ export function OrganizationPicker({ ix, id }: { ix: Interaction; id: string }) 
     }
   };
   return (
-    <Card>
-      <h1>{t("organization.title")}</h1>
-      {ix.client && <p className="gh-muted">{t("login.subtitle", { client: ix.client.name })}</p>}
-      {user && <p className="gh-muted gh-small">{t("consent.signed_in_as", { name: user.email || user.name || user.id })}</p>}
+    <Card
+      title={t("organization.title")}
+      description={
+        <>
+          {ix.client && <p>{t("login.subtitle", { client: ix.client.name })}</p>}
+          {user && <p>{t("consent.signed_in_as", { name: user.email || user.name || user.id })}</p>}
+        </>
+      }
+    >
       <Alert code={err} />
-      <div className="gh-stack">
+      <Stack>
         {(ix.organizations ?? []).map((o) => (
-          <button key={o.id} className="gh-button gh-button-provider" disabled={busy} onClick={() => choose(o.id)}>
-            {o.name}
-          </button>
+          <Btn key={o.id} block className="gh-button-provider" disabled={busy} onClick={() => choose(o.id)}>
+            <span className="truncate">{o.name}</span>
+          </Btn>
         ))}
-      </div>
+      </Stack>
     </Card>
   );
 }

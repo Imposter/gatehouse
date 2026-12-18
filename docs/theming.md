@@ -105,6 +105,40 @@ Emails are written in the recipient's language ([Localization](localization.md))
 A sign-in uses the client's `theme` (for CIMD clients, `cimd.theme`),
 else the resource's `theme`, else `ui.theme`. The account page uses `ui.theme`.
 
+## Extra CSS and the page's class names
+
+The sign-in, consent and account pages are built on [shadcn/ui](https://ui.shadcn.com)
+components and Tailwind. Their colours, fonts and radii come from the tokens above, so a
+theme normally needs no CSS at all. For what tokens can't say, a theme's `css` file can
+target the stable `gh-*` class names the pages keep on their elements. These classes carry
+no styles of their own any more; they are only hooks. The page's own styles are in a CSS
+cascade layer, and a theme's stylesheet is not, so a plain rule such as
+`.gh-card { border-width: 2px }` wins without `!important`.
+
+| Class | Element |
+| --- | --- |
+| `gh-page` | The page behind the card |
+| `gh-card`, `gh-card-wide` | The card; `gh-card-wide` on the account and required-actions pages |
+| `gh-brand`, `gh-logo`, `gh-brand-name` | The card's header: the logo, or the theme's name when it has none |
+| `gh-subtitle` | The line under the page's heading |
+| `gh-form`, `gh-field`, `gh-input`, `gh-select`, `gh-check` | Forms, a labelled field, inputs, selects, a checkbox with its label |
+| `gh-actions` | A row of buttons |
+| `gh-button`, with `gh-button-primary`, `gh-button-secondary`, `gh-button-danger`, `gh-button-provider`, `gh-button-small` | Buttons |
+| `gh-link` | Text links and link-like buttons |
+| `gh-stack`, `gh-divider` | The column of sign-in choices, and the "or" line |
+| `gh-alert`, `gh-alert-error`, `gh-alert-info`, `gh-warning` | Messages and warnings |
+| `gh-muted` | Muted text |
+| `gh-scopes`, `gh-host`, `gh-resource` | The consent page's list, the app's address, its organization or resource |
+| `gh-section`, `gh-section-body` | An account section and its content |
+| `gh-list`, `gh-strong` | A list of things (sessions, passkeys, apps), and a row's name |
+| `gh-badge`, `gh-badge-<tone>` | Pills; the tone is `neutral`, `success`, `warning`, `danger`, `info` or `primary` |
+| `gh-tabs`, `gh-user`, `gh-avatar`, `gh-roles` | The account page's tabs, the signed-in user, their initials, their roles |
+| `gh-panel`, `gh-codes`, `gh-secret`, `gh-qr` | Recovery codes, a secret, the authenticator QR code |
+| `gh-language`, `gh-captcha`, `gh-impersonation` | The language picker, a captcha widget, the support-session banner |
+
+Dark mode follows `prefers-color-scheme`; use `dark_tokens` rather than CSS for it where
+you can.
+
 ## CSP
 
 The pages allow no inline scripts or styles. That is why tokens are delivered as a

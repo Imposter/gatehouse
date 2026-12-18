@@ -4,7 +4,8 @@ import { ApiError } from "../api";
 import { errorCode } from "../ui";
 import { adminApi, covers, type ConsoleSession, type Dashboard as Stats, type Level } from "./adminApi";
 import { ConsoleContext, PageMetaContext, restoreView, RouteContext, signIn, type Crumb, type PageMeta } from "./context";
-import { EmptyState, ReauthProvider, ToastProvider } from "./components";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { EmptyState, Loading, ReauthProvider, ToastProvider } from "./components";
 import { parseRoute, link } from "./route";
 import { sectionLabel, Shell } from "./Shell";
 import { Dashboard } from "./Dashboard";
@@ -42,6 +43,11 @@ export function Console() {
     restoreView();
     return window.location.hash;
   });
+  // The console's page: its background, and base.css's element rules undone (admin.css).
+  useEffect(() => {
+    document.body.classList.add("gh-admin-body");
+    return () => document.body.classList.remove("gh-admin-body");
+  }, []);
   useEffect(() => {
     const on = () => setHash(window.location.hash);
     window.addEventListener("hashchange", on);
@@ -84,10 +90,10 @@ export function Console() {
 
   if (err) {
     return (
-      <main className="gh-admin-denied">
-        <div className="gh-admin-panel">
-          <h1>{t("admin.title")}</h1>
-          <p className="gh-alert gh-alert-error" role="alert">
+      <main className="grid min-h-svh place-items-center bg-background p-8 text-sm">
+        <div className="flex w-full max-w-md flex-col gap-3 rounded-xl border bg-card p-5 shadow-panel">
+          <h1 className="m-0 font-heading text-2xl font-semibold tracking-tight">{t("admin.title")}</h1>
+          <p className="m-0 rounded-xl bg-danger px-3.5 py-3 text-danger-foreground" role="alert">
             {t(err === "forbidden" ? "admin.no_access" : err === "impersonating" ? "error.impersonating" : "error.server_error")}
           </p>
         </div>
@@ -96,10 +102,8 @@ export function Console() {
   }
   if (!ctx) {
     return (
-      <main className="gh-admin-denied">
-        <p className="gh-admin-loading" aria-live="polite">
-          {t("loading")}
-        </p>
+      <main className="grid min-h-svh place-items-center bg-background p-8 text-sm">
+        <Loading />
       </main>
     );
   }
@@ -107,13 +111,15 @@ export function Console() {
     <ConsoleContext.Provider value={ctx}>
       <RouteContext.Provider value={route}>
         <PageMetaContext.Provider value={(m) => setMeta({ key: pageKey, meta: m })}>
-          <ToastProvider>
-            <ReauthProvider>
-              <Shell route={route} crumbs={crumbs} stats={stats}>
-                <View section={route.section} id={route.id} />
-              </Shell>
-            </ReauthProvider>
-          </ToastProvider>
+          <TooltipProvider delayDuration={300}>
+            <ToastProvider>
+              <ReauthProvider>
+                <Shell route={route} crumbs={crumbs} stats={stats}>
+                  <View section={route.section} id={route.id} />
+                </Shell>
+              </ReauthProvider>
+            </ToastProvider>
+          </TooltipProvider>
         </PageMetaContext.Provider>
       </RouteContext.Provider>
     </ConsoleContext.Provider>

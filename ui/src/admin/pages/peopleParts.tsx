@@ -1,79 +1,50 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useUI } from "../../App";
-import { Badge } from "../components";
-import { usePeopleApi, type UserRow } from "../api/people";
-import { link } from "../route";
-import { userState, whenOf, type UserState } from "./peopleLogic";
-import "./people.css";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
+import { Badge, BadgeList, Hint, Icon, Muted, StatusBadge, useFormat, useLoad, type IconName } from "../components";
+import { useConsole } from "../context";
+import { usePeopleApi, type Upstream, type UserRow } from "../api/people";
+import { amrMethods, resourceShort, userState, type AMRId, type UserState } from "./peopleLogic";
 
-// Small pieces the People pages share: a time in words, a user's name over their email,
-// a user's status badge, the user picker, and filters that follow the hash.
+// Small pieces the People pages share: a person's name over their email, a user's status
+// badge, the human names of sign-in providers, methods, organization roles, clients and
+// resources, the user picker, and the layout bits (a form's buttons, a note, a banner).
 
 export const nowUnix = () => Math.floor(Date.now() / 1000);
-
-/** A time as the lists say it: "Today, 09:41", "3 days ago", a date, or "Never". */
-export function When({ at, never }: { at?: number; never?: string }) {
-  const { t, fmt, locale } = useUI();
-  const w = whenOf(at, nowUnix());
-  if (w.kind === "never" || !at) return <span className="gh-admin-muted">{never ?? t("admin.people.never")}</span>;
-  const title = fmt.dateTime(at);
-  let text: string;
-  switch (w.kind) {
-    case "today":
-      text = t("admin.people.today_at", { time: fmt.time(at) });
-      break;
-    case "yesterday":
-      text = t("admin.people.yesterday_at", { time: fmt.time(at) });
-      break;
-    case "tomorrow":
-      text = t("admin.people.tomorrow_at", { time: fmt.time(at) });
-      break;
-    case "days_ago":
-    case "in_days": {
-      let rtf: Intl.RelativeTimeFormat;
-      try {
-        rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-      } catch {
-        rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-      }
-      text = rtf.format(w.kind === "days_ago" ? -w.days : w.days, "day");
-      break;
-    }
-    default:
-      text = fmt.date(at);
-  }
-  return (
-    <time dateTime={new Date(at * 1000).toISOString()} title={title}>
-      {text}
-    </time>
-  );
-}
 
 /** A person: their name (or email, or ID) over their email, linked to their page when href is set. */
 export function PersonCell({ id, name, email, href }: { id: string; name?: string; email?: string; href?: string }) {
   const main = name || email || id;
   const sub = name && email ? email : undefined;
   return (
-    <span className="gh-admin-people-person">
-      {href ? <a href={href}>{main}</a> : <span className="gh-admin-strong">{main}</span>}
-      {sub && <span className="gh-admin-people-sub">{sub}</span>}
+    <span className="flex min-w-0 flex-col leading-snug">
+      {href ? (
+        <a href={href} className="truncate font-semibold">
+          {main}
+        </a>
+      ) : (
+        <span className="truncate font-semibold">{main}</span>
+      )}
+      {sub && <span className="truncate text-[0.8125rem] font-normal text-muted-foreground">{sub}</span>}
+    </span>
+  );
+}
+
+/** Something over a muted second line, both one line (a client's name over its ID). */
+export function TwoLine({ main, sub, mono }: { main: ReactNode; sub?: ReactNode; mono?: boolean }) {
+  return (
+    <span className="flex min-w-0 flex-col leading-snug">
+      <span className="truncate">{main}</span>
+      {sub && <span className={cn("truncate text-[0.8125rem] font-normal text-muted-foreground", mono && "font-mono text-xs")}>{sub}</span>}
     </span>
   );
 }
 
 /** A user's status as a badge: disabled, locked, email unverified, or active. */
 export function StateBadge({ state }: { state: UserState }) {
-  const { t } = useUI();
-  switch (state) {
-    case "disabled":
-      return <Badge tone="danger">{t("admin.users.disabled")}</Badge>;
-    case "locked":
-      return <Badge tone="warning">{t("admin.people.locked")}</Badge>;
-    case "unverified":
-      return <Badge tone="warning">{t("admin.people.email_unverified")}</Badge>;
-    default:
-      return <Badge tone="success">{t("admin.users.active")}</Badge>;
-  }
+  return <StatusBadge status={state} />;
 }
 
 export const stateOf = (u: Parameters<typeof userState>[0]) => userState(u, nowUnix());
@@ -84,15 +55,132 @@ export function useOrgRole() {
   return (r: string) => (r === "owner" || r === "admin" || r === "member" ? t(`org.role.${r}`) : r);
 }
 
-/** A sign-in provider's name: "local" is a password. */
-export function useUpstreamName() {
+/** An organization's roles as pills (owner in the accent), wrapping sideways, three then +N. */
+export function OrgRoles({ roles }: { roles: string[] }) {
+  const orgRole = useOrgRole();
+  return <BadgeList values={roles} label={orgRole} tone={(r) => (r === "owner" ? "primary" : "neutral")} />;
+}
+
+let upstreamsOnce: Promise<Upstream[]> | undefined;
+
+/**
+ * The realm's sign-in providers (the user list's answer carries them), loaded once per page
+ * load and shared. given: a list already at hand (the user list's), used instead.
+ */
+export function useUpstreams(given?: Upstream[]): Upstream[] {
+  const api = usePeopleApi();
+  const [list, setList] = useState<Upstream[]>(given ?? []);
+  useEffect(() => {
+    if (given) return setList(given);
+    upstreamsOnce ??= api.usersPage({ limit: 1 }).then(
+      (p) => p.upstreams ?? [],
+      () => ((upstreamsOnce = undefined), []),
+    );
+    let live = true;
+    upstreamsOnce.then((u) => live && setList(u));
+    return () => {
+      live = false;
+    };
+  }, [given]);
+  return list;
+}
+
+/** A sign-in provider's name: "local" is a password; others by the realm's names, else the ID. */
+export function useUpstreamName(given?: Upstream[]) {
   const { t } = useUI();
-  return (id: string, names?: Map<string, string>) => (id === "local" ? t("admin.people.password") : (names?.get(id) ?? id));
+  const list = useUpstreams(given);
+  return (id: string) => (id === "local" || id === "" ? t("admin.people.password") : (list.find((u) => u.id === id)?.name ?? id));
+}
+
+/**
+ * How a session was signed in (its AMR) as pills: "Password", "One-time code", "Passkey".
+ * The raw AMR is in the title. omit leaves out a method the row already says ("fed"
+ * beside the provider's name).
+ */
+export function AmrBadges({ amr, omit }: { amr?: string; omit?: AMRId }) {
+  const { t } = useUI();
+  const ids = amrMethods(amr).filter((m) => m !== omit);
+  if (!ids.length) return null;
+  return (
+    <span className="flex flex-wrap gap-1" title={amr}>
+      {ids.map((m) => (
+        <Badge key={m}>{t(`admin.people.amr.${m}`)}</Badge>
+      ))}
+    </span>
+  );
+}
+
+/** A client by name on one line, its ID in the title (the ID alone when it has no other name). */
+export function ClientName({ id, name }: { id: string; name?: string }) {
+  const shown = name && name !== id ? name : id;
+  return (
+    <span className={cn("block truncate whitespace-nowrap", shown === id && "font-mono text-[0.8125rem]")} title={id}>
+      {shown}
+    </span>
+  );
+}
+
+/** A grant's resource: its host (and path) on one line, the URL in the title; "Any" when there is none. */
+export function ResourceName({ url }: { url?: string }) {
+  const { t } = useUI();
+  if (!url) return <Muted>{t("admin.people.any")}</Muted>;
+  return (
+    <span className="block truncate whitespace-nowrap" title={url}>
+      {resourceShort(url)}
+    </span>
+  );
+}
+
+/** Adding a member above a flush table: the picker, a role and Add on one row. */
+export const addRow = "flex flex-wrap items-end gap-3 border-b border-border-subtle px-4 py-3.5";
+
+/** A form's buttons, at the end of its column. */
+export function FormActions({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap justify-end gap-2">{children}</div>;
+}
+
+/** A muted one-line note with an icon (fresh sign-in, audit). */
+export function Note({ children, icon = "info" }: { children: ReactNode; icon?: IconName }) {
+  return (
+    <p className="m-0 flex items-start gap-2 text-sm text-muted-foreground">
+      <Icon name={icon} size={16} className="mt-0.5 size-4 shrink-0" />
+      <span className="min-w-0">{children}</span>
+    </p>
+  );
+}
+
+/** A state above a tab's panels (locked out, failed attempts), with an action at the end. */
+export function Banner({ tone = "neutral", icon, children, action }: { tone?: "neutral" | "warning"; icon: IconName; children: ReactNode; action?: ReactNode }) {
+  return (
+    <div
+      role="status"
+      className={cn(
+        "flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3.5 text-sm",
+        tone === "warning" ? "border-transparent bg-warning text-warning-foreground" : "bg-card text-card-foreground shadow-panel",
+      )}
+    >
+      <Icon name={icon} className="shrink-0" />
+      <div className="min-w-0 flex-1">{children}</div>
+      {action}
+    </div>
+  );
+}
+
+/**
+ * A small muted heading inside a panel ("Organizations", "Role assignments"). A level-3
+ * heading by role, so admin.css's leftover panel h3 rule (other pages) doesn't restyle it.
+ */
+export function SubHead({ children }: { children: ReactNode }) {
+  return (
+    <div role="heading" aria-level={3} className="text-[0.8125rem] font-semibold text-muted-foreground">
+      {children}
+    </div>
+  );
 }
 
 /**
  * Picks a user by name or email: a search box whose suggestions come from the user list as
- * you type. value is the picked user's ID ("" until one is picked); an exact user ID typed
+ * you type. onPick gets the picked user's ID ("" until one is picked); an exact user ID typed
  * in is taken as it is.
  */
 export function UserPicker({ label, onPick, exclude, hint }: { label: string; onPick: (id: string) => void; exclude?: Set<string>; hint?: ReactNode }) {
@@ -124,11 +212,13 @@ export function UserPicker({ label, onPick, exclude, hint }: { label: string; on
     onPick(hit ? hit.id : v.trim());
   };
   return (
-    <div className="gh-admin-field gh-admin-people-picker">
-      <label htmlFor={id}>{label}</label>
-      <input
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Label htmlFor={id} className="text-sm leading-snug font-semibold">
+        {label}
+      </Label>
+      <Input
         id={id}
-        className="gh-input"
+        className="bg-input-background"
         type="search"
         list={id + "-list"}
         value={text}
@@ -142,11 +232,7 @@ export function UserPicker({ label, onPick, exclude, hint }: { label: string; on
           <option key={u.id} value={labelOf(u)} />
         ))}
       </datalist>
-      {hint && (
-        <span id={id + "-hint"} className="gh-admin-hint">
-          {hint}
-        </span>
-      )}
+      {hint && <Hint id={id + "-hint"}>{hint}</Hint>}
     </div>
   );
 }
@@ -156,5 +242,29 @@ export function replaceHash(hash: string) {
   if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
 }
 
-/** link("users", id) — re-exported so the pages import one module. */
-export const userHref = (id: string) => link("users", id);
+/**
+ * A plural message with its number: plural("admin.people.passkeys_n", 2) is "2 passkeys"
+ * ({count} is the number formatted for the language, {n} as it is).
+ */
+export function usePlural() {
+  const { t } = useUI();
+  const f = useFormat();
+  return (key: string, n: number, vars?: Record<string, string>) => t(key, { ...vars, n: String(n), count: f.number(n) });
+}
+
+/** The realm's clients' names by ID (for grants and audit rows), empty until loaded. */
+export function useClientNames(): Map<string, string> {
+  const { api } = useConsole();
+  const { data } = useLoad(() => api.clients().then((r) => new Map(r.clients.map((c) => [c.client_id, c.name ?? ""]))), []);
+  return data ?? empty;
+}
+const empty = new Map<string, string>();
+
+/** A grant's scopes as mono pills: three, then "+N", wrapping sideways with room for two a line at least. */
+export function Scopes({ scopes }: { scopes: string[] }) {
+  return (
+    <span className="block min-w-44">
+      <BadgeList values={scopes} mono />
+    </span>
+  );
+}

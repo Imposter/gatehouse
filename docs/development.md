@@ -112,46 +112,57 @@ a root container, a wrapper that adds `--no-sandbox`).
 ## Admin console components
 
 The console (`ui/src/admin`) builds every view from the components in
-`ui/src/admin/components`, imported from its `index.ts`. They style themselves with
-`gh-admin-*` classes in `ui/src/admin/admin.css`, which use only the theme's `--gh-*`
-tokens ([Theming](theming.md)), so themes, dark mode and the strict CSP (no inline styles)
-keep working. Each view calls `usePage({ title, crumbs })` (from `context.tsx`) for the
-top bar's breadcrumbs and the document title, and reads the route (`#/section/id/tab?query`,
-`route.ts`) with `useRoute()`.
+`ui/src/admin/components`, imported from its `index.ts`. They are built with Tailwind on the
+vendored shadcn/ui primitives (`ui/src/components/ui`, on Radix), whose colours, fonts and radii
+read the theme's `--gh-*` tokens ([Theming](theming.md)), so themes, dark mode and the strict CSP
+(no inline styles) keep working. Views import from `components`, not from `@/components/ui`,
+unless they need a primitive the layer doesn't wrap. Each view calls `usePage({ title, crumbs })`
+(from `context.tsx`) for the top bar's breadcrumbs and the document title, and reads the route
+(`#/section/id/tab?query`, `route.ts`) with `useRoute()`.
 
-- `PageHeader`: the view's title (its only `h1`), badges, subtitle, an avatar, and actions.
+- `PageHeader`: the view's title (its only `h1`), badges, subtitle, an avatar, and actions (one primary).
 - `Tabs`: a detail page's tabs as links in the hash (`#/users/<id>/security`), with counts.
-- `ListToolbar`: a list's search box, filters and result count.
+- `ListToolbar`: a list's search box, filters and result count (`count` and `noun`: "6 clients"; `note` after it).
 - `FilterChips`: toggle chips for one filter (`aria-pressed`).
-- `DataTable`: typed columns, a row link, an empty state and optional row selection; cards at phone width.
-- `Pager`: "1–50 of N" with Newer and Older, for cursor paging (`useList` feeds it).
+- `DataTable`: typed columns, a row link, an empty state and optional row selection; scrolls sideways
+  rather than clipping; `numeric`, `nowrap` and `truncate` (with a title) per column; empty cells "—"
+  (an empty actions column stays blank); cards at phone width, without the `hideOnPhone` columns;
+  `expanded` opens a row's details in a full-width row under it.
+- `Pager`: "1–50 of 1,284" with Newer and Older, for cursor paging (`useList` feeds it; on the last
+  page it knows the total even when the API doesn't count).
 - `EmptyState`: what a list says when nothing matches, with an action.
-- `Badge`: a status pill: `success`, `danger`, `warning`, `neutral`, `info` or `accent`.
-- `SourceBadge`: configuration file or database.
+- `Badge`: a pill: `neutral`, `success`, `warning`, `danger`, `info` or `primary`; one size, one line; `mono` for scopes.
+- `BadgeList`: pills that wrap sideways; three, then "+N" with the rest in a tooltip.
+- `SourceBadge`, `StatusBadge`, `EventBadge`: configuration file or database; a status; an audit event.
+- `WhenCell` and `ActorLine`: a date on one line (full date in its title), who did it on a muted line under it.
+- `useFormat`: `ui/src/admin/format.ts` in the page's language: dates, counts and labels for raw values
+  (auth methods, grant types, client types, sources, statuses, events, SAML NameID formats).
 - `Panel`: a titled card with actions or a note; `flush` for an edge-to-edge table.
 - `Facts`: key–value rows, in one to three columns.
-- `Field`: a labelled input or textarea, with a hint and an error.
+- `Field`: a labelled input or textarea, with a hint and an error. `Hint` and `FieldError` on their own.
 - `Select`: a labelled native select.
 - `Toggle`: an on/off row with a switch (`role="switch"`).
 - `Checkbox`: a checkbox with a label and an optional description.
 - `Fieldset`: a legend over a group of controls.
-- `RadioCards`: one choice of several, as cards.
+- `RadioCards`: one choice of several, as cards (a radio group); an option's `code` shows its raw value (`client_secret_basic`) as small mono text under the label.
 - `ListField`: a list of values with add, remove and an error per row (redirect URIs).
 - `ChipsField`: tokens with remove, an input to add, and suggestions (scopes, domains).
 - `SectionNav`: the sections of a long form, with error counts, marking the one in view.
-- `Menu`: an Actions dropdown with arrow keys, Esc, notes per item and danger items.
+- `Menu`: an Actions dropdown (DropdownMenu) with arrow keys, Esc, notes per item and danger items.
 - `SidePanel` and `Split`: an aside beside a list, closable.
-- `Dialog`: a modal on the native `<dialog>`: titled, focus on the safe choice, Esc closes, focus returns.
-- `ConfirmDialog`: names the target and its consequences; danger-outline confirm.
+- `Dialog` and `DialogFooter`: a modal: titled, focus on the safe choice, Esc closes, focus returns.
+- `ConfirmDialog`: an alert dialog naming the target and its consequences; danger-outline confirm.
 - `TypedConfirmDialog`: for deletes; the danger-solid button waits until the ID is typed.
 - `ReauthDialog`: "Confirm it's you", when an action answers `reauth_required` or `mfa_required`; `useAsyncAction` opens it.
 - `SecretDialog` and `SecretOnce`: a secret shown once, with Copy and "I've saved it".
 - `CopyField`: a read-only value with a Copy button.
 - `ToastProvider` and `useToast`: success toasts, bottom-left, polite, 6 seconds, at most three.
-- `ActionError` and `Pending`: an inline error with "Sign in again" or a retry; a loading line.
-- `Avatar`: initials in a circle.
-- `Button` and `ButtonLink`: `primary`, `secondary`, `danger`, `danger-solid` and `ghost`, `small` for table rows.
-- `Icon`: the console's line icons.
+- `ActionError` and `Pending`: an inline error (a sentence, the API's text in small mono under it) with
+  "Sign in again" or a retry; a loading line.
+- `Avatar`, `BrandMark` and `Muted`: initials in a circle; the flat logo; muted (or mono) secondary text.
+- `Button`, `IconButton` and `ButtonLink`: `primary`, `secondary`, `danger`, `danger-solid` and `ghost`,
+  `small` for table rows; `buttonClass` for anything else that should look like one.
+- `Icon`: the console's icons (lucide), one stroke and size.
 - `useAsyncAction`: busy state, the error, the reauth dialog and a success toast for one action.
 - `useList`: cursor paging, filters and reload for a list; `localPage` pages a list the API returns whole.
 - `useLoad`: loads a view's data and reloads it.

@@ -1,6 +1,11 @@
 import { useId, useState } from "react";
 import { useUI } from "../../App";
-import { Icon } from "./Icon";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
+import { Button, IconButton } from "./basics";
+import { Hint } from "./Fields";
 import { useToast } from "./Toast";
 
 /** Copies text, and says so in a toast. Resolves false when the browser refuses. */
@@ -40,22 +45,27 @@ export function SecretOnce({
   const copy = useCopy();
   const id = useId();
   return (
-    <div className="gh-admin-secret" role="group" aria-labelledby={id}>
-      <strong id={id}>{warning ?? t("admin.secret.warning")}</strong>
-      <div className="gh-admin-copyrow">
-        <code className="gh-admin-secret-value" tabIndex={0}>
-          {value}
-        </code>
-        <button type="button" className="gh-button gh-button-primary" onClick={() => copy(value)} data-autofocus={autoFocus || undefined}>
-          <Icon name="copy" size={16} />
-          {t("admin.copy")}
-        </button>
+    <div className="flex flex-col gap-2.5" role="group" aria-labelledby={id}>
+      <div className="flex flex-col gap-2 rounded-xl border border-border-strong bg-warning p-3.5">
+        <strong id={id} className="font-semibold text-warning-foreground">
+          {warning ?? t("admin.secret.warning")}
+        </strong>
+        <div className="flex items-stretch gap-2">
+          <code tabIndex={0} className="flex min-w-0 flex-1 items-center rounded-md border border-border-strong bg-card px-3 py-2 font-mono text-[0.8125rem] break-all text-foreground select-all outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+            {value}
+          </code>
+          <Button variant="primary" icon="copy" onClick={() => copy(value)} data-autofocus={autoFocus || undefined}>
+            {t("admin.copy")}
+          </Button>
+        </div>
       </div>
       {onSavedChange && (
-        <label className="gh-admin-check">
-          <input type="checkbox" checked={!!saved} onChange={(e) => onSavedChange(e.target.checked)} />
-          <span>{t("admin.secret.saved")}</span>
-        </label>
+        <div className="flex items-center gap-2.5">
+          <Checkbox id={id + "-saved"} checked={!!saved} onCheckedChange={(v) => onSavedChange(v === true)} />
+          <Label htmlFor={id + "-saved"} className="font-normal text-foreground">
+            {t("admin.secret.saved")}
+          </Label>
+        </div>
       )}
     </div>
   );
@@ -68,27 +78,15 @@ export function CopyField({ label, value, hideLabel, hint }: { label: string; va
   const id = useId();
   const [done, setDone] = useState(false);
   return (
-    <div className="gh-admin-field">
-      <label htmlFor={id} className={hideLabel ? "gh-admin-sr" : undefined}>
+    <div className="gh-admin-field flex min-w-0 flex-col gap-1.5">
+      <Label htmlFor={id} className={cn("text-sm font-semibold", hideLabel && "sr-only")}>
         {label}
-      </label>
-      <div className="gh-admin-copyrow">
-        <input id={id} className="gh-input gh-admin-mono" readOnly value={value} onFocus={(e) => e.target.select()} aria-describedby={hint ? id + "-hint" : undefined} />
-        <button
-          type="button"
-          className="gh-button gh-admin-iconbutton-boxed"
-          aria-label={t("admin.copy_named", { name: label })}
-          onClick={async () => setDone(await copy(value, label))}
-          onBlur={() => setDone(false)}
-        >
-          <Icon name={done ? "check" : "copy"} size={16} />
-        </button>
+      </Label>
+      <div className="flex items-stretch gap-2">
+        <Input id={id} className="min-w-0 flex-1 bg-muted font-mono text-[0.8125rem]" readOnly value={value} onFocus={(e) => e.target.select()} aria-describedby={hint ? id + "-hint" : undefined} />
+        <IconButton outline icon={done ? "check" : "copy"} label={t("admin.copy_named", { name: label })} onClick={async () => setDone(await copy(value, label))} onBlur={() => setDone(false)} />
       </div>
-      {hint && (
-        <span id={id + "-hint"} className="gh-admin-hint">
-          {hint}
-        </span>
-      )}
+      {hint && <Hint id={id + "-hint"}>{hint}</Hint>}
     </div>
   );
 }

@@ -15,11 +15,6 @@ export function ErrorPage({ code }: { code: string }) {
   }, []);
   const c = known.has(code) ? code : "server_error";
   return (
-    <Card>
-      <h1>{t("error.title")}</h1>
-      <p className="gh-muted" role="alert">
-        {t(`error.${c}`)}
-      </p>
-    </Card>
+    <Card title={t("error.title")} description={<span role="alert">{t(`error.${c}`)}</span>} />
   );
 }

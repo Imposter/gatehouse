@@ -98,3 +98,81 @@ export function groupEvents(names: string[], t: Translate): { group: EventGroup;
     }))
     .filter((g) => g.events.length > 0);
 }
+
+// ---- webhook event types ----------------------------------------------------------------------
+// A webhook delivery names its event type ("user.created", "login.succeeded"): each comes from
+// one or more audit events (internal/webhooks), so it takes the label of the audit event it
+// comes from. Most are that event's name with "." for "_"; the rest are listed here.
+
+const typeEvents: Record<string, string> = {
+  "user.deleted": "account_deleted",
+  "user.locked": "account_locked",
+  "user.unlocked": "account_unlocked",
+  "user.required_actions_set": "required_actions_set",
+  "user.terms_accepted": "terms_accepted",
+  "login.succeeded": "login",
+  "login.stepped_up": "step_up",
+  "mfa.enrolled": "mfa_added",
+  "mfa.recovery_codes_created": "recovery_codes_created",
+  "mfa.recovery_code_used": "recovery_code_used",
+  "org.invitation_created": "org_invited",
+  "security.many_failed_logins": "many_failed_logins",
+  "security.captcha_failed": "captcha_failed",
+  "security.scim_auth_failed": "scim_auth_failed",
+  // Types several different events share have labels of their own (admin.ops.event.<id>).
+  "session.ended": "session_ended",
+  "token.reuse_detected": "token_reuse_detected",
+  "security.saml_rejected": "saml_rejected",
+  "org.member_added": "org_member_added",
+  "webhook.test": "webhook_test",
+};
+
+/** The audit event whose label and tone a webhook event type takes ("login.succeeded" -> "login"). */
+export function typeEvent(type: string): string {
+  return typeEvents[type] ?? type.replace(/\./g, "_");
+}
+
+/** A webhook event type's human label ("Signed in" for login.succeeded). */
+export function webhookTypeLabel(type: string, t: Translate): string {
+  return eventLabel(typeEvent(type), t);
+}
+
+/** The tone of a webhook event type's badge (its audit event's). */
+export function webhookTypeTone(type: string): EventTone {
+  return eventTone(typeEvent(type));
+}
+
+/** What a webhook subscribes to, as words: "All events", or groups and single types. */
+export interface Subscription {
+  /** Subscribed to everything ("*"). */
+  all: boolean;
+  /** Groups whose every type is subscribed, in the picker's order. */
+  groups: EventGroup[];
+  /** The other subscribed types' labels, sorted. */
+  types: string[];
+  /** How many types it names (left out for all). */
+  count: number;
+}
+
+/**
+ * Describes a webhook's events. known maps every audit event to its webhook type (GET
+ * /audit/events), which says which group each type belongs to; without it (still loading,
+ * or it failed) every type is listed by its label.
+ */
+export function describeSubscription(events: string[], t: Translate, known?: { name: string; webhook_type: string }[]): Subscription {
+  if (events.includes("*")) return { all: true, groups: [], types: [], count: 0 };
+  const groupOf = new Map<string, EventGroup>();
+  for (const k of known ?? []) {
+    if (k.webhook_type && !groupOf.has(k.webhook_type)) groupOf.set(k.webhook_type, eventGroup(k.name));
+  }
+  const byGroup = new Map<EventGroup, string[]>();
+  for (const [type, g] of groupOf) byGroup.set(g, [...(byGroup.get(g) ?? []), type]);
+  const wanted = new Set(events);
+  const groups = eventGroups.filter((g) => (byGroup.get(g)?.length ?? 0) > 1 && byGroup.get(g)!.every((x) => wanted.has(x)));
+  const covered = new Set(groups.flatMap((g) => byGroup.get(g)!));
+  const types = events
+    .filter((e) => !covered.has(e))
+    .map((e) => webhookTypeLabel(e, t))
+    .sort((a, b) => a.localeCompare(b));
+  return { all: false, groups, types, count: wanted.size };
+}

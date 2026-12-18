@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useUI } from "../App";
+import { ApiError } from "../api";
 import type { Organization, OrgInvite } from "./adminApi";
 import { usePeopleApi, type OrgFull, type OrgInvitation, type OrgMemberRow, type Upstream } from "./api/people";
 import { useConsole, useRoute, usePage } from "./context";
 import { link, linkWith } from "./route";
 import {
   ActionError,
-  Badge,
+  BadgeList,
   Button,
   Checkbox,
   ChipsField,
@@ -14,12 +15,14 @@ import {
   CopyField,
   DataTable,
   Dialog,
+  DialogFooter,
   EmptyState,
   Facts,
   Field,
   Fieldset,
   ListToolbar,
   localPage,
+  Muted,
   PageHeader,
   Pager,
   Panel,
@@ -31,46 +34,47 @@ import {
   TypedConfirmDialog,
   activeTab,
   useAsyncAction,
+  useFormat,
   useList,
   useLoad,
+  WhenCell,
   type Column,
   type TabItem,
 } from "./components";
 import { slugify } from "./pages/peopleLogic";
-import { PersonCell, replaceHash, useOrgRole, UserPicker, When } from "./pages/peopleParts";
+import { FormActions, OrgRoles, PersonCell, replaceHash, useOrgRole, usePlural, useUpstreamName, useUpstreams, UserPicker } from "./pages/peopleParts";
 
 const baseRoles = ["member", "admin", "owner"] as const;
 
-/** The realm's sign-in providers (the user list's answer carries them), for an organization's home upstream. */
-function useUpstreams() {
-  const api = usePeopleApi();
-  return useLoad<Upstream[]>(() => api.usersPage({ limit: 1 }).then((p) => p.upstreams ?? []), []);
-}
-
 /** Organizations: searched, and New organization (admins). */
 export function Orgs() {
-  const { t, fmt, locale } = useUI();
+  const { t } = useUI();
   const { api, can } = useConsole();
   const route = useRoute();
+  const upstreamName = useUpstreamName();
   usePage({ title: t("admin.nav.organizations") });
   const [creating, setCreating] = useState(false);
+  // The API answers 404 while organizations are off in the config: a state, not an error.
+  const [off, setOff] = useState(false);
   const list = useList<Organization, { q: string }>({
     filters: { q: route.query.q ?? "" },
     load: async ({ cursor, filters, limit }) => {
       const q = filters.q.trim().toLowerCase();
-      const all = (await api.orgs()).organizations;
+      const all = await api.orgs().then(
+        (r) => (setOff(false), r.organizations),
+        (e) => (e instanceof ApiError && e.status === 404 ? (setOff(true), []) : Promise.reject(e)),
+      );
       const hits = q ? all.filter((o) => o.name.toLowerCase().includes(q) || o.slug.includes(q) || (o.domains ?? []).some((d) => d.includes(q))) : all;
       return localPage(hits, cursor, limit);
     },
   });
   useEffect(() => replaceHash(linkWith({ q: list.filters.q.trim() || undefined }, "organizations")), [list.filters.q]);
-  const n = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const cols: Column<Organization>[] = [
     { key: "name", header: t("admin.col.name"), cell: (o) => o.name, width: "m" },
-    { key: "slug", header: t("admin.col.slug"), cell: (o) => <span className="gh-admin-mono">{o.slug}</span>, width: "s" },
-    { key: "domains", header: t("admin.col.domains"), cell: (o) => (o.domains?.length ? o.domains.join(", ") : "—"), hideOnPhone: true },
-    { key: "up", header: t("admin.people.home_upstream"), cell: (o) => o.upstream || "—", width: "s", hideOnPhone: true },
-    { key: "created", header: t("admin.col.created"), cell: (o) => fmt.date(o.created_at), width: "s", hideOnPhone: true },
+    { key: "slug", header: t("admin.col.slug"), cell: (o) => <span className="font-mono text-[0.8125rem]">{o.slug}</span>, nowrap: true, width: "s" },
+    { key: "domains", header: t("admin.col.domains"), cell: (o) => <BadgeList values={o.domains ?? []} mono />, hideOnPhone: true },
+    { key: "up", header: t("admin.people.home_upstream"), cell: (o) => (o.upstream ? upstreamName(o.upstream) : null), nowrap: true, width: "s", hideOnPhone: true },
+    { key: "created", header: t("admin.col.created"), cell: (o) => <WhenCell unix={o.created_at} />, width: "s", hideOnPhone: true },
   ];
   const side = creating ? (
     <SidePanel id="new-org" title={t("admin.orgs.create")} onClose={() => setCreating(false)}>
@@ -83,41 +87,43 @@ export function Orgs() {
         title={t("admin.nav.organizations")}
         subtitle={t("admin.people.orgs_subtitle")}
         actions={
-          can("admin") && (
+          can("admin") &&
+          !off && (
             <Button variant="primary" aria-expanded={creating} aria-controls={creating ? "new-org" : undefined} onClick={() => setCreating((v) => !v)}>
               {t("admin.orgs.create")}
             </Button>
           )
         }
       />
-      <Split side={side}>
-        <div className="gh-admin-people-stack">
-          <ListToolbar
-            search={{ label: t("admin.people.search_orgs"), value: list.filters.q, onChange: (q) => list.setFilters({ q }) }}
-            count={list.total !== undefined ? t("admin.people.orgs_count", { n: n.format(list.total) }) : undefined}
-          />
-          <Panel flush>
-            {!list.ready ? (
-              <Pending err={list.err} onRetry={list.reload} />
-            ) : (
-              <DataTable
-                caption={t("admin.nav.organizations")}
-                columns={cols}
-                rows={list.items}
-                rowKey={(o) => o.id}
-                rowHref={(o) => link("organizations", o.slug || o.id)}
-                empty={
-                  <EmptyState
-                    title={list.filters.q ? t("admin.people.no_orgs_match") : t("admin.orgs.none")}
-                    action={list.filters.q ? <Button onClick={() => list.setFilters({ q: "" })}>{t("admin.list.clear_filters")}</Button> : undefined}
-                  />
-                }
-              />
-            )}
-          </Panel>
-          <Pager {...list.pager} />
-        </div>
-      </Split>
+      {off ? (
+        <EmptyState title={t("admin.orgs.off")} body={t("admin.orgs.off_body")} />
+      ) : (
+        <Split side={side}>
+          <div className="flex min-w-0 flex-col gap-4">
+            <ListToolbar search={{ label: t("admin.people.search_orgs"), value: list.filters.q, onChange: (q) => list.setFilters({ q }) }} count={list.total} noun="organizations" />
+            <Panel flush>
+              {!list.ready ? (
+                <Pending err={list.err} onRetry={list.reload} />
+              ) : (
+                <DataTable
+                  caption={t("admin.nav.organizations")}
+                  columns={cols}
+                  rows={list.items}
+                  rowKey={(o) => o.id}
+                  rowHref={(o) => link("organizations", o.slug || o.id)}
+                  empty={
+                    <EmptyState
+                      title={list.filters.q ? t("admin.people.no_orgs_match") : t("admin.orgs.none")}
+                      action={list.filters.q ? <Button onClick={() => list.setFilters({ q: "" })}>{t("admin.list.clear_filters")}</Button> : undefined}
+                    />
+                  }
+                />
+              )}
+            </Panel>
+            <Pager {...list.pager} />
+          </div>
+        </Split>
+      )}
     </>
   );
 }
@@ -142,20 +148,20 @@ function NewOrg({ onClose }: { onClose: () => void }) {
     });
   };
   return (
-    <form className="gh-admin-people-stack" onSubmit={submit}>
+    <form className="flex flex-col gap-3.5" onSubmit={submit}>
       <Field label={t("admin.col.name")} value={name} onChange={(v) => (setName(v), !slugTouched && setSlug(slugify(v)))} required autoFocus autoComplete="off" />
       <Field label={t("admin.col.slug")} value={slug} onChange={(v) => (setSlug(v), setSlugTouched(true))} required mono hint={t("admin.people.slug_hint")} autoComplete="off" />
       <ChipsField label={t("admin.col.domains")} values={domains} onChange={setDomains} placeholder="example.com" hint={t("admin.people.domains_hint")} />
-      <UpstreamSelect upstreams={upstreams.data ?? []} value={upstream} onChange={setUpstream} />
+      <UpstreamSelect upstreams={upstreams} value={upstream} onChange={setUpstream} />
       <ActionError err={act.err} />
-      <div className="gh-admin-people-actions">
+      <FormActions>
         <Button variant="ghost" onClick={onClose}>
           {t("admin.cancel")}
         </Button>
         <Button type="submit" variant="primary" busy={act.busy} disabled={!name.trim() || !slug.trim()}>
           {t("admin.create")}
         </Button>
-      </div>
+      </FormActions>
     </form>
   );
 }
@@ -182,7 +188,9 @@ type OrgDialog = "invite" | "delete";
 
 /** One organization: summary, then Members, Invitations and Settings tabs. */
 export function OrgDetail({ id }: { id: string }) {
-  const { t, fmt } = useUI();
+  const { t } = useUI();
+  const format = useFormat();
+  const plural = usePlural();
   const { can, api: adminApi } = useConsole();
   const api = usePeopleApi();
   const route = useRoute();
@@ -199,14 +207,14 @@ export function OrgDetail({ id }: { id: string }) {
     { id: "settings", label: t("admin.nav.settings") },
   ];
   const tab = activeTab(tabs, route.tab);
-  const upName = (u?: string) => (u ? (upstreams.data?.find((x) => x.id === u)?.name ?? u) : t("admin.people.home_upstream_none"));
+  const upName = (u: string) => upstreams.find((x) => x.id === u)?.name ?? u;
   return (
     <>
       <PageHeader
         title={data.name}
         subtitle={
           <>
-            <span className="gh-admin-mono">{data.slug}</span> · {t("admin.people.members_count", { n: String(data.members.length) })}
+            <span className="font-mono text-[0.8125rem]">{data.slug}</span> · {format.count(data.members.length, "members")}
           </>
         }
         actions={
@@ -228,36 +236,32 @@ export function OrgDetail({ id }: { id: string }) {
           columns={2}
           items={[
             { label: t("admin.col.id"), value: data.id, mono: true },
-            { label: t("admin.col.domains"), value: data.domains?.length ? data.domains.join(", ") : "—" },
+            { label: t("admin.col.domains"), value: data.domains?.length ? <BadgeList values={data.domains} mono max={99} /> : undefined },
             {
               label: t("admin.people.home_upstream"),
               value: data.upstream ? (
-                <span className="gh-admin-people-person">
+                <span className="flex flex-col leading-snug">
                   <span>{upName(data.upstream)}</span>
-                  <span className="gh-admin-people-sub">{t("admin.people.home_upstream_hint")}</span>
+                  <span className="text-[0.8125rem] text-muted-foreground">{t("admin.people.home_upstream_hint")}</span>
                 </span>
               ) : (
-                t("admin.people.home_upstream_none")
+                <Muted>{t("admin.people.home_upstream_none")}</Muted>
               ),
             },
-            { label: t("admin.col.created"), value: fmt.date(data.created_at) },
+            { label: t("admin.col.created"), value: <WhenCell unix={data.created_at} /> },
           ]}
         />
       </Panel>
       {tab === "members" && <OrgMembers org={data} reload={reload} onInvite={() => setDialog("invite")} />}
       {tab === "invitations" && <OrgInvites org={data} reload={reload} />}
-      {tab === "settings" && <OrgSettings org={data} upstreams={upstreams.data ?? []} reload={reload} onDelete={() => setDialog("delete")} />}
+      {tab === "settings" && <OrgSettings org={data} upstreams={upstreams} reload={reload} onDelete={() => setDialog("delete")} />}
       <InviteDialog open={dialog === "invite"} onClose={() => setDialog(undefined)} org={data} reload={reload} />
       <TypedConfirmDialog
         open={dialog === "delete"}
         onClose={() => setDialog(undefined)}
         title={t("admin.people.delete_org_title", { name: data.name })}
         body={t("admin.people.delete_org_body")}
-        consequences={[
-          t("admin.people.delete_org_members", { n: String(data.members.length) }),
-          t("admin.people.delete_org_invites", { n: String(data.invitations.length) }),
-          t("admin.people.delete_org_grants"),
-        ]}
+        consequences={[plural("admin.people.delete_org_members", data.members.length), plural("admin.people.delete_org_invites", data.invitations.length), t("admin.people.delete_org_grants")]}
         expected={data.slug}
         confirmLabel={t("admin.orgs.delete")}
         success={t("admin.people.org_deleted", { name: data.name })}
@@ -272,7 +276,7 @@ export function OrgDetail({ id }: { id: string }) {
 
 /** Members: filter, add (admins), the table with roles, and the pending invitations. */
 function OrgMembers({ org, reload, onInvite }: { org: OrgFull; reload: () => Promise<unknown>; onInvite: () => void }) {
-  const { t, fmt } = useUI();
+  const { t } = useUI();
   const { api, can } = useConsole();
   const people = usePeopleApi();
   const orgRole = useOrgRole();
@@ -299,26 +303,18 @@ function OrgMembers({ org, reload, onInvite }: { org: OrgFull; reload: () => Pro
     {
       key: "roles",
       header: t("admin.people.roles"),
-      cell: (m) => (
-        <span className="gh-admin-people-inline">
-          {[m.role, ...m.roles].map((r) => (
-            <Badge key={r} tone={r === "owner" ? "accent" : "neutral"}>
-              {orgRole(r)}
-            </Badge>
-          ))}
-        </span>
-      ),
+      cell: (m) => <OrgRoles roles={[m.role, ...m.roles]} />,
     },
-    { key: "joined", header: t("admin.people.joined"), cell: (m) => (m.joined_at ? fmt.date(m.joined_at) : "—"), width: "s", hideOnPhone: true },
+    { key: "joined_at", header: t("admin.people.joined"), cell: (m) => <WhenCell unix={m.joined_at} />, width: "s", hideOnPhone: true },
     {
-      key: "act",
+      key: "actions",
       header: t("admin.actions"),
       srHeader: true,
       align: "end",
       width: "m",
       cell: (m) =>
         admin ? (
-          <span className="gh-admin-people-rowactions">
+          <span className="inline-flex justify-end gap-1.5">
             <Button small onClick={() => setEditing(m)} aria-label={t("admin.people.edit_roles_named", { name: m.user.name || m.user.email || m.user.id })}>
               {t("admin.people.edit_roles")}
             </Button>
@@ -333,11 +329,11 @@ function OrgMembers({ org, reload, onInvite }: { org: OrgFull; reload: () => Pro
   return (
     <>
       <Panel title={t("admin.orgs.members")} flush id="members">
-        <div className="gh-admin-people-panelbar">
-          <ListToolbar search={{ label: t("admin.people.filter_members"), value: list.filters.q, onChange: (q) => list.setFilters({ q }) }} count={t("admin.people.members_count", { n: String(list.total ?? org.members.length) })} />
+        <div className="flex flex-col gap-3.5 border-b border-border-subtle px-4 py-3.5">
+          <ListToolbar search={{ label: t("admin.people.filter_members"), value: list.filters.q, onChange: (q) => list.setFilters({ q }) }} count={list.total ?? org.members.length} noun="members" />
           {admin && (
             <form
-              className="gh-admin-people-addrow"
+              className="flex flex-wrap items-end gap-3"
               aria-label={t("admin.people.add_member")}
               onSubmit={(e) => {
                 e.preventDefault();
@@ -352,17 +348,27 @@ function OrgMembers({ org, reload, onInvite }: { org: OrgFull; reload: () => Pro
                   });
               }}
             >
-              <UserPicker key={pickKey} label={t("admin.people.add_member")} onPick={setPick} exclude={memberIds} />
-              <Select label={t("admin.col.role")} value={role} onChange={setRole} options={baseRoles.map((r) => ({ value: r, label: orgRole(r) }))} />
+              <div className="min-w-0 flex-[1_1_18rem]">
+                <UserPicker key={pickKey} label={t("admin.people.add_member")} onPick={setPick} exclude={memberIds} />
+              </div>
+              <div>
+                <Select label={t("admin.col.role")} value={role} onChange={setRole} options={baseRoles.map((r) => ({ value: r, label: orgRole(r) }))} />
+              </div>
               <Button type="submit" disabled={!pick} busy={add.busy}>
                 {t("admin.add")}
               </Button>
-              <ActionError err={add.err} />
+              {add.err ? (
+                <div className="basis-full">
+                  <ActionError err={add.err} />
+                </div>
+              ) : null}
             </form>
           )}
         </div>
         {!list.ready ? (
-          <Pending err={list.err} />
+          <div className="px-4">
+            <Pending err={list.err} />
+          </div>
         ) : (
           <DataTable
             caption={t("admin.orgs.members")}
@@ -370,7 +376,14 @@ function OrgMembers({ org, reload, onInvite }: { org: OrgFull; reload: () => Pro
             rows={list.items}
             rowKey={(m) => m.user.id}
             rowHref={(m) => link("users", m.user.id)}
-            empty={<EmptyState title={list.filters.q ? t("admin.people.no_members_match") : t("admin.people.no_members")} action={admin && !list.filters.q ? <Button onClick={onInvite}>{t("admin.people.invite_member")}</Button> : undefined} />}
+            empty={
+              <div className="p-4">
+                <EmptyState
+                  title={list.filters.q ? t("admin.people.no_members_match") : t("admin.people.no_members")}
+                  action={admin && !list.filters.q ? <Button onClick={onInvite}>{t("admin.people.invite_member")}</Button> : undefined}
+                />
+              </div>
+            }
           />
         )}
       </Panel>
@@ -432,7 +445,7 @@ function EditRolesBody({ member, onClose, org, reload }: { member: OrgMemberRow;
   const act = useAsyncAction();
   return (
     <form
-      className="gh-admin-people-stack"
+      className="flex flex-col gap-3.5"
       onSubmit={(e) => {
         e.preventDefault();
         act.run(() => api.setOrgMember(org.id, member.user.id, role, roles), { inline: true, success: t("admin.people.roles_saved"), then: async () => (onClose(), await reload()) });
@@ -440,14 +453,14 @@ function EditRolesBody({ member, onClose, org, reload }: { member: OrgMemberRow;
     >
       <RolesFields org={org} role={role} roles={roles} onRole={setRole} onRoles={setRoles} />
       <ActionError err={act.err} />
-      <div className="gh-admin-dialog-foot">
+      <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
           {t("admin.cancel")}
         </Button>
         <Button type="submit" variant="primary" busy={act.busy}>
           {t("admin.save")}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
@@ -471,20 +484,20 @@ function InviteBody({ onClose, org, reload }: { onClose: () => void; org: OrgFul
   const act = useAsyncAction();
   if (done) {
     return (
-      <div className="gh-admin-people-stack">
-        <p>{t(done.emailed ? "admin.people.org_invited_emailed" : "admin.people.org_invited", { email: done.invitation.email })}</p>
+      <div className="flex flex-col gap-3.5">
+        <p className="m-0">{t(done.emailed ? "admin.people.org_invited_emailed" : "admin.people.org_invited", { email: done.invitation.email })}</p>
         <CopyField label={t("admin.people.invite_link")} value={done.link} hint={t("admin.people.org_invite_link_hint")} />
-        <div className="gh-admin-dialog-foot">
+        <DialogFooter>
           <Button variant="primary" onClick={onClose}>
             {t("admin.done")}
           </Button>
-        </div>
+        </DialogFooter>
       </div>
     );
   }
   return (
     <form
-      className="gh-admin-people-stack"
+      className="flex flex-col gap-3.5"
       onSubmit={(e) => {
         e.preventDefault();
         act.run(() => api.inviteToOrg(org.id, email.trim(), role, roles), {
@@ -500,14 +513,14 @@ function InviteBody({ onClose, org, reload }: { onClose: () => void; org: OrgFul
       <Field label={t("admin.col.email")} type="email" value={email} onChange={setEmail} required autoFocus autoComplete="off" />
       <RolesFields org={org} role={role} roles={roles} onRole={setRole} onRoles={setRoles} />
       <ActionError err={act.err} />
-      <div className="gh-admin-dialog-foot">
+      <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
           {t("admin.cancel")}
         </Button>
         <Button type="submit" variant="primary" busy={act.busy} disabled={!email.trim()}>
           {t("admin.people.send")}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
@@ -515,16 +528,21 @@ function InviteBody({ onClose, org, reload }: { onClose: () => void; org: OrgFul
 function InviteTable({ org, rows, reload }: { org: OrgFull; rows: OrgInvite[]; reload: () => Promise<unknown> }) {
   const { t } = useUI();
   const { api, can } = useConsole();
-  const orgRole = useOrgRole();
   const [revoking, setRevoking] = useState<OrgInvite>();
   const byId = useMemo(() => new Map(org.members.map((m) => [m.user.id, m.user.email || m.user.name || m.user.id])), [org.members]);
   const cols: Column<OrgInvite>[] = [
-    { key: "email", header: t("admin.col.email"), cell: (i) => i.email, width: "l" },
-    { key: "role", header: t("admin.people.roles"), cell: (i) => [i.role, ...(i.roles ?? [])].map(orgRole).join(", ") },
-    { key: "by", header: t("admin.people.invited_by"), cell: (i) => (i.invited_by ? byId.get(i.invited_by) ?? i.invited_by : t("admin.people.realm_admin")), hideOnPhone: true },
-    { key: "exp", header: t("admin.col.expires"), cell: (i) => <When at={i.expires_at} />, width: "s" },
+    { key: "email", header: t("admin.col.email"), cell: (i) => i.email, truncate: (i) => i.email, width: "l" },
+    { key: "role", header: t("admin.people.roles"), cell: (i) => <OrgRoles roles={[i.role, ...(i.roles ?? [])]} /> },
     {
-      key: "act",
+      key: "by",
+      header: t("admin.people.invited_by"),
+      cell: (i) => (i.invited_by ? (byId.get(i.invited_by) ?? i.invited_by) : t("admin.people.realm_admin")),
+      truncate: (i) => i.invited_by,
+      hideOnPhone: true,
+    },
+    { key: "expires_at", header: t("admin.col.expires"), cell: (i) => <WhenCell unix={i.expires_at} />, width: "s" },
+    {
+      key: "actions",
       header: t("admin.actions"),
       srHeader: true,
       align: "end",
@@ -539,7 +557,17 @@ function InviteTable({ org, rows, reload }: { org: OrgFull; rows: OrgInvite[]; r
   ];
   return (
     <>
-      <DataTable caption={t("admin.orgs.invitations")} columns={cols} rows={rows} rowKey={(i) => i.id} empty={<EmptyState title={t("admin.people.no_invitations")} />} />
+      <DataTable
+        caption={t("admin.orgs.invitations")}
+        columns={cols}
+        rows={rows}
+        rowKey={(i) => i.id}
+        empty={
+          <div className="p-4">
+            <EmptyState title={t("admin.people.no_invitations")} />
+          </div>
+        }
+      />
       <ConfirmDialog
         open={!!revoking}
         onClose={() => setRevoking(undefined)}
@@ -577,7 +605,7 @@ function OrgSettings({ org, upstreams, reload, onDelete }: { org: OrgFull; upstr
   if (!can("admin")) {
     return (
       <Panel title={t("admin.nav.settings")}>
-        <p className="gh-admin-muted">{t("admin.people.admins_change")}</p>
+        <Muted>{t("admin.people.admins_change")}</Muted>
       </Panel>
     );
   }
@@ -586,7 +614,7 @@ function OrgSettings({ org, upstreams, reload, onDelete }: { org: OrgFull; upstr
     <>
       <Panel title={t("admin.nav.settings")} note={t("admin.people.admins_edit")}>
         <form
-          className="gh-admin-people-stack gh-admin-people-form"
+          className="flex max-w-160 flex-col gap-3.5"
           onSubmit={(e) => {
             e.preventDefault();
             act.run(() => api.updateOrg(org.id, { name: name.trim(), domains, upstream }), { success: t("admin.people.org_saved"), then: reload });
@@ -597,15 +625,22 @@ function OrgSettings({ org, upstreams, reload, onDelete }: { org: OrgFull; upstr
           <ChipsField label={t("admin.col.domains")} values={domains} onChange={setDomains} placeholder="example.com" hint={t("admin.people.domains_hint")} />
           <UpstreamSelect upstreams={upstreams} value={upstream} onChange={setUpstream} />
           <ActionError err={act.err} />
-          <div className="gh-admin-people-actions">
+          <FormActions>
             <Button type="submit" variant="primary" busy={act.busy} disabled={!changed || !name.trim()}>
               {t("admin.save")}
             </Button>
-          </div>
+          </FormActions>
         </form>
       </Panel>
-      <Panel title={t("admin.people.danger_zone")} actions={<Button variant="danger" onClick={onDelete}>{t("admin.orgs.delete")}</Button>}>
-        <p className="gh-admin-muted">{t("admin.people.delete_org_body")}</p>
+      <Panel
+        title={t("admin.people.danger_zone")}
+        actions={
+          <Button variant="danger" onClick={onDelete}>
+            {t("admin.orgs.delete")}
+          </Button>
+        }
+      >
+        <Muted>{t("admin.people.delete_org_body")}</Muted>
       </Panel>
     </>
   );
