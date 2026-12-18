@@ -111,7 +111,7 @@ export function Account() {
       <Tabs value={!security && tab === "security" ? "profile" : tab} onValueChange={(v) => setTab(v as AccountTab)} className="gh-tabs gap-4">
         <TabsList
           variant="line"
-          className="h-auto w-full flex-wrap justify-start gap-x-5 gap-y-0 rounded-none border-b border-border p-0 group-data-[orientation=horizontal]/tabs:h-auto"
+          className="h-auto w-full justify-start gap-x-4 overflow-x-auto overflow-y-hidden rounded-none border-b [scrollbar-width:none] sm:gap-x-5 border-border p-0 group-data-[orientation=horizontal]/tabs:h-auto"
         >
           {tabs.filter((x) => x !== "security" || security).map((x) => (
             <TabsTrigger

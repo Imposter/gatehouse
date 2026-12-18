@@ -1,9 +1,8 @@
-/* The admin console's share of the old hand-written styles, until it moves to shadcn/ui too.
-   The sign-in and account pages no longer use any of this: they are Tailwind and shadcn,
-   and their gh-* class names are only hooks for a theme's extra CSS. Everything here
-   applies under html[data-gh-console] only (App.tsx sets it on the console), and :where()
-   keeps each rule's specificity what it was, so admin.css still overrides it. Delete a
-   rule once the console stops using its class, and this file once it is empty. */
+/* The admin console's page-level base styles: colour scheme, body, headings, paragraphs and
+   links, under html[data-gh-console] only (App.tsx sets it on the console). The sign-in and
+   account pages don't use this file; they are Tailwind and shadcn, and their gh-* class
+   names are only hooks for a theme's extra CSS. :where() keeps each rule's specificity
+   low, so admin.css and Tailwind's utilities still override it. */
 
 :where(html[data-gh-console]) { color-scheme: light dark; }
 
@@ -42,97 +41,3 @@
 :where(html[data-gh-console]) a { color: var(--gh-color-primary, LinkText); text-decoration: none; font-weight: 500; }
 :where(html[data-gh-console]) a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 :where(html[data-gh-console]) a:focus-visible { outline: none; border-radius: 4px; box-shadow: 0 0 0 3px var(--gh-color-focus, Highlight); }
-
-/* ---- buttons ------------------------------------------------------------------------------ */
-
-[data-gh-ready]:where([data-gh-console]) .gh-button { transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s, transform 0.05s; }
-[data-gh-ready]:where([data-gh-console]) .gh-input { transition: border-color 0.15s, box-shadow 0.15s; }
-@media (prefers-reduced-motion: reduce) {
-  [data-gh-ready]:where([data-gh-console]) .gh-button, [data-gh-ready]:where([data-gh-console]) .gh-input { transition: none; }
-}
-
-:where(html[data-gh-console]) .gh-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.55rem;
-  min-height: 2.75rem;
-  padding: 0.6rem 1.15rem;
-  border-radius: var(--gh-radius-control, 8px);
-  border: 1px solid var(--gh-color-border-strong, var(--gh-color-border, #ccc));
-  background: var(--gh-color-surface, Canvas);
-  color: var(--gh-color-text, CanvasText);
-  font: inherit;
-  font-weight: 500;
-  letter-spacing: 0.005em;
-  text-decoration: none;
-  cursor: pointer;
-}
-:where(html[data-gh-console]) .gh-button:hover { background: var(--gh-color-surface-sunken, var(--gh-color-bg, #f3f3f3)); text-decoration: none; }
-:where(html[data-gh-console]) .gh-button:active { transform: translateY(1px); }
-:where(html[data-gh-console]) .gh-button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--gh-color-focus, Highlight); }
-:where(html[data-gh-console]) .gh-button:disabled { opacity: 0.55; cursor: default; transform: none; }
-:where(html[data-gh-console]) .gh-button-primary {
-  background: var(--gh-color-primary, Highlight);
-  border-color: var(--gh-color-primary, Highlight);
-  color: var(--gh-color-primary-text, HighlightText);
-  font-weight: 600;
-}
-:where(html[data-gh-console]) .gh-button-primary:hover { background: var(--gh-color-primary-hover, var(--gh-color-primary, Highlight)); border-color: var(--gh-color-primary-hover, var(--gh-color-primary, Highlight)); }
-:where(html[data-gh-console]) .gh-button-small { min-height: 2rem; padding: 0.3rem 0.75rem; font-size: 0.85rem; }
-
-/* ---- inputs ------------------------------------------------------------------------------- */
-
-:where(html[data-gh-console]) .gh-field { display: flex; flex-direction: column; gap: 0.4rem; }
-:where(html[data-gh-console]) .gh-field label { font-weight: 500; font-size: 0.875rem; }
-:where(html[data-gh-console]) .gh-input {
-  font: inherit;
-  min-height: 2.75rem;
-  color: var(--gh-color-text);
-  background: var(--gh-color-input, var(--gh-color-surface));
-  border: 1px solid var(--gh-color-border-strong, var(--gh-color-border));
-  border-radius: var(--gh-radius-control);
-  padding: 0.6rem 0.8rem;
-}
-:where(html[data-gh-console]) .gh-input::placeholder { color: var(--gh-color-muted); opacity: 0.8; }
-:where(html[data-gh-console]) .gh-input:hover { border-color: var(--gh-color-muted); }
-:where(html[data-gh-console]) .gh-input:focus-visible { outline: none; border-color: var(--gh-color-primary); box-shadow: 0 0 0 3px var(--gh-color-focus, transparent); }
-:where(html[data-gh-console]) .gh-select {
-  font: inherit;
-  min-height: 2.75rem;
-  color: var(--gh-color-text);
-  background: var(--gh-color-input, var(--gh-color-surface));
-  border: 1px solid var(--gh-color-border-strong, var(--gh-color-border));
-  border-radius: var(--gh-radius-control);
-  padding-block: 0.5rem;
-  padding-inline: 0.7rem;
-}
-:where(html[data-gh-console]) .gh-select:focus-visible { outline: none; border-color: var(--gh-color-primary); box-shadow: 0 0 0 3px var(--gh-color-focus, transparent); }
-
-/* ---- alerts, links, badges ---------------------------------------------------------------- */
-
-:where(html[data-gh-console]) .gh-alert { border-radius: var(--gh-radius-control); padding: 0.7rem 0.9rem; margin: 0.5rem 0; font-size: 0.92rem; }
-:where(html[data-gh-console]) .gh-alert p:last-child { margin-bottom: 0; }
-:where(html[data-gh-console]) .gh-alert-error { background: var(--gh-color-danger-bg, color-mix(in srgb, var(--gh-color-danger) 10%, transparent)); color: var(--gh-color-danger-text, var(--gh-color-danger)); border: 1px solid color-mix(in srgb, var(--gh-color-danger) 25%, transparent); }
-:where(html[data-gh-console]) .gh-alert-info { background: color-mix(in srgb, var(--gh-color-primary) 9%, transparent); color: var(--gh-color-text); border: 1px solid color-mix(in srgb, var(--gh-color-primary) 22%, transparent); }
-
-:where(html[data-gh-console]) .gh-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 500; color: var(--gh-color-primary); cursor: pointer; text-decoration: none; text-align: start; }
-:where(html[data-gh-console]) .gh-link:hover { text-decoration: underline; text-underline-offset: 0.2em; }
-:where(html[data-gh-console]) .gh-link:focus-visible { outline: none; border-radius: 4px; box-shadow: 0 0 0 3px var(--gh-color-focus, Highlight); }
-
-:where(html[data-gh-console]) .gh-badge {
-  margin-inline-start: 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  padding: 0.12rem 0.5rem;
-  border-radius: 999px;
-  vertical-align: 0.1em;
-  background: var(--gh-color-accent-bg, color-mix(in srgb, var(--gh-color-primary, Highlight) 10%, transparent));
-  color: var(--gh-color-accent-text, var(--gh-color-primary, Highlight));
-}
-:where(html[data-gh-console]) .gh-badge-success { background: var(--gh-color-success-bg, #e7f6ee); color: var(--gh-color-success-text, #067647); }
-:where(html[data-gh-console]) .gh-badge-danger { background: var(--gh-color-danger-bg, #fef3f2); color: var(--gh-color-danger-text, #b42318); }
-:where(html[data-gh-console]) .gh-badge-warning { background: var(--gh-color-warning-bg, #fef4e6); color: var(--gh-color-warning-text, #93370d); }
-:where(html[data-gh-console]) .gh-badge-neutral { background: var(--gh-color-neutral-bg, #eff1f4); color: var(--gh-color-neutral-text, #4b5361); }
-:where(html[data-gh-console]) .gh-badge-info { background: var(--gh-color-info-bg, #eff8ff); color: var(--gh-color-info-text, #175cd3); }
-:where(html[data-gh-console]) .gh-badge-accent { background: var(--gh-color-accent-bg, color-mix(in srgb, var(--gh-color-primary) 10%, var(--gh-color-surface))); color: var(--gh-color-accent-text, color-mix(in srgb, var(--gh-color-primary) 72%, var(--gh-color-text))); }

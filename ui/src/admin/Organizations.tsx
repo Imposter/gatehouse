@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useUI } from "../App";
+import { ApiError } from "../api";
 import type { Organization, OrgInvite } from "./adminApi";
 import { usePeopleApi, type OrgFull, type OrgInvitation, type OrgMemberRow, type Upstream } from "./api/people";
 import { useConsole, useRoute, usePage } from "./context";
@@ -53,11 +54,16 @@ export function Orgs() {
   const upstreamName = useUpstreamName();
   usePage({ title: t("admin.nav.organizations") });
   const [creating, setCreating] = useState(false);
+  // The API answers 404 while organizations are off in the config: a state, not an error.
+  const [off, setOff] = useState(false);
   const list = useList<Organization, { q: string }>({
     filters: { q: route.query.q ?? "" },
     load: async ({ cursor, filters, limit }) => {
       const q = filters.q.trim().toLowerCase();
-      const all = (await api.orgs()).organizations;
+      const all = await api.orgs().then(
+        (r) => (setOff(false), r.organizations),
+        (e) => (e instanceof ApiError && e.status === 404 ? (setOff(true), []) : Promise.reject(e)),
+      );
       const hits = q ? all.filter((o) => o.name.toLowerCase().includes(q) || o.slug.includes(q) || (o.domains ?? []).some((d) => d.includes(q))) : all;
       return localPage(hits, cursor, limit);
     },
@@ -81,38 +87,43 @@ export function Orgs() {
         title={t("admin.nav.organizations")}
         subtitle={t("admin.people.orgs_subtitle")}
         actions={
-          can("admin") && (
+          can("admin") &&
+          !off && (
             <Button variant="primary" aria-expanded={creating} aria-controls={creating ? "new-org" : undefined} onClick={() => setCreating((v) => !v)}>
               {t("admin.orgs.create")}
             </Button>
           )
         }
       />
-      <Split side={side}>
-        <div className="flex min-w-0 flex-col gap-4">
-          <ListToolbar search={{ label: t("admin.people.search_orgs"), value: list.filters.q, onChange: (q) => list.setFilters({ q }) }} count={list.total} noun="organizations" />
-          <Panel flush>
-            {!list.ready ? (
-              <Pending err={list.err} onRetry={list.reload} />
-            ) : (
-              <DataTable
-                caption={t("admin.nav.organizations")}
-                columns={cols}
-                rows={list.items}
-                rowKey={(o) => o.id}
-                rowHref={(o) => link("organizations", o.slug || o.id)}
-                empty={
-                  <EmptyState
-                    title={list.filters.q ? t("admin.people.no_orgs_match") : t("admin.orgs.none")}
-                    action={list.filters.q ? <Button onClick={() => list.setFilters({ q: "" })}>{t("admin.list.clear_filters")}</Button> : undefined}
-                  />
-                }
-              />
-            )}
-          </Panel>
-          <Pager {...list.pager} />
-        </div>
-      </Split>
+      {off ? (
+        <EmptyState title={t("admin.orgs.off")} body={t("admin.orgs.off_body")} />
+      ) : (
+        <Split side={side}>
+          <div className="flex min-w-0 flex-col gap-4">
+            <ListToolbar search={{ label: t("admin.people.search_orgs"), value: list.filters.q, onChange: (q) => list.setFilters({ q }) }} count={list.total} noun="organizations" />
+            <Panel flush>
+              {!list.ready ? (
+                <Pending err={list.err} onRetry={list.reload} />
+              ) : (
+                <DataTable
+                  caption={t("admin.nav.organizations")}
+                  columns={cols}
+                  rows={list.items}
+                  rowKey={(o) => o.id}
+                  rowHref={(o) => link("organizations", o.slug || o.id)}
+                  empty={
+                    <EmptyState
+                      title={list.filters.q ? t("admin.people.no_orgs_match") : t("admin.orgs.none")}
+                      action={list.filters.q ? <Button onClick={() => list.setFilters({ q: "" })}>{t("admin.list.clear_filters")}</Button> : undefined}
+                    />
+                  }
+                />
+              )}
+            </Panel>
+            <Pager {...list.pager} />
+          </div>
+        </Split>
+      )}
     </>
   );
 }

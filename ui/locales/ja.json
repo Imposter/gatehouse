@@ -499,6 +499,8 @@
   "admin.groups.add_member": "ユーザー ID でメンバーを追加",
   "admin.groups.delete": "グループを削除",
   "admin.orgs.none": "組織はまだありません。",
+  "admin.orgs.off": "組織はオフです",
+  "admin.orgs.off_body": "オンにするには、gatehouse.yaml で organizations.enabled: true を設定し、Gatehouse を再起動します。ドキュメントの Organizations を参照してください。",
   "admin.orgs.create": "新しい組織",
   "admin.orgs.members": "メンバー",
   "admin.orgs.invitations": "招待",
