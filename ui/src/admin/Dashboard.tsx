@@ -1,10 +1,10 @@
 import { useUI } from "../App";
 import { useOps, type Directory, type OpsStats } from "./api/ops";
 import { useConsole, usePage } from "./context";
-import { Badge, ButtonLink, DataTable, PageHeader, Panel, Pending, useLoad, type Column } from "./components";
+import { Badge, ButtonLink, DataTable, EventBadge, Muted, PageHeader, Panel, Pending, useFormat, useLoad, WhenCell, type Column } from "./components";
 import type { AuditEvent } from "./adminApi";
 import { link, linkWith } from "./route";
-import { AttentionList, EventBadge, StatTile, StatTiles, UserLink, useUserNames, useWhen, type Attention } from "./pages/opsParts";
+import { AttentionList, PanelLink, StatTile, StatTiles, UserLink, useDuration, useUserNames, type Attention } from "./pages/opsParts";
 
 /** An outbox waiting this long (seconds) counts as backed up. */
 const backlogAge = 300;
@@ -18,7 +18,9 @@ interface DashData {
 
 /** The dashboard: what needs attention, counts, the last 24 hours, queues, applications and recent activity. */
 export function Dashboard() {
-  const { t, locale } = useUI();
+  const { t } = useUI();
+  const f = useFormat();
+  const duration = useDuration();
   const { session, can } = useConsole();
   const ops = useOps();
   usePage({ title: t("admin.nav.dashboard") });
@@ -30,9 +32,10 @@ export function Dashboard() {
     ]);
     return { stats, locked, directories };
   });
-  const when = useWhen();
   const users = useUserNames(data?.stats.recent_audit.map((e) => e.user_id) ?? []);
-  const n = (x: number) => new Intl.NumberFormat(locale).format(x);
+  const n = f.number;
+  /** A plural message whose number is {count}: plural("admin.ops.dash.disabled_count", 3). */
+  const plural = (key: string, x: number, vars: Record<string, string> = {}) => t(key, { ...vars, n: String(x), count: n(x) });
   const header = (
     <PageHeader
       title={t("admin.nav.dashboard")}
@@ -70,7 +73,8 @@ export function Dashboard() {
       key: `p-${p.kind}-${p.name}`,
       tone: "danger",
       title: t("admin.ops.dash.not_in_use", { name: p.name }),
-      detail: <span className="gh-admin-mono">{p.problem}</span>,
+      detail: t("admin.ops.dash.left_out"),
+      raw: p.problem,
       href: link(`${p.kind}s`, p.name),
       action: t(`admin.ops.dash.fix_${p.kind}`),
     });
@@ -80,8 +84,8 @@ export function Dashboard() {
       attention.push({
         key: `w-${w.id}`,
         tone: "warning",
-        title: t("admin.ops.dash.webhook_failed", { id: w.id }),
-        detail: t("admin.ops.dash.webhook_failed_detail", { n: n(w.failed), pending: n(w.pending) }),
+        title: plural("admin.ops.dash.webhook_failed_count", w.failed, { id: w.id }),
+        detail: w.pending > 0 ? plural("admin.ops.dash.waiting_retry", w.pending) : undefined,
         href: linkWith({ status: "failed" }, "webhooks", w.id),
         action: t("admin.ops.dash.see_deliveries"),
       });
@@ -93,7 +97,7 @@ export function Dashboard() {
         key: `o-${o.queue}`,
         tone: "warning",
         title: t("admin.ops.dash.backlog", { queue: queueLabel(o.queue) }),
-        detail: t("admin.ops.dash.backlog_detail", { n: n(o.pending), age: when.duration(o.oldest_age_seconds) }),
+        detail: plural("admin.ops.dash.backlog_waiting", o.pending, { age: duration(o.oldest_age_seconds) }),
         href: o.queue === "webhook" ? link("webhooks") : undefined,
         action: o.queue === "webhook" ? t("admin.ops.dash.see_webhooks") : undefined,
       });
@@ -105,7 +109,8 @@ export function Dashboard() {
         key: `d-${d.id}`,
         tone: "danger",
         title: t("admin.ops.dash.sync_failed", { name: d.name || d.id }),
-        detail: d.sync.last_error ? <span className="gh-admin-mono">{d.sync.last_error}</span> : undefined,
+        detail: t("admin.ops.dash.sync_failed_detail"),
+        raw: d.sync.last_error,
         href: link("directories"),
         action: t("admin.ops.dash.see_directories"),
       });
@@ -115,11 +120,12 @@ export function Dashboard() {
     attention.push({
       key: "locked",
       tone: "warning",
-      title: t("admin.ops.dash.locked", { n: n(data.locked) }),
+      title: plural("admin.ops.dash.locked_count", data.locked),
       href: linkWith({ status: "locked" }, "users"),
       action: t("admin.ops.dash.see_locked"),
     });
   }
+  if (attention.length === 0) attention.push({ key: "ok", tone: "success", title: t("admin.ops.dash.all_clear") });
 
   const problemsOf = (kind: string) => s.problems.filter((p) => p.kind === kind).length;
   const apps = [
@@ -128,50 +134,61 @@ export function Dashboard() {
     { kind: "role", section: "roles", label: t("admin.stat.roles"), count: s.roles },
   ];
   const appCols: Column<(typeof apps)[number]>[] = [
-    { key: "kind", header: t("admin.col.kind"), cell: (a) => <a href={link(a.section)}>{a.label}</a> },
-    { key: "count", header: t("admin.ops.col.count"), cell: (a) => n(a.count), width: "s" },
+    { key: "kind", header: t("admin.col.kind"), cell: (a) => <a href={link(a.section)}>{a.label}</a>, width: "l" },
+    { key: "count", header: t("admin.ops.col.count"), cell: (a) => n(a.count), numeric: true },
     {
       key: "problems",
       header: t("admin.col.problem"),
-      width: "m",
+      nowrap: true,
       cell: (a) => {
         const p = problemsOf(a.kind);
-        return p ? <Badge tone="danger">{t("admin.ops.dash.problems_n", { n: n(p) })}</Badge> : <span className="gh-admin-muted">{t("admin.ops.none")}</span>;
+        return p ? <Badge tone="danger">{plural("admin.ops.dash.not_in_use_count", p)}</Badge> : <Muted>{t("admin.ops.none")}</Muted>;
       },
     },
   ];
   const queueCols: Column<OpsStats["outboxes"][number]>[] = [
-    { key: "queue", header: t("admin.col.queue"), cell: (o) => queueLabel(o.queue) },
+    { key: "queue", header: t("admin.col.queue"), cell: (o) => queueLabel(o.queue), width: "l" },
     {
       key: "pending",
       header: t("admin.col.pending"),
-      width: "s",
+      numeric: true,
       cell: (o) => (o.pending > 0 && o.oldest_age_seconds >= backlogAge ? <Badge tone="warning">{n(o.pending)}</Badge> : n(o.pending)),
     },
-    { key: "oldest", header: t("admin.col.oldest"), width: "s", cell: (o) => (o.pending ? when.duration(o.oldest_age_seconds) : "—") },
+    { key: "oldest", header: t("admin.col.oldest"), numeric: true, cell: (o) => (o.pending ? duration(o.oldest_age_seconds) : null) },
   ];
   const auditCols: Column<AuditEvent>[] = [
-    { key: "time", header: t("admin.col.time"), cell: (e) => when.short(e.ts), width: "s" },
-    { key: "event", header: t("admin.col.event"), cell: (e) => <EventBadge name={e.event} />, width: "m" },
-    { key: "user", header: t("admin.col.user"), cell: (e) => <UserLink id={e.user_id} name={e.user_id ? users[e.user_id] : undefined} /> },
-    { key: "client", header: t("admin.col.client"), cell: (e) => e.client_id ?? (typeof e.detail?.directory === "string" ? e.detail.directory : "—"), hideOnPhone: true },
+    {
+      key: "time",
+      header: t("admin.col.time"),
+      width: "s",
+      cell: (e) => (
+        <span className="font-normal text-muted-foreground">
+          <WhenCell unix={e.ts} />
+        </span>
+      ),
+    },
+    { key: "event", header: t("admin.col.event"), cell: (e) => <EventBadge name={e.event} />, nowrap: true },
+    { key: "user", header: t("admin.col.user"), cell: (e) => (e.user_id ? <UserLink id={e.user_id} name={users[e.user_id]} /> : null), truncate: (e) => (e.user_id ? users[e.user_id] ?? e.user_id : undefined) },
+    {
+      key: "client",
+      header: t("admin.col.client"),
+      cell: (e) => e.client_id ?? (typeof e.detail?.directory === "string" ? e.detail.directory : null),
+      truncate: (e) => e.client_id,
+      hideOnPhone: true,
+    },
   ];
 
   return (
     <>
       {header}
-      {attention.length > 0 ? (
-        <AttentionList label={t("admin.ops.dash.attention")} items={attention} />
-      ) : (
-        <AttentionList label={t("admin.ops.dash.attention")} items={[{ key: "ok", tone: "success", title: t("admin.ops.dash.all_clear") }]} />
-      )}
+      <AttentionList label={t("admin.ops.dash.attention")} items={attention} />
       <StatTiles label={t("admin.ops.dash.counts")}>
-        <StatTile label={t("admin.stat.users")} value={n(s.counts.users)} note={t("admin.ops.dash.disabled_n", { n: n(s.counts.disabled_users) })} href={link("users")} />
+        <StatTile label={t("admin.stat.users")} value={n(s.counts.users)} note={plural("admin.ops.dash.disabled_count", s.counts.disabled_users)} href={link("users")} />
         <StatTile label={t("admin.stat.sessions")} value={n(s.counts.active_sessions)} note={t("admin.ops.dash.signed_in_now")} />
         <StatTile label={t("admin.stat.grants")} value={n(s.counts.active_grants)} note={t("admin.ops.dash.tokens_in_use")} href={link("grants")} />
-        <StatTile label={t("admin.stat.organizations")} value={n(s.counts.organizations)} note={t("admin.ops.dash.groups_n", { n: n(s.counts.groups) })} href={link("organizations")} />
+        <StatTile label={t("admin.stat.organizations")} value={n(s.counts.organizations)} note={f.count(s.counts.groups, "groups")} href={link("organizations")} />
       </StatTiles>
-      <StatTiles label={t("admin.ops.dash.last_24h")}>
+      <StatTiles label={t("admin.ops.dash.last_24h")} columns={3}>
         <StatTile label={t("admin.ops.dash.logins_24h")} value={n(s.logins_24h)} note={t("admin.ops.dash.last_24h")} href={linkWith({ event: "login" }, "audit")} />
         <StatTile label={t("admin.ops.dash.active_users_24h")} value={n(s.active_users_24h)} note={t("admin.ops.dash.last_24h")} />
         <StatTile
@@ -182,22 +199,16 @@ export function Dashboard() {
           href={linkWith({ event: "login_failed" }, "audit")}
         />
       </StatTiles>
-      <div className="gh-admin-ops-pair">
+      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
         <Panel flush title={t("admin.ops.dash.queues")} note={t("admin.ops.dash.queues_note")}>
           <DataTable caption={t("admin.ops.dash.queues")} columns={queueCols} rows={s.outboxes} rowKey={(o) => o.queue} />
         </Panel>
-        <Panel flush title={t("admin.ops.dash.applications")} actions={<a href={link("clients")}>{t("admin.ops.dash.manage")}</a>}>
+        <Panel flush title={t("admin.ops.dash.applications")} actions={<PanelLink href={link("clients")}>{t("admin.ops.dash.manage")}</PanelLink>}>
           <DataTable caption={t("admin.ops.dash.applications")} columns={appCols} rows={apps} rowKey={(a) => a.kind} />
         </Panel>
       </div>
-      <Panel flush title={t("admin.recent_audit")} actions={<a href={link("audit")}>{t("admin.ops.dash.open_audit")}</a>}>
-        <DataTable
-          caption={t("admin.recent_audit")}
-          columns={auditCols}
-          rows={s.recent_audit}
-          rowKey={(e) => String(e.id)}
-          rowHref={(e) => linkWith({ ev: String(e.id) }, "audit")}
-        />
+      <Panel flush title={t("admin.recent_audit")} actions={<PanelLink href={link("audit")}>{t("admin.ops.dash.open_audit")}</PanelLink>}>
+        <DataTable caption={t("admin.recent_audit")} columns={auditCols} rows={s.recent_audit} rowKey={(e) => String(e.id)} />
       </Panel>
     </>
   );

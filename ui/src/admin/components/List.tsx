@@ -1,4 +1,4 @@
-import { useId, type FormEvent, type ReactNode } from "react";
+import { Fragment, useId, type FormEvent, type ReactNode } from "react";
 import { useUI } from "../../App";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -138,7 +138,8 @@ const isEmpty = (v: ReactNode) => v === undefined || v === null || v === "" || v
  * clipping. rowKey gives each row's ID; rowHref makes the row header a link there; empty
  * shows when there are no rows; selection adds a checkbox column (selected IDs and their
  * setter, with rowLabel naming each row for its checkbox). At phone width each row becomes
- * a card with its column names beside the values.
+ * a card with its column names beside the values. expanded gives a row's details, shown in
+ * a full-width row under it (the row's own button, with aria-expanded, opens and closes it).
  */
 export function DataTable<T>({
   caption,
@@ -149,6 +150,7 @@ export function DataTable<T>({
   rowLabel,
   empty,
   selection,
+  expanded,
 }: {
   /** Names the table for screen readers. */
   caption: string;
@@ -159,6 +161,8 @@ export function DataTable<T>({
   rowLabel?: (row: T) => string;
   empty?: ReactNode;
   selection?: { selected: Set<string>; onChange: (s: Set<string>) => void };
+  /** The row's details when it is open (undefined when closed). */
+  expanded?: (row: T) => ReactNode;
 }) {
   const { t } = useUI();
   if (rows.length === 0) return <>{empty ?? <EmptyState title={t("admin.none")} />}</>;
@@ -182,8 +186,7 @@ export function DataTable<T>({
       nowrap(c) ? "whitespace-nowrap" : "whitespace-normal break-words",
       c.hideOnPhone && "max-md:hidden",
     );
-  // At phone width: the header row hides and each row is a card of label–value lines
-  // (hideOnPhone goes last on a cell, so phoneCell's max-md:flex doesn't undo it).
+  // At phone width: the header row hides and each row is a card of label–value lines.
   const phoneCell = "max-md:flex max-md:w-auto max-md:max-w-none max-md:items-center max-md:justify-between max-md:gap-3 max-md:border-0 max-md:px-0 max-md:py-1 max-md:text-end";
   const phoneLabel = "max-md:before:shrink-0 max-md:before:text-start max-md:before:text-[0.8125rem] max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]";
   const content = (c: Column<T>, r: T) => {
@@ -228,46 +231,56 @@ export function DataTable<T>({
             const k = keys[i];
             const href = rowHref?.(r);
             const sel = selection?.selected.has(k);
+            const more = expanded?.(r);
             return (
-              <TableRow
-                key={k}
-                aria-selected={selection ? sel : undefined}
-                data-state={sel ? "selected" : undefined}
-                className="border-border-subtle data-[state=selected]:bg-bg-accent max-md:block max-md:px-4 max-md:py-2.5 max-md:hover:bg-transparent"
-              >
-                {selection && (
-                  <TableCell className={cn("w-11 ps-4 pe-0", phoneCell)}>
-                    <Checkbox aria-label={t("admin.list.select_row", { name: rowLabel?.(r) ?? k })} checked={!!sel} onCheckedChange={(on) => toggle(k, on === true)} />
-                  </TableCell>
-                )}
-                {columns.map((c, j) => {
-                  const label = typeof c.header === "string" && !c.srHeader ? c.header : undefined;
-                  const v = content(c, r);
-                  if (j === 0) {
-                    return (
-                      <th
-                        key={c.key}
-                        scope="row"
-                        className={cn("p-2 px-4 text-start align-middle font-medium text-foreground", cls(c), phoneCell, "max-md:justify-start max-md:text-start max-md:text-[0.9375rem]", c.hideOnPhone && "max-md:hidden")}
-                        data-label={label}
-                      >
-                        {href ? (
-                          <a className="gh-admin-rowlink font-semibold text-primary" href={href}>
-                            {v}
-                          </a>
-                        ) : (
-                          v
-                        )}
-                      </th>
-                    );
-                  }
-                  return (
-                    <TableCell key={c.key} className={cn("px-4 py-2.5", cls(c), phoneCell, label && phoneLabel, "max-md:whitespace-normal", c.hideOnPhone && "max-md:hidden")} data-label={label}>
-                      {v}
+              <Fragment key={k}>
+                <TableRow
+                  aria-selected={selection ? sel : undefined}
+                  data-state={sel ? "selected" : undefined}
+                  data-expanded={!isEmpty(more) || undefined}
+                  className="border-border-subtle data-[expanded=true]:bg-bg-accent/60 data-[state=selected]:bg-bg-accent max-md:block max-md:px-4 max-md:py-2.5 max-md:hover:bg-transparent"
+                >
+                  {selection && (
+                    <TableCell className={cn("w-11 ps-4 pe-0", phoneCell)}>
+                      <Checkbox aria-label={t("admin.list.select_row", { name: rowLabel?.(r) ?? k })} checked={!!sel} onCheckedChange={(on) => toggle(k, on === true)} />
                     </TableCell>
-                  );
-                })}
-              </TableRow>
+                  )}
+                  {columns.map((c, j) => {
+                    const label = typeof c.header === "string" && !c.srHeader ? c.header : undefined;
+                    const v = content(c, r);
+                    if (j === 0) {
+                      return (
+                        <th
+                          key={c.key}
+                          scope="row"
+                          className={cn("p-2 px-4 text-start align-middle font-medium text-foreground", cls(c), phoneCell, "max-md:justify-start max-md:text-start max-md:text-[0.9375rem]", c.hideOnPhone && "max-md:hidden")}
+                          data-label={label}
+                        >
+                          {href ? (
+                            <a className="gh-admin-rowlink font-semibold text-primary" href={href}>
+                              {v}
+                            </a>
+                          ) : (
+                            v
+                          )}
+                        </th>
+                      );
+                    }
+                    return (
+                      <TableCell key={c.key} className={cn("px-4 py-2.5", cls(c), phoneCell, label && phoneLabel, "max-md:whitespace-normal", c.hideOnPhone && "max-md:hidden")} data-label={label}>
+                        {v}
+                      </TableCell>
+                    );
+                  })}
+                </TableRow>
+                {!isEmpty(more) && (
+                  <TableRow className="border-border-subtle bg-card hover:bg-transparent max-md:block">
+                    <TableCell colSpan={columns.length + (selection ? 1 : 0)} className="p-0 whitespace-normal max-md:block">
+                      {more}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </Fragment>
             );
           })}
         </TableBody>
@@ -295,8 +308,7 @@ export interface PagerProps {
 export function Pager(p: PagerProps) {
   const { t, locale } = useUI();
   if (!p.hasNewer && !p.hasOlder && p.count === 0) return null;
-  // On the last page the total is known even when the API doesn't count ("1–4 of 4", not "1–4").
-  const r = pageRange(p.index, p.size, p.count, p.total ?? (p.hasOlder ? undefined : p.index * p.size + p.count));
+  const r = pageRange(p.index, p.size, p.count, p.total);
   const n = (x: number) => formatNumber(x, locale);
   const text = r.total !== undefined ? t("admin.pager.range", { from: n(r.from), to: n(r.to), total: n(r.total) }) : t("admin.pager.range_open", { from: n(r.from), to: n(r.to) });
   return (
