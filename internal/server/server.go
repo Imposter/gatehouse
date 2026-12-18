@@ -27,6 +27,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/metrics"
+	"github.com/Imposter/gatehouse/internal/sms"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/telemetry"
 	"github.com/Imposter/gatehouse/internal/webhooks"
@@ -104,7 +105,7 @@ type Server struct {
 	mailer     mail.Sender
 	mailQuota  *mailQuota
 	smsQuota   *smsQuota
-	sms        smsProvider
+	sms        sms.Provider
 	mailWorker mailWorker
 	notices    onceEvery
 	shared     *shared // Redis, when configured (one client for every realm)
@@ -235,7 +236,12 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	}
 	s.mailQuota = &mailQuota{}
 	s.smsQuota = newSMSQuota()
-	s.sms = newSMSProvider(&cfg.SMS, opts.SMSBaseURL, tp)
+	if cfg.SMSEnabled() {
+		client := telemetry.Client(&http.Client{Timeout: cfg.SMS.Timeout.D() + time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}, tp, "sms")
+		s.sms = sms.New(&cfg.SMS, opts.SMSBaseURL, client)
+	}
 	s.mailer = opts.Mailer
 	if s.mailer == nil && cfg.SMTP.Enabled() {
 		s.mailer = mail.NewSMTP(&cfg.SMTP)

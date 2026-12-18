@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/sms"
 )
 
 const (
@@ -48,12 +49,12 @@ func newFakeSMS(t *testing.T) *fakeSMS {
 		}
 		if r.URL.Path == "/hook" {
 			body, _ := io.ReadAll(r.Body)
-			var m smsWebhookMessage
+			var m sms.WebhookMessage
 			json.Unmarshal(body, &m)
 			sig := r.Header.Get("Gatehouse-Signature")
 			ts, _, _ := strings.Cut(strings.TrimPrefix(sig, "t="), ",")
 			n, _ := strconv.ParseInt(ts, 10, 64)
-			if sig != smsSignature(smsHookSecret, n, body) {
+			if sig != sms.Signature(smsHookSecret, n, body) {
 				f.badSigs++
 				http.Error(w, "bad signature", http.StatusUnauthorized)
 				return
