@@ -99,8 +99,11 @@ textarea.gh-admin-code { min-height: 10rem; resize: vertical; white-space: pre; 
 .gh-admin-brand:hover { text-decoration: none; }
 .gh-admin-brand-mark { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: 9px; background: var(--gh-color-primary); color: var(--gh-color-primary-text); flex: none; }
 .gh-admin-brand-compact .gh-admin-brand-mark { width: 1.75rem; height: 1.75rem; border-radius: 8px; }
+.gh-admin-brand-logo { display: inline-flex; flex: none; }
+.gh-admin-brand-logo img { display: block; width: auto; height: 2rem; max-width: 8rem; }
+.gh-admin-brand-compact .gh-admin-brand-logo img { height: 1.75rem; }
 .gh-admin-brand-text { display: flex; flex-direction: column; line-height: 1.2; }
-.gh-admin-brand-name { font-weight: 700; font-size: 0.9375rem; }
+.gh-admin-brand-name { font-family: var(--gh-font-brand, inherit); font-weight: 600; font-size: 1.0625rem; letter-spacing: 0.01em; }
 .gh-admin-brand-sub { font-size: 0.75rem; color: var(--gh-color-muted); font-weight: 400; }
 
 .gh-admin-realm { display: flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.625rem; border: 1px solid var(--gh-color-border); border-radius: var(--gh-radius-control); background: var(--gh-color-bg); overflow: hidden; }
@@ -370,9 +373,9 @@ textarea.gh-admin-code { min-height: 10rem; resize: vertical; white-space: pre; 
 .gh-admin-error .gh-admin-button-danger { background: transparent; color: var(--gh-color-danger-text); border-color: currentColor; }
 
 .gh-admin-toasts { position: fixed; inset-inline-start: 1.5rem; bottom: 1.5rem; z-index: 60; display: flex; flex-direction: column; gap: 0.5rem; width: min(32.5rem, calc(100vw - 3rem)); pointer-events: none; }
-.gh-admin-toast { display: flex; align-items: center; gap: 0.625rem; padding: 0.625rem 0.5rem 0.625rem 0.875rem; border-radius: var(--gh-admin-panel-radius); background: var(--gh-color-inverse-bg, #16181d); color: var(--gh-color-inverse-text, #f6f7f9); box-shadow: var(--gh-shadow-dialog, none); pointer-events: auto; }
-.gh-admin-toast a { color: var(--gh-color-inverse-link, #a5b4fc); font-weight: 600; white-space: nowrap; }
-.gh-admin-toast-icon { color: var(--gh-color-inverse-link, #a5b4fc); }
+.gh-admin-toast { display: flex; align-items: center; gap: 0.625rem; padding: 0.625rem 0.5rem 0.625rem 0.875rem; border-radius: var(--gh-admin-panel-radius); background: var(--gh-color-inverse-bg, #161a18); color: var(--gh-color-inverse-text, #f5f6f4); box-shadow: var(--gh-shadow-dialog, none); pointer-events: auto; }
+.gh-admin-toast a { color: var(--gh-color-inverse-link, #9fd3bd); font-weight: 600; white-space: nowrap; }
+.gh-admin-toast-icon { color: var(--gh-color-inverse-link, #9fd3bd); }
 .gh-admin-toast .gh-admin-toast-close { width: 2rem; height: 2rem; color: inherit; opacity: 0.8; }
 .gh-admin-toast .gh-admin-toast-close:hover { background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; opacity: 1; }
 

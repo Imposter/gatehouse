@@ -64,7 +64,7 @@ body {
 .gh-brand { margin-bottom: 1rem; display: flex; align-items: center; justify-content: center; }
 .gh-card-wide .gh-brand { justify-content: flex-start; margin-bottom: 1.5rem; }
 .gh-logo { height: var(--gh-logo-height, 32px); width: auto; display: block; }
-.gh-brand-name { font-family: var(--gh-font-heading, inherit); font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; }
+.gh-brand-name { font-family: var(--gh-font-brand, var(--gh-font-heading, inherit)); font-size: 1.375rem; font-weight: 600; letter-spacing: 0.01em; }
 
 /* ---- type --------------------------------------------------------------------------------- */
 
