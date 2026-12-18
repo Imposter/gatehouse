@@ -141,6 +141,9 @@ local:
 #     # min_count: 1
 #     # fail_open: true        # accept the password if the API can't be reached in time
 #     # timeout: 3s
+#   wrong_password:
+#     notify_user: true        # email the owner when a wrong password is entered (default false)
+#     # notify_every: 1h       # at most one such email per account this often; 5m to 24h
 
 # Lock an account after too many wrong passwords and codes from anywhere. Off by default:
 # anyone who knows an address can then lock its owner out for a while. Prefer the per-network
@@ -150,12 +153,6 @@ local:
 #   window: 15m
 #   duration: 15m              # at most 24h
 #   notify_user: true          # email the owner when it locks
-
-# Email the owner when a wrong password is entered for their account, with the network it
-# came from: at most once per `every` per account. Off by default (a typo is one too).
-# wrong_password_alerts:
-#   enabled: true
-#   every: 1h                  # between 5m and 24h
 
 # A captcha in front of sign-up, password sign-in, reset requests and device codes.
 # captcha:

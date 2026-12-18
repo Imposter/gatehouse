@@ -221,9 +221,9 @@ so every guess that counted was checked, and a right one among them never locks 
   mode is the better defence against automated guessing, since it slows the guesser without
   locking out the owner. The owner's reset link, `gatehouse users unlock ID` and the admin
   API end a lock.
-- Optionally, [`wrong_password_alerts`](configuration.md#wrong-password-alerts) emails the
-  owner when a wrong password is entered for their account, with the network it came from,
-  at most once per `every` (default an hour) per account.
+- Optionally, [`passwords.wrong_password.notify_user`](configuration.md#wrong-passwords)
+  emails the owner when a wrong password is entered for their account, with the network it
+  came from, at most once per `notify_every` (default an hour) per account.
 - Behind a proxy, list it in `trusted_proxies`. Otherwise every client looks like the
   proxy, and the per-network pause becomes a pause for everyone.
 

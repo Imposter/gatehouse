@@ -80,7 +80,7 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 - A **strict CSP**, with no inline code
 - A NIST-style **password policy**, with an optional breached-password check
 - **Captchas**: Cloudflare Turnstile or Google reCAPTCHA
-- An optional account **lockout**, and optional **wrong-password alerts** by email
+- An optional account **lockout**, and optional **wrong-password emails** to the owner
 
 </td>
 <td width="50%" valign="top">

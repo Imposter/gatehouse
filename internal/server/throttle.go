@@ -130,16 +130,16 @@ func (s *Server) failed(r *http.Request, u *store.User, kind string) bool {
 	return true
 }
 
-// wrongPassword records a wrong password (see failed) and, with wrong_password_alerts,
-// emails the owner that one was entered and from which network, at most once every
-// wrong_password_alerts.every per account. A failure that locked the account or set off the
+// wrongPassword records a wrong password (see failed) and, with
+// passwords.wrong_password.notify_user, emails the owner that one was entered and from which
+// network, at most once every notify_every per account. A failure that locked the account or set off the
 // day's alert sends no second email: that one already says so.
 func (s *Server) wrongPassword(r *http.Request, u *store.User) {
 	if s.failed(r, u, store.ThrottlePassword) {
 		return
 	}
-	a := &s.cfg().WrongPasswordAlerts
-	if !a.Enabled || u.Email == "" || !s.allowNotice(r.Context(), "wrong_password:"+u.ID, a.Every.D()) {
+	wp := &s.cfg().Passwords.WrongPassword
+	if !wp.NotifyUser || u.Email == "" || !s.allowNotice(r.Context(), "wrong_password:"+u.ID, wp.NotifyEvery.D()) {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "wrong_password_notified", UserID: u.ID})
