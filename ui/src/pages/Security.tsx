@@ -1,21 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useUI } from "../App";
-import { api, ApiError, go, type Account } from "../api";
-import { passkeyCreate, passkeysSupported } from "../passkey";
-import { Alert, errorCode, Field, Form } from "../ui";
+import { languageName } from "../i18n";
+import { api, ApiError, go, type Account, type TotpSetup } from "../api";
+import { passkeyCreate, passkeysSupported, type PasskeyCreation } from "../passkey";
+import { Alert, Btn, ConfirmButton, errorCode, Field, Form, Item, List, Muted, passwordHint, Pill, Section, SelectField, WhenIn } from "../ui";
 
 /** Profile, password, two-step verification, passkeys, linked sign-ins and account deletion. */
 
 type Reload = () => Promise<void>;
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="gh-section">
-      <h2>{title}</h2>
-      {children}
-    </section>
-  );
-}
 
 /** Runs an account change; a stale sign-in sends the user to confirm it's them. */
 function useAction(reload: Reload) {
@@ -65,6 +57,18 @@ export function Profile({ data, reload }: { data: Account; reload: Reload }) {
       >
         <Field label={t("account.name")} value={name} onChange={setName} autoComplete="name" required={false} />
       </Form>
+      {data.profile.locales.length > 1 && (
+        <SelectField
+          id="f-account-language"
+          label={t("account.language")}
+          value={data.profile.locale}
+          onChange={async (v) => {
+            await api.patch("/api/v1/account/profile", data.csrf, { locale: v });
+            window.location.reload(); // the page, in the language just chosen
+          }}
+          options={[{ value: "", label: t("account.language_auto") }, ...data.profile.locales.map((l) => ({ value: l, label: languageName(l), lang: l }))]}
+        />
+      )}
       {data.security.features.email && (
         <Form
           submit={t("account.change_email")}
@@ -83,6 +87,17 @@ export function Profile({ data, reload }: { data: Account; reload: Reload }) {
             hint={data.profile.email_verified ? undefined : t("account.email_unverified")}
           />
         </Form>
+      )}
+      {data.security.features.email && data.profile.email && !data.profile.email_verified && (
+        <Btn
+          type="button"
+          onClick={async () => {
+            await api.post("/api/v1/account/email/resend", data.csrf, {});
+            setNote("account.verify_sent");
+          }}
+        >
+          {t("account.verify_resend")}
+        </Btn>
       )}
     </Section>
   );
@@ -111,13 +126,13 @@ export function Password({ data, reload }: { data: Account; reload: Reload }) {
         secondary={
           sec.has_password &&
           (sec.identities.length > 0 || sec.passkeys.length > 0) && (
-            <button type="button" className="gh-button gh-button-secondary gh-push" disabled={remove.busy} onClick={() => remove.run(() => api.del("/api/v1/account/password", data.csrf))}>
+            <Btn type="button" disabled={remove.busy} onClick={() => remove.run(() => api.del("/api/v1/account/password", data.csrf))}>
               {t("account.password_remove")}
-            </button>
+            </Btn>
           )
         }
       >
-        <input className="gh-hidden" type="email" autoComplete="username" value={data.profile.email} readOnly tabIndex={-1} aria-hidden="true" />
+        <input className="gh-hidden sr-only" type="email" autoComplete="username" value={data.profile.email} readOnly tabIndex={-1} aria-hidden="true" />
         {sec.has_password && <Field label={t("account.password_current")} type="password" value={current} onChange={setCurrent} autoComplete="current-password" />}
         <Field
           label={t("account.password_new")}
@@ -125,8 +140,9 @@ export function Password({ data, reload }: { data: Account; reload: Reload }) {
           value={next}
           onChange={setNext}
           autoComplete="new-password"
-          minLength={sec.password_min_length}
-          hint={t("password.hint", { n: String(sec.password_min_length) })}
+          minLength={sec.password_policy.min_length}
+          maxLength={sec.password_policy.max_length}
+          hint={passwordHint(t, sec.password_policy)}
         />
       </Form>
       <Alert code={remove.err} />
@@ -134,25 +150,31 @@ export function Password({ data, reload }: { data: Account; reload: Reload }) {
   );
 }
 
+/** New recovery codes, shown once. */
 function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   const { t } = useUI();
+  const [copied, setCopied] = useState(false);
   return (
-    <div className="gh-panel" role="status">
-      <p>{t("account.recovery_show")}</p>
-      <ul className="gh-codes">
+    <div className="gh-panel flex flex-col gap-3 rounded-xl border border-warning-foreground/25 bg-warning p-4" role="status">
+      <p className="text-sm font-medium text-warning-foreground">{t("account.recovery_show")}</p>
+      <ul className="gh-codes grid grid-cols-2 gap-1.5 rounded-lg border border-border bg-card p-3 font-mono text-sm tracking-[0.04em]">
         {codes.map((c) => (
           <li key={c}>
             <code>{c}</code>
           </li>
         ))}
       </ul>
-      <div className="gh-actions">
-        <button type="button" className="gh-button gh-button-secondary" onClick={() => navigator.clipboard?.writeText(codes.join("\n"))}>
-          Copy
-        </button>
-        <button type="button" className="gh-button gh-button-primary" onClick={onDone}>
+      <div className="gh-actions flex flex-wrap gap-2">
+        <Btn type="button" tone="primary" onClick={onDone}>
           {t("continue")}
-        </button>
+        </Btn>
+        <Btn
+          type="button"
+          aria-live="polite"
+          onClick={() => navigator.clipboard?.writeText(codes.join("\n")).then(() => setCopied(true), () => {})}
+        >
+          {copied ? t("account.copied") : t("account.copy")}
+        </Btn>
       </div>
     </div>
   );
@@ -161,7 +183,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
 export function TwoStep({ data, reload }: { data: Account; reload: Reload }) {
   const { t } = useUI();
   const sec = data.security;
-  const [setup, setSetup] = useState<{ secret: string; uri: string; qr?: string }>();
+  const [setup, setSetup] = useState<TotpSetup & { qr?: string }>();
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[]>();
   const a = useAction(reload);
@@ -185,62 +207,118 @@ export function TwoStep({ data, reload }: { data: Account; reload: Reload }) {
             await reload();
           }}
           secondary={
-            <button type="button" className="gh-button gh-button-secondary gh-push" onClick={() => setSetup(undefined)}>
-              {t("consent.deny")}
-            </button>
+            <Btn type="button" onClick={() => setSetup(undefined)}>
+              {t("account.cancel")}
+            </Btn>
           }
         >
-          <p className="gh-muted">{t("account.totp_scan")}</p>
-          {setup.qr && <img className="gh-qr" src={setup.qr} alt="" width={192} height={192} />}
+          <Muted>{t("account.totp_scan")}</Muted>
+          {/* White behind the code, in dark mode too: scanners need the contrast. */}
+          {setup.qr && <img className="gh-qr block size-48 rounded-lg bg-white p-2 [image-rendering:pixelated]" src={setup.qr} alt="" width={192} height={192} />}
           <p>
-            <code className="gh-secret">{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
+            <code className="gh-secret font-mono text-sm tracking-[0.04em] break-all">{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
           </p>
           <Field label={t("mfa.code")} value={code} onChange={setCode} autoComplete="one-time-code" inputMode="numeric" autoFocus />
         </Form>
       ) : (
-        <ul className="gh-list">
-          <li>
-            <div>
-              <div className="gh-strong">{t("account.totp")}</div>
-              <div className="gh-muted gh-small">{t(sec.totp ? "account.totp_on" : "account.totp_off")}</div>
-            </div>
-            {sec.totp ? (
-              <button className="gh-button gh-button-small gh-button-secondary" disabled={a.busy} onClick={() => a.run(() => api.del("/api/v1/account/totp", data.csrf))}>
-                {t("account.totp_remove")}
-              </button>
-            ) : (
-              <button
-                className="gh-button gh-button-small gh-button-primary"
-                disabled={a.busy}
-                onClick={() => a.run(async () => setSetup(await api.post("/api/v1/account/totp", data.csrf)))}
-              >
-                {t("account.totp_setup")}
-              </button>
-            )}
-          </li>
-          {(sec.totp || sec.passkeys.length > 0) && (
-            <li>
-              <div>
-                <div className="gh-strong">{t("account.recovery")}</div>
-                <div className="gh-muted gh-small">{t("account.recovery_left", { n: String(sec.recovery_codes_left) })}</div>
-              </div>
-              <button
-                className="gh-button gh-button-small gh-button-secondary"
-                disabled={a.busy}
-                onClick={() => a.run(async () => setCodes((await api.post<{ recovery_codes: string[] }>("/api/v1/account/recovery-codes", data.csrf)).recovery_codes))}
-              >
-                {t("account.recovery_new")}
-              </button>
-            </li>
+        <List>
+          <Item
+            title={t("account.totp")}
+            pills={<Pill tone={sec.totp ? "success" : "neutral"}>{t(sec.totp ? "account.totp_on" : "account.totp_off")}</Pill>}
+            actions={
+              sec.totp ? (
+                <Btn small disabled={a.busy} onClick={() => a.run(() => api.del("/api/v1/account/totp", data.csrf))}>
+                  {t("account.totp_remove")}
+                </Btn>
+              ) : (
+                <Btn small tone="primary" disabled={a.busy} onClick={() => a.run(async () => setSetup(await api.post<TotpSetup>("/api/v1/account/totp", data.csrf)))}>
+                  {t("account.totp_setup")}
+                </Btn>
+              )
+            }
+          />
+          {(sec.totp || sec.passkeys.length > 0 || (sec.phone_verified && sec.features.sms)) && (
+            <Item
+              title={t("account.recovery")}
+              meta={[t("account.recovery_left", { n: String(sec.recovery_codes_left) })]}
+              actions={
+                <Btn
+                  small
+                  disabled={a.busy}
+                  onClick={() => a.run(async () => setCodes((await api.post<{ recovery_codes: string[] }>("/api/v1/account/recovery-codes", data.csrf)).recovery_codes))}
+                >
+                  {t("account.recovery_new")}
+                </Btn>
+              }
+            />
           )}
-        </ul>
+        </List>
       )}
     </Section>
   );
 }
 
-function when(unix: number) {
-  return unix ? new Date(unix * 1000).toLocaleDateString(undefined, { dateStyle: "medium" }) : "—";
+/** The account's phone number: added once the code texted to it is typed back. */
+export function Phone({ data, reload }: { data: Account; reload: Reload }) {
+  const { t } = useUI();
+  const sec = data.security;
+  const [phone, setPhone] = useState("");
+  const [sent, setSent] = useState<string>();
+  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState<string[]>();
+  const a = useAction(reload);
+  if (!sec.features.phone) return null;
+  return (
+    <Section title={t("account.phone")}>
+      {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(undefined)} />}
+      <Alert code={a.err} />
+      {sec.phone && !sent && (
+        <List>
+          <Item
+            title={<span dir="ltr">{sec.phone}</span>}
+            pills={<Pill tone={sec.phone_verified ? "success" : "warning"}>{t(sec.phone_verified ? "account.phone_verified" : "account.phone_unverified")}</Pill>}
+            meta={[sec.phone_verified && sec.features.sms && t("account.phone_sms")]}
+            actions={
+              <Btn small disabled={a.busy} onClick={() => a.run(() => api.del("/api/v1/account/phone", data.csrf))}>
+                {t("account.phone_remove")}
+              </Btn>
+            }
+          />
+        </List>
+      )}
+      {sent ? (
+        <Form
+          submit={t("mfa.verify")}
+          onSubmit={async () => {
+            const r = await guarded(api.post<{ recovery_codes?: string[] }>("/api/v1/account/phone/verify", data.csrf, { code }));
+            setSent(undefined);
+            setCode("");
+            setPhone("");
+            if (r.recovery_codes) setCodes(r.recovery_codes);
+            await reload();
+          }}
+          secondary={
+            <Btn type="button" onClick={() => setSent(undefined)}>
+              {t("account.cancel")}
+            </Btn>
+          }
+        >
+          <Muted>{t("account.phone_sent", { phone: sent })}</Muted>
+          <Field label={t("mfa.code")} value={code} onChange={setCode} autoComplete="one-time-code" inputMode="numeric" autoFocus />
+        </Form>
+      ) : (
+        <Form
+          submit={t(sec.phone ? "account.phone_change" : "account.phone_add")}
+          onSubmit={async () => {
+            await guarded(api.post("/api/v1/account/phone", data.csrf, { phone }));
+            setSent(phone);
+          }}
+        >
+          <Field label={t("account.phone_new")} type="tel" value={phone} onChange={setPhone} autoComplete="tel" hint={t("account.phone_hint")} />
+        </Form>
+      )}
+    </Section>
+  );
 }
 
 export function Passkeys({ data, reload }: { data: Account; reload: Reload }) {
@@ -254,36 +332,39 @@ export function Passkeys({ data, reload }: { data: Account; reload: Reload }) {
     <Section title={t("account.passkeys")}>
       {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(undefined)} />}
       {sec.passkeys.length === 0 ? (
-        <p className="gh-muted">{t("account.passkeys_none")}</p>
+        <Muted>{t("account.passkeys_none")}</Muted>
       ) : (
-        <ul className="gh-list">
+        <List>
           {sec.passkeys.map((p) => (
-            <li key={p.id}>
-              <div>
-                <div className="gh-strong">{p.name}</div>
-                <div className="gh-muted gh-small">
-                  {when(p.created_at)} · {t("account.app_last_used", { when: when(p.last_used_at) })}
-                </div>
-              </div>
-              <button
-                className="gh-button gh-button-small gh-button-secondary"
-                disabled={a.busy}
-                onClick={() => a.run(() => api.del(`/api/v1/account/passkeys/${encodeURIComponent(p.id)}`, data.csrf))}
-              >
-                {t("account.passkey_remove")}
-              </button>
-            </li>
+            <Item
+              key={p.id}
+              title={<span title={p.name}>{p.name}</span>}
+              meta={[
+                <WhenIn text={t("account.added", { when: WhenIn.mark })} unix={p.created_at} />,
+                p.last_used_at ? <WhenIn text={t("account.app_last_used", { when: WhenIn.mark })} unix={p.last_used_at} /> : t("account.never_used"),
+              ]}
+              actions={
+                <ConfirmButton
+                  small
+                  label={t("account.passkey_remove")}
+                  title={t("account.passkey_remove_title", { name: p.name })}
+                  body={t("account.passkey_remove_body")}
+                  disabled={a.busy}
+                  onConfirm={() => a.run(() => api.del(`/api/v1/account/passkeys/${encodeURIComponent(p.id)}`, data.csrf))}
+                />
+              }
+            />
           ))}
-        </ul>
+        </List>
       )}
       <Alert code={a.err} />
       {passkeysSupported() && (
         <form
-          className="gh-form gh-inline"
+          className="gh-form gh-inline flex flex-wrap items-end gap-2 *:[[data-slot=field]]:min-w-48 *:[[data-slot=field]]:flex-1"
           onSubmit={(e) => {
             e.preventDefault();
             a.run(async () => {
-              const opts = await api.post<any>("/api/v1/account/passkeys/begin", data.csrf);
+              const opts = await api.post<PasskeyCreation>("/api/v1/account/passkeys/begin", data.csrf);
               const credential = await passkeyCreate(opts);
               const r = await api.post<{ recovery_codes?: string[] }>("/api/v1/account/passkeys/finish", data.csrf, { name, credential });
               setName("");
@@ -292,9 +373,9 @@ export function Passkeys({ data, reload }: { data: Account; reload: Reload }) {
           }}
         >
           <Field label={t("account.passkey_name")} value={name} onChange={setName} required={false} />
-          <button className="gh-button gh-button-primary" type="submit" disabled={a.busy}>
+          <Btn tone="primary" type="submit" disabled={a.busy}>
             {t("account.passkey_add")}
-          </button>
+          </Btn>
         </form>
       )}
     </Section>
@@ -308,26 +389,41 @@ export function Linked({ data, reload }: { data: Account; reload: Reload }) {
   if (sec.identities.length === 0 && (!sec.features.link || sec.linkable.length === 0)) return null;
   return (
     <Section title={t("account.linked")}>
-      <ul className="gh-list">
-        {sec.identities.map((i) => (
-          <li key={i.id}>
-            <div>
-              <div className="gh-strong">{i.provider}</div>
-              <div className="gh-muted gh-small">{i.email}</div>
-            </div>
-            <button className="gh-button gh-button-small gh-button-secondary" disabled={a.busy} onClick={() => a.run(() => api.del(`/api/v1/account/identities/${encodeURIComponent(i.id)}`, data.csrf))}>
-              {t("account.unlink")}
-            </button>
-          </li>
-        ))}
-      </ul>
+      {sec.identities.length > 0 && (
+        <List>
+          {sec.identities.map((i) => (
+            <Item
+              key={i.id}
+              title={i.provider}
+              meta={[i.email, i.last_login_at ? <WhenIn text={t("account.last_sign_in", { when: WhenIn.mark })} unix={i.last_login_at} /> : null]}
+              actions={
+                <ConfirmButton
+                  small
+                  label={t("account.unlink")}
+                  title={t("account.unlink_title", { provider: i.provider })}
+                  body={t("account.unlink_body", { provider: i.provider })}
+                  disabled={a.busy}
+                  onConfirm={() => a.run(() => api.del(`/api/v1/account/identities/${encodeURIComponent(i.id)}`, data.csrf))}
+                />
+              }
+            />
+          ))}
+        </List>
+      )}
       <Alert code={a.err} />
-      {sec.features.link && (
-        <div className="gh-stack">
+      {sec.features.link && sec.linkable.length > 0 && (
+        <div className="gh-stack flex flex-wrap gap-2">
           {sec.linkable.map((p) => (
-            <a key={p.id} className="gh-button gh-button-provider" href={p.login_url} data-provider={p.id}>
+            <Btn
+              key={p.id}
+              type="button"
+              className="gh-button-provider"
+              data-provider={p.id}
+              disabled={a.busy}
+              onClick={() => a.run(async () => go((await api.post<{ redirect: string }>(`/api/v1/account/link/${encodeURIComponent(p.id)}`, data.csrf)).redirect))}
+            >
               {t("account.link", { provider: p.name })}
-            </a>
+            </Btn>
           ))}
         </div>
       )}
@@ -337,21 +433,20 @@ export function Linked({ data, reload }: { data: Account; reload: Reload }) {
 
 export function DeleteAccount({ data }: { data: Account }) {
   const { t } = useUI();
-  const [confirm, setConfirm] = useState("");
   if (!data.security.features.delete) return null;
   return (
     <Section title={t("account.danger")}>
-      <p className="gh-muted">{t("account.delete_body")}</p>
-      <Form
-        danger
-        submit={t("account.delete_button")}
-        onSubmit={async () => {
-          const r = await guarded(api.del<{ redirect: string }>("/api/v1/account", data.csrf, { confirm }));
+      <Muted>{t("account.delete_body")}</Muted>
+      <ConfirmButton
+        label={t("account.delete_button")}
+        title={t("account.delete_title")}
+        body={t("account.delete_body")}
+        confirmWord="delete"
+        onConfirm={async () => {
+          const r = await guarded(api.del<{ redirect: string }>("/api/v1/account", data.csrf, { confirm: "delete" }));
           go(r.redirect);
         }}
-      >
-        <Field label={t("account.delete_confirm", { word: "delete" })} value={confirm} onChange={setConfirm} autoComplete="off" />
-      </Form>
+      />
     </Section>
   );
 }

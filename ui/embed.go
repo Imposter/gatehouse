@@ -19,3 +19,18 @@ func FS() fs.FS {
 	}
 	return sub
 }
+
+// The message catalogs, one JSON file per locale (locales/<tag>.json): the UI's text and the
+// account emails'. en.json is the source every other catalog translates.
+//
+//go:embed locales/*.json
+var locales embed.FS
+
+// Locales returns the message catalogs: <tag>.json files.
+func Locales() fs.FS {
+	sub, err := fs.Sub(locales, "locales")
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}

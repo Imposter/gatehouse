@@ -15,10 +15,10 @@ import (
 )
 
 func (s *Server) newWebAuthn() (*webauthn.WebAuthn, error) {
-	iu, _ := url.Parse(s.cfg.Issuer)
+	iu, _ := url.Parse(s.cfg().Issuer)
 	return webauthn.New(&webauthn.Config{
-		RPID:          s.cfg.Passkeys.RPID,
-		RPDisplayName: s.cfg.Passkeys.RPName,
+		RPID:          s.cfg().Passkeys.RPID,
+		RPDisplayName: s.cfg().Passkeys.RPName,
 		RPOrigins:     []string{iu.Scheme + "://" + iu.Host},
 		Timeouts: webauthn.TimeoutsConfig{
 			Login:        webauthn.TimeoutConfig{Enforce: true, Timeout: 5 * time.Minute},
