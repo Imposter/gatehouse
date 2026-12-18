@@ -11,6 +11,7 @@ import {
   Checkbox,
   ConfirmDialog,
   Dialog,
+  DialogFooter,
   Facts,
   Field,
   Fieldset,
@@ -221,7 +222,7 @@ function SignOutBody({ onClose, data, reload, name }: { onClose: () => void; dat
         onChange={setGrants}
       />
       <ActionError err={act.err} />
-      <div className="gh-admin-dialog-foot">
+      <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
           {t("admin.cancel")}
         </Button>
@@ -242,7 +243,7 @@ function SignOutBody({ onClose, data, reload, name }: { onClose: () => void; dat
         >
           {t("admin.people.sign_out_everywhere")}
         </Button>
-      </div>
+      </DialogFooter>
     </>
   );
 }
@@ -286,14 +287,14 @@ function ImpersonateBody({ onClose, data, name }: { onClose: () => void; data: U
         <span>{t("admin.people.impersonate_audit", { email: data.user.email || data.user.id })}</span>
       </p>
       <ActionError err={act.err} />
-      <div className="gh-admin-dialog-foot">
+      <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
           {t("admin.cancel")}
         </Button>
         <Button type="submit" variant="primary" busy={act.busy} disabled={len < 10 || len > 500}>
           {t("admin.people.impersonate_go", { name })}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }

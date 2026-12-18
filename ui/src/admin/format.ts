@@ -26,7 +26,7 @@ function dtf(locale: string, kind: "time" | "monthDayTime" | "date" | "full"): I
   if (!f) {
     const o: Intl.DateTimeFormatOptions =
       kind === "time"
-        ? { hour: "numeric", minute: "2-digit" }
+        ? { timeStyle: "short" }
         : kind === "monthDayTime"
           ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
           : kind === "date"
@@ -47,6 +47,7 @@ function dtf(locale: string, kind: "time" | "monthDayTime" | "date" | "full"): I
  * the day and time ("Dec 17, 21:51"), older the date ("Dec 17, 2025"); full is the whole date
  * and time. Calendar days are the browser's. No time (0 or undefined): "—" both.
  */
+/** Same rule as fmt.short in ui/src/i18n.ts (sign-in pages): today the time, this year the day and time, else the date. */
 export function when(unix: number | undefined, locale: string, now: number = Date.now() / 1000): When {
   if (!unix) return { short: "—", full: "—" };
   const d = new Date(unix * 1000);

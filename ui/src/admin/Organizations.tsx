@@ -14,6 +14,7 @@ import {
   CopyField,
   DataTable,
   Dialog,
+  DialogFooter,
   EmptyState,
   Facts,
   Field,
@@ -31,6 +32,7 @@ import {
   TypedConfirmDialog,
   activeTab,
   useAsyncAction,
+  useFormat,
   useList,
   useLoad,
   type Column,
@@ -183,6 +185,7 @@ type OrgDialog = "invite" | "delete";
 /** One organization: summary, then Members, Invitations and Settings tabs. */
 export function OrgDetail({ id }: { id: string }) {
   const { t, fmt } = useUI();
+  const format = useFormat();
   const { can, api: adminApi } = useConsole();
   const api = usePeopleApi();
   const route = useRoute();
@@ -206,7 +209,7 @@ export function OrgDetail({ id }: { id: string }) {
         title={data.name}
         subtitle={
           <>
-            <span className="gh-admin-mono">{data.slug}</span> · {t("admin.people.members_count", { n: String(data.members.length) })}
+            <span className="gh-admin-mono">{data.slug}</span> · {format.count(data.members.length, "members")}
           </>
         }
         actions={
@@ -440,14 +443,14 @@ function EditRolesBody({ member, onClose, org, reload }: { member: OrgMemberRow;
     >
       <RolesFields org={org} role={role} roles={roles} onRole={setRole} onRoles={setRoles} />
       <ActionError err={act.err} />
-      <div className="gh-admin-dialog-foot">
+      <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
           {t("admin.cancel")}
         </Button>
         <Button type="submit" variant="primary" busy={act.busy}>
           {t("admin.save")}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
@@ -474,11 +477,11 @@ function InviteBody({ onClose, org, reload }: { onClose: () => void; org: OrgFul
       <div className="gh-admin-people-stack">
         <p>{t(done.emailed ? "admin.people.org_invited_emailed" : "admin.people.org_invited", { email: done.invitation.email })}</p>
         <CopyField label={t("admin.people.invite_link")} value={done.link} hint={t("admin.people.org_invite_link_hint")} />
-        <div className="gh-admin-dialog-foot">
+        <DialogFooter>
           <Button variant="primary" onClick={onClose}>
             {t("admin.done")}
           </Button>
-        </div>
+        </DialogFooter>
       </div>
     );
   }
@@ -500,14 +503,14 @@ function InviteBody({ onClose, org, reload }: { onClose: () => void; org: OrgFul
       <Field label={t("admin.col.email")} type="email" value={email} onChange={setEmail} required autoFocus autoComplete="off" />
       <RolesFields org={org} role={role} roles={roles} onRole={setRole} onRoles={setRoles} />
       <ActionError err={act.err} />
-      <div className="gh-admin-dialog-foot">
+      <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
           {t("admin.cancel")}
         </Button>
         <Button type="submit" variant="primary" busy={act.busy} disabled={!email.trim()}>
           {t("admin.people.send")}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }

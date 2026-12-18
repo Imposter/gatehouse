@@ -1,8 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useUI } from "../../App";
 import { useOps, type OpsApi } from "../api/ops";
-import { Badge } from "../components";
-import { eventLabel, eventTone } from "../events";
 import { durationParts, sameDay } from "../opsMath";
 import { link } from "../route";
 import "./ops.css";
@@ -73,15 +71,8 @@ export function useWhen() {
   };
 }
 
-/** An audit event's human label as a badge. */
-export function EventBadge({ name }: { name: string }) {
-  const { t } = useUI();
-  return (
-    <Badge tone={eventTone(name)} title={name}>
-      {eventLabel(name, t)}
-    </Badge>
-  );
-}
+/** An audit event's human label as a badge (now one of the components). */
+export { EventBadge } from "../components";
 
 // Names for user IDs, fetched once per page load and shared by every view.
 const names = new Map<string, Promise<string | undefined>>();
