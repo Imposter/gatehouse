@@ -146,18 +146,31 @@ export function Menu({ label, items, variant = "secondary" }: { label: string; i
   // The choice runs once the menu has closed and focus is back on its button, so a dialog it
   // opens returns focus there. No separator first, last or twice in a row once hidden items are gone.
   const tidy = shown.filter((x, i) => x !== "separator" || (i > 0 && i < shown.length - 1 && shown[i - 1] !== "separator"));
+  const trigger = useRef<HTMLButtonElement>(null);
+  const pending = useRef<(() => void) | null>(null);
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className={buttonClass(variant)}>
+      <DropdownMenuTrigger ref={trigger} className={buttonClass(variant)}>
         {label}
         <Icon name="chevronDown" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-68 rounded-lg p-1.5 shadow-dialog" aria-label={label}>
+      <DropdownMenuContent
+        align="end"
+        className="min-w-68 rounded-lg p-1.5 shadow-dialog"
+        aria-label={label}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          trigger.current?.focus();
+          const run = pending.current;
+          pending.current = null;
+          run?.();
+        }}
+      >
         {tidy.map((x, i) =>
           x === "separator" ? (
             <DropdownMenuSeparator key={i} />
           ) : (
-            <DropdownMenuItem key={i} variant={x.danger ? "destructive" : "default"} disabled={x.disabled} onSelect={() => window.setTimeout(x.onSelect, 0)} className="min-h-9 gap-3 px-2.5 font-medium">
+            <DropdownMenuItem key={i} variant={x.danger ? "destructive" : "default"} disabled={x.disabled} onSelect={() => (pending.current = x.onSelect)} className="min-h-9 gap-3 px-2.5 font-medium">
               <span className="min-w-0 flex-1">{x.label}</span>
               {x.note && <span className="text-xs font-normal whitespace-nowrap text-muted-foreground">{x.note}</span>}
             </DropdownMenuItem>

@@ -25,6 +25,7 @@ import {
   Split,
   TypedConfirmDialog,
   useAsyncAction,
+  useFormat,
   useList,
   useLoad,
   type Column,
@@ -167,6 +168,7 @@ function parentOptions(groups: Group[], self: string, none: string) {
 /** One group: what it is, editing (admins), its members (operators add and remove), delete. */
 export function GroupDetail({ name }: { name: string }) {
   const { t } = useUI();
+  const format = useFormat();
   const { api, can } = useConsole();
   const people = usePeopleApi();
   usePage({ title: name, crumbs: [{ label: t("admin.nav.groups"), href: link("groups") }, { label: name }] });
@@ -257,7 +259,7 @@ export function GroupDetail({ name }: { name: string }) {
         )}
       </div>
       {editable && (
-        <Panel title={t("admin.groups.members")} flush note={t("admin.people.members_count", { n: String(members.length) })}>
+        <Panel title={t("admin.groups.members")} flush note={format.count(members.length, "members")}>
           {can("operator") && (
             <form
               className="gh-admin-people-addrow"

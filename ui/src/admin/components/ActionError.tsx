@@ -28,7 +28,7 @@ export function ActionError({ err, onRetry }: { err: unknown; onRetry?: () => vo
   const desc = err instanceof ApiError ? err.description : undefined;
   const reauth = reauthOf(err);
   return (
-    <div className="gh-admin-error flex items-start gap-2.5 rounded-xl border border-destructive/25 bg-danger px-3.5 py-3 text-danger-foreground" role="alert">
+    <div data-gh="action-error" className="gh-admin-error flex items-start gap-2.5 rounded-xl border border-destructive/25 bg-danger px-3.5 py-3 text-danger-foreground" role="alert">
       <Icon name="alert" className="mt-0.5" />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <p className="m-0 font-medium">{text.startsWith("error.") ? t("error.server_error") : text}</p>

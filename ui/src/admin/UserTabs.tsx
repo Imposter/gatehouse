@@ -16,6 +16,7 @@ import {
   Facts,
   Field,
   Icon,
+  IconButton,
   Pager,
   Panel,
   Pending,
@@ -387,15 +388,13 @@ export function UserAccess({ data }: { data: UserFull }) {
                   <a href={link("groups", dbg?.name ?? g)}>{g}</a>
                   {!direct.has(g) && !(dbg && direct.has(dbg.path)) && <span className="gh-admin-muted">{t("admin.people.inherited")}</span>}
                   {removable && (
-                    <button
-                      type="button"
-                      className="gh-admin-iconbutton"
+                    <IconButton
+                      small
+                      icon="close"
                       disabled={act.busy}
-                      aria-label={t("admin.people.leave_group", { group: g })}
+                      label={t("admin.people.leave_group", { group: g })}
                       onClick={() => act.run(() => api.removeMember(dbg.name, id), { success: t("admin.people.group_removed", { group: g }), then: access.reload })}
-                    >
-                      <Icon name="close" size={14} />
-                    </button>
+                    />
                   )}
                 </li>
               );
