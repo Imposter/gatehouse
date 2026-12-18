@@ -83,6 +83,23 @@ func TestCheckURL(t *testing.T) {
 	}
 }
 
+// The document is fetched from the allowlisted host as configured, with the checked path.
+func TestDocumentURL(t *testing.T) {
+	f := New(cimdConfig(t), &memCache{m: map[string][]byte{}}, rt(func(*http.Request) *http.Response { return nil }))
+	for in, want := range map[string]string{
+		"https://claude.ai/meta":             "https://claude.ai/meta",
+		"https://CLAUDE.ai:443/oauth/x.json": "https://claude.ai/oauth/x.json",
+		"https://tools.example.com/a/b.json": "https://tools.example.com/a/b.json",
+	} {
+		if got, err := f.documentURL(in); err != nil || got != want {
+			t.Errorf("documentURL(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := f.documentURL("https://evil.example.com/m"); err == nil {
+		t.Error("a host off the allowlist got a URL")
+	}
+}
+
 func TestFetchAndValidate(t *testing.T) {
 	cases := []struct {
 		name string
@@ -100,6 +117,14 @@ func TestFetchAndValidate(t *testing.T) {
 		{"foreign redirect", resp(200, "application/json", strings.Replace(good, "https://claude.com/cb", "https://evil.example.com/cb", 1)), false},
 		{"implicit", resp(200, "application/json", strings.Replace(good, `"client_name"`, `"response_types":["token"],"client_name"`, 1)), false},
 		{"no name", resp(200, "application/json", strings.Replace(good, `"client_name":"Claude",`, "", 1)), false},
+		{"null secret", resp(200, "application/json", strings.Replace(good, `"client_name"`, `"client_secret_expires_at":null,"client_name"`, 1)), false},
+		{"name not a string", resp(200, "application/json", strings.Replace(good, `"client_name":"Claude"`, `"client_name":["Claude"]`, 1)), false},
+		{"redirect not a string", resp(200, "application/json", strings.Replace(good, `"https://claude.com/cb"`, `{"uri":"https://claude.com/cb"}`, 1)), false},
+		{"grant types not a list", resp(200, "application/json", strings.Replace(good, `"client_name"`, `"grant_types":"authorization_code","client_name"`, 1)), false},
+		{"null auth method", resp(200, "application/json", strings.Replace(good, `"client_name"`, `"token_endpoint_auth_method":null,"client_name"`, 1)), false},
+		{"names match exactly", resp(200, "application/json", strings.Replace(good, `"redirect_uris"`, `"Redirect_URIs"`, 1)), false},
+		{"other names ignored", resp(200, "application/json", strings.Replace(good, `"client_name"`, `"Client_Secret":"s","client_name"`, 1)), true},
+		{"not an object", resp(200, "application/json", `["https://claude.ai/meta"]`), false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -170,5 +195,35 @@ func TestGuardedTransportRefusesLoopback(t *testing.T) {
 	var op *net.OpError
 	if err == nil || !(errors.As(err, &op) || strings.Contains(err.Error(), "not allowed") || strings.Contains(err.Error(), "refus")) {
 		t.Errorf("connected to loopback: %v", err)
+	}
+}
+
+// A document may name a back-channel logout URI (OpenID Connect Back-Channel Logout 1.0)
+// on the client_id's own host only.
+func TestBackchannelLogoutURI(t *testing.T) {
+	with := func(extra string) string { return strings.Replace(good, `"client_name"`, extra+`,"client_name"`, 1) }
+	for name, c := range map[string]struct {
+		doc string
+		ok  bool
+	}{
+		"own host":       {with(`"backchannel_logout_uri":"https://claude.ai/logout","backchannel_logout_session_required":true`), true},
+		"other host":     {with(`"backchannel_logout_uri":"https://claude.com/logout"`), false},
+		"http":           {with(`"backchannel_logout_uri":"http://claude.ai/logout"`), false},
+		"port":           {with(`"backchannel_logout_uri":"https://claude.ai:8443/logout"`), false},
+		"not a string":   {with(`"backchannel_logout_uri":1`), false},
+		"not a boolean":  {with(`"backchannel_logout_session_required":"yes"`), false},
+		"userinfo":       {with(`"backchannel_logout_uri":"https://u@claude.ai/logout"`), false},
+		"without logout": {good, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := New(cimdConfig(t), &memCache{m: map[string][]byte{}}, rt(func(*http.Request) *http.Response { return resp(200, "application/json", c.doc) }))
+			doc, err := f.Get(context.Background(), "https://claude.ai/meta")
+			if c.ok != (err == nil) {
+				t.Fatalf("ok %v, err %v", c.ok, err)
+			}
+			if name == "own host" && (doc.BackchannelLogoutURI != "https://claude.ai/logout" || !doc.BackchannelLogoutSessionRequired) {
+				t.Errorf("document %+v", doc)
+			}
+		})
 	}
 }

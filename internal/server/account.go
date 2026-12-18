@@ -12,6 +12,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -20,7 +21,7 @@ import (
 // sign-in, so an unattended browser can't be used to take the account over.
 
 func (s *Server) issuerOrigin() string {
-	u, _ := url.Parse(s.cfg.Issuer)
+	u, _ := url.Parse(s.cfg().Issuer)
 	return u.Scheme + "://" + u.Host
 }
 
@@ -34,20 +35,51 @@ func (s *Server) accountChange(w http.ResponseWriter, r *http.Request, recent bo
 		writeJSON(w, http.StatusForbidden, apiError{Error: "csrf"})
 		return nil, nil, false
 	}
+	// An impersonation never changes the user's security settings.
+	if recent && s.impersonating(w, sess) {
+		return nil, nil, false
+	}
 	if recent && !s.recentAuth(sess) {
-		writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg.URL("/account?reauth=1")})
+		writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg().URL("/account?reauth=1")})
 		return nil, nil, false
 	}
 	return sess, user, true
 }
 
+// confirmedForNewSignIn refuses to add a sign-in method (an authenticator, a passkey, a
+// linked provider) while the account's address is unconfirmed. Until then the account may
+// be someone else's pre-registration of the address, and the owner's password reset would
+// have to remove whatever was added (see apiSetPassword).
+//
+// Without email no address can be confirmed, and no reset link can reach anyone (admins hand
+// them out), so the rule doesn't apply.
+func (s *Server) confirmedForNewSignIn(w http.ResponseWriter, u *store.User) bool {
+	if s.mailer != nil && u.Email != "" && !u.EmailVerified {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "email_unverified"})
+		return false
+	}
+	return true
+}
+
+// apiResendVerification emails a new confirmation link for the account's address.
+func (s *Server) apiResendVerification(w http.ResponseWriter, r *http.Request) {
+	_, user, ok := s.accountChange(w, r, false)
+	if !ok {
+		return
+	}
+	if user.Email != "" && !user.EmailVerified {
+		s.sendVerification(r, user, user.Email)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) recentAuth(sess *store.Session) bool {
-	return time.Since(time.Unix(sess.AuthTime, 0)) <= s.cfg.Account.ReauthWindow.D()
+	return time.Since(time.Unix(sess.AuthTime, 0)) <= s.cfg().Account.ReauthWindow.D()
 }
 
 // keepsASignIn refuses to remove a user's last way to sign in.
 func (s *Server) keepsASignIn(w http.ResponseWriter, r *http.Request, userID string) bool {
-	if n, err := s.store.SignInMethods(r.Context(), userID); err != nil || n <= 1 {
+	if n, err := s.usableSignIns(r, userID); err != nil || n <= 1 {
 		writeJSON(w, http.StatusConflict, apiError{Error: "last_sign_in_method"})
 		return false
 	}
@@ -63,8 +95,48 @@ type apiIdentity struct {
 	LastLoginAt int64  `json:"last_login_at"`
 }
 
-// accountSecurity is the account page's security section.
-func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *store.User) map[string]any {
+// apiSecurity is the account page's security section.
+type apiSecurity struct {
+	HasPassword       bool             `json:"has_password"`
+	TOTP              bool             `json:"totp"`
+	Phone             string           `json:"phone,omitempty"`
+	PhoneVerified     bool             `json:"phone_verified"`
+	RecoveryCodesLeft int              `json:"recovery_codes_left"`
+	Passkeys          []*store.Passkey `json:"passkeys"`
+	Identities        []apiIdentity    `json:"identities"`
+	Linkable          []apiProvider    `json:"linkable"`
+	RecentAuth        bool             `json:"recent_auth"`
+	ReauthURL         string           `json:"reauth_url"`
+	AMR               []string         `json:"amr"`
+	Features          accountFeatures  `json:"features"`
+	PasswordMinLength int              `json:"password_min_length"`
+	PasswordPolicy    passwordPolicy   `json:"password_policy"`
+}
+
+// accountFeatures are the account page's optional parts that this deployment offers.
+type accountFeatures struct {
+	Password bool `json:"password"`
+	Passkeys bool `json:"passkeys"`
+	Link     bool `json:"link"`
+	Delete   bool `json:"delete"`
+	Email    bool `json:"email"`
+	// Phone: numbers can be added (sms is configured); SMS: a verified one is a second factor.
+	Phone bool `json:"phone"`
+	SMS   bool `json:"sms"`
+}
+
+// apiRecoveryCodes carries newly made recovery codes: always from the recovery codes
+// endpoint, and from adding a first second factor when the account had none (nil: absent).
+type apiRecoveryCodes struct {
+	RecoveryCodes *[]string `json:"recovery_codes,omitempty"`
+}
+
+// apiPending answers an email change: pending until the new address is confirmed.
+type apiPending struct {
+	Pending bool `json:"pending"`
+}
+
+func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *store.User) apiSecurity {
 	ctx := r.Context()
 	_, pwErr := s.store.PasswordHash(ctx, user.ID)
 	_, totpErr := s.store.TOTPSecret(ctx, user.ID)
@@ -74,39 +146,40 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 	identities := []apiIdentity{}
 	linked := map[string]bool{}
 	for _, id := range ids {
-		name := id.Upstream
-		if up := s.cfg.Upstream(id.Upstream); up != nil && up.Name != "" {
-			name = up.Name
-		}
 		linked[id.Upstream] = true
-		identities = append(identities, apiIdentity{ID: id.ID, Upstream: id.Upstream, Provider: name, Email: id.Email, CreatedAt: id.CreatedAt, LastLoginAt: id.LastLoginAt})
+		identities = append(identities, apiIdentity{ID: id.ID, Upstream: id.Upstream, Provider: s.signInName(id.Upstream), Email: id.Email, CreatedAt: id.CreatedAt, LastLoginAt: id.LastLoginAt})
 	}
 	linkable := []apiProvider{}
-	if *s.cfg.Account.AllowLink {
-		for _, up := range s.cfg.Upstreams {
+	if *s.cfg().Account.AllowLink {
+		for _, up := range s.cfg().Upstreams {
 			if !linked[up.ID] {
-				linkable = append(linkable, apiProvider{ID: up.ID, Name: up.Name, LoginURL: s.cfg.URL("/account/link/" + up.ID)})
+				linkable = append(linkable, apiProvider{ID: up.ID, Name: up.Name})
 			}
 		}
 	}
-	return map[string]any{
-		"has_password":        pwErr == nil,
-		"totp":                totpErr == nil,
-		"recovery_codes_left": recovery,
-		"passkeys":            passkeys,
-		"identities":          identities,
-		"linkable":            linkable,
-		"recent_auth":         s.recentAuth(sess),
-		"reauth_url":          s.cfg.URL("/account?reauth=1"),
-		"amr":                 strings.Fields(sess.AMR),
-		"features": map[string]bool{
-			"password": s.cfg.LocalEnabled(),
-			"passkeys": s.cfg.PasskeysEnabled(),
-			"link":     *s.cfg.Account.AllowLink && len(s.cfg.Upstreams) > 0,
-			"delete":   *s.cfg.Account.AllowDelete,
-			"email":    s.mailer != nil,
+	return apiSecurity{
+		HasPassword:       pwErr == nil,
+		TOTP:              totpErr == nil,
+		Phone:             user.Phone,
+		PhoneVerified:     user.PhoneVerified,
+		RecoveryCodesLeft: recovery,
+		Passkeys:          passkeys,
+		Identities:        identities,
+		Linkable:          linkable,
+		RecentAuth:        s.recentAuth(sess),
+		ReauthURL:         s.cfg().URL("/account?reauth=1"),
+		AMR:               strings.Fields(sess.AMR),
+		Features: accountFeatures{
+			Password: s.cfg().LocalEnabled() && s.passwordOwner(ctx, user.ID) == "",
+			Passkeys: s.cfg().PasskeysEnabled(),
+			Link:     *s.cfg().Account.AllowLink && len(s.cfg().Upstreams) > 0,
+			Delete:   *s.cfg().Account.AllowDelete,
+			Email:    s.mailer != nil,
+			Phone:    s.cfg().SMSEnabled(),
+			SMS:      s.cfg().SMSSecondFactor(),
 		},
-		"password_min_length": s.cfg.Local.PasswordMinLength,
+		PasswordMinLength: s.cfg().Local.PasswordMinLength,
+		PasswordPolicy:    policyOf(s.cfg()),
 	}
 }
 
@@ -115,22 +188,37 @@ func (s *Server) apiUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Each member is changed only when present.
 	var body struct {
-		Name string `json:"name"`
+		Name   *string `json:"name"`
+		Locale *string `json:"locale"` // "" goes back to the browser's language
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	name := strings.TrimSpace(body.Name)
-	if len(name) > 128 || strings.ContainsAny(name, "\r\n\t") {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_name"})
+	if body.Locale != nil && *body.Locale != "" && !slices.Contains(s.offeredLocales(), *body.Locale) {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_request"})
 		return
 	}
-	if err := s.store.UpdateName(r.Context(), user.ID, name); err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return
+	if body.Name != nil {
+		name := strings.TrimSpace(*body.Name)
+		if len(name) > 128 || strings.ContainsAny(name, "\r\n\t") {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_name"})
+			return
+		}
+		if err := s.store.UpdateName(r.Context(), user.ID, name); err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+			return
+		}
+	}
+	if body.Locale != nil {
+		if err := s.store.SetLocale(r.Context(), user.ID, *body.Locale); err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+			return
+		}
 	}
 	s.audit(r, store.AuditEvent{Event: "profile_updated", UserID: user.ID})
+	s.store.DropRequiredActions(r.Context(), user.ID, config.ActionUpdateProfile)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -152,17 +240,29 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if s.mailer != nil {
-		// Changes once the new address is confirmed.
-		tok, err := s.store.CreateEmailToken(ctx, user.ID, "email_change", email, s.cfg.Local.LinkTTL.D())
+		// Changes once the new address is confirmed. A link is made only for mail that will
+		// go out, so a refused request can't replace a link already sent.
+		if !s.reserveMail(r, mailRequested, email, user.ID) {
+			writeJSON(w, http.StatusTooManyRequests, apiError{Error: "rate_limited"})
+			return
+		}
+		tok, err := s.store.CreateEmailToken(ctx, user.ID, "email_change", email, s.cfg().Local.LinkTTL.D())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 			return
 		}
-		s.sendMail(r, email, "Confirm your new email address",
-			"Confirm this address to make it your account's email:\n\n"+s.link("verify", tok)+
-				"\n\nThe link works once and expires in "+human(s.cfg.Local.LinkTTL.D())+". If you didn't ask for this, ignore this email.")
+		m := s.mailText(r, user)
+		s.deliverMail(email, letter{
+			text:     m,
+			Subject:  m.T("mail.email_change.subject"),
+			Intro:    m.T("mail.email_change.intro"),
+			Action:   m.T("mail.email_change.action"),
+			Link:     s.link("verify", tok),
+			Note:     m.T("mail.email_change.note", "duration", m.duration(s.cfg().Local.LinkTTL.D())),
+			ValidFor: s.cfg().Local.LinkTTL.D(),
+		})
 		s.audit(r, store.AuditEvent{Event: "email_change_requested", UserID: user.ID})
-		writeJSON(w, http.StatusOK, map[string]any{"pending": true})
+		writeJSON(w, http.StatusOK, apiPending{Pending: true})
 		return
 	}
 	// No email: the address changes now, unverified (so it matches no domain rule).
@@ -171,18 +271,22 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "email_changed", UserID: user.ID})
-	writeJSON(w, http.StatusOK, map[string]any{"pending": false})
+	writeJSON(w, http.StatusOK, apiPending{Pending: false})
 }
 
 // apiChangePassword sets or changes the password. Changing one needs the current password;
 // adding the first one needs a recent sign-in.
 func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.LocalEnabled() {
+	if !s.cfg().LocalEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
 	sess, user, ok := s.accountChange(w, r, false)
-	if !ok {
+	if !ok || s.impersonating(w, sess) {
+		return
+	}
+	if owner := s.passwordOwner(r.Context(), user.ID); owner != "" {
+		writeJSON(w, http.StatusConflict, apiError{Error: owner}) // the directory or the provider owns the password
 		return
 	}
 	var body struct {
@@ -196,14 +300,27 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	hash, err := s.store.PasswordHash(ctx, user.ID)
 	switch {
 	case err == nil:
-		if !checkPassword(hash, body.Current) {
-			s.store.LoginFailed(ctx, user.ID, s.cfg.Local.MaxFailedLogins, s.cfg.Local.Lockout.D())
+		release, err := acquireHash(ctx) // before the guess is counted
+		if err != nil {
+			writeBusy(w)
+			return
+		}
+		if !s.attempt(r, user.ID, user.Email) {
+			release()
+			writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
+			return
+		}
+		ok := checkPasswordHeld(hash, body.Current)
+		release()
+		if !ok {
+			s.wrongPassword(r, user)
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return
 		}
+		s.store.AttemptSucceeded(ctx, user.ID)
 	case errors.Is(err, store.ErrNotFound):
 		if !s.recentAuth(sess) {
-			writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg.URL("/account?reauth=1")})
+			writeJSON(w, http.StatusUnauthorized, apiError{Error: "reauth_required", LoginURL: s.cfg().URL("/account?reauth=1")})
 			return
 		}
 		if user.Email == "" || !user.EmailVerified {
@@ -214,19 +331,35 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	if err := s.checkPasswordPolicy(body.New, user.Email); err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "weak_password"})
+	if code := s.checkNewPassword(ctx, body.New, passwordOwner{Email: user.Email, Name: user.Name}); code != "" {
+		refusePassword(w, code)
 		return
 	}
-	if err := s.store.SetPassword(ctx, user.ID, hashPassword(body.New)); err != nil {
+	newHash, err := hashPassword(ctx, body.New)
+	if err != nil {
+		writeBusy(w)
+		return
+	}
+	if err := s.store.SetPassword(ctx, user.ID, newHash); err != nil {
 		writeJSON(w, http.StatusConflict, apiError{Error: "email_taken"})
 		return
 	}
+	// Other devices and every app signed in with the old password have to sign in again.
 	s.store.RevokeOtherSessions(ctx, user.ID, sess.IDHash)
+	s.store.RevokeUserGrants(ctx, user.ID, "password_changed")
+	s.deliveries.poke()
 	s.audit(r, store.AuditEvent{Event: "password_changed", UserID: user.ID})
+	s.store.DropRequiredActions(ctx, user.ID, config.ActionUpdatePassword)
 	if user.Email != "" {
-		s.sendMail(r, user.Email, "Your password was changed",
-			"The password for your account was just changed, and other devices were signed out. If this wasn't you, reset your password: "+s.cfg.URL("/ui/forgot"))
+		m := s.mailText(r, user)
+		s.sendMail(r, mailChange, user.Email, letter{
+			text:    m,
+			Subject: m.T("mail.password_changed.subject"),
+			Intro:   m.T("mail.password_changed.intro"),
+			Action:  m.T("mail.password_changed.action"),
+			Link:    s.cfg().URL("/ui/forgot"),
+			Note:    m.T("mail.password_changed.note"),
+		})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -249,7 +382,7 @@ func (s *Server) apiRemovePassword(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	sess, user, ok := s.accountChange(w, r, true)
-	if !ok {
+	if !ok || !s.confirmedForNewSignIn(w, user) {
 		return
 	}
 	secret := newTOTPSecret()
@@ -261,7 +394,10 @@ func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	if account == "" {
 		account = user.Name
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"secret": b32.EncodeToString(secret), "uri": s.totpURI(secret, account)})
+	writeJSON(w, http.StatusOK, struct {
+		Secret string `json:"secret"`
+		URI    string `json:"uri"`
+	}{b32.EncodeToString(secret), s.totpURI(secret, account)})
 }
 
 func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
@@ -298,9 +434,11 @@ func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "mfa_added", UserID: user.ID, Detail: map[string]any{"method": "totp"}})
-	out := map[string]any{}
+	s.notifySignInAdded(r, user, func(m mailText) string { return m.T("mail.sign_in_added.totp") })
+	var out apiRecoveryCodes
 	if n, _ := s.store.RecoveryCodesLeft(ctx, user.ID); n == 0 {
-		out["recovery_codes"] = s.newRecoveryCodes(r, user.ID)
+		codes := s.newRecoveryCodes(r, user.ID)
+		out.RecoveryCodes = &codes
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -325,7 +463,7 @@ func (s *Server) apiTOTPRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	s.store.DeleteTOTP(ctx, user.ID)
-	if keys, _ := s.store.Passkeys(ctx, user.ID); len(keys) == 0 {
+	if !s.hasEnrolledFactor(ctx, user.ID) {
 		s.store.DeleteRecoveryCodes(ctx, user.ID)
 	}
 	s.audit(r, store.AuditEvent{Event: "mfa_removed", UserID: user.ID, Detail: map[string]any{"method": "totp"}})
@@ -337,22 +475,23 @@ func (s *Server) apiRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if len(s.mfaMethods(r.Context(), user.ID)) == 0 {
+	if !s.hasEnrolledFactor(r.Context(), user.ID) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "no_mfa"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": s.newRecoveryCodes(r, user.ID)})
+	codes := s.newRecoveryCodes(r, user.ID)
+	writeJSON(w, http.StatusOK, apiRecoveryCodes{RecoveryCodes: &codes})
 }
 
 // ---- passkeys -----------------------------------------------------------------------------
 
 func (s *Server) apiPasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.PasskeysEnabled() {
+	if !s.cfg().PasskeysEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
 	sess, user, ok := s.accountChange(w, r, true)
-	if !ok {
+	if !ok || !s.confirmedForNewSignIn(w, user) {
 		return
 	}
 	wu, err := s.waUserFor(r.Context(), user)
@@ -384,7 +523,7 @@ func (s *Server) apiPasskeyRegisterBegin(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) apiPasskeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.PasskeysEnabled() {
+	if !s.cfg().PasskeysEnabled() {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
@@ -433,55 +572,70 @@ func (s *Server) apiPasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "passkey_added", UserID: user.ID})
-	out := map[string]any{}
+	s.notifySignInAdded(r, user, func(m mailText) string { return m.T("mail.sign_in_added.passkey", "name", name) })
+	var out apiRecoveryCodes
 	if n, _ := s.store.RecoveryCodesLeft(ctx, user.ID); n == 0 {
-		out["recovery_codes"] = s.newRecoveryCodes(r, user.ID)
+		codes := s.newRecoveryCodes(r, user.ID)
+		out.RecoveryCodes = &codes
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) apiPasskeyDelete(w http.ResponseWriter, r *http.Request) {
 	_, user, ok := s.accountChange(w, r, true)
-	if !ok || !s.keepsASignIn(w, r, user.ID) {
+	if !ok || !s.removePasskey(w, r, user.ID, r.PathValue("id")) {
 		return
-	}
-	ctx := r.Context()
-	if ok, _ := s.store.DeletePasskey(ctx, user.ID, r.PathValue("id")); !ok {
-		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
-		return
-	}
-	if len(s.mfaMethods(ctx, user.ID)) == 0 {
-		s.store.DeleteRecoveryCodes(ctx, user.ID)
 	}
 	s.audit(r, store.AuditEvent{Event: "passkey_removed", UserID: user.ID})
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// removePasskey deletes one of the user's passkeys, unless it is their last way to sign in
+// (and their recovery codes with it, when no second factor is left). It answers the request
+// itself when it refuses, and reports whether the passkey was deleted. The account page and
+// the admin API both use it, so the same rules hold for each.
+func (s *Server) removePasskey(w http.ResponseWriter, r *http.Request, userID, id string) bool {
+	ctx := r.Context()
+	keys, err := s.store.Passkeys(ctx, userID)
+	if err != nil || !slices.ContainsFunc(keys, func(k *store.Passkey) bool { return k.ID == id }) {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return false
+	}
+	if !s.keepsASignIn(w, r, userID) {
+		return false
+	}
+	if ok, _ := s.store.DeletePasskey(ctx, userID, id); !ok {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return false
+	}
+	if !s.hasEnrolledFactor(ctx, userID) {
+		s.store.DeleteRecoveryCodes(ctx, userID)
+	}
+	return true
+}
+
 // ---- linked sign-ins ----------------------------------------------------------------------
 
-// handleLinkStart sends a signed-in user to a provider to add it as a way to sign in.
-func (s *Server) handleLinkStart(w http.ResponseWriter, r *http.Request) {
-	sess, user := s.currentSession(r)
-	if sess == nil {
-		http.Redirect(w, r, s.cfg.URL("/account"), http.StatusSeeOther)
+// apiLinkStart begins adding a provider as a way to sign in. It is an account change like
+// any other (POST, session CSRF token, same-origin, recent sign-in), so another site can't
+// start it; the provider is asked to let the user pick the account to link.
+func (s *Server) apiLinkStart(w http.ResponseWriter, r *http.Request) {
+	_, user, ok := s.accountChange(w, r, true)
+	if !ok || !s.confirmedForNewSignIn(w, user) {
 		return
 	}
-	up := s.cfg.Upstream(r.PathValue("upstream"))
-	if up == nil || !*s.cfg.Account.AllowLink {
-		s.errorPage(w, r, "not_found")
-		return
-	}
-	if !s.recentAuth(sess) {
-		http.Redirect(w, r, s.cfg.URL("/account?reauth=1"), http.StatusSeeOther)
+	up := s.cfg().Upstream(r.PathValue("upstream"))
+	if up == nil || !*s.cfg().Account.AllowLink {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
 		return
 	}
 	browser := s.browserID(w, r)
-	id, ix, err := s.store.CreateInteraction(r.Context(), "link", store.AuthParams{ReturnTo: "account"}, store.Hash(browser), s.cfg.Tokens.InteractionTTL.D())
+	id, ix, err := s.store.CreateInteraction(r.Context(), "link", store.AuthParams{ReturnTo: "account", Prompt: "select_account"}, store.Hash(browser), s.cfg().Tokens.InteractionTTL.D())
 	if err != nil || s.store.SetInteractionPending(r.Context(), ix.IDHash, user.ID, "") != nil {
-		s.errorPage(w, r, "server_error")
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	http.Redirect(w, r, s.cfg.URL("/login/"+up.ID+"?"+url.Values{"interaction": {id}}.Encode()), http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg().URL("/login/" + up.ID + "?" + url.Values{"interaction": {id}}.Encode())})
 }
 
 // finishLink attaches the provider identity from an upstream callback to the user who
@@ -503,26 +657,65 @@ func (s *Server) finishLink(w http.ResponseWriter, r *http.Request, ix *store.In
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "identity_linked", UserID: user.ID, Detail: map[string]any{"upstream": p.Upstream}})
+	s.notifySignInAdded(r, user, func(m mailText) string {
+		if p.Email != "" {
+			return m.T("mail.sign_in_added.provider_email", "provider", s.upstreamName(p.Upstream), "email", p.Email)
+		}
+		return m.T("mail.sign_in_added.provider", "provider", s.upstreamName(p.Upstream))
+	})
 	http.Redirect(w, r, s.uiURL("account", url.Values{"notice": {"linked"}}), http.StatusSeeOther)
 }
 
 func (s *Server) apiUnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 	_, user, ok := s.accountChange(w, r, true)
-	if !ok || !s.keepsASignIn(w, r, user.ID) {
+	if !ok {
 		return
 	}
-	if ok, _ := s.store.UnlinkIdentity(r.Context(), user.ID, r.PathValue("id")); !ok {
-		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+	if _, ok := s.unlinkIdentity(w, r, user.ID, r.PathValue("id")); !ok {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "identity_unlinked", UserID: user.ID})
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// unlinkIdentity removes one of the user's provider sign-ins, unless it is a directory's
+// or their last way to sign in. It answers the request itself when it refuses, and returns
+// the provider the sign-in was with. The account page and the admin API both use it.
+func (s *Server) unlinkIdentity(w http.ResponseWriter, r *http.Request, userID, identityID string) (string, bool) {
+	// A sign-in with a provider that is no longer configured counts for nothing, so removing
+	// it never needs another method to remain.
+	dead, upstream := false, ""
+	ids, err := s.store.Identities(r.Context(), userID)
+	if err != nil || !slices.ContainsFunc(ids, func(id *store.Identity) bool { return id.ID == identityID }) {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return "", false
+	}
+	for _, id := range ids {
+		if id.ID != identityID {
+			continue
+		}
+		upstream = id.Upstream
+		if s.cfg().LDAPProvider(id.Upstream) != nil {
+			// The directory's entry is what the account is: it isn't unlinked from it.
+			writeJSON(w, http.StatusConflict, apiError{Error: "directory_account"})
+			return "", false
+		}
+		dead = s.cfg().Upstream(id.Upstream) == nil
+	}
+	if !dead && !s.keepsASignIn(w, r, userID) {
+		return "", false
+	}
+	if ok, _ := s.store.UnlinkIdentity(r.Context(), userID, identityID); !ok {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+		return "", false
+	}
+	return upstream, true
+}
+
 // ---- deleting the account -----------------------------------------------------------------
 
 func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
-	if !*s.cfg.Account.AllowDelete {
+	if !*s.cfg().Account.AllowDelete {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "not_allowed"})
 		return
 	}
@@ -545,6 +738,7 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := user.Email
+	defer s.deliveries.poke()
 	if err := s.store.DeleteUser(r.Context(), user.ID); err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
@@ -552,7 +746,71 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, store.AuditEvent{Event: "account_deleted", UserID: user.ID, Detail: map[string]any{"by": "user"}})
 	s.clearCookie(w, cookieSession)
 	if email != "" {
-		s.sendMail(r, email, "Your account was deleted", "Your account and everything connected to it were deleted. Apps can no longer use it.")
+		m := s.mailText(r, user)
+		s.sendMail(r, mailChange, email, letter{text: m, Subject: m.T("mail.account_deleted.subject"), Intro: m.T("mail.account_deleted.intro")})
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"redirect": s.uiURL("logged-out", nil)})
+	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.uiURL("logged-out", nil)})
+}
+
+// usableSignIns counts the ways a user can sign in with the current configuration (a
+// password only while local accounts are on, passkeys only while passkeys are on, and
+// providers that are still configured).
+func (s *Server) usableSignIns(r *http.Request, userID string) (int, error) {
+	ctx := r.Context()
+	n := 0
+	ids, err := s.store.Identities(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		if s.cfg().Upstream(id.Upstream) != nil || s.cfg().LDAPProvider(id.Upstream) != nil {
+			n++
+		}
+	}
+	if s.cfg().LocalEnabled() {
+		if _, err := s.store.PasswordHash(ctx, userID); err == nil {
+			n++
+		}
+	}
+	if s.cfg().PasskeysEnabled() {
+		if pk, err := s.store.Passkeys(ctx, userID); err == nil {
+			n += len(pk)
+		}
+	}
+	return n, nil
+}
+
+// signInName is the display name of a provider or directory a sign-in is with (its ID when
+// it has none, or is no longer configured).
+func (s *Server) signInName(id string) string {
+	if up := s.cfg().Upstream(id); up != nil && up.Name != "" {
+		return up.Name
+	} else if l := s.cfg().LDAPProvider(id); l != nil {
+		return l.Name
+	}
+	return id
+}
+
+func (s *Server) upstreamName(id string) string {
+	if up := s.cfg().Upstream(id); up != nil && up.Name != "" {
+		return up.Name
+	}
+	return id
+}
+
+// notifySignInAdded tells the owner that a new way into their account was added (what
+// names it, in the email's language).
+func (s *Server) notifySignInAdded(r *http.Request, u *store.User, what func(mailText) string) {
+	if u.Email == "" {
+		return
+	}
+	m := s.mailText(r, u)
+	s.sendMail(r, mailChange, u.Email, letter{
+		text:    m,
+		Subject: m.T("mail.sign_in_added.subject"),
+		Intro:   m.T("mail.sign_in_added.intro", "what", what(m)),
+		Action:  m.T("mail.sign_in_added.action"),
+		Link:    s.cfg().URL("/account"),
+		Note:    m.T("mail.sign_in_added.note"),
+	})
 }
