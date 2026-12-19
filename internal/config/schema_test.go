@@ -82,10 +82,15 @@ func TestSchema(t *testing.T) {
 		t.Errorf("signing.default enum %v", got)
 	}
 	// Every enum is somewhere in the schema, on a string.
-	for path := range enums {
-		p := strings.ReplaceAll(path, "[]", ".[]")
-		if f := at(t, s, p); f.Kind != KindString || len(f.Enum) == 0 {
+	for path, opts := range options {
+		f := at(t, s, path)
+		if f.Kind != KindString || len(f.Enum) == 0 || len(f.Options) != len(f.Enum) {
 			t.Errorf("enum %s: %+v", path, f)
+		}
+		for _, o := range opts {
+			if o.Value == "" || o.Label == "" || (o.Help != "" && !strings.HasSuffix(o.Help, ".")) {
+				t.Errorf("%s: option %+v needs a value, a label and help that ends with a full stop", path, o)
+			}
 		}
 	}
 }
@@ -93,7 +98,7 @@ func TestSchema(t *testing.T) {
 // Each enum's values are ones the config accepts.
 func TestSchemaEnumsLoad(t *testing.T) {
 	base := "issuer: https://id.example.com\ndata_dir: " + t.TempDir() + "\n"
-	for _, v := range enums["local.signup"] {
+	for _, v := range values(options["local.signup"]) {
 		if v == "domains" {
 			continue // needs email and domains
 		}
@@ -101,7 +106,7 @@ func TestSchemaEnumsLoad(t *testing.T) {
 			t.Errorf("local.signup %s: %v", v, err)
 		}
 	}
-	for _, v := range enums["signing.default"] {
+	for _, v := range values(options["signing.default"]) {
 		if _, err := Parse([]byte(base+"signing: {default: "+v+"}\n"), t.TempDir()); err != nil {
 			t.Errorf("signing.default %s: %v", v, err)
 		}
@@ -128,7 +133,7 @@ func TestSchemaEnumsLoad(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "captcha"), []byte("test-value\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range enums["captcha.on[]"] {
+	for _, v := range values(options["captcha.on.[]"]) {
 		if _, err := Parse([]byte(base+"captcha: {provider: turnstile, site_key: site-abc, secret_file: captcha, on: ["+v+"]}\n"), dir); err != nil {
 			t.Errorf("captcha.on %s: %v", v, err)
 		}

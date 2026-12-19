@@ -23,20 +23,28 @@ const MaxGroupDepth = 8
 // Groups kept in the database (admin API, CLI) have members added by hand; the two kinds
 // share one namespace.
 type Group struct {
-	Name        string `yaml:"name"`
-	Description string `yaml:"description"`
-	// Parent nests the group under another configured group: its members are members of
-	// the parent too.
-	Parent string `yaml:"parent"`
-	// Members is a rule (emails, domains, subjects or any_user; not groups).
-	Members *Access `yaml:"members"`
+	// Group name: The group's name, which rules, roles and the groups claim use. Letters,
+	// digits and _ . - (up to 64), unique in the realm: nesting doesn't qualify it.
+	Name string `yaml:"name" example:"staff" docs:"configuration.md#groups"`
+	// Description: A short note on who the group is for, shown in the admin console. Up to
+	// 512 characters.
+	Description string `yaml:"description" example:"Everyone at Example"`
+	// Parent group: Another configured group to nest this one under: its members are members
+	// of the parent too. Groups nest at most 8 deep; empty is a top-level group.
+	Parent string `yaml:"parent" docs:"configuration.md#groups"`
+	// Members: The access rule that says who is in the group: emails, domains, subjects or
+	// any_user. It can't name other groups: nest the group under a parent instead.
+	Members *Access `yaml:"members" docs:"configuration.md#roles-and-access-rules"`
 }
 
 // Role is a role: the users its rule matches have it, as do users it is assigned to in
 // the database and users with a role that includes it.
 type Role struct {
-	Access   `yaml:",inline"`
-	Includes []string `yaml:"includes" json:"includes,omitempty"`
+	Access `yaml:",inline"`
+	// Included roles: Other roles in the same set that everyone with this role also has
+	// ("admin" includes "editor"). Each must be defined, and roles can't include each other
+	// in a cycle.
+	Includes []string `yaml:"includes" json:"includes,omitempty" docs:"configuration.md#roles-and-access-rules"`
 }
 
 // RoleSet is a set of roles by name: the realm's, a client's or a resource's.
@@ -214,21 +222,31 @@ const (
 // Attribute is a custom user attribute: its values are kept per user, set by admins (admin
 // API, CLI) and, when UserEditable, by the user on the account page and the sign-up form.
 type Attribute struct {
-	Name        string `yaml:"name"`
-	Type        string `yaml:"type"` // string (default), bool, int or string_list
-	Label       string `yaml:"label"`
-	Description string `yaml:"description"`
-	// UserEditable shows the attribute on the account page, where the user may change it.
+	// Attribute name: The key the attribute's values are kept under, which claim mappers
+	// and the admin API use. Lowercase letters, digits and _, starting with a letter.
+	Name string `yaml:"name" example:"department" docs:"configuration.md#custom-user-attributes"`
+	// Value type: What kind of value the attribute holds: string, bool, int or string_list
+	// (a list of strings).
+	Type string `yaml:"type" default:"string"`
+	// Display label: What the account page and the sign-up form call the attribute. Empty
+	// means its name.
+	Label string `yaml:"label" example:"Department"`
+	// Description: A line of help shown with the attribute on the account page and the
+	// sign-up form.
+	Description string `yaml:"description" example:"As in the staff directory"`
+	// Editable by users: Shows the attribute on the account page, where users can change
+	// their own value. Off means only admins set it (admin API, CLI).
 	UserEditable bool `yaml:"user_editable"`
-	// RequiredAtSignup asks for the attribute on the sign-up form and refuses a sign-up
+	// Required at sign-up: Asks for the attribute on the sign-up form and refuses a sign-up
 	// without it. Needs user_editable.
 	RequiredAtSignup bool `yaml:"required_at_signup"`
-	// Pattern is a regular expression each string (or list item) must match in full.
-	Pattern string `yaml:"pattern"`
-	// MaxLength bounds each string (or list item). Default 256, at most 4096.
-	MaxLength int `yaml:"max_length"`
-	// MaxItems bounds a string_list. Default 20, at most 100.
-	MaxItems int `yaml:"max_items"`
+	// Format pattern: A regular expression (RE2 syntax) each string, or each list item, must
+	// match in full. Only for string and string_list attributes; empty allows any value.
+	Pattern string `yaml:"pattern" example:"[a-z]+" advanced:"true"`
+	// Maximum length: The longest a string, or each list item, may be.
+	MaxLength int `yaml:"max_length" default:"256" min:"1" max:"4096" unit:"characters" advanced:"true"`
+	// Maximum items: The most items a string_list attribute may hold.
+	MaxItems int `yaml:"max_items" default:"20" min:"1" max:"100" unit:"items" advanced:"true"`
 
 	pattern *regexp.Regexp
 }
@@ -371,21 +389,30 @@ const (
 // attribute, the user's groups, a claim the upstream provider sent at the last sign-in, or
 // a constant. Exactly one of Attribute, Groups, UpstreamClaim and Value is set.
 type ClaimMapper struct {
-	Claim     string `yaml:"claim" json:"claim,omitempty"`
-	Attribute string `yaml:"attribute" json:"attribute,omitempty"`
-	// Groups is "names" or "paths".
+	// Claim name: The name of the claim to add to the tokens. Letters, digits and _ . : -;
+	// claims Gatehouse sets itself (sub, email, roles and the like) can't be mapped.
+	Claim string `yaml:"claim" json:"claim,omitempty" example:"department" docs:"configuration.md#claim-mappers"`
+	// User attribute: The custom user attribute whose value the claim carries. Set exactly
+	// one of attribute, groups, upstream_claim and value.
+	Attribute string `yaml:"attribute" json:"attribute,omitempty" example:"department"`
+	// Groups: Makes the claim the user's groups: `names` (every group they are in, inherited
+	// ones too) or `paths` (the groups they are a member of, as /parent/child).
 	Groups string `yaml:"groups" json:"groups,omitempty"`
-	// UpstreamClaim is a claim of the provider's ID token (or user info) at the user's
-	// last sign-in through it; Upstream limits it to one provider.
-	UpstreamClaim string `yaml:"upstream_claim" json:"upstream_claim,omitempty"`
-	Upstream      string `yaml:"upstream" json:"upstream,omitempty"`
-	// Value is a constant: a string, number, boolean or list of strings.
+	// Upstream claim: A claim the identity provider sent at the user's latest sign-in
+	// through it (from the ID token, or a plain OAuth 2.0 provider's user info).
+	UpstreamClaim string `yaml:"upstream_claim" json:"upstream_claim,omitempty" example:"hd"`
+	// Upstream: The ID of the one upstream whose upstream_claim to read. Empty means any
+	// upstream the user signed in through. Only with upstream_claim.
+	Upstream string `yaml:"upstream" json:"upstream,omitempty" example:"google"`
+	// Constant value: A fixed value for the claim: a string, number, boolean or list of
+	// strings.
 	Value any `yaml:"value" json:"value,omitempty"`
-	// Scope adds the claim only to tokens with this scope granted.
-	Scope string `yaml:"scope" json:"scope,omitempty"`
-	// Tokens are where the claim goes: id_token, access_token and userinfo. Default: all
-	// three for a client, access_token for a resource.
-	Tokens []string `yaml:"tokens" json:"tokens,omitempty"`
+	// Only with scope: Adds the claim only to tokens with this scope granted. List the scope
+	// in the client's (or resource's) scopes so it can be asked for; empty means always.
+	Scope string `yaml:"scope" json:"scope,omitempty" example:"hr" advanced:"true"`
+	// Tokens: Where the claim goes: id_token, access_token and userinfo. Empty means all
+	// three for a client; a resource's claims go in its access tokens only.
+	Tokens []string `yaml:"tokens" json:"tokens,omitempty" advanced:"true"`
 
 	constant json.RawMessage
 }
@@ -514,9 +541,12 @@ const (
 // sign in through. They are managed through the admin API and CLI, and by their own
 // owners and admins on the account page.
 type Organizations struct {
-	Enabled bool `yaml:"enabled"`
-	// Roles are custom organization roles, besides owner, admin and member.
-	Roles []string `yaml:"roles"`
+	// Organizations: Turns on organizations, business customers with their own members,
+	// roles, invitations and email domains. Clients that sign people in to one need it.
+	Enabled bool `yaml:"enabled" docs:"organizations.md"`
+	// Custom organization roles: Extra roles members of an organization can have, besides
+	// owner, admin and member, which always exist. Letters, digits and _ . : -.
+	Roles []string `yaml:"roles" docs:"configuration.md#organizations"`
 }
 
 // Organization settings of a client.

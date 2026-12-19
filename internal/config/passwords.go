@@ -13,56 +13,63 @@ import (
 // operator insists (require_classes). WrongPassword is what happens when one is guessed
 // wrong.
 type Passwords struct {
-	// MinLength in characters. Default: local.password_min_length, which defaults to 10.
-	// At least 8.
-	MinLength int `yaml:"min_length"`
-	// MaxLength in characters. Default 512. At least 64.
-	MaxLength int `yaml:"max_length"`
-	// RequireClasses is how many of lowercase, uppercase, digits and other characters a
-	// password must mix. Default 0: NIST advises against composition rules, which make
-	// passwords harder to remember without making them harder to guess.
-	RequireClasses int `yaml:"require_classes"`
-	// CommonList refuses the bundled list of the most common passwords. Default true.
-	CommonList *bool `yaml:"common_list"`
-	// ContextWords refuses passwords that are little more than the account's email, name,
-	// the realm or the issuer's host name. Default true.
-	ContextWords *bool `yaml:"context_words"`
-	// DenyWords are more words a password may not be built from (the organisation's
-	// name, its products), compared like the context words.
+	// Minimum length: The fewest characters a new password may have. Left out, it is
+	// local.password_min_length.
+	MinLength int `yaml:"min_length" default:"10" min:"8" unit:"characters" docs:"configuration.md#passwords"`
+	// Maximum length: The most characters a new password may have. Keep it generous, so
+	// passphrases and password managers work.
+	MaxLength int `yaml:"max_length" default:"512" min:"64" max:"4096" unit:"characters" advanced:"true"`
+	// Required character classes: How many of lowercase, uppercase, digits and other
+	// characters a password must mix. 0 asks for none, as NIST advises.
+	//
+	// Composition rules make passwords harder to remember without making them harder to
+	// guess.
+	RequireClasses int `yaml:"require_classes" default:"0" min:"0" max:"4" unit:"character classes"`
+	// Refuse common passwords: Refuses passwords on the bundled list of the most common
+	// ones, also with digits and symbols around them.
+	CommonList *bool `yaml:"common_list" default:"true"`
+	// Refuse context words: Refuses passwords that are little more than the account's email
+	// address or name, the realm or the issuer's host name.
+	ContextWords *bool `yaml:"context_words" default:"true"`
+	// Denied words: More words a password may not be built from, such as the
+	// organization's name or its products. Compared like the account's email and name.
 	DenyWords []string `yaml:"deny_words"`
-	// BreachCheck refuses passwords known from data breaches (Have I Been Pwned).
-	BreachCheck BreachCheck `yaml:"breach_check"`
-	// WrongPassword: what a wrong password for an account does besides failing.
-	WrongPassword WrongPassword `yaml:"wrong_password"`
+	// Breach check: Refuses passwords known from data breaches, by asking Have I Been
+	// Pwned.
+	BreachCheck BreachCheck `yaml:"breach_check" docs:"configuration.md#passwords"`
+	// Wrong password notices: What a wrong password for an account does besides failing.
+	WrongPassword WrongPassword `yaml:"wrong_password" docs:"configuration.md#wrong-passwords"`
 }
 
 // WrongPassword can email an account's owner when a wrong password is entered for it, so
 // they hear of a guess long before it adds up to a lockout or the day's many-failures alert.
 type WrongPassword struct {
-	// NotifyUser emails the owner, with the network the password came from. Default false:
-	// a typo of the owner's own is a wrong password too.
+	// Email the owner: Emails the account's owner when a wrong password is entered for it,
+	// with the network it came from. Off by default: the owner's own typos count too.
 	NotifyUser bool `yaml:"notify_user"`
-	// NotifyEvery is the least time between two of these emails to one account: whoever is
-	// guessing can't use them to fill the owner's inbox. Default 1h; between 5m and 24h.
-	NotifyEvery Duration `yaml:"notify_every"`
-	// NotifySMS also texts the account's verified phone number, through sms (twilio or
-	// webhook), as often as the email goes. Default false.
-	NotifySMS bool `yaml:"notify_sms"`
+	// Notice interval: The least time between two wrong-password notices to one account,
+	// so whoever is guessing can't fill the owner's inbox.
+	NotifyEvery Duration `yaml:"notify_every" default:"1h" min:"5m" max:"24h" advanced:"true"`
+	// Text the owner: Also texts the account's verified phone number, as often as the email
+	// goes. Needs sms.provider twilio or webhook.
+	NotifySMS bool `yaml:"notify_sms" needs:"sms" docs:"configuration.md#text-message-notices"`
 }
 
 // BreachCheck asks the Have I Been Pwned range API whether a password appears in known
 // breaches. Only the first five hex digits of the password's SHA-1 leave the server
 // (k-anonymity), and responses are padded so their size doesn't tell the suffix either.
 type BreachCheck struct {
+	// Check breaches: Asks the Have I Been Pwned range API whether a new password appears in
+	// known breaches. Only the first five hex digits of its SHA-1 leave the server.
 	Enabled bool `yaml:"enabled"`
-	// MinCount is how many breaches a password must have appeared in to be refused.
-	// Default 1.
-	MinCount int `yaml:"min_count"`
-	// FailOpen accepts the password when the API can't be reached in time (default true:
-	// an outage of the API doesn't stop sign-ups and resets). false refuses it instead.
-	FailOpen *bool `yaml:"fail_open"`
-	// Timeout for the API call. Default 3s.
-	Timeout Duration `yaml:"timeout"`
+	// Minimum breach count: How many breaches a password must have appeared in to be
+	// refused.
+	MinCount int `yaml:"min_count" default:"1" min:"1" unit:"breaches" advanced:"true"`
+	// Accept when unreachable: Accepts the password when the breach API can't be reached in
+	// time, so an outage doesn't stop sign-ups and resets. Set false to refuse it instead.
+	FailOpen *bool `yaml:"fail_open" default:"true" advanced:"true"`
+	// Breach check timeout: How long to wait for the breach API.
+	Timeout Duration `yaml:"timeout" default:"3s" max:"30s" advanced:"true"`
 }
 
 // UseCommonList and UseContextWords say whether those checks are on.
@@ -78,18 +85,19 @@ func (b *BreachCheck) BreachFailOpen() bool { return b.FailOpen == nil || *b.Fai
 // lock the owner out, which a lockout does by design. Only password and code sign-in is
 // locked: passkeys and linked providers still work.
 type Lockout struct {
-	// MaxFailures is how many wrong passwords and codes, together, within Window lock the
-	// account. 0 (the default) turns the lockout off.
-	MaxFailures int `yaml:"max_failures"`
-	// Window the failures are counted in, from the first. Default 15m.
-	Window Duration `yaml:"window"`
-	// Duration of the lock. Default 15m; at most 24h (locks are always temporary).
-	Duration Duration `yaml:"duration"`
-	// NotifyUser emails the account's owner when it is locked. Default true.
-	NotifyUser *bool `yaml:"notify_user"`
-	// NotifySMS also texts the account's verified phone number when it is locked, through
-	// sms (twilio or webhook). Default false.
-	NotifySMS bool `yaml:"notify_sms"`
+	// Failures before a lock: How many wrong passwords and second-factor codes, together,
+	// within the window lock the account. 0 turns the lockout off; otherwise at least 3.
+	MaxFailures int `yaml:"max_failures" default:"0" min:"0" unit:"failures" docs:"configuration.md#account-lockout"`
+	// Failure window: How long failures are counted for, from the first.
+	Window Duration `yaml:"window" default:"15m" min:"1m" max:"24h"`
+	// Lock duration: How long the account stays locked. At most 24 hours: locks are always
+	// temporary.
+	Duration Duration `yaml:"duration" default:"15m" min:"1m" max:"24h"`
+	// Email the owner: Emails the account's owner when it is locked.
+	NotifyUser *bool `yaml:"notify_user" default:"true"`
+	// Text the owner: Also texts the account's verified phone number when it is locked.
+	// Needs sms.provider twilio or webhook.
+	NotifySMS bool `yaml:"notify_sms" needs:"sms" docs:"configuration.md#text-message-notices"`
 }
 
 // Enabled says whether accounts are locked after failures.
