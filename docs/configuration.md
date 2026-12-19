@@ -414,6 +414,7 @@ passwords:
   wrong_password:
     notify_user: false         # default false: email the owner when a wrong password is entered
     notify_every: 1h           # at most one such email per account this often; 5m to 24h
+    notify_sms: false          # default false: also text the owner's verified phone number
 ```
 
 - Lengths count characters (Unicode code points), so a passphrase in any script works. Every
@@ -459,6 +460,25 @@ password), as before.
   password isn't checked). The tried password is never in the email.
 - Each email is audited as `wrong_password_notified`.
 
+### Text message notices
+
+`passwords.wrong_password.notify_sms` and `lockout.notify_sms` send the same notices by text
+message too, to the account's verified phone number (the one confirmed on the account page),
+through [`sms`](#sms). Each can be on without its email.
+
+- They need `sms.provider` `twilio` or `webhook`: Twilio Verify sends only its own codes.
+  `lockout.notify_sms` needs the lockout (`lockout.max_failures`).
+- They go as often as the emails: a wrong-password text at most once per `notify_every`, a
+  lock text once per lock. A failure that locks the account sends the lock text, not both.
+- They count toward the same limits as codes (the number's hourly and daily limits, the
+  account's, and the realm's `daily_cap`), so a guesser can't run up the bill. One over a
+  limit is dropped and audited as `sms_dropped`.
+- Nothing goes to a number that isn't verified, or outside `allowed_prefixes`. The text
+  holds no link, and never the tried password.
+- They are sent in the background, so a wrong password is answered as fast with a number as
+  without one. Each is audited as `sms_sent` or `sms_failed`, with `purpose`
+  `wrong_password` or `locked_out`.
+
 It is off by default because the owner's own typo is a wrong password too: turn it on where
 users would rather hear of every attempt.
 
@@ -470,6 +490,7 @@ lockout:
   window: 15m                  # count failures this long from the first; default 15m
   duration: 15m                # lock this long; default 15m, at most 24h
   notify_user: true            # default true: email the owner when the account locks
+  notify_sms: false            # default false: also text the owner's verified phone number
 ```
 
 To email the owner at the first wrong password, long before a lock, see
@@ -611,7 +632,8 @@ resources:
 ## SMS
 
 Codes by text message: a second factor, and the check that a number people add on the
-account page is theirs. Off unless `provider` is set. NIST SP 800-63B calls SMS a
+account page is theirs. With `notify_sms`, the wrong-password and lockout notices go by text
+message too ([text message notices](#text-message-notices)). Off unless `provider` is set. NIST SP 800-63B calls SMS a
 *restricted* authenticator (SIM swaps, number porting, interception), so prefer TOTP or
 passkeys; see [Security](security.md#text-messages).
 

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -98,5 +99,79 @@ passwords: {wrong_password: {notify_user: true}}
 	}
 	if st, _ := e.from("10.99.0.1").tryPassword("sam@example.com", strongPW); st != 401 {
 		t.Errorf("a new network signed in while paused: %d", st)
+	}
+}
+
+// waitText waits for a text to `to` that contains `part` (notices are sent in the background).
+func (f *fakeSMS) waitText(t *testing.T, to, part string) string {
+	t.Helper()
+	for range 200 {
+		f.mu.Lock()
+		for _, x := range f.texts {
+			if x.To == to && strings.Contains(x.Body, part) {
+				f.mu.Unlock()
+				return x.Body
+			}
+		}
+		f.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no text to %s with %q", to, part)
+	return ""
+}
+
+func (f *fakeSMS) countTo(to string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, x := range f.texts {
+		if x.To == to {
+			n++
+		}
+	}
+	return n
+}
+
+// With notify_sms, the wrong-password and lockout notices also go to the account's verified
+// number, once a period like the emails, and never to a number that isn't verified.
+func TestTextNotices(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, smsTwilioYAML+"passwords: {wrong_password: {notify_user: true, notify_sms: true, notify_every: 5m}}\nlockout: {max_failures: 3, notify_sms: true}\n")
+	tok := e.browser().signup("lee@example.com")
+	uid := idtClaims(t, tok.IDToken).Subject
+	const phone = "+14155550142"
+	if err := e.gh.store.SetPhone(context.Background(), uid, phone, true); err != nil {
+		t.Fatal(err)
+	}
+	e.passwordTry("lee@example.com", "wrong wrong wrong")
+	if body := e.sms.waitText(t, phone, "wrong password"); !strings.Contains(body, "127.0.0.1") || strings.Contains(body, "wrong wrong wrong") {
+		t.Errorf("the wrong-password text: %q", body)
+	}
+	e.mail.waitFor(t, "lee@example.com", "wrong password was entered")
+	// The third failure locks the account: a lock text, and no second wrong-password text.
+	e.passwordTry("lee@example.com", "wrong wrong wrong")
+	e.passwordTry("lee@example.com", "wrong wrong wrong")
+	if body := e.sms.waitText(t, phone, "locked"); !strings.Contains(body, "15 minutes") {
+		t.Errorf("the lock text: %q", body)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := e.sms.countTo(phone); n != 2 {
+		t.Errorf("texts: %d", n)
+	}
+	if n := e.auditCount("sms_sent", uid); n != 2 {
+		t.Errorf("sms_sent events: %d", n)
+	}
+
+	// A number that isn't verified gets nothing; the email still goes.
+	tok = e.browser().signup("max@example.com")
+	uid2 := idtClaims(t, tok.IDToken).Subject
+	if err := e.gh.store.SetPhone(context.Background(), uid2, "+14155550143", false); err != nil {
+		t.Fatal(err)
+	}
+	e.passwordTry("max@example.com", "wrong wrong wrong")
+	e.mail.waitFor(t, "max@example.com", "wrong password was entered")
+	time.Sleep(200 * time.Millisecond)
+	if n := e.sms.countTo("+14155550143"); n != 0 {
+		t.Errorf("texts to an unverified number: %d", n)
 	}
 }
