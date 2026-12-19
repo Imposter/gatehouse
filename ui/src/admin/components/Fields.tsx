@@ -66,7 +66,7 @@ export interface FieldProps {
   /** A textarea of this many rows instead of an input. */
   rows?: number;
   maxLength?: number;
-  /** Machine text (IDs, URLs, JSON): monospace. */
+  /** Machine text (IDs, URLs, JSON): monospace, and left to right in a right-to-left locale. */
   mono?: boolean;
   /** The label for screen readers only (a search box with a placeholder). */
   hideLabel?: boolean;
@@ -91,6 +91,7 @@ export function Field(p: FieldProps) {
     maxLength: p.maxLength,
     autoFocus: p.autoFocus,
     spellCheck: p.mono ? false : undefined,
+    dir: p.mono ? "ltr" : undefined,
     "aria-invalid": p.error ? true : undefined,
     "aria-describedby": described(id, p.hint, p.error),
   };
@@ -303,6 +304,7 @@ export function ListField(p: {
                   placeholder={p.placeholder}
                   disabled={p.disabled}
                   spellCheck={p.mono ? false : undefined}
+                  dir={p.mono ? "ltr" : undefined}
                   aria-label={`${p.label} ${i + 1}`}
                   aria-invalid={err ? true : undefined}
                   aria-describedby={err ? rid + "-err" : undefined}
@@ -373,11 +375,11 @@ export function ChipsField(p: {
         {p.values.map((v) =>
           p.disabled ? (
             <Badge key={v} mono>
-              {v}
+              <bdi dir="ltr">{v}</bdi>
             </Badge>
           ) : (
             <span key={v} className="inline-flex items-center gap-0.5 rounded-full bg-neutral py-0.5 ps-2 pe-0.5 font-mono text-xs font-medium whitespace-nowrap text-neutral-foreground">
-              {v}
+              <bdi dir="ltr">{v}</bdi>
               <button
                 type="button"
                 className="inline-flex size-4 items-center justify-center rounded-full hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"

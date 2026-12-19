@@ -603,7 +603,9 @@ config types:
 (string keys, with its `value`), `object` (with its `fields`, in the type's order) or `any`
 (a value of no fixed shape). `enum` lists the values the code accepts, where it has a fixed
 set; `secret` marks a secret (shown as `[redacted]`, never typed in); `restart`, a setting
-applied when the server restarts.
+applied when the server restarts; `unset`, on a list, what leaving the list out means where
+that isn't an empty list (`signing.algorithms`: every algorithm), which a form starts a new
+list from. A captcha's `site_key` is public (it's in every login page), so it isn't a secret.
 
 ### Features
 

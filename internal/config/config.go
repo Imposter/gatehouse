@@ -525,6 +525,12 @@ type Config struct {
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
+// ExpandEnv is s with its ${NAME} references replaced as loading the file replaces them
+// (an unset variable: empty).
+func ExpandEnv(s string) string {
+	return envRef.ReplaceAllStringFunc(s, func(m string) string { return os.Getenv(envRef.FindStringSubmatch(m)[1]) })
+}
+
 // Load reads and validates a configuration file.
 func Load(path string) (*Config, error) {
 	raw, err := os.ReadFile(path)

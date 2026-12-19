@@ -46,6 +46,9 @@ type Field struct {
 	Secret bool `json:"secret,omitempty"`
 	// Restart (top level): a change is applied when the server restarts.
 	Restart bool `json:"restart,omitempty"`
+	// Unset is what a list left out of the file means, where that isn't an empty list
+	// (signing.algorithms: all of them): a field added in a form starts from it.
+	Unset []string `json:"unset,omitempty"`
 }
 
 // enums are the values a string field accepts, when the code has a fixed set, by the
@@ -62,6 +65,11 @@ var enums = map[string][]string{
 	"captcha.on[]":            CaptchaFlows,
 	"sms.provider":            {SMSTwilioVerify, SMSTwilio, SMSWebhook},
 	"telemetry.otlp.protocol": {OTLPHTTP, OTLPGRPC},
+}
+
+// unsetLists are what a list left out means, by path, where it isn't nothing.
+var unsetLists = map[string][]string{
+	"signing.algorithms": signingAlgs(),
 }
 
 func signingAlgs() []string {
@@ -149,7 +157,7 @@ func shape(t reflect.Type, path string, secret func(string) bool, seen []reflect
 		return Field{Kind: KindFloat}
 	case reflect.Slice, reflect.Array:
 		item := shape(t.Elem(), path+"[]", secret, seen)
-		return Field{Kind: KindList, Item: &item}
+		return Field{Kind: KindList, Item: &item, Unset: slices.Clone(unsetLists[path])}
 	case reflect.Map:
 		if t.Key().Kind() != reflect.String {
 			return Field{Kind: KindAny}

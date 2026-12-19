@@ -133,3 +133,50 @@ func TestEntitiesInConfigFile(t *testing.T) {
 		t.Errorf("%d reloads, want one per change saved", e.reloads)
 	}
 }
+
+// A client in the file with ${NAME} references can be changed from the console: the
+// references it leaves as they are stay in the file, its secret's included.
+func TestEntityInConfigFileWithEnvRefs(t *testing.T) {
+	t.Setenv("CAIRN_SECRET_HASH", config.HashSecret("cairn-test-value"))
+	t.Setenv("CAIRN_URL", "https://cairn.example.com")
+	e := newEnv(t, "#configfile\n", "clients+:\n  - client_id: cairn\n    name: Cairn\n    secret_hash: ${CAIRN_SECRET_HASH}\n    redirect_uris: [\"${CAIRN_URL}/cb\"]\n    access: {any_user: true}\n")
+	ctx := context.Background()
+	x, err := e.gh.EntityByName(ctx, config.KindClient, "cairn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the console sends back: the definition as loaded, with a new name.
+	spec := strings.Replace(string(x.Spec), `"Cairn"`, `"Cairn notes"`, 1)
+	if _, err := e.gh.PutEntity(ctx, config.KindClient, "cairn", []byte(spec), false, "test"); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	raw, err := os.ReadFile(e.configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"secret_hash: ${CAIRN_SECRET_HASH}", "${CAIRN_URL}/cb", "Cairn notes"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the file lacks %q:\n%s", want, raw)
+		}
+	}
+	cfg, err := config.Load(e.configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cfg.Client("cairn"); c == nil || !c.CheckSecret("cairn-test-value") || c.RedirectURIs[0] != "https://cairn.example.com/cb" {
+		t.Errorf("cairn after the update: %+v", c)
+	}
+
+	// A changed value replaces its reference; a new ${ is still refused.
+	spec2 := strings.Replace(spec, "https://cairn.example.com/cb", "https://notes.example.com/cb", 1)
+	if _, err := e.gh.PutEntity(ctx, config.KindClient, "cairn", []byte(spec2), false, "test"); err != nil {
+		t.Fatalf("update 2: %v", err)
+	}
+	if raw, _ := os.ReadFile(e.configFile); strings.Contains(string(raw), "${CAIRN_URL}") || !strings.Contains(string(raw), "https://notes.example.com/cb") {
+		t.Errorf("the changed redirect URI:\n%s", raw)
+	}
+	spec3 := strings.Replace(spec, `"Cairn notes"`, `"${OTHER}"`, 1)
+	if _, err := e.gh.PutEntity(ctx, config.KindClient, "cairn", []byte(spec3), false, "test"); err == nil {
+		t.Error("a new ${ reference was written")
+	}
+}

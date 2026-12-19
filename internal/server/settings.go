@@ -96,9 +96,10 @@ const redactedValue = "[redacted]"
 
 // isSecretKey is a setting whose value is a secret. A _file is the path of one, and a
 // hash isn't one; both are shown. So is a key whose value is never text (a number, a switch,
-// a section: password_min_length, scim.local_passwords, passwords).
+// a section: password_min_length, scim.local_passwords, passwords), and a public one
+// (captcha.site_key).
 func isSecretKey(k string) bool {
-	return secretKey.MatchString(k) && !strings.HasSuffix(k, "_file") && !nonTextKeys()[k]
+	return secretKey.MatchString(k) && !strings.HasSuffix(k, "_file") && !nonTextKeys()[k] && !publicKeys[k]
 }
 
 // nonTextKeys are the keys of the config types whose values are never text (nor a list of
