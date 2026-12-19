@@ -375,14 +375,18 @@ func placeError(msg string, root *yaml.Node, schema []Field) Problem {
 					if id := mapValue(resolve(e), it.key); id != nil && id.Value == m[2] {
 						p.Path = []Step{{Key: it.list}, {Index: i, IsIndex: true}}
 						p.Field = it.list + ".[]"
-						return placeIn(p, rest[len(m[0]):], f.Item.Fields, resolve(e))
+						return placeIn(p, rest[len(m[0]):], f.Item.Fields, resolve(e), nil)
 					}
 				}
 			}
 		}
 		return p
 	}
-	return placeIn(p, rest, fields, valueRoot(root, p.Realm))
+	var shared *yaml.Node
+	if p.Realm != "" {
+		shared = valueRoot(root, "")
+	}
+	return placeIn(p, rest, fields, valueRoot(root, p.Realm), shared)
 }
 
 // valueRoot is the top of the file, or of a realm's entry.
@@ -402,7 +406,7 @@ func valueRoot(root *yaml.Node, realm string) *yaml.Node {
 
 // placeIn finds the field an error's text starts with, among fields, whose values are at
 // node, and adds it to p's path.
-func placeIn(p Problem, rest string, fields []Field, node *yaml.Node) Problem {
+func placeIn(p Problem, rest string, fields []Field, node, shared *yaml.Node) Problem {
 	// The longest leading run of keys that the fields have: "lockout", then "duration" in
 	// "lockout: duration at most 24h".
 	var keys []string
@@ -445,9 +449,15 @@ func placeIn(p Problem, rest string, fields []Field, node *yaml.Node) Problem {
 		return p
 	}
 	// A value past the field's limits, or not among its options.
-	v := node
-	for _, k := range keys {
-		v = mapValue(v, k)
+	walk := func(v *yaml.Node) *yaml.Node {
+		for _, k := range keys {
+			v = mapValue(v, k)
+		}
+		return v
+	}
+	v := walk(node)
+	if v == nil && shared != nil {
+		v = walk(shared) // the realm doesn't set it: the top level's value is the one checked
 	}
 	if v == nil || v.Kind != yaml.ScalarNode {
 		return p

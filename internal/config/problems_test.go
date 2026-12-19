@@ -70,6 +70,16 @@ func TestExplainRealm(t *testing.T) {
 	}
 }
 
+// A realm that takes a setting from the top level: the problem is in that realm, and its
+// code comes from the top level's value.
+func TestExplainShared(t *testing.T) {
+	raw := []byte("data_dir: " + t.TempDir() + "\nlockout: {max_failures: 5, duration: 48h}\nrealms:\n  - id: main\n    issuer: https://id.example.com\n")
+	got := Explain(raw, t.TempDir())
+	if len(got) != 1 || got[0].Realm != "main" || !slices.Equal(got[0].Path, steps("lockout", "duration")) || got[0].Code != ProblemTooLarge || got[0].Limit != "24h" {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestStepJSON(t *testing.T) {
 	b, err := json.Marshal(steps("clients", 2, "client_id"))
 	if err != nil || string(b) != `["clients",2,"client_id"]` {
