@@ -27,6 +27,7 @@ import { link } from "./route";
 import { CodeBlock } from "./pages/opsParts";
 import { formFirst, hasForm, summarize, type SchemaField } from "./settingsForm";
 import { readTree, SettingForm } from "./SettingForm";
+import { WordsProvider } from "./settingsWords";
 import { TestSendButton, testKindOf } from "./TestSend";
 import { CheckStatus, isStale, savable, useLiveCheck } from "./ChangeCheck";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -63,7 +64,7 @@ function useSettingText() {
  * admins, Edit opens it in a side panel that checks the change as it's made.
  */
 export function Settings() {
-  const { t } = useUI();
+  const { t, locale } = useUI();
   const ops = useOps();
   const { session, can } = useConsole();
   usePage({ title: t("admin.nav.settings") });
@@ -71,13 +72,15 @@ export function Settings() {
   // The settings' shapes, for the forms (without them, the editor is the YAML alone).
   const schema = useLoad(() => ops.settingsSchema().catch(() => ({ settings: [] })));
   const shapes = useMemo(() => new Map((schema.data?.settings ?? []).map((f) => [f.name ?? "", f])), [schema.data]);
+  // The fields' words in the page's language (without them, the schema's English).
+  const words = useLoad(() => ops.settingsWords(locale).catch(() => undefined));
   const realm = data?.realm || session.realm;
   const editable = !!data?.editable && can("admin");
   return (
     <>
       <PageHeader title={t("admin.nav.settings")} subtitle={t("admin.ops.set.subtitle")} />
       {data && <EditNote editable={editable} doc={data} realm={realm} body={editable ? "admin.ops.set.editable_body" : undefined} />}
-      {!data ? <Pending err={err} onRetry={reload} /> : <Sections doc={data} editable={editable} reload={reload} shapes={shapes} />}
+      <WordsProvider words={words.data?.words}>{!data ? <Pending err={err} onRetry={reload} /> : <Sections doc={data} editable={editable} reload={reload} shapes={shapes} />}</WordsProvider>
     </>
   );
 }
@@ -392,7 +395,8 @@ function SettingEditor({
   const { t } = useUI();
   const ops = useOps();
   const toast = useToast();
-  const { title, desc } = useSettingText()(st.key);
+  const titleOf = useSettingText();
+  const { title, desc } = titleOf(st.key);
   const target = settingTarget(st, doc.multi);
   const [at, setAt] = useState(target.at);
   const [text, setText] = useState(() => settingText(st, target.at));
@@ -462,7 +466,17 @@ function SettingEditor({
           </div>
         )}
         {mode === "form" && shape ? (
-          <SettingForm key={at} name={st.key} schema={shape} text={text} onText={setText} effective={st.effective} onBroken={setBroken} />
+          <SettingForm
+            key={at}
+            name={st.key}
+            schema={shape}
+            text={text}
+            onText={setText}
+            effective={st.effective}
+            problems={check.result?.problems}
+            settingTitle={(k) => titleOf(k).title}
+            onBroken={setBroken}
+          />
         ) : (
           <Field
             label={t("admin.ops.set.edit_label", { key: st.key })}

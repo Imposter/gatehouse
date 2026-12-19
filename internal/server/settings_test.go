@@ -126,6 +126,18 @@ func TestSettingsEdit(t *testing.T) {
 	if !res.Restart || e.reloads != reloads {
 		t.Errorf("listen: %+v, %d reloads", res, e.reloads-reloads)
 	}
+
+	// A secret can become a reference to the server's environment; another value can't.
+	t.Setenv("GATEHOUSE_TEST_UPSTREAM_SECRET", "from-the-environment")
+	fromEnv := strings.Replace(edited, redactedValue, "${GATEHOUSE_TEST_UPSTREAM_SECRET}", 1)
+	e.mustAdmin(200, "PUT", "/settings", settingChange{Key: "upstreams", At: "top", YAML: fromEnv, Hash: res.Hash}).into(&res)
+	if cfg, err := config.Load(e.configFile); err != nil || cfg.Upstreams[0].ClientSecret != "from-the-environment" {
+		t.Errorf("a secret from the environment: %v", err)
+	}
+	named := strings.Replace(edited, "name: Our IdP", "name: ${GATEHOUSE_TEST_UPSTREAM_NAME}", 1)
+	if st, r := e.admin("PUT", "/settings", settingChange{Key: "upstreams", At: "top", YAML: named, Hash: res.Hash}); st != 409 || r.Error != "config_file" {
+		t.Errorf("a reference in a name: %d %s %s", st, r.Error, r.Description)
+	}
 }
 
 // With a realms list, a setting is the realm's own or every realm's.

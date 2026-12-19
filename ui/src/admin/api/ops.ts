@@ -159,7 +159,37 @@ export interface SettingPreview {
   diff: string;
   /** Why the server wouldn't load the file with the change. */
   problem?: string;
+  /** The same, field by field, where the server can tell. */
+  problems?: ConfigProblem[];
   restart?: boolean;
+}
+
+/** What a problem is, for wording it: the server's message is English. */
+export type ProblemCode = "unknown_field" | "wrong_type" | "not_option" | "too_small" | "too_large" | "invalid";
+
+/** One reason the server wouldn't load the file, at a field. */
+export interface ConfigProblem {
+  /** The realm's id, when the problem is in a realm's entry. */
+  realm?: string;
+  /** Where, from the top of the file (or of the realm's entry): keys and list indexes. */
+  path: (string | number)[];
+  field?: string;
+  line?: number;
+  code: ProblemCode;
+  /** The server's English sentence. */
+  message: string;
+  /** The known field it most likely meant (unknown_field). */
+  suggestion?: string;
+  /** The kind of value it wants (wrong_type). */
+  want?: string;
+  /** The limit it passed (too_small, too_large). */
+  limit?: string;
+}
+
+/** The config fields' words in one language: catalog key to text. */
+export interface SettingsWords {
+  locale: string;
+  words: Record<string, string>;
 }
 
 export interface SettingSaved {
@@ -237,6 +267,8 @@ export function opsApi(csrf: string) {
     settings: () => call<SettingsDoc>("GET", `${base}/settings`),
     /** Each setting's shape, from the config types: what its form is made from. */
     settingsSchema: () => call<SettingsSchema>("GET", `${base}/settings/schema`),
+    /** The fields' and options' words in a language (the page's when none is given). */
+    settingsWords: (locale?: string) => call<SettingsWords>("GET", `${base}/settings/words${q({ locale })}`),
     features: () => call<FeaturesDoc>("GET", `${base}/features`),
     previewSetting: (c: SettingChange) => call<SettingPreview>("POST", `${base}/settings/preview`, c),
     saveSetting: (c: SettingChange) => call<SettingSaved>("PUT", `${base}/settings`, c),

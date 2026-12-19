@@ -546,14 +546,26 @@ what goes under the key (only that), and for a setting a realm may set on its ow
 whether the change is the realm's or every realm's. A setting is edited as a **form** made
 from its type (switches, numbers, durations, choices of the values the code accepts, lists
 of values, nested sections), or as its **YAML**; the form opens first when it can show the
-whole setting. The form shows the fields set in the file, and **Add a field** adds another,
-starting from what the realm uses now (a section starts empty), so saving doesn't write every
-default into the file; removing every field takes the setting out of the file. Lists of
-sections (`upstreams`, `webhooks`, ...) and mappings are YAML inside the form, and YAML the
-form can't read (anchors, tags, text over several lines) is edited as YAML. Each change is checked as it's
+whole setting. The form shows every field the setting has, each with its name and a line on
+what it does (from the [field catalogue](development.md#configuration-fields), in the page's
+language), its key in the file, and under it what applies when it's left out, its limits
+and unit, the setting it needs and a link to its documentation. Fields most setups leave
+alone fold under **Advanced** (open when one of them is set). A field the file sets is
+marked **Changed** when it differs from the default, and **Reset** takes it out of the
+file again, so saving writes only what you set; resetting every field takes the setting out
+of the file. A fixed set of values shows as cards, each saying what it does. A secret is
+one control for its three forms: the value in the file (never shown; set it with
+`gatehouse config set-secret`), an environment variable (`${NAME}`), or a file on the
+server (its `_file` field). Lists of sections (`upstreams`, `webhooks`, ...) show as cards,
+one per item, opened to edit its fields; **Add** starts one from the list's presets or
+kinds (GitHub, GitLab, OpenID Connect, SAML, ...) or empty. Mappings, and YAML the
+form can't read (anchors, tags, text over several lines), are edited as YAML. Each change is checked as it's
 made: the panel says whether the server would load the file with it (and why not, if it
 wouldn't), with the change to the file as a diff under **Show the change to the config
-file**; **Save** writes it once the check passes.
+file**; **Save** writes it once the check passes. When the server wouldn't load it, each
+problem is shown under its field, in the page's language: an unknown key (with the field it
+most likely meant), a value of the wrong kind, a value outside the field's options or
+limits; other problems keep the server's English sentence.
 Only what changed is written: the rest of the file, its comments, spacing and quotes stay
 as they were. A backup is kept beside it, and the change is applied at once, except for
 `listen`, `data_dir`, `database`, `secret_key_file`, `metrics` and `telemetry`, which
@@ -566,8 +578,8 @@ it took the message, or why it didn't. The same is `gatehouse mail test ADDRESS`
 `gatehouse sms test NUMBER`, which send from the CLI with the config file's settings.
 
 Secrets are shown as `[redacted]`, and left as they are when they stay so; a new one isn't
-typed into the page but put in a file (`client_secret_file`) or set with `gatehouse config
-set-secret`. A value written as an environment variable reference stays a reference.
+typed into the page but put in a file (`client_secret_file`), read from the environment
+(`${NAME}`) or set with `gatehouse config set-secret`. A value written as an environment variable reference stays a reference.
 Settings shared through YAML anchors, and `clients`, `resources` and `roles` (on their own
 pages), aren't changed here. Two admins changing the file at once can't overwrite each
 other: a change made against a file that has changed since is refused (`stale`), and the page
