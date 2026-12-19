@@ -104,6 +104,9 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			s.log.Warn("refused client metadata document", "client_id", id, "reason", "id_token_signed_response_alg is not enabled: "+doc.IDTokenAlg)
 			return nil, errUnknownClient
 		}
+		if len(doc.IgnoredGrantTypes) > 0 {
+			s.log.Debug("client metadata document lists unsupported grant types; ignored", "client_id", truncate(id, 256), "grant_types", doc.IgnoredGrantTypes)
+		}
 		return &client{ID: id, Name: doc.ClientName, Kind: kindCIMD, Host: doc.Host, RedirectURIs: doc.RedirectURIs, Theme: s.cfg().CIMD.Theme, SigningAlg: doc.IDTokenAlg,
 			GrantTypes: defaultGrants, AuthMethods: []string{doc.AuthMethod}, JWKS: doc.JWKS, JWKSURI: doc.JWKSURI, public: doc.AuthMethod == config.AuthNone,
 			BackchannelLogoutURI: doc.BackchannelLogoutURI, BackchannelLogoutSessionRequired: doc.BackchannelLogoutSessionRequired}, nil

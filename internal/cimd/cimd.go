@@ -59,6 +59,10 @@ type Document struct {
 	// host (OpenID Connect Back-Channel Logout 1.0 §2.2).
 	BackchannelLogoutURI             string `json:"-"`
 	BackchannelLogoutSessionRequired bool   `json:"-"`
+	// IgnoredGrantTypes are grant types the document lists that Gatehouse doesn't support
+	// (Claude's lists jwt-bearer). They're dropped, not refused: the client only ever gets
+	// authorization_code and refresh_token, so listing more grants it nothing.
+	IgnoredGrantTypes []string `json:"ignored_grant_types,omitempty"`
 }
 
 // Cache stores fetched documents (the database, in production).
@@ -455,7 +459,7 @@ func (f *Fetcher) validate(clientID, host string, raw []byte) (*Document, error)
 		}
 		for _, g := range gt.value {
 			if g != "authorization_code" && g != "refresh_token" {
-				return nil, refuse("unsupported grant type %v", g)
+				out.IgnoredGrantTypes = append(out.IgnoredGrantTypes, truncateGrant(g))
 			}
 		}
 	}
@@ -545,4 +549,12 @@ func documentKeys(doc *published, host string, out *Document) error {
 type inflight struct {
 	mu      sync.Mutex
 	waiters int // guarded by Fetcher.mu
+}
+
+// truncateGrant keeps an ignored grant type short enough to log.
+func truncateGrant(g string) string {
+	if len(g) > 128 {
+		return g[:128]
+	}
+	return g
 }
