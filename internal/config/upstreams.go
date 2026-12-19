@@ -12,51 +12,93 @@ import (
 // (type oidc, the default), or a plain OAuth 2.0 provider with a user info API (type
 // oauth2), such as GitHub. A preset fills in a well-known provider's settings.
 type Upstream struct {
-	ID               string   `yaml:"id"`
-	Name             string   `yaml:"name"`
-	Type             string   `yaml:"type"`   // oidc (default) | oauth2 | saml
-	Preset           string   `yaml:"preset"` // github | gitlab | discord | facebook | x
-	Issuer           string   `yaml:"issuer"` // oidc
-	ClientID         string   `yaml:"client_id"`
-	ClientSecret     string   `yaml:"client_secret"`
-	ClientSecretFile string   `yaml:"client_secret_file"`
-	Scopes           []string `yaml:"scopes"`
+	// Upstream ID: A short name for the provider, used in its redirect URI
+	// (`<issuer>/callback/<id>`) and in `<id>:<sub>` subjects. Lowercase letters, digits,
+	// - and _; local, passkey and unlinked are reserved.
+	ID string `yaml:"id" example:"google" docs:"configuration.md#upstreams"`
+	// Display name: What the sign-in page's button and the account page call the provider.
+	// Empty means the preset's name, or else the ID.
+	Name string `yaml:"name" example:"Google"`
+	// Provider type: How Gatehouse talks to the provider: oidc (an OpenID Connect issuer),
+	// oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity
+	// provider). A preset sets it.
+	Type string `yaml:"type" default:"oidc"`
+	// Preset: A well-known provider whose settings to fill in: github, gitlab, discord,
+	// facebook or x. Anything you set yourself overrides the preset's value.
+	Preset string `yaml:"preset" docs:"configuration.md#plain-oauth-20-providers-and-presets"`
+	// Issuer URL: The OpenID Connect issuer, whose discovery document gives the endpoints.
+	// Only for type oidc, which needs it.
+	Issuer string `yaml:"issuer" example:"https://accounts.google.com"`
+	// Client ID: The client ID Gatehouse was given when it was registered at the provider.
+	// Required, except for type saml.
+	ClientID string `yaml:"client_id"`
+	// Client secret: The client secret from the provider. Not for type saml, nor with
+	// token_endpoint_auth_method none.
+	ClientSecret string `yaml:"client_secret" file:"client_secret_file"`
+	// Client secret file: A file holding the client secret, in place of client_secret.
+	// Relative paths are from the config file's directory.
+	ClientSecretFile string `yaml:"client_secret_file" example:"/run/secrets/google-client-secret"`
+	// Scopes: The scopes to ask the provider for. Empty means openid, email and profile for
+	// type oidc, or the preset's scopes.
+	Scopes []string `yaml:"scopes"`
 
 	// The rest is for type oauth2, which has no discovery and no ID token: Gatehouse
 	// reads who signed in from the user info endpoint, with the access token.
-	AuthorizationEndpoint string `yaml:"authorization_endpoint"`
-	TokenEndpoint         string `yaml:"token_endpoint"`
-	UserinfoEndpoint      string `yaml:"userinfo_endpoint"`
-	// EmailsEndpoint lists the user's addresses the way GitHub's /user/emails does (a JSON
-	// array of {email, primary, verified}). When set, the email comes only from it: the
-	// primary address, and only if it is verified.
-	EmailsEndpoint string `yaml:"emails_endpoint"`
-	// TokenEndpointAuthMethod: client_secret_basic (default), client_secret_post, or none
-	// (a public client: PKCE only, no secret).
-	TokenEndpointAuthMethod string `yaml:"token_endpoint_auth_method"`
-	PKCE                    *bool  `yaml:"pkce"` // default true (S256)
-	// Claims says which user info fields hold the profile.
-	Claims UpstreamClaims `yaml:"claims"`
-	// TrustEmail counts the mapped email as verified when the provider has no field that
-	// says so (claims.email_verified unset). Only for providers that only return addresses
-	// they have confirmed: an unverified address taken as verified lets whoever controls it
-	// at the provider claim it here.
-	TrustEmail bool `yaml:"trust_email"`
-	// SAML holds the settings of type saml: an external SAML 2.0 identity provider.
-	SAML *UpstreamSAML `yaml:"saml"`
+
+	// Authorization endpoint: The provider's authorization URL, where users are sent to
+	// sign in. Only for type oauth2, which needs it (or a preset).
+	AuthorizationEndpoint string `yaml:"authorization_endpoint" example:"https://oauth.example.com/authorize" advanced:"true"`
+	// Token endpoint: The provider's token URL, where Gatehouse exchanges the code for an
+	// access token. Only for type oauth2, which needs it (or a preset).
+	TokenEndpoint string `yaml:"token_endpoint" example:"https://oauth.example.com/token" advanced:"true"`
+	// User info endpoint: The provider's API URL that says who signed in, read with the
+	// access token. Only for type oauth2, which needs it (or a preset).
+	UserinfoEndpoint string `yaml:"userinfo_endpoint" example:"https://api.example.com/user" advanced:"true"`
+	// Emails endpoint: An API URL that lists the user's addresses the way GitHub's
+	// /user/emails does. When set, the email is the primary address from it, and only if it
+	// is verified.
+	//
+	// The response is a JSON array of {email, primary, verified}.
+	EmailsEndpoint string `yaml:"emails_endpoint" example:"https://api.example.com/user/emails" advanced:"true"`
+	// Token endpoint authentication: How Gatehouse authenticates at the token endpoint:
+	// client_secret_basic, client_secret_post, or none (a public client: PKCE only, no
+	// secret). Only for type oauth2.
+	TokenEndpointAuthMethod string `yaml:"token_endpoint_auth_method" default:"client_secret_basic" advanced:"true"`
+	// PKCE: Sends a PKCE (S256) challenge with each sign-in. Turn it off only for an oauth2
+	// provider that refuses it; OIDC upstreams always use it.
+	PKCE *bool `yaml:"pkce" default:"true" advanced:"true"`
+	// Profile fields: Which fields of the user info response hold the account ID and the
+	// profile. Only for type oauth2.
+	Claims UpstreamClaims `yaml:"claims" docs:"configuration.md#plain-oauth-20-providers-and-presets"`
+	// Trust email: Counts the mapped email as verified when the provider has no field that
+	// says so. Only for providers that return confirmed addresses alone: otherwise whoever
+	// holds an unverified address there could claim it here.
+	TrustEmail bool `yaml:"trust_email" advanced:"true"`
+	// SAML settings: The settings of a type saml upstream, an external SAML 2.0 identity
+	// provider.
+	SAML *UpstreamSAML `yaml:"saml" docs:"configuration.md#saml-identity-providers"`
 }
 
 // UpstreamClaims maps user info fields to the profile, for type oauth2. Each is a field name,
 // or a dotted path into nested objects ("data.id", "picture.data.url").
 type UpstreamClaims struct {
-	// Subject is the provider's stable, never reassigned ID for the account (a number or an
-	// opaque string): never an email or a username, which can change hands.
-	Subject           string `yaml:"sub"`
-	Email             string `yaml:"email"`
-	EmailVerified     string `yaml:"email_verified"` // a boolean (or "true") field
-	Name              string `yaml:"name"`
-	Picture           string `yaml:"picture"`
-	PreferredUsername string `yaml:"preferred_username"` // also the name when name is empty
+	// Account ID field: The field with the provider's stable, never reassigned ID for the
+	// account (a number or an opaque string). Never an email or a username, which can
+	// change hands. Required for type oauth2.
+	Subject string `yaml:"sub" example:"id"`
+	// Email field: The field with the user's email address. Empty means the provider gives
+	// none (or emails_endpoint does).
+	Email string `yaml:"email" example:"email"`
+	// Email verified field: A true/false field that says whether the email is verified.
+	// Empty means the email counts as unverified and is dropped, unless trust_email is set.
+	EmailVerified string `yaml:"email_verified" example:"verified"`
+	// Name field: The field with the user's display name.
+	Name string `yaml:"name" example:"name"`
+	// Picture field: The field with the URL of the user's profile picture.
+	Picture string `yaml:"picture" example:"avatar_url"`
+	// Username field: The field with the user's username, also used as the name when the
+	// name field is empty.
+	PreferredUsername string `yaml:"preferred_username" example:"login"`
 }
 
 const (

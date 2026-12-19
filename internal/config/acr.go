@@ -16,17 +16,18 @@ import (
 // short of a level asked for is stepped up: the user is asked for a second factor only,
 // without signing in again from the start.
 type ACR struct {
-	// Levels, weakest first. A level is reached when the sign-in's amr has every method
-	// in its amr list (an empty list: every sign-in), or a stronger level is reached.
-	Levels []ACRLevel `yaml:"levels"`
+	// ACR levels: The levels of assurance, weakest first; tokens carry the strongest one the
+	// sign-in reached as acr. Empty turns ACR levels and step-up off.
+	Levels []ACRLevel `yaml:"levels" docs:"configuration.md#acr-levels-and-step-up"`
 }
 
 // ACRLevel is one level.
 type ACRLevel struct {
-	// Value is the acr value ("urn:example:acr:mfa", "2", ...).
-	Value string `yaml:"value"`
-	// AMR lists the methods the sign-in must have used (RFC 8176 values Gatehouse records:
-	// pwd, otp, hwk, user, mfa, sms, email, fed).
+	// ACR value: The value tokens carry and apps ask for, such as a URN or a number.
+	// Printable ASCII without spaces, up to 128 characters, each listed once.
+	Value string `yaml:"value" example:"urn:example:acr:mfa"`
+	// Required methods: The methods the sign-in must have used to reach the level: pwd,
+	// otp, hwk, user, mfa, sms, email or fed (RFC 8176). Empty means every sign-in reaches it.
 	AMR []string `yaml:"amr"`
 }
 

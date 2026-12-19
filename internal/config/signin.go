@@ -8,16 +8,18 @@ import (
 // EmailCode is passwordless sign-in with a one-time code sent by email (local.email_code):
 // the user enters their address, gets a code, and types it on the page that asked for it.
 type EmailCode struct {
-	Enabled bool `yaml:"enabled"`
-	// TTL is how long a code works. Default 10m, between 1m and 1h.
-	TTL Duration `yaml:"ttl"`
-	// Length is the number of digits. Default 6, between 6 and 8.
-	Length int `yaml:"length"`
-	// SecondFactor also offers an emailed code as the second step after a password, and
-	// counts it toward a second factor required by policy or an ACR level. A mailbox is
-	// usually what resets the password too, so it is a weaker second factor than an
-	// authenticator app or a passkey (see docs/security.md). Default false.
-	SecondFactor bool `yaml:"second_factor"`
+	// Email code sign-in: Adds "Email me a code" to the sign-in page: people sign in with a
+	// one-time code sent to their address. Needs local accounts and email (SMTP, SendGrid or
+	// Twilio Email).
+	Enabled bool `yaml:"enabled" docs:"configuration.md#local-accounts"`
+	// Code lifetime: How long an emailed code works.
+	TTL Duration `yaml:"ttl" default:"10m" min:"1m" max:"1h" advanced:"true"`
+	// Code length: How many digits an emailed code has.
+	Length int `yaml:"length" default:"6" min:"6" max:"8" unit:"digits" advanced:"true"`
+	// Email code as second factor: Also offers an emailed code as the second step after a
+	// password, counting toward a second factor that policy or an ACR level requires. It is
+	// weaker than an authenticator app or a passkey: a mailbox usually resets the password too.
+	SecondFactor bool `yaml:"second_factor" docs:"security.md"`
 }
 
 // MagicLink is passwordless sign-in with a link sent by email (local.magic_link). The link
@@ -25,9 +27,12 @@ type EmailCode struct {
 // and the page says to open it there or type the email's code there instead. (The email
 // always has the code too, so magic_link alone still offers it as the fallback.)
 type MagicLink struct {
-	Enabled bool `yaml:"enabled"`
-	// TTL is how long a link works. Default 15m, between 1m and 1h.
-	TTL Duration `yaml:"ttl"`
+	// Magic link sign-in: Puts a sign-in link in the sign-in email, which works only in the
+	// browser that asked for it. Needs local accounts and email (SMTP, SendGrid or Twilio
+	// Email).
+	Enabled bool `yaml:"enabled" docs:"configuration.md#local-accounts"`
+	// Link lifetime: How long an emailed sign-in link works.
+	TTL Duration `yaml:"ttl" default:"15m" min:"1m" max:"1h" advanced:"true"`
 }
 
 // EmailSignIn reports whether people can sign in with an emailed code or link.
