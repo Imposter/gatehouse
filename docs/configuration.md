@@ -742,6 +742,9 @@ a worker in every running instance sends what is queued. So:
 - **Messages are encrypted** with `secret.key` while they wait, because they hold working
   links. Every instance needs the same `secret.key`, or it gives up the others' mail.
 - **The CLI's `users invite` queues the invitation** for the running server to send.
+- **A test message doesn't wait in the outbox**: `gatehouse mail test ADDRESS`, and **Send a
+  test** on the console's Settings page, send now and show the provider's answer
+  (`gatehouse sms test NUMBER` does the same for [text messages](#sms)).
 - **With [realms](#realms)**, each realm's mail is sent with that realm's `smtp` or
   `sendgrid` settings,
   and one realm's queue never holds up another's.
