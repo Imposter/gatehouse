@@ -46,6 +46,13 @@ func TestCatalogUpToDate(t *testing.T) {
 	if !bytes.Equal(want, config.CatalogJSON()) {
 		t.Fatal("internal/config/catalog.json is out of date: run go generate ./internal/config")
 	}
+	en, err := EncodeMessages(Messages(cat))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(configDir, LocaleDir, "en.json")); err != nil || !bytes.Equal(got, en) {
+		t.Fatal("ui/locales/config/en.json is out of date: run go generate ./internal/config")
+	}
 }
 
 // The catalogue has a field for each of the schema's, and no other.

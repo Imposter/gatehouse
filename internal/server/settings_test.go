@@ -1,13 +1,16 @@
 package server
 
 import (
+	"maps"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/i18n"
 	"gopkg.in/yaml.v3"
 )
 
@@ -233,6 +236,27 @@ func TestSettingsSchema(t *testing.T) {
 		}
 		if f.Name == "duration" && (f.Default != "15m" || f.Max != "24h") {
 			t.Errorf("lockout.duration: default %q, max %q", f.Default, f.Max)
+		}
+	}
+}
+
+// The config fields' words come in the asked language, matched to the offered ones, and
+// in the default language when none is asked for or it isn't offered.
+func TestSettingsWords(t *testing.T) {
+	e := newEnv(t, "i18n: {default_locale: de, locales: [en, de, ja]}\n")
+	for _, c := range []struct{ ask, want string }{
+		{"", "de"}, {"ja", "ja"}, {"en-GB", "en"}, {"fr", "de"}, {"not a tag", "de"},
+	} {
+		var out settingsWords
+		e.mustAdmin(200, "GET", "/settings/words?locale="+url.QueryEscape(c.ask), nil).into(&out)
+		if out.Locale != c.want {
+			t.Errorf("locale %q: got %q, want %q", c.ask, out.Locale, c.want)
+		}
+		if !maps.Equal(out.Words, i18n.ConfigWords(c.want)) {
+			t.Errorf("locale %q: words differ from the %s catalog", c.ask, c.want)
+		}
+		if out.Words["field.lockout.label"] == "" {
+			t.Errorf("locale %q: no label for lockout", c.ask)
 		}
 	}
 }
