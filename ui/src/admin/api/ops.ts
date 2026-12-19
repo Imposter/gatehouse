@@ -231,6 +231,8 @@ export function opsApi(csrf: string) {
       call<{ deliveries: Delivery[] }>("GET", `${base}/webhooks/${e(id)}/deliveries${q({ status, limit, payload: "true" })}`),
     redeliver: (id: string, delivery: number) => call<void>("POST", `${base}/webhooks/${e(id)}/deliveries/${delivery}/redeliver`, {}),
     testWebhook: (id: string) => call<{ msg_id: string }>("POST", `${base}/webhooks/${e(id)}/test`, {}),
+    /** Sends a test email or text message now; a provider's refusal is in failure. */
+    testSend: (kind: TestKind, to: string) => call<TestSendResult>("POST", `${base}/${kind}/test`, { to }),
 
     settings: () => call<SettingsDoc>("GET", `${base}/settings`),
     /** Each setting's shape, from the config types: what its form is made from. */
@@ -239,6 +241,15 @@ export function opsApi(csrf: string) {
     previewSetting: (c: SettingChange) => call<SettingPreview>("POST", `${base}/settings/preview`, c),
     saveSetting: (c: SettingChange) => call<SettingSaved>("PUT", `${base}/settings`, c),
   };
+}
+
+/** What a test message goes through: email or text messages. */
+export type TestKind = "mail" | "sms";
+
+/** A test send: the provider it went through, and its answer if it refused. */
+export interface TestSendResult {
+  provider: string;
+  failure?: string;
 }
 
 export type OpsApi = ReturnType<typeof opsApi>;

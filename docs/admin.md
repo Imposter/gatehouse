@@ -43,6 +43,8 @@ gatehouse webhooks deliveries ID [--status pending|delivered|failed] [--limit N]
 gatehouse webhooks redeliver ID DELIVERY   send a delivery again (same webhook-id)
 gatehouse webhooks test ID         queue a webhook.test message
 gatehouse webhooks secret          generate a webhook signing secret (whsec_...)
+gatehouse mail test ADDRESS        send a test email now, through the realm's provider
+gatehouse sms test NUMBER          send a test text message now (E.164, an allowed prefix)
 gatehouse clients list             every client: the config file's and the database's
 gatehouse clients show ID | delete ID
 gatehouse clients create FILE | update ID FILE    FILE: a JSON definition, or - for stdin
@@ -122,6 +124,8 @@ of two ways, and the same handlers serve both:
 | `GET /admin/api/v1/webhooks/{id}/deliveries?status=&limit=&payload=true` | V | The delivery log, newest first (up to 1000, default 100): `id`, `msg_id`, `event_type`, `status` (`pending`, `delivered`, `failed`), `attempts`, `last_status`, `last_error`, `next_at`, `delivered_at`, and with `payload=true` the body sent. |
 | `POST /admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver` | O | Send a delivery again now, with the same `webhook-id`, retried for the webhook's `retry_for`. `204`. |
 | `POST /admin/api/v1/webhooks/{id}/test` | O | Queue a `webhook.test` message. `202 {"msg_id"}`. |
+| `POST /admin/api/v1/mail/test` | A | `{"to"}`: send a test email to that address now, through the realm's provider (not the mail outbox). `200 {"provider", "failure"}`: `failure` is the provider's answer when it refused the message. `400 bad_recipient`, `409 not_configured` (no email), `429 rate_limited` (10 an hour and 50 a day per realm). Audited as `mail_test_sent` or `mail_test_failed` (with the reason). |
+| `POST /admin/api/v1/sms/test` | A | The same for a text message, to an E.164 number under `sms.allowed_prefixes`; it also counts towards the number's limits and the realm's `daily_cap`. Twilio Verify sends its own message, with a code. Audited as `sms_test_sent` or `sms_test_failed`, the number masked. |
 | `GET /admin/api/v1/saml` | V | The realm's [SAML](saml.md) identity provider (`enabled`, `entity_id`, `metadata_url`) and `service_providers` (`entity_id`, `name`, `acs_urls`, `metadata`, `name_id_format`, `attributes` and the signing, encryption and IdP-initiated options). Read-only. |
 
 Errors are JSON `{"error", "error_description"}`: `400` for a bad value (`invalid_name`,
@@ -548,6 +552,11 @@ as they were. A backup is kept beside it, and the change is applied at once, exc
 `listen`, `data_dir`, `database`, `secret_key_file`, `metrics` and `telemetry`, which
 wait for a restart ([reloading](configuration.md#reloading)). Saving needs a recent
 sign-in, like the other **fresh** changes.
+
+**Send a test**, on `smtp`, `sendgrid`, `twilio_email` and `sms` once they are set (admins),
+sends a message now to an address or number you type, and shows the provider's answer: that
+it took the message, or why it didn't. The same is `gatehouse mail test ADDRESS` and
+`gatehouse sms test NUMBER`, which send from the CLI with the config file's settings.
 
 Secrets are shown as `[redacted]`, and left as they are when they stay so; a new one isn't
 typed into the page but put in a file (`client_secret_file`) or set with `gatehouse config
