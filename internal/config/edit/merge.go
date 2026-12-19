@@ -15,10 +15,6 @@ import (
 // it word for word (it is the file's own, shown back). A YAML alias in the file is
 // accepted where src leaves it as it is; changing it is refused (ErrAlias).
 func (d *Doc) Merge(path, src string) error {
-	steps, err := parsePath(path)
-	if err != nil {
-		return err
-	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -26,6 +22,26 @@ func (d *Doc) Merge(path, src string) error {
 	var nn *yaml.Node
 	if len(doc.Content) > 0 && !(doc.Content[0].Kind == yaml.ScalarNode && doc.Content[0].Tag == "!!null") {
 		nn = doc.Content[0]
+	}
+	return d.merge(path, nn, nil)
+}
+
+// MergeValue is Merge with the new value as a Go value (a struct with yaml tags, a node,
+// a map...), for an edit made from what the server loaded rather than from the file's text.
+// Where the file has a ${NAME} reference and value has what it expands to (by expand) or the
+// reference itself, the reference stays: the edit leaves that part as it is.
+func (d *Doc) MergeValue(path string, value any, expand func(string) string) error {
+	var nn yaml.Node
+	if err := nn.Encode(value); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return d.merge(path, &nn, expand)
+}
+
+func (d *Doc) merge(path string, nn *yaml.Node, expand func(string) string) error {
+	steps, err := parsePath(path)
+	if err != nil {
+		return err
 	}
 	old, _, _, err := d.find(steps, false)
 	switch {
@@ -43,6 +59,9 @@ func (d *Doc) Merge(path, src string) error {
 	refs := map[string]bool{}
 	if old != nil {
 		envRefs(old, refs)
+		if expand != nil {
+			nn = keepRefs(old, nn, expand)
+		}
 	}
 	if bad := newRef(nn, refs); bad != "" {
 		return fmt.Errorf("%s: %q: %w", path, bad, ErrEnvReference)
@@ -138,6 +157,30 @@ func envRefs(n *yaml.Node, into map[string]bool) {
 	for _, c := range n.Content {
 		envRefs(c, into)
 	}
+}
+
+// keepRefs is nn with the scalars that are, where old has a ${...} reference in the same
+// place, that reference expanded (or the reference itself) put back as old has them.
+func keepRefs(old, nn *yaml.Node, expand func(string) string) *yaml.Node {
+	switch {
+	case old.Kind == yaml.ScalarNode && nn.Kind == yaml.ScalarNode && strings.Contains(old.Value, "${"):
+		if nn.Value == old.Value || nn.Value == expand(old.Value) {
+			return old
+		}
+	case old.Kind == yaml.MappingNode && nn.Kind == yaml.MappingNode:
+		for i := 0; i+1 < len(nn.Content); i += 2 {
+			if j := mapKey(old, nn.Content[i].Value); j >= 0 {
+				nn.Content[i+1] = keepRefs(old.Content[j+1], nn.Content[i+1], expand)
+			}
+		}
+	case old.Kind == yaml.SequenceNode && nn.Kind == yaml.SequenceNode:
+		for i := range nn.Content {
+			if i < len(old.Content) {
+				nn.Content[i] = keepRefs(old.Content[i], nn.Content[i], expand)
+			}
+		}
+	}
+	return nn
 }
 
 // newRef is a scalar of n with a ${...} that isn't one of allowed ("" if none).
