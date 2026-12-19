@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  catalogKey,
   controlOf,
+  isUnset,
+  problemKey,
+  shortDuration,
   fits,
   formFirst,
   getAt,
@@ -168,14 +172,38 @@ const local: SchemaField = {
 test("controlOf, hasForm and formFirst from the schema", () => {
   assert.equal(controlOf({ kind: "duration" }), "scalar");
   assert.equal(controlOf({ kind: "list", item: { kind: "string" } }), "scalars");
-  assert.equal(controlOf({ kind: "list", item: { kind: "object", fields: [] } }), "yaml");
+  // A list of objects is cards, one per item.
+  assert.equal(controlOf({ kind: "list", item: { kind: "object", fields: [] } }), "items");
   assert.equal(controlOf({ kind: "map", value: { kind: "string" } }), "yaml");
   assert.equal(controlOf(local), "object");
   assert.ok(formFirst(local));
   assert.ok(formFirst({ kind: "string" }));
   assert.ok(formFirst({ kind: "object", fields: [{ name: "providers", kind: "list", item: { kind: "object", fields: [] } }] }));
   assert.ok(!formFirst({ kind: "object", fields: [{ name: "jwks", kind: "any" }] }));
-  assert.ok(!formFirst({ kind: "list", item: { kind: "object", fields: [] } }));
+  assert.ok(formFirst({ kind: "list", item: { kind: "object", fields: [] } }));
+  assert.ok(!formFirst({ kind: "list", item: { kind: "object", fields: [{ name: "x", kind: "any" }] } }));
+});
+
+test("fits a list of objects, and what's left out", () => {
+  const ups: SchemaField = { kind: "list", item: { kind: "object", fields: [{ name: "id", kind: "string" }] } };
+  assert.ok(fits(ups, parseYamlTree("- id: a\n- id: b\n")));
+  assert.ok(!fits(ups, parseYamlTree("- a\n")));
+  assert.ok(isUnset(undefined));
+  assert.ok(isUnset({ t: "scalar", raw: "~" }));
+  assert.ok(!isUnset({ t: "scalar", raw: "false" }));
+});
+
+test("shortDuration writes Go's durations as people do", () => {
+  for (const [go, short] of [["15m0s", "15m"], ["1h0m0s", "1h"], ["1h30m0s", "1h30m"], ["1m30s", "1m30s"], ["30s", "30s"], ["0", "0"], ["720h0m0s", "720h"]]) {
+    assert.equal(shortDuration(go), short, go);
+  }
+});
+
+test("catalogue and problem keys", () => {
+  assert.equal(catalogKey("upstreams.[]", "client_id"), "upstreams.[].client_id");
+  assert.equal(catalogKey("", "lockout"), "lockout");
+  assert.equal(problemKey(["upstreams", 0, "client_id"]), problemKey(["upstreams", "0", "client_id"]));
+  assert.notEqual(problemKey(["a", "b"]), problemKey(["a.b"]));
 });
 
 test("fits: a value of another shape shows as YAML", () => {

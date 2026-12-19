@@ -410,7 +410,9 @@ func (s *Server) planSetting(c settingChange) (*edit.Doc, []byte, string, error)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if err := d.Merge(path, src); err != nil {
+	// A secret may become a reference to the environment: the server reads it there.
+	secretRef := func(key, _ string) bool { return isSecretKey(key) }
+	if err := d.MergeRefs(path, src, secretRef); err != nil {
 		for _, e := range []error{edit.ErrEnvReference, edit.ErrAlias, edit.ErrFromEnvironment, edit.ErrFromFile} {
 			if errors.Is(err, e) {
 				return nil, nil, "", refused(http.StatusConflict, "config_file", err.Error())

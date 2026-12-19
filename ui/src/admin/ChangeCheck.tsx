@@ -6,6 +6,7 @@ import { diffLineKind } from "./opsMath";
 import { CodeBlock } from "./pages/opsParts";
 import { errorCode } from "../ui";
 import { cn } from "@/lib/utils";
+import { problemPath, problemText } from "./settingsWords";
 
 // A change to the config file, checked as it's made: the server's preview (the file's diff,
 // and whether it would load the file) for the latest text, a moment after the last keystroke,
@@ -98,7 +99,24 @@ export function CheckStatus({ check, quiet, openDiff }: { check: LiveCheck; quie
             <Icon name="alert" size={16} />
             {t("admin.ops.set.problem")}
           </p>
-          <p className="m-0 font-mono text-xs break-words whitespace-pre-wrap">{r.problem}</p>
+          {r.problems?.length ? (
+            <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[0.8125rem]">
+              {r.problems.map((p, i) => (
+                <li key={i}>
+                  {p.path.length > 0 && (
+                    <code className="font-mono text-xs" dir="ltr">
+                      {problemPath(p)}
+                    </code>
+                  )}
+                  {p.path.length > 0 && " "}
+                  {problemText(t, p)}
+                  {p.realm && <span className="opacity-80"> · {t("admin.ops.set.problem.realm", { realm: p.realm })}</span>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="m-0 font-mono text-xs break-words whitespace-pre-wrap">{r.problem}</p>
+          )}
         </div>
       ) : r.restart ? (
         <p className="m-0 flex items-center gap-2 rounded-md bg-warning px-3 py-2 text-[0.8125rem] text-warning-foreground">
