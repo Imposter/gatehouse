@@ -254,8 +254,43 @@ func Encode(cat config.CatalogFile) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Write makes the catalogue from dir's Go files and writes dir/catalog.json. It fails,
-// writing nothing, when a field can't be described.
+// Messages are the catalogue's English words as the UI's config field catalog holds them
+// (ui/locales/config/en.json): "field.<path>.label" and ".help" for each field, and
+// "option.<path>.<value>.label" and ".help" for each value of a field with a fixed set.
+func Messages(cat config.CatalogFile) map[string]string {
+	out := map[string]string{}
+	for path, d := range cat.Fields {
+		out["field."+path+".label"] = d.Label
+		out["field."+path+".help"] = d.Help
+	}
+	for path, opts := range config.Options() {
+		for _, o := range opts {
+			out["option."+path+"."+o.Value+".label"] = o.Label
+			if o.Help != "" {
+				out["option."+path+"."+o.Value+".help"] = o.Help
+			}
+		}
+	}
+	return out
+}
+
+// LocaleDir is the UI's config field catalogs' directory, from the config package's.
+const LocaleDir = "../../ui/locales/config"
+
+// EncodeMessages is a catalog file's JSON: keys sorted, two-space indent, a final newline.
+func EncodeMessages[T any](m map[string]T) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(m); err != nil { // encoding/json sorts a map's keys
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+// Write makes the catalogue from dir's Go files and writes dir/catalog.json and the UI's
+// English config field catalog. It fails, writing nothing, when a field can't be described.
 func Write(dir string) error {
 	cat, problems, err := Build(dir)
 	if err != nil {
@@ -268,5 +303,12 @@ func Write(dir string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "catalog.json"), b, 0o644)
+	en, err := EncodeMessages(Messages(cat))
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "catalog.json"), b, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, LocaleDir, "en.json"), en, 0o644)
 }

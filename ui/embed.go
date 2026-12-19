@@ -34,3 +34,20 @@ func Locales() fs.FS {
 	}
 	return sub
 }
+
+// The config field catalogs, one JSON file per locale (locales/config/<tag>.json): the
+// words for each field of the config file, which only the admin console loads. en.json is
+// made by `go generate ./internal/config` from the config types' comments; each other file
+// holds, for each key, its text and the English it translates ({"text", "source"}).
+//
+//go:embed locales/config/*.json
+var configLocales embed.FS
+
+// ConfigLocales returns the config field catalogs: <tag>.json files.
+func ConfigLocales() fs.FS {
+	sub, err := fs.Sub(configLocales, "locales/config")
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}

@@ -23,7 +23,7 @@ type Console struct {
 	// Require a second factor: Admits only console sessions signed in with a second factor
 	// or a passkey.
 	RequireMFA *bool `yaml:"require_mfa" default:"true"`
-	// Reauthentication window: How recent a sign-in the console's sensitive changes need.
+	// Re-authentication window: How recent a sign-in the console's sensitive changes need.
 	// Empty or 0 uses account.reauth_window.
 	ReauthWindow Duration `yaml:"reauth_window" advanced:"true"`
 	// Impersonation: Lets support staff sign in as a user for a while, from the console.
