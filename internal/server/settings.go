@@ -16,6 +16,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/config/edit"
+	"github.com/Imposter/gatehouse/internal/i18n"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -310,6 +311,27 @@ type settingsSchema struct {
 // adminSettingsSchema answers the settings' shapes.
 func (s *Server) adminSettingsSchema(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, settingsSchema{Settings: config.Schema(isSecretKey)})
+}
+
+// settingsWords are the config fields' words in one language, by key (see
+// ui/locales/config).
+type settingsWords struct {
+	Locale string            `json:"locale"`
+	Words  map[string]string `json:"words"` // open-ended: catalog key -> text
+}
+
+// adminSettingsWords answers the config fields' words in the language asked for (locale),
+// or the page's, matched to the offered languages; English where a translation is missing.
+func (s *Server) adminSettingsWords(w http.ResponseWriter, r *http.Request) {
+	tag := r.URL.Query().Get("locale")
+	if tag == "" {
+		tag = r.Header.Get(localeHeader)
+	}
+	l := s.offeredLocale(tag)
+	if l == "" {
+		l = s.offeredLocales()[0]
+	}
+	writeJSON(w, http.StatusOK, settingsWords{Locale: l, Words: i18n.ConfigWords(l)})
 }
 
 func hasAnchors(n *yaml.Node) bool {
