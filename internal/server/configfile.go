@@ -271,7 +271,10 @@ func (s *Server) putFileEntity(ctx context.Context, kind, name string, raw []byt
 		case at == "":
 			err = d.Append(prefix+EntityList(kind), node)
 		default:
-			err = d.Set(at, node)
+			// The definition comes from what the server loaded, so ${NAME} references are
+			// expanded in it: where a value is still what its reference gives, the
+			// reference stays (and so does the rest of the file's text it leaves alone).
+			err = d.MergeValue(at, node, config.ExpandEnv)
 		}
 		return fileRefusal(err)
 	})
