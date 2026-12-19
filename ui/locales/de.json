@@ -1611,6 +1611,7 @@
   "admin.ops.event.login": "Angemeldet",
   "admin.ops.event.login_denied": "Anmeldung verweigert",
   "admin.ops.event.login_failed": "Anmeldung fehlgeschlagen",
+  "admin.ops.event.sign_in_refused": "Anmeldeanfrage abgelehnt",
   "admin.ops.event.logout": "Abgemeldet",
   "admin.ops.event.mail_dropped": "E-Mail verworfen",
   "admin.ops.event.mail_failed": "E-Mail fehlgeschlagen",
