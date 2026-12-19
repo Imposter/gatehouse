@@ -113,6 +113,7 @@ of two ways, and the same handlers serve both:
 | `GET /admin/api/v1/attributes` | V | The realm's [attribute definitions](configuration.md#custom-user-attributes): `{"attributes": [{"name", "type", "label", "description", "user_editable", "required_at_signup", "pattern", "max_length", "max_items"}]}` (`type` is `string`, `bool`, `int` or `string_list`). |
 | `GET /admin/api/v1/stats` | V | The dashboard: `counts` (users, disabled users, live sessions and grants, groups, organizations), how many clients, resources and roles, the outboxes' backlog, each webhook's pending and failed deliveries, the latest audit events, runtime definitions left out (`problems`), and from the audit log over the last 24 hours `logins_24h` (completed sign-ins; each starts a session), `active_users_24h` (the users who signed in) and `failed_logins_24h` ([shape](#dashboard)). |
 | `GET /admin/api/v1/settings` | V | The realm's settings, one per top-level key ([shape](#settings)), and `yaml`: the configuration as loaded, with every secret, hash, key and password replaced by `[redacted]`. |
+| `GET /admin/api/v1/features` | V | The realm's features, worked out from its configuration: what is on, the setting behind each, and the change that switches it ([shape](#features)). |
 | `POST /admin/api/v1/settings/preview` | A, fresh | `{"key", "at", "yaml", "hash"}`: what a change would do to the config file, without making it. `200 {"diff", "problem", "restart"}`: a unified diff (empty: the file stays as it is), why the server wouldn't load the file with it (if it wouldn't), and whether the setting waits for a restart. Refused as `PUT` refuses. |
 | `PUT /admin/api/v1/settings` | A, fresh | The same body: make the change. The file is saved (with a backup, as `gatehouse config` saves it) and reloaded at once, unless the setting needs a restart. `200 {"changed", "hash", "restart_required"}`. `409 stale` when the file changed since `hash` was read; `400 invalid_definition` (the server wouldn't load it), `invalid_yaml`, `invalid_scope` or `secret_value`; `409 managed_elsewhere` (`clients`, `resources`, `roles`: their own calls) or `config_file` (the value comes from the environment or a file, or is shared through YAML anchors); `403 no_config_file`; `500 not_applied` (saved, but the reload failed: the log says why). Audited as `settings_changed`. |
 | `GET /admin/api/v1/webhooks` | V | The realm's [webhooks](observability.md#webhooks) (`id`, `url`, `events`, `include_pii`; never the secret), with how many deliveries are `pending` and how many of the last week's `failed`. |
@@ -461,8 +462,8 @@ console asks to confirm it's you when one is older.
 activity); users (search, details, every operator and admin action above); groups;
 organizations (members, roles, invitations); clients, resources and roles (the config
 file's read-only, runtime ones edited as JSON, secrets shown once); webhooks (deliveries,
-send again, test); the audit log (filter by event or user, page back through it); and the
-settings (see below). The console is in the same languages as the rest of the UI. With
+send again, test); the audit log (filter by event or user, page back through it); the
+settings and the features (see below). The console is in the same languages as the rest of the UI. With
 realms, the realm picker in the sidebar opens another realm's console (signed in there on
 its own).
 
@@ -526,6 +527,47 @@ The `GET /admin/api/v1/settings` answer:
 `shared`; `source` is where the realm's value comes from (`realm`, `top` or `default`);
 `locked` says why it isn't changed here (`elsewhere`, `anchors`). A change's `at` is `top`
 or `realm` (a file with `realms` only); `hash` is the answer's.
+
+### Features
+
+The Features page lists what is on for the realm, by group (sign-in, security, protocols,
+integrations, operations): local accounts, sign-up, passkeys, email codes and links,
+second factors, captcha, lockout, password checks, terms, PAR, DPoP nonces, dynamic
+registration, client ID metadata documents, device flow, CIBA, token exchange,
+organizations, SAML, LDAP, SCIM, webhooks, runtime configuration, Redis, metrics and
+telemetry, ... Each says whether it is on, where its setting comes from (the badges of the
+settings page), whether a change waits for a restart, and what it needs that the realm
+doesn't have yet (email for email codes, `telemetry.otlp.endpoint` for tracing, ...).
+
+A feature that one field switches has a switch, for admins when the server has a config
+file: it sets that field (`passkeys.enabled`, `local.signup`, `dcr.enabled`, ...) in the
+setting's YAML, in the realm's entry or at the top level as the settings page would by
+default, and shows the diff of the file before it is saved, as **Preview** does. A change
+the server wouldn't load (turning on email codes without email) shows why, and isn't
+saved. The others (identity providers, captcha, webhooks, who reaches the console, ...)
+link to their setting. The `GET /admin/api/v1/features` answer:
+
+```json
+{
+  "realm": "default",
+  "features": [
+    {"id": "passkeys", "group": "sign_in", "on": true, "key": "passkeys", "path": "passkeys.enabled",
+     "toggle": {"key": "passkeys", "path": "passkeys.enabled", "on": "true", "off": "false"}},
+    {"id": "signup", "group": "sign_in", "on": false, "key": "local", "path": "local.signup", "value": "invite",
+     "toggle": {"key": "local", "path": "local.signup", "on": "open", "off": "invite", "options": ["invite", "domains", "open"]},
+     "requires": [{"id": "local", "key": "local", "met": true}]},
+    {"id": "email_code", "group": "sign_in", "on": false, "key": "local", "path": "local.email_code.enabled",
+     "toggle": {"key": "local", "path": "local.email_code.enabled", "on": "true", "off": "false"},
+     "requires": [{"id": "email", "key": "smtp", "met": false}, {"id": "local", "key": "local", "met": true}]},
+    {"id": "webhooks", "group": "integrations", "on": false, "key": "webhooks", "path": "webhooks"}
+  ]
+}
+```
+
+`toggle.on` and `toggle.off` are YAML values for the field at `toggle.path`; `options`, for
+a small enum, are the values it may take. A feature without `toggle` is changed on its
+setting. `requires` are what the server checks when the file loads (`email`, `local`,
+`sms`, `otlp`, `cimd_hosts`, `terms`, `console`), with the setting that provides each.
 
 ## Impersonation
 
