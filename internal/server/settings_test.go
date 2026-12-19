@@ -65,6 +65,15 @@ func TestSettingsEdit(t *testing.T) {
 	if p.Problem == "" {
 		t.Error("an invalid value previews without a problem")
 	}
+	// The same problem, at its field.
+	if len(p.Problems) != 1 || config.PathText(p.Problems[0].Path) != "local.signup" || p.Problems[0].Code != config.ProblemNotOption {
+		t.Errorf("problems: %+v", p.Problems)
+	}
+	p = settingPreview{}
+	e.mustAdmin(200, "POST", "/settings/preview", change("lockout", "duraton: 1h\n")).into(&p)
+	if len(p.Problems) != 1 || p.Problems[0].Code != config.ProblemUnknownField || p.Problems[0].Suggestion != "duration" {
+		t.Errorf("a misspelt key: %+v", p.Problems)
+	}
 	raw, _ := os.ReadFile(e.configFile)
 
 	// The upstream renamed, its secret kept as [redacted].

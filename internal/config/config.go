@@ -790,15 +790,7 @@ func Load(path string) (*Config, error) {
 
 // Parse parses YAML configuration. Relative file paths are resolved against baseDir.
 func Parse(raw []byte, baseDir string) (*Config, error) {
-	var missing []string
-	expanded := envRef.ReplaceAllStringFunc(string(raw), func(m string) string {
-		name := envRef.FindStringSubmatch(m)[1]
-		v, ok := os.LookupEnv(name)
-		if !ok {
-			missing = append(missing, name)
-		}
-		return v
-	})
+	expanded, missing := expandEnv(string(raw))
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("config references unset environment variables: %s", strings.Join(missing, ", "))
 	}
