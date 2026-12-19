@@ -1443,7 +1443,9 @@ A metadata document is accepted only if all of these hold:
 - Its `client_id` equals its URL, and it has a `client_name` and `redirect_uris`.
 - It contains no secret, and its `token_endpoint_auth_method` is `none`, or `private_key_jwt`
   with its keys in `jwks` or at a `jwks_uri` on the `client_id`'s own host.
-- Its grant types are `authorization_code` and optionally `refresh_token`.
+- Its `grant_types`, if present, include `authorization_code`. Others Gatehouse doesn't
+  support (Claude's lists `urn:ietf:params:oauth:grant-type:jwt-bearer`) are ignored: the
+  client can only use `authorization_code` and `refresh_token`.
 - `response_types`, if present, is `["code"]`.
 - `id_token_signed_response_alg`, if present, is an enabled asymmetric algorithm.
 - `backchannel_logout_uri`, if present, is https on the `client_id`'s own host and default
@@ -1456,7 +1458,7 @@ audience.
 
 | Key | Default | |
 |---|---|---|
-| `dcr.enabled` | `false` | Serves `POST <issuer>/register` (RFC 7591) and adds `registration_endpoint` to discovery. |
+| `dcr.enabled` | `false` | Serves `POST <issuer>/register` (RFC 7591) and adds `registration_endpoint` to discovery. A registration's grant types other than `authorization_code` and `refresh_token` are dropped, and the response lists what was registered. One with neither is refused. |
 | `dcr.redirect_hosts` | none | https redirect hosts allowed. With none, only loopback redirects can register. |
 | `dcr.allow_loopback_redirects` | `true` | |
 | `dcr.max_clients` | `50` | Clients that haven't completed an authorization yet are limited: 5 per network (IPv4 address or IPv6 /64), 10 per IPv6 /48, and half the table in all, so they can't crowd out clients in use. At a limit, a registration replaces the oldest such client that is more than 30 minutes old (the registrant network's own first). One younger than that, which may be mid-sign-in, is never replaced. These limits protect the database, not availability: someone with about 25 addresses can keep the unused half full. Clients unused for a day after registering, or idle for 90 days (or `refresh_absolute_ttl` if longer), are removed. Open registration can't be made safe against a patient attacker with many networks. Deployments that care should prefer client ID metadata documents. |
