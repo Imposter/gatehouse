@@ -45,6 +45,9 @@ type WrongPassword struct {
 	// NotifyEvery is the least time between two of these emails to one account: whoever is
 	// guessing can't use them to fill the owner's inbox. Default 1h; between 5m and 24h.
 	NotifyEvery Duration `yaml:"notify_every"`
+	// NotifySMS also texts the account's verified phone number, through sms (twilio or
+	// webhook), as often as the email goes. Default false.
+	NotifySMS bool `yaml:"notify_sms"`
 }
 
 // BreachCheck asks the Have I Been Pwned range API whether a password appears in known
@@ -84,6 +87,9 @@ type Lockout struct {
 	Duration Duration `yaml:"duration"`
 	// NotifyUser emails the account's owner when it is locked. Default true.
 	NotifyUser *bool `yaml:"notify_user"`
+	// NotifySMS also texts the account's verified phone number when it is locked, through
+	// sms (twilio or webhook). Default false.
+	NotifySMS bool `yaml:"notify_sms"`
 }
 
 // Enabled says whether accounts are locked after failures.
@@ -91,6 +97,27 @@ func (l *Lockout) Enabled() bool { return l.MaxFailures > 0 }
 
 // Notify says whether the owner is emailed when the account is locked.
 func (l *Lockout) Notify() bool { return l.NotifyUser == nil || *l.NotifyUser }
+
+// finishTextNotices checks the notices sent by text message: they need an sms provider that
+// sends Gatehouse's own text (Twilio Verify sends only its codes). After finishSMS.
+func (c *Config) finishTextNotices() error {
+	for _, n := range []struct {
+		on   bool
+		name string
+	}{{c.Passwords.WrongPassword.NotifySMS, "passwords.wrong_password.notify_sms"}, {c.Lockout.NotifySMS, "lockout.notify_sms"}} {
+		switch {
+		case !n.on:
+		case c.SMS.Provider == "":
+			return fmt.Errorf("%s needs sms: set sms.provider (twilio or webhook)", n.name)
+		case c.SMS.Provider == SMSTwilioVerify:
+			return fmt.Errorf("%s needs sms.provider twilio or webhook: twilio_verify sends only its own codes", n.name)
+		}
+	}
+	if c.Lockout.NotifySMS && !c.Lockout.Enabled() {
+		return errors.New("lockout.notify_sms needs the lockout: set lockout.max_failures")
+	}
+	return nil
+}
 
 func (c *Config) finishPasswords() error {
 	p := &c.Passwords

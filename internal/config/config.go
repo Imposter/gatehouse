@@ -770,6 +770,9 @@ func (c *Config) finish(baseDir string) error {
 	if err := c.finishSMS(baseDir); err != nil {
 		return err
 	}
+	if err := c.finishTextNotices(); err != nil {
+		return err
+	}
 	if err := c.finishI18n(); err != nil {
 		return err
 	}
