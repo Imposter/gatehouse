@@ -339,7 +339,7 @@ type settingPreview struct {
 	Problem string `json:"problem,omitempty"`
 	// Problems are the same, field by field.
 	Problems []config.Problem `json:"problems,omitempty"`
-	Restart bool   `json:"restart,omitempty"`
+	Restart  bool             `json:"restart,omitempty"`
 }
 
 // planSetting makes a change on the file, unsaved: the document, the file before, and the
