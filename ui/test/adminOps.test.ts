@@ -119,8 +119,9 @@ test("settings YAML: blocks, sections, facts", () => {
     blocks.map((b) => b.key),
     ["issuer", "listen", "signing", "upstreams", "lockout", "groups", "note", "secret_key_file"],
   );
-  assert.equal(sectionOfKey("lockout"), "accounts");
-  assert.equal(sectionOfKey("upstreams"), "upstreams");
+  assert.equal(sectionOfKey("lockout"), "security");
+  assert.equal(sectionOfKey("upstreams"), "sign_in");
+  assert.equal(sectionOfKey("sms"), "messaging");
   assert.equal(sectionOfKey("unheard_of"), "other");
   assert.equal(redactedCount(doc), 2);
   const v = parseYaml(doc) as Record<string, unknown>;
