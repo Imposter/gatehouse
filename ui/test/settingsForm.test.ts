@@ -14,6 +14,7 @@ import {
   startValue,
   textOf,
   textsOf,
+  summarize,
   validValue,
   writeYamlTree,
   YamlFormError,
@@ -212,4 +213,20 @@ test("isDuration and validValue check values lightly", () => {
   assert.ok(validValue("int", "${PORT}"));
   assert.ok(validValue("duration", ""));
   assert.ok(!validValue("duration", "10"));
+});
+
+test("summarize flattens a setting for its row", () => {
+  assert.deepEqual(summarize("{enabled: true, signup: invite}"), [
+    { path: "enabled", value: "true" },
+    { path: "signup", value: "invite" },
+  ]);
+  assert.deepEqual(summarize("http://localhost:8080"), [{ path: "", value: "http://localhost:8080" }]);
+  assert.deepEqual(summarize("console:\n  access: {emails: [a@example.com, b@example.com]}\n  require_mfa: false\n"), [
+    { path: "console.access.emails", value: "a@example.com, b@example.com" },
+    { path: "console.require_mfa", value: "false" },
+  ]);
+  assert.deepEqual(summarize("- client_id: cairn\n  name: Cairn\n- client_id: notes\n"), [{ path: "", value: "cairn, notes" }]);
+  assert.deepEqual(summarize("password: '[redacted]'\nhost: \"\"\n"), [{ path: "password", value: "[redacted]" }]);
+  assert.deepEqual(summarize(""), []);
+  assert.equal(summarize("a: &x 1\nb: *x\n"), null);
 });

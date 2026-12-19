@@ -63,6 +63,7 @@ export function when(unix: number | undefined, locale: string, now: number = Dat
 /** The things a list counts; each is a plural message admin.count.<noun> ("6 clients"). */
 export type CountNoun =
   | "users"
+  | "features"
   | "groups"
   | "organizations"
   | "members"
