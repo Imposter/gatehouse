@@ -195,19 +195,17 @@ export function parseYaml(doc: string): YamlValue {
 
 /** The settings view's sections, in order, and the top-level keys each holds. */
 export const settingsSections: { id: string; keys: string[] }[] = [
-  { id: "server", keys: ["issuer", "listen", "data_dir", "database", "signing", "trusted_proxies", "secret_key_file", "tokens", "ui", "i18n", "rate_limits", "redis", "par", "dpop", "mtls", "cimd", "dcr"] },
-  { id: "upstreams", keys: ["upstreams"] },
-  { id: "clients", keys: ["clients"] },
-  { id: "resources", keys: ["resources", "roles"] },
-  { id: "accounts", keys: ["local", "account", "passwords", "lockout", "captcha", "terms", "attributes", "groups", "organizations", "smtp", "sendgrid", "twilio_email", "sms"] },
-  { id: "mfa", keys: ["mfa", "passkeys", "acr"] },
-  { id: "admin", keys: ["admin"] },
-  { id: "webhooks", keys: ["webhooks"] },
-  { id: "telemetry", keys: ["telemetry", "metrics"] },
-  { id: "saml", keys: ["saml", "saml_service_providers"] },
-  { id: "ldap", keys: ["ldap"] },
-  { id: "scim", keys: ["scim"] },
+  { id: "sign_in", keys: ["local", "account", "upstreams", "passkeys", "mfa", "acr", "captcha", "terms"] },
+  { id: "security", keys: ["passwords", "lockout", "signing", "tokens", "rate_limits", "trusted_proxies", "secret_key_file"] },
+  { id: "messaging", keys: ["smtp", "sendgrid", "twilio_email", "sms"] },
+  { id: "apps", keys: ["clients", "resources", "roles", "par", "dpop", "mtls", "cimd", "dcr"] },
+  { id: "directory", keys: ["attributes", "groups", "organizations", "ldap", "scim", "saml", "saml_service_providers"] },
+  { id: "operations", keys: ["admin", "webhooks", "telemetry", "metrics", "redis"] },
+  { id: "server", keys: ["issuer", "listen", "data_dir", "database", "ui", "i18n"] },
 ];
+
+/** Every top-level key the view names, in its order: each has a title and a description. */
+export const settingKeys = settingsSections.flatMap((s) => s.keys);
 
 /** The section a top-level key belongs to; keys the view doesn't know go to "other". */
 export function sectionOfKey(key: string): string {

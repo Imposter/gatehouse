@@ -484,3 +484,47 @@ export function validValue(kind: FieldKind, s: string): boolean {
   }
   return true;
 }
+
+// ---- a setting at a glance ------------------------------------------------------------------
+
+/** One line of a setting's summary: a field's dotted path (empty for the setting itself) and its value. */
+export interface SummaryFact {
+  path: string;
+  value: string;
+}
+
+/** What names a list's item: the first of these fields that it has. */
+const nameFields = ["id", "client_id", "name", "url", "entity_id"];
+
+function itemLabel(n: YNode, i: number): string {
+  if (n.t === "scalar") return scalarValue(n.raw);
+  if (n.t === "map") for (const f of nameFields) {
+    const v = textOf(n.entries.find(([k]) => k === f)?.[1]);
+    if (v) return v;
+  }
+  return `#${i + 1}`;
+}
+
+/**
+ * A setting's YAML at a glance: its fields flattened to dotted paths, each with its value (a
+ * list as its items' names, comma-separated); empty values are left out. Null when the YAML
+ * can't be read the form's way (the view shows the YAML then).
+ */
+export function summarize(text: string): SummaryFact[] | null {
+  let root: YNode;
+  try {
+    root = parseYamlTree(text);
+  } catch {
+    return null;
+  }
+  const out: SummaryFact[] = [];
+  const walk = (n: YNode, path: string) => {
+    if (n.t === "scalar") {
+      if (!isNull(n.raw) && scalarValue(n.raw) !== "") out.push({ path, value: scalarValue(n.raw) });
+    } else if (n.t === "list") {
+      if (n.items.length) out.push({ path, value: n.items.map(itemLabel).join(", ") });
+    } else for (const [k, v] of n.entries) walk(v, path ? `${path}.${k}` : k);
+  };
+  walk(root, "");
+  return out;
+}

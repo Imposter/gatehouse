@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useUI } from "../App";
-import { useOps, type Setting, type SettingPreview, type SettingsDoc } from "./api/ops";
+import { useOps, type Setting, type SettingsDoc } from "./api/ops";
 import { useConsole, usePage, useRoute } from "./context";
 import {
   ActionError,
@@ -14,7 +14,6 @@ import {
   PageHeader,
   Panel,
   Pending,
-  RadioCards,
   SectionNav,
   useAsyncAction,
   useCopy,
@@ -23,14 +22,14 @@ import {
   useToast,
   type Tone,
 } from "./components";
-import { diffLineKind, redacted, redactedCount, sectionOfKey, settingOrigin, settingsSections, settingTarget, settingText, type SettingOrigin } from "./opsMath";
+import { redacted, redactedCount, sectionOfKey, settingKeys, settingOrigin, settingsSections, settingTarget, settingText, type SettingOrigin } from "./opsMath";
 import { link } from "./route";
 import { CodeBlock } from "./pages/opsParts";
-import { formFirst, hasForm, type SchemaField } from "./settingsForm";
+import { formFirst, hasForm, summarize, type SchemaField } from "./settingsForm";
 import { readTree, SettingForm } from "./SettingForm";
 import { TestSendButton, testKindOf } from "./TestSend";
-import { errorCode } from "../ui";
-import { cn } from "@/lib/utils";
+import { CheckStatus, isStale, savable, useLiveCheck } from "./ChangeCheck";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 
 /** One section of the view: its settings, in the view's order. */
 interface Section {
@@ -38,10 +37,11 @@ interface Section {
   settings: Setting[];
 }
 
-/** Groups the settings into the view's sections, in the view's order. */
+/** Groups the settings into the view's sections, in the view's order (a section's keys in its order). */
 function sectionsOf(settings: Setting[]): Section[] {
   const byId = new Map<string, Section>();
-  for (const st of settings) {
+  const rank = (k: string) => (settingKeys.includes(k) ? settingKeys.indexOf(k) : settingKeys.length);
+  for (const st of [...settings].sort((x, y) => rank(x.key) - rank(y.key))) {
     const id = sectionOfKey(st.key);
     let sec = byId.get(id);
     if (!sec) byId.set(id, (sec = { id, settings: [] }));
@@ -51,10 +51,16 @@ function sectionsOf(settings: Setting[]): Section[] {
   return order.map((id) => byId.get(id)).filter((x): x is Section => !!x);
 }
 
+/** A setting's name and what it's for; a key the view doesn't know is its own name. */
+function useSettingText() {
+  const { t } = useUI();
+  return (key: string) => (settingKeys.includes(key) ? { title: t(`admin.ops.set.key.${key}`), desc: t(`admin.ops.set.key.${key}.desc`) } : { title: key, desc: "" });
+}
+
 /**
- * Settings: each top-level setting of the realm, where its value comes from (the realm's
- * entry, every realm's, the defaults), and for admins, a change to the config file with a
- * diff before it's saved.
+ * Settings: each top-level setting of the realm, named and described, with its values at a
+ * glance and where they come from (the realm's entry, every realm's, the defaults); for
+ * admins, Edit opens it in a side panel that checks the change as it's made.
  */
 export function Settings() {
   const { t } = useUI();
@@ -70,17 +76,23 @@ export function Settings() {
   return (
     <>
       <PageHeader title={t("admin.nav.settings")} subtitle={t("admin.ops.set.subtitle")} />
-      {data && (
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl bg-neutral px-4 py-3 text-sm text-neutral-foreground" role="note">
-          <Icon name={editable ? "info" : "lock"} size={16} />
-          <strong className="font-semibold">{t(editable ? "admin.ops.set.editable" : "admin.ops.set.readonly")}</strong>
-          <span>{t(editable ? "admin.ops.set.editable_body" : data.editable ? "admin.ops.set.admins_only" : "admin.ops.set.readonly_body")}</span>
-          <span className="min-w-0 flex-1" />
-          {realm && <span className="text-[0.8125rem]">{t("admin.ops.set.realm", { realm })}</span>}
-        </div>
-      )}
+      {data && <EditNote editable={editable} doc={data} realm={realm} body={editable ? "admin.ops.set.editable_body" : undefined} />}
       {!data ? <Pending err={err} onRetry={reload} /> : <Sections doc={data} editable={editable} reload={reload} shapes={shapes} />}
     </>
+  );
+}
+
+/** One line under the header: whether changes can be made here, and the realm. */
+export function EditNote({ editable, doc, realm, body }: { editable: boolean; doc: SettingsDoc; realm?: string; body?: string }) {
+  const { t } = useUI();
+  return (
+    <p className="m-0 -mt-2 flex items-start gap-2 text-[0.8125rem] text-muted-foreground" role="note">
+      <Icon name={editable ? "info" : "lock"} size={14} className="mt-0.5" />
+      <span>
+        {t(editable ? body! : doc.editable ? "admin.ops.set.admins_only" : "admin.ops.set.readonly_body")}
+        {realm && doc.multi && <span className="whitespace-nowrap"> · {t("admin.ops.set.realm", { realm })}</span>}
+      </span>
+    </p>
   );
 }
 
@@ -158,7 +170,9 @@ type Shown = "set" | "all";
 function Sections({ doc, editable, reload, shapes }: { doc: SettingsDoc; editable: boolean; reload: () => unknown; shapes: Map<string, SchemaField> }) {
   const { t } = useUI();
   const f = useFormat();
+  const text = useSettingText();
   const [q, setQ] = useState("");
+  const [editing, setEditing] = useState<string>();
   // ?setting=<key> (the Features page's links) opens at that setting's row, among all of
   // them when it's only at its default.
   const want = useRoute().query.setting;
@@ -168,7 +182,7 @@ function Sections({ doc, editable, reload, shapes }: { doc: SettingsDoc; editabl
     if (!want) return;
     if (wantDefault) setShown("all");
     setQ("");
-    const id = requestAnimationFrame(() => document.getElementById(`setting-${want}`)?.scrollIntoView({ block: "start" }));
+    const id = requestAnimationFrame(() => document.getElementById(`setting-${want}`)?.scrollIntoView({ block: "center" }));
     return () => cancelAnimationFrame(id);
   }, [want, wantDefault]);
   const all = useMemo(() => sectionsOf(doc.settings), [doc.settings]);
@@ -176,13 +190,17 @@ function Sections({ doc, editable, reload, shapes }: { doc: SettingsDoc; editabl
   const label = (id: string) => t(`admin.ops.set.section.${id}`);
   const needle = q.trim().toLowerCase();
   const isSet = (st: Setting) => st.source !== "default";
-  const matches = (st: Setting, sec: string) =>
-    !needle || st.key.includes(needle) || label(sec).toLowerCase().includes(needle) || [st.realm_yaml, st.top_yaml, st.effective].some((y) => y?.toLowerCase().includes(needle));
+  const matches = (st: Setting) => {
+    if (!needle) return true;
+    const { title, desc } = text(st.key);
+    return [st.key, title, desc, st.realm_yaml, st.top_yaml, st.effective].some((y) => y?.toLowerCase().includes(needle));
+  };
   const shown = all
-    .map((sec) => ({ ...sec, settings: sec.settings.filter((st) => (shownFilter === "all" || isSet(st)) && matches(st, sec.id)) }))
+    .map((sec) => ({ ...sec, settings: sec.settings.filter((st) => (shownFilter === "all" || isSet(st)) && matches(st)) }))
     .filter((sec) => sec.settings.length > 0);
   const count = shown.reduce((n, sec) => n + sec.settings.length, 0);
   const setCount = doc.settings.filter(isSet).length;
+  const open = editing ? doc.settings.find((st) => st.key === editing) : undefined;
   return (
     <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-[11.5rem_minmax(0,1fr)]">
       <SectionNav label={t("admin.ops.set.sections")} sections={shown.map((sec) => ({ id: `set-${sec.id}`, label: label(sec.id) }))} />
@@ -220,119 +238,141 @@ function Sections({ doc, editable, reload, shapes }: { doc: SettingsDoc; editabl
           />
         )}
         {shown.map((sec) => (
-          <Panel key={sec.id} id={`set-${sec.id}`} title={label(sec.id)}>
-            <ul className="m-0 flex list-none flex-col gap-3 p-0">
+          <Panel key={sec.id} id={`set-${sec.id}`} title={label(sec.id)} flush>
+            <ul className="m-0 flex list-none flex-col divide-y divide-border-subtle p-0">
               {sec.settings.map((st) => (
-                <SettingRow key={st.key} setting={st} doc={doc} editable={editable} q={needle} reload={reload} shape={shapes.get(st.key)} />
+                <SettingRow key={st.key} setting={st} doc={doc} editable={editable} q={needle} onEdit={() => setEditing(st.key)} highlight={st.key === want} />
               ))}
             </ul>
           </Panel>
         ))}
       </div>
+      <Sheet open={!!open} onOpenChange={(v) => !v && setEditing(undefined)}>
+        <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl">
+          {open && doc.hash && <SettingEditor key={open.key} setting={open} doc={doc} hash={doc.hash} onClose={() => setEditing(undefined)} reload={reload} shape={shapes.get(open.key)} />}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
 
 const originTone: Record<SettingOrigin, Tone> = { realm: "primary", inherited: "neutral", server: "info", file: "neutral", default: "neutral" };
 
-/** One setting: its key, where its value comes from, the file's text and the effective value; Edit for admins. */
-function SettingRow({
-  setting: st,
-  doc,
-  editable,
-  q,
-  reload,
-  shape,
-}: {
-  setting: Setting;
-  doc: SettingsDoc;
-  editable: boolean;
-  q: string;
-  reload: () => unknown;
-  shape?: SchemaField;
-}) {
+/** How many of a setting's values its row shows; the rest are a count. */
+const factsShown = 4;
+
+/** A setting's values at a glance: up to a few fields with their values, secrets marked. */
+function Summary({ yaml }: { yaml: string }) {
+  const { t } = useUI();
+  const facts = summarize(yaml);
+  if (!facts) return null;
+  if (facts.length === 0) return <p className="m-0 text-[0.8125rem] text-muted-foreground">{t("admin.ops.set.empty_value")}</p>;
+  const shown = facts.slice(0, factsShown);
+  return (
+    <dl className="m-0 flex flex-wrap gap-x-4 gap-y-1 text-[0.8125rem]">
+      {shown.map((x) => (
+        <div key={x.path} className="flex min-w-0 max-w-full items-baseline gap-1.5" dir="ltr">
+          {x.path && <dt className="shrink-0 font-mono text-xs text-muted-foreground">{x.path}</dt>}
+          <dd className={x.value === redacted ? "m-0 truncate font-mono text-xs text-warning-foreground" : "m-0 truncate font-mono text-xs text-foreground"}>{x.value}</dd>
+        </div>
+      ))}
+      {facts.length > shown.length && <div className="text-xs text-muted-foreground">{t("admin.ops.set.more", { n: String(facts.length - shown.length) })}</div>}
+    </dl>
+  );
+}
+
+/** One setting: its name, what it's for, where its value comes from and its values at a glance; its YAML on request; Edit for admins. */
+function SettingRow({ setting: st, doc, editable, q, onEdit, highlight }: { setting: Setting; doc: SettingsDoc; editable: boolean; q: string; onEdit: () => void; highlight: boolean }) {
   const { t } = useUI();
   const { can } = useConsole();
-  const [editing, setEditing] = useState(false);
+  const { title, desc } = useSettingText()(st.key);
+  const [yamlOpen, setYamlOpen] = useState(false);
   const origin = settingOrigin(st, doc.multi);
   // A provider that's set up can be tried: a message sent now, with its answer.
   const testKind = st.source !== "default" && can("admin") ? testKindOf[st.key] : undefined;
   const own = st.source === "realm" ? st.realm_yaml : st.source === "top" ? st.top_yaml : undefined;
   const elsewhere = st.locked === "elsewhere" && (st.key === "clients" || st.key === "resources" || st.key === "roles");
+  // The badge says where the value comes from where that's worth saying: a realm's own value,
+  // or a shared or server-wide one when the file has realms.
+  const showOrigin = origin === "realm" || origin === "inherited" || origin === "server";
+  // A search that matches only inside the YAML opens it, so the match shows.
+  const inYaml = !!q && !!own && own.toLowerCase().includes(q);
+  const showYaml = yamlOpen || inYaml;
   return (
-    <li className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border-subtle px-3.5 py-3" id={`setting-${st.key}`}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <code className="font-mono text-sm font-semibold text-foreground">{st.key}</code>
-        <Badge tone={originTone[origin]}>{t(`admin.ops.set.origin.${origin}`)}</Badge>
-        {st.restart && <Badge tone="warning">{t("admin.ops.set.restart")}</Badge>}
-        <span className="min-w-0 flex-1" />
-        {testKind && !editing && <TestSendButton kind={testKind} />}
-        {elsewhere ? (
-          <a href={link(st.key)} className="text-[0.8125rem] font-semibold text-primary">
-            {t("admin.ops.set.open_page", { page: t(`admin.nav.${st.key}`) })}
-          </a>
-        ) : st.locked ? (
-          <span className="flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
-            <Icon name="lock" size={14} />
-            {t(`admin.ops.set.locked.${st.locked}`)}
-          </span>
-        ) : (
-          editable &&
-          doc.hash &&
-          !editing && (
-            <Button small onClick={() => setEditing(true)}>
-              {t("admin.ops.set.edit")}
-            </Button>
-          )
-        )}
-      </div>
-      {editing && doc.hash ? (
-        <SettingEditor setting={st} doc={doc} hash={doc.hash} onClose={() => setEditing(false)} reload={reload} shape={shape} />
-      ) : (
-        <>
-          {own !== undefined ? (
-            <CodeBlock label={t("admin.ops.set.yaml_of", { section: st.key })}>
-              <YamlText yaml={own.replace(/\n$/, "")} q={q} />
-            </CodeBlock>
+    <li className={highlight ? "flex min-w-0 flex-col gap-2 bg-primary/5 px-4 py-3.5" : "flex min-w-0 flex-col gap-2 px-4 py-3.5"} id={`setting-${st.key}`}>
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h3 className="m-0 text-sm font-semibold text-foreground">{title}</h3>
+            <code className="font-mono text-xs text-muted-foreground" dir="ltr">{st.key}</code>
+            {showOrigin && <Badge tone={originTone[origin]}>{t(`admin.ops.set.origin.${origin}`)}</Badge>}
+            {st.restart && <Badge tone="warning">{t("admin.ops.set.restart")}</Badge>}
+          </div>
+          {desc && <p className="m-0 text-[0.8125rem] text-muted-foreground">{desc}</p>}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {testKind && <TestSendButton kind={testKind} />}
+          {elsewhere ? (
+            <a href={link(st.key)} className="text-[0.8125rem] font-semibold text-primary">
+              {t("admin.ops.set.open_page", { page: t(`admin.nav.${st.key}`) })}
+            </a>
+          ) : st.locked ? (
+            <span className="flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
+              <Icon name="lock" size={14} />
+              {t(`admin.ops.set.locked.${st.locked}`)}
+            </span>
           ) : (
-            <p className="m-0 text-[0.8125rem] text-muted-foreground">{t("admin.ops.set.not_set")}</p>
+            editable &&
+            doc.hash && (
+              <Button small icon={own === undefined ? "plus" : "edit"} onClick={onEdit} aria-label={t("admin.ops.set.edit_named", { name: title })}>
+                {t(own === undefined ? "admin.ops.set.set_up" : "admin.ops.set.edit")}
+              </Button>
+            )
           )}
-          {st.source === "realm" && st.top_yaml && (
-            <Details summary={t("admin.ops.set.overrides")}>
-              <CodeBlock label={t("admin.ops.set.overrides")}>
-                <YamlText yaml={st.top_yaml.replace(/\n$/, "")} q={q} />
-              </CodeBlock>
-            </Details>
-          )}
-          {st.effective && (
-            <Details summary={t("admin.ops.set.effective")}>
-              <CodeBlock label={t("admin.ops.set.effective")}>
-                <YamlText yaml={st.effective.replace(/\n$/, "")} q={q} />
-              </CodeBlock>
-            </Details>
-          )}
-        </>
-      )}
+        </div>
+      </div>
+      {own !== undefined ? <Summary yaml={own} /> : <p className="m-0 text-[0.8125rem] text-muted-foreground">{t("admin.ops.set.not_set")}</p>}
+      <div className="flex flex-col gap-2">
+        <button type="button" className="flex w-fit cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-xs font-medium text-muted-foreground hover:text-foreground" aria-expanded={showYaml} onClick={() => setYamlOpen(!showYaml)}>
+          <Icon name={showYaml ? "chevronDown" : "chevronRight"} size={14} className={showYaml ? undefined : "rtl:-scale-x-100"} />
+          {t(showYaml ? "admin.ops.set.hide_yaml" : "admin.ops.set.show_yaml")}
+        </button>
+        {showYaml && <YamlViews setting={st} own={own} q={q} />}
+      </div>
     </li>
   );
 }
 
-function Details({ summary, children }: { summary: string; children: ReactNode }) {
+type View = "file" | "shared" | "effective";
+
+/** A setting's YAML: the file's text for it, the shared value a realm's overrides, and what applies. */
+function YamlViews({ setting: st, own, q }: { setting: Setting; own?: string; q: string }) {
+  const { t } = useUI();
+  const views: { value: View; label: string; yaml?: string }[] = [
+    { value: "file", label: t("admin.ops.set.origin.file"), yaml: own },
+    { value: "shared", label: t("admin.ops.set.overrides"), yaml: st.source === "realm" ? st.top_yaml : undefined },
+    { value: "effective", label: t("admin.ops.set.effective"), yaml: st.effective },
+  ].filter((v): v is { value: View; label: string; yaml: string } => !!v.yaml);
+  const [view, setView] = useState<View>(views[0]?.value ?? "effective");
+  const cur = views.find((v) => v.value === view) ?? views[0];
+  if (!cur) return null;
   return (
-    <details className="group">
-      <summary className="cursor-pointer text-[0.8125rem] font-medium text-muted-foreground select-none hover:text-foreground">{summary}</summary>
-      <div className="mt-2">{children}</div>
-    </details>
+    <div className="flex flex-col gap-2">
+      {views.length > 1 && <FilterChips<View> label={t("admin.ops.set.yaml_view")} value={cur.value} onChange={setView} options={views.map(({ value, label }) => ({ value, label }))} />}
+      <CodeBlock label={cur.label}>
+        <YamlText yaml={cur.yaml!.replace(/\n$/, "")} q={q} />
+      </CodeBlock>
+    </div>
   );
 }
 
 type Mode = "form" | "yaml";
 
 /**
- * The editor of one setting: its YAML at the level the change goes to (this realm or every
- * realm), as a form made from the setting's shape or as the YAML itself, Preview for the
- * file's diff (and whether the server would load it), then Save. The form writes the YAML,
- * so Preview and Save are the same either way.
+ * The editor of one setting, in a side panel: where the change goes (this realm or every
+ * realm, where both are possible), the setting as a form made from its shape or as its YAML,
+ * and the server's check of the change as it's made (the file's diff, and whether the
+ * server would load it); Save when the check passes.
  */
 function SettingEditor({
   setting: st,
@@ -352,142 +392,108 @@ function SettingEditor({
   const { t } = useUI();
   const ops = useOps();
   const toast = useToast();
+  const { title, desc } = useSettingText()(st.key);
   const target = settingTarget(st, doc.multi);
   const [at, setAt] = useState(target.at);
   const [text, setText] = useState(() => settingText(st, target.at));
   const withForm = !!shape && hasForm(shape);
   const [mode, setMode] = useState<Mode>(() => (withForm && formFirst(shape!) && readTree(text).tree ? "form" : "yaml"));
-  const [preview, setPreview] = useState<{ text: string; at: string; result: SettingPreview }>();
   const [broken, setBroken] = useState(0);
   const waiting = mode === "form" && broken > 0;
-  const previewing = useAsyncAction();
-  const saving = useAsyncAction();
+  const touched = text !== settingText(st, at);
+  const action = t("admin.ops.set.edit_named", { name: title });
   const change = { key: st.key, at, yaml: text, hash };
-  const current = preview && preview.text === text && preview.at === at ? preview.result : undefined;
-  const canSave = !!current && current.diff !== "" && !current.problem && !waiting;
-  const err = saving.err ?? previewing.err;
+  const check = useLiveCheck(touched && !waiting ? change : undefined, action);
+  const saving = useAsyncAction();
+  const canSave = touched && !waiting && savable(check.result);
+  const err = saving.err ?? check.err;
+  const save = () =>
+    saving.run(() => ops.saveSetting(change), {
+      action,
+      then: async (r) => {
+        toast(t(r.restart_required ? "admin.ops.set.saved_restart" : "admin.ops.set.saved", { key: title }));
+        onClose();
+        await reload();
+      },
+    });
   return (
-    <div className="flex flex-col gap-3.5">
-      {target.choose && (
-        <RadioCards<"top" | "realm">
-          legend={t("admin.ops.set.at")}
-          value={at}
-          onChange={(v) => {
-            setAt(v);
-            setText(settingText(st, v));
-          }}
-          options={[
-            { value: "realm", label: t("admin.ops.set.at.realm"), description: t("admin.ops.set.at.realm_body", { realm: doc.realm }) },
-            { value: "top", label: t("admin.ops.set.at.top"), description: t("admin.ops.set.at.top_body") },
-          ]}
-        />
-      )}
-      {withForm && (
-        <FilterChips<Mode>
-          label={t("admin.ops.set.mode")}
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: "form", label: t("admin.ops.set.mode.form") },
-            { value: "yaml", label: t("admin.ops.set.mode.yaml") },
-          ]}
-        />
-      )}
-      {mode === "form" && shape ? (
-        <SettingForm key={at} name={st.key} schema={shape} text={text} onText={setText} effective={st.effective} onBroken={setBroken} />
-      ) : (
-        <Field
-          label={t("admin.ops.set.edit_label", { key: st.key })}
-          hint={t("admin.ops.set.edit_hint", { key: st.key, redacted })}
-          value={text}
-          onChange={setText}
-          rows={Math.min(24, Math.max(4, text.split("\n").length + 1))}
-          mono
-          autoFocus
-        />
-      )}
-      {current && (
-        <div className="flex flex-col gap-2">
-          {current.diff ? (
-            <>
-              <p className="m-0 text-sm font-semibold text-foreground">{t("admin.ops.set.diff")}</p>
-              <DiffBlock diff={current.diff} label={t("admin.ops.set.diff")} />
-            </>
-          ) : (
-            <p className="m-0 text-sm text-muted-foreground">{t("admin.ops.set.no_change")}</p>
-          )}
-          {current.problem && (
-            <div className="flex flex-col gap-1 rounded-md bg-danger px-3 py-2 text-danger-foreground" role="alert">
-              <p className="m-0 text-sm font-medium">{t("admin.ops.set.problem")}</p>
-              <p className="m-0 font-mono text-xs break-words whitespace-pre-wrap">{current.problem}</p>
-            </div>
-          )}
-          {current.restart && !current.problem && current.diff && (
-            <p className="m-0 flex items-center gap-2 rounded-md bg-warning px-3 py-2 text-[0.8125rem] text-warning-foreground">
-              <Icon name="warning" size={16} />
-              {t("admin.ops.set.restart_note")}
-            </p>
-          )}
+    <>
+      <div className="flex flex-col gap-1 border-b border-border-subtle px-5 pt-5 pb-4 pe-12">
+        <SheetTitle className="text-base">{title}</SheetTitle>
+        <SheetDescription className="text-[0.8125rem]">{desc || st.key}</SheetDescription>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <code className="font-mono text-xs text-muted-foreground" dir="ltr">{st.key}</code>
+          {st.restart && <Badge tone="warning">{t("admin.ops.set.restart")}</Badge>}
         </div>
-      )}
-      <ActionError err={err} onRetry={isStale(err) ? () => reload() : undefined} />
-      {waiting && (
-        <p className="m-0 flex items-center gap-2 text-[0.8125rem] text-danger-foreground" role="status">
-          <Icon name="alert" size={16} />
-          {t("admin.ops.set.form.fix_first")}
-        </p>
-      )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>
-          {t("admin.cancel")}
-        </Button>
-        <Button
-          busy={previewing.busy}
-          disabled={waiting}
-          onClick={() => {
-            saving.clear();
-            const sent = { text, at };
-            previewing.run(() => ops.previewSetting(change), { action: t("admin.ops.set.edit_label", { key: st.key }), then: (result) => setPreview({ ...sent, result }) });
-          }}
-        >
-          {t("admin.ops.set.preview")}
-        </Button>
-        <Button
-          variant="primary"
-          busy={saving.busy}
-          disabled={!canSave}
-          onClick={() =>
-            saving.run(() => ops.saveSetting(change), {
-              action: t("admin.ops.set.edit_label", { key: st.key }),
-              then: async (r) => {
-                toast(t(r.restart_required ? "admin.ops.set.saved_restart" : "admin.ops.set.saved", { key: st.key }));
-                onClose();
-                await reload();
-              },
-            })
-          }
-        >
-          {t("admin.save")}
-        </Button>
       </div>
-    </div>
-  );
-}
-
-const isStale = (err: unknown) => !!err && errorCode(err) === "stale";
-
-const diffClass = { add: "bg-success text-success-foreground", remove: "bg-danger text-danger-foreground", hunk: "text-info-foreground", file: "text-muted-foreground", context: "" };
-
-/** A unified diff, its added and removed lines tinted. */
-function DiffBlock({ diff, label }: { diff: string; label: string }) {
-  const lines = diff.replace(/\n$/, "").split("\n");
-  return (
-    <CodeBlock label={label} className="px-0">
-      {lines.map((line, i) => (
-        <span key={i} className={cn("block px-3.5", diffClass[diffLineKind(line)])}>
-          {line || " "}
-        </span>
-      ))}
-    </CodeBlock>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+        {(target.choose || withForm) && (
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            {target.choose ? (
+              <div className="flex flex-col gap-1">
+                <FilterChips<"top" | "realm">
+                  label={t("admin.ops.set.at")}
+                  value={at}
+                  onChange={(v) => {
+                    setAt(v);
+                    setText(settingText(st, v));
+                  }}
+                  options={[
+                    { value: "realm", label: t("admin.ops.set.at.realm_named", { realm: doc.realm }) },
+                    { value: "top", label: t("admin.ops.set.at.top") },
+                  ]}
+                />
+                <p className="m-0 text-xs text-muted-foreground">{t(at === "realm" ? "admin.ops.set.at.realm_body" : "admin.ops.set.at.top_body", { realm: doc.realm })}</p>
+              </div>
+            ) : (
+              <span />
+            )}
+            {withForm && (
+              <FilterChips<Mode>
+                label={t("admin.ops.set.mode")}
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { value: "form", label: t("admin.ops.set.mode.form") },
+                  { value: "yaml", label: t("admin.ops.set.mode.yaml") },
+                ]}
+              />
+            )}
+          </div>
+        )}
+        {mode === "form" && shape ? (
+          <SettingForm key={at} name={st.key} schema={shape} text={text} onText={setText} effective={st.effective} onBroken={setBroken} />
+        ) : (
+          <Field
+            label={t("admin.ops.set.edit_label", { key: st.key })}
+            hint={t("admin.ops.set.edit_hint", { key: st.key, redacted })}
+            value={text}
+            onChange={setText}
+            rows={Math.min(24, Math.max(6, text.split("\n").length + 1))}
+            mono
+            autoFocus
+          />
+        )}
+      </div>
+      <div className="flex flex-col gap-3 border-t border-border-subtle bg-background px-5 py-4">
+        {waiting ? (
+          <p className="m-0 flex items-center gap-2 text-[0.8125rem] text-danger-foreground" role="status">
+            <Icon name="alert" size={16} />
+            {t("admin.ops.set.form.fix_first")}
+          </p>
+        ) : (
+          touched && <CheckStatus check={check} />
+        )}
+        <ActionError err={err} onRetry={isStale(err) ? () => reload() : saving.err ? undefined : check.retry} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            {t("admin.cancel")}
+          </Button>
+          <Button variant="primary" busy={saving.busy} disabled={!canSave} onClick={save}>
+            {t("admin.save")}
+          </Button>
+        </div>
+      </div>
+    </>
   );
 }
