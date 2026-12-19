@@ -337,6 +337,8 @@ type settingPreview struct {
 	Diff string `json:"diff"`
 	// Problem is why the file wouldn't load with the change ("" if it would).
 	Problem string `json:"problem,omitempty"`
+	// Problems are the same, field by field.
+	Problems []config.Problem `json:"problems,omitempty"`
 	Restart bool   `json:"restart,omitempty"`
 }
 
@@ -581,6 +583,7 @@ func (s *Server) adminPreviewSetting(w http.ResponseWriter, r *http.Request) {
 	if after, err := d.Bytes(); err == nil {
 		if _, err := config.Parse(after, filepath.Dir(s.configFile)); err != nil {
 			out.Problem = err.Error()
+			out.Problems = config.ExplainError(after, err)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -611,7 +614,16 @@ func (s *Server) adminPutSetting(w http.ResponseWriter, r *http.Request) {
 		var inv *edit.InvalidError
 		switch {
 		case errors.As(err, &inv):
-			err = refused(http.StatusBadRequest, "invalid_definition", inv.Err.Error())
+			type invalid struct {
+				apiErrorDesc
+				Problems []config.Problem `json:"problems,omitempty"`
+			}
+			out := invalid{apiErrorDesc: apiErrorDesc{Error: "invalid_definition", Description: inv.Err.Error()}}
+			if after, berr := d.Bytes(); berr == nil {
+				out.Problems = config.ExplainError(after, inv.Err)
+			}
+			writeJSON(w, http.StatusBadRequest, out)
+			return
 		case errors.Is(err, edit.ErrStale):
 			err = refused(http.StatusConflict, "stale", "the config file changed since it was read: reload the page")
 		}
