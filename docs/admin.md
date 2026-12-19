@@ -9,7 +9,9 @@ The CLI uses the database directly, so run it next to the server (or, with Postg
 
 ```
 gatehouse serve                    run the server (the default)
-gatehouse check-config             validate the config and exit
+gatehouse check-config             validate the config and exit; lists each problem at its field
+gatehouse config explain PATH      what a config field is: its type, default, limits and options
+gatehouse config schema            print a JSON Schema of the config file, for editors
 gatehouse keygen ALG FILE          write a new signing key (ES256, EdDSA, RS256, PS384, ...)
 gatehouse secret                   generate a client secret or admin token; prints it and its hash
 gatehouse users list [QUERY]

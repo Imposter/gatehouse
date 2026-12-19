@@ -43,6 +43,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -181,7 +182,7 @@ func run(args []string) error {
 	case "serve":
 		return serve(rest)
 	case "check-config":
-		cfg, err := loadConfig(rest)
+		cfg, err := checkConfig(rest)
 		if err != nil {
 			return err
 		}
@@ -370,6 +371,32 @@ func loadConfig(args []string) (*config.Config, error) {
 		return nil, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	return config.Load(*path)
+}
+
+// checkConfig loads the config and, if it won't load, lists what is wrong
+// with it field by field.
+func checkConfig(args []string) (*config.Config, error) {
+	fs := flag.NewFlagSet("gatehouse check-config", flag.ContinueOnError)
+	path := configFlag(fs)
+	if err := parseArgs(fs, args); err != nil {
+		return nil, err
+	}
+	if fs.NArg() > 0 {
+		return nil, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	cfg, err := config.Load(*path)
+	if err == nil {
+		return cfg, nil
+	}
+	raw, rerr := os.ReadFile(*path)
+	if rerr != nil {
+		return nil, err
+	}
+	problems := config.Explain(raw, filepath.Dir(*path))
+	if len(problems) == 0 {
+		return nil, err
+	}
+	return nil, problemsError(*path+" won't load", problems)
 }
 
 func openStore(cfg *config.Config) (*store.Store, error) {
