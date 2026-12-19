@@ -1611,6 +1611,7 @@
   "admin.ops.event.login": "Sesión iniciada",
   "admin.ops.event.login_denied": "Acceso denegado",
   "admin.ops.event.login_failed": "Inicio de sesión fallido",
+  "admin.ops.event.sign_in_refused": "Solicitud de inicio de sesión rechazada",
   "admin.ops.event.logout": "Sesión cerrada",
   "admin.ops.event.mail_dropped": "Correo descartado",
   "admin.ops.event.mail_failed": "Correo fallido",

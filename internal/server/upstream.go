@@ -66,11 +66,11 @@ func (s *Server) handleUpstreamLogin(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("interaction")
 	ix, err := s.store.PendingInteraction(r.Context(), id)
 	if err != nil || ix.UserID != "" || ix.Kind == "logout" {
-		s.errorPage(w, r, "expired")
+		s.refuseSignIn(w, r, "expired", "", "no sign-in in progress with this interaction (expired, finished, or never started)")
 		return
 	}
 	if ix.BrowserHash != store.Hash(s.cookieValue(r, cookieBrowser)) {
-		s.errorPage(w, r, "wrong_browser")
+		s.refuseSignIn(w, r, "wrong_browser", ix.Params.ClientID, "the sign-in was started in another browser")
 		return
 	}
 	if uc := s.cfg().Upstream(r.PathValue("upstream")); uc != nil && uc.IsSAML() {
@@ -80,12 +80,12 @@ func (s *Server) handleUpstreamLogin(w http.ResponseWriter, r *http.Request) {
 	up, err := s.upstream(r.Context(), r.PathValue("upstream"))
 	if err != nil {
 		s.log.Error("upstream unavailable", "upstream", r.PathValue("upstream"), "err", err)
-		s.errorPage(w, r, "upstream_unavailable")
+		s.refuseSignIn(w, r, "upstream_unavailable", ix.Params.ClientID, "upstream "+truncate(r.PathValue("upstream"), 64)+" is unavailable: "+err.Error())
 		return
 	}
 	state, nonce, verifier := store.NewSecret(), store.NewSecret(), oauth2.GenerateVerifier()
 	if err := s.store.SetInteractionUpstream(r.Context(), ix.IDHash, up.cfg.ID, state, nonce, verifier); err != nil {
-		s.errorPage(w, r, "server_error")
+		s.refuseSignIn(w, r, "server_error", ix.Params.ClientID, "recording the upstream sign-in failed")
 		return
 	}
 	var opts []oauth2.AuthCodeOption
@@ -147,11 +147,11 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 	q := r.URL.Query()
 	ix, err := s.store.InteractionByUpstreamState(r.Context(), q.Get("state"))
 	if err != nil || ix.UpstreamID != r.PathValue("upstream") {
-		s.errorPage(w, r, "expired")
+		s.refuseSignIn(w, r, "expired", "", "the upstream's answer matches no sign-in in progress (expired, finished, or an unknown state)")
 		return
 	}
 	if ix.BrowserHash != store.Hash(s.cookieValue(r, cookieBrowser)) {
-		s.errorPage(w, r, "wrong_browser")
+		s.refuseSignIn(w, r, "wrong_browser", ix.Params.ClientID, "the upstream sign-in was started in another browser")
 		return
 	}
 	cl, _ := s.interactionClient(r.Context(), ix.Params.ClientID)
@@ -161,12 +161,12 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 			s.authError(w, r, &ix.Params, "access_denied", "sign-in was cancelled")
 			return
 		}
-		s.errorPage(w, r, "login_cancelled")
+		s.refuseSignIn(w, r, "login_cancelled", ix.Params.ClientID, "upstream "+ix.UpstreamID+" answered error="+truncate(q.Get("error"), 64))
 		return
 	}
 	up, err := s.upstream(r.Context(), ix.UpstreamID)
 	if err != nil {
-		s.errorPage(w, r, "upstream_unavailable")
+		s.refuseSignIn(w, r, "upstream_unavailable", ix.Params.ClientID, "upstream "+ix.UpstreamID+" is unavailable: "+err.Error())
 		return
 	}
 	ctx := oidc.ClientContext(r.Context(), up.http)
@@ -177,7 +177,7 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 	tok, err := up.oauth.Exchange(ctx, q.Get("code"), exchange...)
 	if err != nil {
 		s.log.Warn("upstream code exchange failed", "upstream", up.cfg.ID, "err", err)
-		s.errorPage(w, r, "login_failed")
+		s.refuseSignIn(w, r, "login_failed", ix.Params.ClientID, "the code exchange with upstream "+up.cfg.ID+" failed")
 		return
 	}
 	var profile *store.Profile
@@ -185,7 +185,7 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 		profile, err = s.oauth2Profile(ctx, up, tok)
 		if err != nil {
 			s.log.Warn("upstream user info rejected", "upstream", up.cfg.ID, "err", err)
-			s.errorPage(w, r, "login_failed")
+			s.refuseSignIn(w, r, "login_failed", ix.Params.ClientID, "upstream "+up.cfg.ID+"'s user info was rejected")
 			return
 		}
 		if ix.Params.ConfirmEmail != "" {
@@ -210,14 +210,14 @@ func (s *Server) upstreamSignedIn(w http.ResponseWriter, r *http.Request, ix *st
 	user, created, err := s.store.LoginIdentityCreated(r.Context(), profile)
 	if err != nil {
 		s.log.Error("recording sign-in", "err", err)
-		s.errorPage(w, r, "server_error")
+		s.refuseSignIn(w, r, "server_error", ix.Params.ClientID, "recording the sign-in failed")
 		return
 	}
 	if created {
 		s.audit(r, store.AuditEvent{Event: "user_created", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"upstream": upstreamID}})
 	}
 	if ix.Kind == "authorize" && cl == nil {
-		s.errorPage(w, r, "invalid_client")
+		s.refuseSignIn(w, r, "invalid_client", ix.Params.ClientID, "the client is no longer known")
 		return
 	}
 	target, err := s.finishLogin(w, r, "", ix, user, upstreamID, "fed")
@@ -226,11 +226,11 @@ func (s *Server) upstreamSignedIn(w http.ResponseWriter, r *http.Request, ix *st
 			s.authError(w, r, &ix.Params, "access_denied", "this account is disabled")
 			return
 		}
-		s.errorPage(w, r, "access_denied")
+		s.refuseSignIn(w, r, "access_denied", ix.Params.ClientID, "the account is disabled")
 		return
 	}
 	if err != nil {
-		s.errorPage(w, r, "server_error")
+		s.refuseSignIn(w, r, "server_error", ix.Params.ClientID, "finishing the sign-in failed")
 		return
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
@@ -243,12 +243,12 @@ func (s *Server) oidcProfile(ctx context.Context, w http.ResponseWriter, r *http
 	idt, err := up.verifier.Verify(ctx, raw)
 	if err != nil || idt.Nonce != ix.UpstreamNonce || ix.UpstreamNonce == "" {
 		s.log.Warn("upstream id token rejected", "upstream", up.cfg.ID, "err", err)
-		s.errorPage(w, r, "login_failed")
+		s.refuseSignIn(w, r, "login_failed", ix.Params.ClientID, "upstream "+up.cfg.ID+"'s ID token was rejected (signature, issuer, audience, expiry or nonce)")
 		return nil
 	}
 	var claims upstreamClaims
 	if err := idt.Claims(&claims); err != nil || claims.Subject == "" {
-		s.errorPage(w, r, "login_failed")
+		s.refuseSignIn(w, r, "login_failed", ix.Params.ClientID, "upstream "+up.cfg.ID+"'s ID token has no subject")
 		return nil
 	}
 	if ix.Params.ConfirmEmail != "" && time.Since(time.Unix(claims.AuthTime, 0)) > freshSignIn {

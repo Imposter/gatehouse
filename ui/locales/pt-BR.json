@@ -1611,6 +1611,7 @@
   "admin.ops.event.login": "Login feito",
   "admin.ops.event.login_denied": "Login negado",
   "admin.ops.event.login_failed": "Login falhou",
+  "admin.ops.event.sign_in_refused": "Solicitação de login recusada",
   "admin.ops.event.logout": "Saiu",
   "admin.ops.event.mail_dropped": "E-mail descartado",
   "admin.ops.event.mail_failed": "E-mail falhou",

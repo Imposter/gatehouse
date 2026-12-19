@@ -1574,6 +1574,7 @@
   "admin.ops.event.login": "已登录",
   "admin.ops.event.login_denied": "登录被拒绝",
   "admin.ops.event.login_failed": "登录失败",
+  "admin.ops.event.sign_in_refused": "登录请求被拒绝",
   "admin.ops.event.logout": "已登出",
   "admin.ops.event.mail_dropped": "邮件已丢弃",
   "admin.ops.event.mail_failed": "邮件发送失败",

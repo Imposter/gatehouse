@@ -109,6 +109,7 @@ type Server struct {
 	upMu       sync.Mutex
 	upstreams  map[string]*upstreamClient
 	limits     map[string]*limiter
+	refusals   refusalLimits
 	mux        *http.ServeMux
 	mailer     mail.Sender
 	mailQuota  *mailQuota
@@ -284,6 +285,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 			return nil, err
 		}
 	}
+	s.refusals = newRefusalLimits()
 	s.limits = map[string]*limiter{
 		"authorize": newLimiter(cfg.RateLimits.Authorize),
 		"token":     newLimiter(cfg.RateLimits.Token),
