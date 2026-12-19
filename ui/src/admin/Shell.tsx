@@ -59,6 +59,7 @@ export const navGroups: { label?: string; items: NavItem[] }[] = [
     items: [
       { section: "audit", label: "admin.nav.audit", icon: "audit", level: "viewer" },
       { section: "settings", label: "admin.nav.settings", icon: "settings", level: "viewer" },
+      { section: "features", label: "admin.nav.features", icon: "features", level: "viewer" },
     ],
   },
 ];
