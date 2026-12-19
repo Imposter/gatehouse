@@ -211,8 +211,20 @@ func TestSettingsSchema(t *testing.T) {
 			signup = f
 		}
 	}
-	if len(signup.Enum) != 3 {
+	if len(signup.Enum) != 3 || len(signup.Options) != 3 || signup.Options[0].Label == "" {
 		t.Errorf("local.signup: %+v", signup)
+	}
+	// Each field carries its words from the catalogue.
+	if l := byName["lockout"]; l.Doc == nil || l.Label == "" || l.Help == "" {
+		t.Errorf("lockout: no words: %+v", l)
+	}
+	for _, f := range byName["lockout"].Fields {
+		if f.Doc == nil || f.Label == "" {
+			t.Errorf("lockout.%s: no words", f.Name)
+		}
+		if f.Name == "duration" && (f.Default != "15m" || f.Max != "24h") {
+			t.Errorf("lockout.duration: default %q, max %q", f.Default, f.Max)
+		}
 	}
 }
 

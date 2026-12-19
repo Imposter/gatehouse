@@ -41,13 +41,17 @@ const (
 // read only from a trusted proxy (trusted_proxies), which must also remove any copy of it
 // the client sent.
 type MTLS struct {
-	// ClientCertHeader names the header the proxy puts the certificate in: PEM, URL-encoded
-	// PEM (nginx's $ssl_client_escaped_cert), base64 DER, RFC 9440 (:base64:) or Envoy's
-	// X-Forwarded-Client-Cert (its Cert= field).
-	ClientCertHeader string `yaml:"client_cert_header"`
-	// CAFile holds the CA certificates (PEM) tls_client_auth certificates must chain to.
-	// Gatehouse checks the chain itself, so the proxy may accept any certificate.
-	CAFile string `yaml:"ca_file"`
+	// Client certificate header: The header your TLS proxy puts the client's certificate in;
+	// setting it turns client certificates on. Read only from trusted_proxies, which must
+	// remove any copy the client sent.
+	//
+	// Accepted forms: PEM, URL-encoded PEM (nginx's $ssl_client_escaped_cert), base64 DER,
+	// RFC 9440 (:base64:) or Envoy's X-Forwarded-Client-Cert (its Cert= field).
+	ClientCertHeader string `yaml:"client_cert_header" example:"X-Client-Cert" docs:"configuration.md#mtls-client-certificates"`
+	// CA certificates file: A PEM file of the CA certificates that tls_client_auth clients'
+	// certificates must chain to. Gatehouse checks the chain itself, so the proxy may accept
+	// any certificate. Needs client_cert_header.
+	CAFile string `yaml:"ca_file" example:"/etc/gatehouse/client-ca.pem"`
 
 	roots *x509.CertPool
 }
@@ -92,9 +96,15 @@ func (m *MTLS) finish(baseDir string, trusted int) error {
 // Credentials let a resource server authenticate to Gatehouse (to the introspection
 // endpoint) with HTTP Basic or client_secret_post.
 type Credentials struct {
-	ClientID   string `yaml:"client_id" json:"client_id,omitempty"`
-	SecretHash string `yaml:"secret_hash" json:"-"`
-	SecretFile string `yaml:"secret_file" json:"-"`
+	// Introspection client ID: The client ID the resource server authenticates with at the
+	// introspection endpoint. Unique, not a URL and not any client's ID.
+	ClientID string `yaml:"client_id" json:"client_id,omitempty" example:"notes-api" docs:"resource-servers.md#introspection"`
+	// Secret hash: The SHA-256 hash of the resource server's secret, as `gatehouse secret`
+	// prints it ("sha256:" and hex). Set this or secret_file.
+	SecretHash string `yaml:"secret_hash" json:"-" file:"secret_file"`
+	// Secret file: A file holding the resource server's secret itself, in place of
+	// secret_hash. Only in the config file; relative paths are from its directory.
+	SecretFile string `yaml:"secret_file" json:"-" example:"/run/secrets/notes-api-secret"`
 
 	digest []byte
 }
@@ -328,13 +338,15 @@ func (c *Config) finishClientAuth(cl *Client) error {
 // TokenExchange is a client's token exchange policy (RFC 8693). Nothing is allowed unless
 // listed here.
 type TokenExchange struct {
-	// FromClients are the clients whose users' tokens this client may exchange.
-	FromClients []string `yaml:"from_clients" json:"from_clients,omitempty"`
-	// Resources are the resources it may get the new tokens for.
+	// From clients: The client IDs whose users' tokens this client may exchange for new
+	// ones. Required: each must be a configured client.
+	FromClients []string `yaml:"from_clients" json:"from_clients,omitempty" docs:"configuration.md#token-exchange"`
+	// For resources: The resource URLs the new tokens may be for. Required: each must be a
+	// configured resource, and in the client's resources when it lists any.
 	Resources []string `yaml:"resources" json:"resources,omitempty"`
-	// Impersonation allows an exchange without an actor_token: the new token is the
+	// Impersonation: Allows an exchange without an actor_token. The new token is then the
 	// user's own, with no act claim saying this client acts for them.
-	Impersonation bool `yaml:"impersonation" json:"impersonation,omitempty"`
+	Impersonation bool `yaml:"impersonation" json:"impersonation,omitempty" advanced:"true"`
 }
 
 // finishTokenExchange checks a client's token_exchange policy, once every client and

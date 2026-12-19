@@ -18,8 +18,10 @@ import (
 // Metrics serves Prometheus metrics (and /healthz, /readyz) on a listener of its own, off
 // the public port. Off unless listen is set.
 type Metrics struct {
-	// Listen is the metrics listener's address, e.g. 127.0.0.1:9090.
-	Listen string `yaml:"listen"`
+	// Metrics listener: The host:port Prometheus metrics, /healthz and /readyz are served
+	// on, apart from the public port. Empty turns it off. Keep it private: it has no
+	// authentication.
+	Listen string `yaml:"listen" example:"127.0.0.1:9090" docs:"configuration.md#metrics"`
 }
 
 // Enabled says whether metrics are served.
@@ -48,52 +50,65 @@ const (
 // pushed when otlp.endpoint is set (unless metrics.enabled is false); traces only with
 // traces.enabled.
 type Telemetry struct {
-	// ServiceName is the service.name resource attribute. Default "gatehouse".
-	ServiceName string `yaml:"service_name"`
-	// ResourceAttributes are added to the resource (deployment.environment.name, ...). A
-	// map: the attributes are the operator's own.
-	ResourceAttributes map[string]string `yaml:"resource_attributes"`
-	OTLP               OTLP              `yaml:"otlp"`
-	Metrics            TelemetryMetrics  `yaml:"metrics"`
-	Traces             TelemetryTraces   `yaml:"traces"`
+	// Service name: The service.name resource attribute sent with everything exported.
+	ServiceName string `yaml:"service_name" default:"gatehouse" advanced:"true"`
+	// Resource attributes: More resource attributes sent with everything exported, such as
+	// deployment.environment.name. Names are lowercase, with dots and underscores.
+	//
+	// A map: the attributes are the operator's own.
+	ResourceAttributes map[string]string `yaml:"resource_attributes" advanced:"true"`
+	// OTLP collector: The OpenTelemetry collector metrics and traces are exported to.
+	// Nothing is exported until its endpoint is set.
+	OTLP OTLP `yaml:"otlp" docs:"configuration.md#telemetry"`
+	// Metrics export: Pushing the server's metrics to the collector.
+	Metrics TelemetryMetrics `yaml:"metrics"`
+	// Tracing: Recording traces and exporting them to the collector.
+	Traces TelemetryTraces `yaml:"traces" docs:"observability.md#tracing"`
 }
 
 // OTLP is the collector Gatehouse exports to.
 type OTLP struct {
-	// Endpoint is the collector's base URL, e.g. https://otel.example.com:4318 (the signal's
-	// path, /v1/metrics or /v1/traces, is added), or host:port for grpc.
-	Endpoint string `yaml:"endpoint"`
-	// Protocol: http/protobuf (the default) or grpc.
-	Protocol string `yaml:"protocol"`
-	// Headers are sent with every export (authentication, usually). A map: header names
-	// are the collector's. HeadersFile holds more, one "Name: value" per line.
-	Headers     map[string]string `yaml:"headers"`
-	HeadersFile string            `yaml:"headers_file"`
-	// Insecure exports without TLS: only to a collector on localhost.
+	// Collector endpoint: The collector's base URL for http/protobuf (/v1/metrics and
+	// /v1/traces are added), or host:port for grpc. Setting it turns export on.
+	Endpoint string `yaml:"endpoint" example:"https://otel.example.com:4318"`
+	// OTLP protocol: `http/protobuf` or `grpc`.
+	Protocol string `yaml:"protocol" default:"http/protobuf" advanced:"true"`
+	// Export headers: Headers sent with every export, usually the collector's token.
+	//
+	// A map: header names are the collector's.
+	Headers map[string]string `yaml:"headers"`
+	// Headers file: A file of more export headers, one "Name: value" per line, to keep
+	// tokens out of the config file. Lines starting with # are comments.
+	HeadersFile string `yaml:"headers_file" example:"secrets/otlp-headers"`
+	// Export without TLS: Sends without TLS, to an http:// endpoint or plaintext gRPC. Only
+	// for a collector on localhost; an http:// endpoint needs it.
 	Insecure bool `yaml:"insecure"`
-	// Timeout bounds each export. Default 10s, at most 1m.
-	Timeout Duration `yaml:"timeout"`
+	// Export timeout: How long one export may take.
+	Timeout Duration `yaml:"timeout" default:"10s" min:"1s" max:"1m" advanced:"true"`
 }
 
 // TelemetryMetrics is the OTLP metrics export.
 type TelemetryMetrics struct {
-	// Enabled: push metrics over OTLP. Default true when otlp.endpoint is set.
-	Enabled *bool `yaml:"enabled"`
-	// ExportInterval is how often they are pushed. Default 60s, at least 5s.
-	ExportInterval Duration `yaml:"export_interval"`
+	// Push metrics: Pushes the server's metrics to the collector when otlp.endpoint is set.
+	// Set false to send traces only.
+	Enabled *bool `yaml:"enabled" default:"true"`
+	// Export interval: How often metrics are pushed.
+	ExportInterval Duration `yaml:"export_interval" default:"1m" min:"5s" advanced:"true"`
 }
 
 // TelemetryTraces is tracing.
 type TelemetryTraces struct {
-	// Enabled turns tracing on (it needs otlp.endpoint). Off by default.
+	// Record traces: Records spans and exports them to the collector. Needs otlp.endpoint.
 	Enabled bool `yaml:"enabled"`
-	// SampleRatio is the share of traces kept, 0 to 1. Default 0.1. A request that arrives
-	// with a sampled parent from a Gatehouse span keeps its decision; one from outside
-	// (a traceparent header) is continued but sampled by this ratio.
-	SampleRatio *float64 `yaml:"sample_ratio"`
-	// DBStatements records each query's SQL text (without values) on its span. Off by
-	// default.
-	DBStatements bool `yaml:"db_statements"`
+	// Sample ratio: The share of traces kept, from 0 (none) to 1 (all). Requests that
+	// arrive with a traceparent header from outside are sampled by it too.
+	//
+	// A request with a sampled parent from a Gatehouse span keeps its decision; one from
+	// outside is continued but sampled by this ratio, never by its own flag.
+	SampleRatio *float64 `yaml:"sample_ratio" default:"0.1" min:"0" max:"1"`
+	// Record SQL statements: Adds each database query's SQL text, without its values, to
+	// its span.
+	DBStatements bool `yaml:"db_statements" advanced:"true"`
 }
 
 // MetricsPushed says whether metrics are pushed over OTLP.

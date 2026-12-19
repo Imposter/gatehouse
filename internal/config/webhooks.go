@@ -46,27 +46,34 @@ var WebhookEventTypes = []string{
 // webhook-signature header. The URL is the operator's: it is the only place the events go,
 // redirects aren't followed, and each attempt has a timeout.
 type Webhook struct {
-	// ID names the webhook in the admin API, the CLI and the delivery log. Like a realm id.
-	ID  string `yaml:"id"`
-	URL string `yaml:"url"`
-	// Secret (or SecretFile, a file holding it) signs the deliveries: "whsec_" and the
-	// base64 of 24 to 64 random bytes (gatehouse webhooks secret makes one).
-	Secret     string `yaml:"secret"`
-	SecretFile string `yaml:"secret_file"`
-	// PreviousSecret (or PreviousSecretFile) also signs, while receivers move to a new
-	// secret: each delivery then carries both signatures.
-	PreviousSecret     string `yaml:"previous_secret"`
-	PreviousSecretFile string `yaml:"previous_secret_file"`
-	// Events are the event types sent (WebhookEventTypes), or ["*"] for all of them.
-	Events []string `yaml:"events"`
-	// IncludePII adds the client's address and the user's email, name and username to each
-	// event. Without it an event names the user only by their Gatehouse ID.
+	// Webhook ID: Names the webhook in the admin API, the CLI and the delivery log: 1 to 63
+	// lowercase letters, digits, - and _. Unique in the realm.
+	ID string `yaml:"id" example:"crm" docs:"configuration.md#webhooks"`
+	// Endpoint URL: Where the events are posted. Must be https (http only to localhost),
+	// without credentials or a fragment; redirects aren't followed.
+	URL string `yaml:"url" example:"https://hooks.example.com/gatehouse"`
+	// Signing secret: The secret deliveries are signed with: "whsec_" and the base64 of 24
+	// to 64 random bytes, as `gatehouse webhooks secret` makes. Set it or secret_file.
+	Secret string `yaml:"secret" file:"secret_file"`
+	// Signing secret file: A file holding the signing secret, instead of secret.
+	SecretFile string `yaml:"secret_file" example:"secrets/webhook-crm"`
+	// Previous signing secret: The secret being replaced, while receivers move to the new
+	// one. Each delivery then carries a signature with both.
+	PreviousSecret string `yaml:"previous_secret" file:"previous_secret_file" advanced:"true"`
+	// Previous signing secret file: A file holding the previous signing secret, instead of
+	// previous_secret.
+	PreviousSecretFile string `yaml:"previous_secret_file" advanced:"true"`
+	// Events: The event types to send, or "*" for all of them. Required.
+	Events []string `yaml:"events" docs:"observability.md#event-types"`
+	// Include personal data: Adds the client's IP address and the user's email address,
+	// name and account state to each event. Without it, an event names the user only by
+	// their Gatehouse ID.
 	IncludePII bool `yaml:"include_pii"`
-	// Timeout bounds each attempt. Default 10s, at most 30s.
-	Timeout Duration `yaml:"timeout"`
-	// RetryFor is how long a delivery that fails is retried (with exponential backoff)
-	// before it is given up. Default 24h, between 1m and 7 days.
-	RetryFor Duration `yaml:"retry_for"`
+	// Attempt timeout: How long one delivery attempt may take.
+	Timeout Duration `yaml:"timeout" default:"10s" min:"1s" max:"30s" advanced:"true"`
+	// Retry for: How long a failing delivery is retried, with exponential backoff, before
+	// it is given up.
+	RetryFor Duration `yaml:"retry_for" default:"24h" min:"1m" max:"168h" advanced:"true"`
 
 	key, previousKey []byte
 }

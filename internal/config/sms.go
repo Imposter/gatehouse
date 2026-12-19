@@ -26,54 +26,80 @@ const (
 // ("SMS pumping"), so allowed_prefixes is required and messages are capped per number, per
 // account, per network and per realm per day.
 type SMS struct {
-	Provider string `yaml:"provider"`
-	// SecondFactor offers a verified phone number as a second step. Default true; false
-	// only verifies numbers.
-	SecondFactor *bool `yaml:"second_factor"`
-	// AllowedPrefixes are the E.164 prefixes numbers may start with: country calling codes
-	// ("+1", "+44") or longer ("+1415"). Required: there is no "everywhere".
-	AllowedPrefixes []string `yaml:"allowed_prefixes"`
-	// BlockedPrefixes are refused even under an allowed prefix (premium ranges, say).
+	// SMS provider: `twilio_verify` (Twilio makes, sends and checks the code), `twilio`
+	// (Gatehouse's code, sent by Twilio) or `webhook` (a signed POST to your own service).
+	// Empty turns text messages off.
+	Provider string `yaml:"provider" docs:"configuration.md#sms"`
+	// SMS as a second factor: Offers a verified phone number as a second sign-in step. Set
+	// false to only verify the numbers people add on the account page.
+	SecondFactor *bool `yaml:"second_factor" default:"true"`
+	// Allowed prefixes: The E.164 prefixes phone numbers may start with: country calling
+	// codes such as +1 and +44, or longer ones such as +1415. Required: there is no
+	// "everywhere".
+	AllowedPrefixes []string `yaml:"allowed_prefixes" docs:"security.md#text-messages"`
+	// Blocked prefixes: Prefixes refused even under an allowed one, such as premium-rate
+	// ranges.
 	BlockedPrefixes []string `yaml:"blocked_prefixes"`
-	// CodeTTL is how long a code works. Default 5m, between 1m and 15m.
-	CodeTTL Duration `yaml:"code_ttl"`
-	// CodeLength is the number of digits (twilio_verify picks its own). Default 6, 6 to 8.
-	CodeLength int       `yaml:"code_length"`
-	Limits     SMSLimits `yaml:"limits"`
-	Twilio     Twilio    `yaml:"twilio"`
-	Webhook    SMSHook   `yaml:"webhook"`
-	// Timeout bounds one call to the provider. Default 10s.
-	Timeout Duration `yaml:"timeout"`
+	// Code lifetime: How long a texted code works.
+	CodeTTL Duration `yaml:"code_ttl" default:"5m" min:"1m" max:"15m"`
+	// Code length: How many digits a texted code has. Twilio Verify picks its own.
+	CodeLength int `yaml:"code_length" default:"6" min:"6" max:"8" unit:"digits"`
+	// Message limits: Caps on how many text messages are sent, against cost and toll fraud.
+	// With Redis they are shared by every instance.
+	Limits SMSLimits `yaml:"limits"`
+	// Twilio account: The Twilio account for the twilio and twilio_verify providers.
+	Twilio Twilio `yaml:"twilio"`
+	// SMS webhook: Your own service that sends the messages, for the webhook provider.
+	Webhook SMSHook `yaml:"webhook"`
+	// Provider timeout: How long one call to the provider may take.
+	Timeout Duration `yaml:"timeout" default:"10s" advanced:"true"`
 }
 
 // SMSLimits cap messages. With Redis they are shared by every instance.
 type SMSLimits struct {
-	PerNumberPerHour  int `yaml:"per_number_per_hour"`  // default 3
-	PerNumberPerDay   int `yaml:"per_number_per_day"`   // default 10
-	PerAccountPerDay  int `yaml:"per_account_per_day"`  // default 10
-	PerNetworkPerHour int `yaml:"per_network_per_hour"` // default 10
-	// DailyCap is the most messages the realm sends in a day, whoever they are for: the
-	// ceiling on what a fraud run can cost. Default 500.
-	DailyCap int `yaml:"daily_cap"`
+	// Per number per hour: The most messages one phone number is sent in an hour.
+	PerNumberPerHour int `yaml:"per_number_per_hour" default:"3" min:"1" unit:"messages"`
+	// Per number per day: The most messages one phone number is sent in a day.
+	PerNumberPerDay int `yaml:"per_number_per_day" default:"10" min:"1" unit:"messages"`
+	// Per account per day: The most messages sent for one account in a day.
+	PerAccountPerDay int `yaml:"per_account_per_day" default:"10" min:"1" unit:"messages"`
+	// Per network per hour: The most messages sent in an hour at the request of one client
+	// network (an IPv4 address, or an IPv6 /64).
+	PerNetworkPerHour int `yaml:"per_network_per_hour" default:"10" min:"1" unit:"messages"`
+	// Daily cap: The most messages the realm sends in a day, whoever they are for: the
+	// ceiling on what a fraud run can cost.
+	DailyCap int `yaml:"daily_cap" default:"500" min:"1" unit:"messages"`
 }
 
 // Twilio is the account for twilio and twilio_verify.
 type Twilio struct {
-	AccountSID    string `yaml:"account_sid"`
-	AuthToken     string `yaml:"auth_token"`
-	AuthTokenFile string `yaml:"auth_token_file"`
-	// VerifyServiceSID is the Verify service (twilio_verify).
+	// Account SID: The Twilio account's SID, which starts with AC.
+	AccountSID string `yaml:"account_sid"`
+	// Auth token: The Twilio account's auth token. Set it or auth_token_file.
+	AuthToken string `yaml:"auth_token" file:"auth_token_file"`
+	// Auth token file: A file holding the Twilio auth token, instead of auth_token.
+	AuthTokenFile string `yaml:"auth_token_file" example:"/run/secrets/twilio"`
+	// Verify service SID: The Twilio Verify service that sends and checks the codes, which
+	// starts with VA. Required for twilio_verify.
 	VerifyServiceSID string `yaml:"verify_service_sid"`
-	// From or MessagingServiceSID sends the messages (twilio).
-	From                string `yaml:"from"`
+	// Sender number: The E.164 number messages are sent from, for twilio. Set it or
+	// messaging_service_sid.
+	From string `yaml:"from" example:"+14155550100"`
+	// Messaging service SID: The Twilio Messaging Service that sends the messages, for
+	// twilio, instead of from.
 	MessagingServiceSID string `yaml:"messaging_service_sid"`
 }
 
 // SMSHook posts each message as JSON to URL, signed with an HMAC of the secret.
 type SMSHook struct {
-	URL        string `yaml:"url"`
-	Secret     string `yaml:"secret"`
-	SecretFile string `yaml:"secret_file"`
+	// Webhook URL: Where each message is posted as signed JSON. Must be https (http only to
+	// localhost).
+	URL string `yaml:"url" example:"https://sms.example.com/send"`
+	// Webhook secret: The key each request is signed with (HMAC-SHA256), at least 32
+	// characters. Set it or secret_file.
+	Secret string `yaml:"secret" file:"secret_file"`
+	// Webhook secret file: A file holding the webhook secret, instead of secret.
+	SecretFile string `yaml:"secret_file" example:"/run/secrets/sms-webhook"`
 }
 
 // SMSEnabled reports whether text messages are configured.

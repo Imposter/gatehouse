@@ -14,14 +14,20 @@ import (
 // keys_dir (generated on first start). Only asymmetric algorithms exist: RS256/384/512,
 // PS256/384/512, ES256/384/512 and EdDSA (Ed25519).
 type Signing struct {
-	// Algorithms enabled (published in discovery and JWKS). Default: all of them.
-	Algorithms []string `yaml:"algorithms"`
-	// Default is used unless a client or resource sets signing_alg. Default ES256.
-	Default string `yaml:"default"`
-	KeysDir string `yaml:"keys_dir"` // default <data_dir>/keys
-	// PreviousKeys are retired key files ("path" or "ALG:path") whose public keys stay in
-	// the JWKS after a rotation, so tokens they signed keep verifying until they expire.
-	PreviousKeys []string `yaml:"previous_keys"`
+	// Signing algorithms: The JWT signing algorithms to enable, each with its own key,
+	// published in discovery and the JWKS: RS256/384/512, PS256/384/512, ES256/384/512 and
+	// EdDSA. Empty means all ten.
+	Algorithms []string `yaml:"algorithms" docs:"signing.md"`
+	// Default algorithm: The algorithm tokens are signed with unless a client or resource
+	// sets signing_alg. It must be one of the enabled algorithms.
+	Default string `yaml:"default" default:"ES256" docs:"signing.md#choosing-per-client-or-resource"`
+	// Keys directory: Where the signing keys are kept, one per algorithm, generated on first
+	// start. Empty means `keys` in data_dir (`realms/<id>/keys` for a realm other than the
+	// default one).
+	KeysDir string `yaml:"keys_dir" example:"/var/lib/gatehouse/keys" advanced:"true"`
+	// Previous keys: Retired key files ("path" or "ALG:path") whose public keys stay in the
+	// JWKS after a rotation, so tokens they signed keep verifying until they expire.
+	PreviousKeys []string `yaml:"previous_keys" advanced:"true" docs:"signing.md#rotation"`
 
 	algs     []jose.SignatureAlgorithm
 	previous []keys.Previous

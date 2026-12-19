@@ -1,0 +1,2861 @@
+{
+  "fields": {
+    "account": {
+      "label": "Account page",
+      "help": "What people may change on their own account.",
+      "docs": "configuration.md#account"
+    },
+    "account.allow_delete": {
+      "label": "Allow account deletion",
+      "help": "Lets people delete their own account on the account page.",
+      "default": "true",
+      "docs": "configuration.md#account"
+    },
+    "account.allow_link": {
+      "label": "Allow linking providers",
+      "help": "Lets people add upstream provider sign-ins to their account.",
+      "default": "true",
+      "docs": "configuration.md#account"
+    },
+    "account.reauth_window": {
+      "label": "Re-authentication window",
+      "help": "Sensitive changes on the account page need a sign-in this recent; an older one is asked to sign in again.",
+      "default": "10m",
+      "docs": "configuration.md#account"
+    },
+    "acr": {
+      "label": "ACR levels",
+      "help": "Named assurance levels sign-ins reach, which apps and APIs can ask for or require.",
+      "docs": "configuration.md#acr-levels-and-step-up"
+    },
+    "acr.levels": {
+      "label": "ACR levels",
+      "help": "The levels of assurance, weakest first; tokens carry the strongest one the sign-in reached as acr. Empty turns ACR levels and step-up off.",
+      "docs": "configuration.md#acr-levels-and-step-up"
+    },
+    "acr.levels.[].amr": {
+      "label": "Required methods",
+      "help": "The methods the sign-in must have used to reach the level: pwd, otp, hwk, user, mfa, sms, email or fed (RFC 8176). Empty means every sign-in reaches it."
+    },
+    "acr.levels.[].value": {
+      "label": "ACR value",
+      "help": "The value tokens carry and apps ask for, such as a URN or a number. Printable ASCII without spaces, up to 128 characters, each listed once.",
+      "example": "urn:example:acr:mfa"
+    },
+    "admin": {
+      "label": "Admin",
+      "help": "The admin API's token, the admin console, and where runtime changes are kept.",
+      "docs": "configuration.md#admin"
+    },
+    "admin.console": {
+      "label": "Admin console",
+      "help": "Who may use the admin web console (`<issuer>/admin/`), and at which level. The console is on when any of its rules is set.",
+      "docs": "admin.md#admin-console"
+    },
+    "admin.console.access": {
+      "label": "Console admins",
+      "help": "An access rule naming who gets the admin console at the admin level: everything the admin API does. Any rule turns the console on.",
+      "docs": "admin.md#admin-console"
+    },
+    "admin.console.access.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.access.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.access.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.access.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "admin.console.access.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.impersonation": {
+      "label": "Impersonation",
+      "help": "Lets support staff sign in as a user for a while, from the console. Off unless set; it needs a console rule.",
+      "docs": "admin.md#impersonation"
+    },
+    "admin.console.impersonation.access": {
+      "label": "Who may impersonate",
+      "help": "An access rule naming the console users, of any level, who may sign in as a user. Required; it can't be every user."
+    },
+    "admin.console.impersonation.access.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.impersonation.access.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.impersonation.access.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.impersonation.access.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "admin.console.impersonation.access.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.impersonation.allow_admins": {
+      "label": "Impersonate console users",
+      "help": "Allows impersonating users who have console access themselves."
+    },
+    "admin.console.impersonation.notify_user": {
+      "label": "Email the user",
+      "help": "Emails the user when someone starts impersonating them.",
+      "default": "true"
+    },
+    "admin.console.impersonation.ttl": {
+      "label": "Impersonation length",
+      "help": "How long one impersonation lasts.",
+      "default": "15m",
+      "min": "1m",
+      "max": "1h"
+    },
+    "admin.console.operators": {
+      "label": "Console operators",
+      "help": "An access rule naming who gets the console at the operator level: support work such as disabling, unlocking, reset links, second factors and sessions."
+    },
+    "admin.console.operators.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.operators.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.operators.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.operators.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "admin.console.operators.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.reauth_window": {
+      "label": "Reauthentication window",
+      "help": "How recent a sign-in the console's sensitive changes need. Empty or 0 uses account.reauth_window.",
+      "advanced": true
+    },
+    "admin.console.require_mfa": {
+      "label": "Require a second factor",
+      "help": "Admits only console sessions signed in with a second factor or a passkey.",
+      "default": "true"
+    },
+    "admin.console.viewers": {
+      "label": "Console viewers",
+      "help": "An access rule naming who gets the console read-only."
+    },
+    "admin.console.viewers.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.viewers.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.viewers.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.console.viewers.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "admin.console.viewers.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "admin.runtime_config": {
+      "label": "Runtime entries in the database",
+      "help": "`true` keeps clients, resources and roles made in the console, API or CLI in the database; `false` writes them to the config file and ignores the database's. Left out, they go in the file and the database's still work.",
+      "advanced": true,
+      "docs": "admin.md#clients-resources-and-roles"
+    },
+    "admin.token_file": {
+      "label": "Admin token file",
+      "help": "A file holding the plaintext admin token, instead of the token hash. Relative paths are from the config file's folder.",
+      "example": "secrets/admin-token",
+      "docs": "configuration.md#admin"
+    },
+    "admin.token_hash": {
+      "label": "Admin token hash",
+      "help": "The admin API's bearer token, hashed: `sha256:<hex>` from `gatehouse secret`. Set this or the token file; without either, the API takes only console sessions.",
+      "file": "token_file",
+      "docs": "configuration.md#admin"
+    },
+    "attributes": {
+      "label": "User attributes",
+      "help": "Custom fields kept for each user, set by admins and, where allowed, by the users themselves.",
+      "docs": "configuration.md#custom-user-attributes"
+    },
+    "attributes.[].description": {
+      "label": "Description",
+      "help": "A line of help shown with the attribute on the account page and the sign-up form.",
+      "example": "As in the staff directory"
+    },
+    "attributes.[].label": {
+      "label": "Display label",
+      "help": "What the account page and the sign-up form call the attribute. Empty means its name.",
+      "example": "Department"
+    },
+    "attributes.[].max_items": {
+      "label": "Maximum items",
+      "help": "The most items a string_list attribute may hold.",
+      "default": "20",
+      "min": "1",
+      "max": "100",
+      "unit": "items",
+      "advanced": true
+    },
+    "attributes.[].max_length": {
+      "label": "Maximum length",
+      "help": "The longest a string, or each list item, may be.",
+      "default": "256",
+      "min": "1",
+      "max": "4096",
+      "unit": "characters",
+      "advanced": true
+    },
+    "attributes.[].name": {
+      "label": "Attribute name",
+      "help": "The key the attribute's values are kept under, which claim mappers and the admin API use. Lowercase letters, digits and _, starting with a letter.",
+      "example": "department",
+      "docs": "configuration.md#custom-user-attributes"
+    },
+    "attributes.[].pattern": {
+      "label": "Format pattern",
+      "help": "A regular expression (RE2 syntax) each string, or each list item, must match in full. Only for string and string_list attributes; empty allows any value.",
+      "example": "[a-z]+",
+      "advanced": true
+    },
+    "attributes.[].required_at_signup": {
+      "label": "Required at sign-up",
+      "help": "Asks for the attribute on the sign-up form and refuses a sign-up without it. Needs user_editable."
+    },
+    "attributes.[].type": {
+      "label": "Value type",
+      "help": "What kind of value the attribute holds: string, bool, int or string_list (a list of strings).",
+      "default": "string"
+    },
+    "attributes.[].user_editable": {
+      "label": "Editable by users",
+      "help": "Shows the attribute on the account page, where users can change their own value. Off means only admins set it (admin API, CLI)."
+    },
+    "captcha": {
+      "label": "Captcha",
+      "help": "Asks people to pass a captcha before sign-up, sign-in and similar requests. Off unless a provider is set.",
+      "docs": "configuration.md#captcha"
+    },
+    "captcha.failure_window": {
+      "label": "Failure window",
+      "help": "With after_failures, how long failures are counted for.",
+      "default": "1h",
+      "min": "1m",
+      "max": "24h"
+    },
+    "captcha.failures": {
+      "label": "Failures before a captcha",
+      "help": "With after_failures, how many failures within the failure window bring up the captcha.",
+      "default": "3",
+      "min": "1",
+      "unit": "failures"
+    },
+    "captcha.hostnames": {
+      "label": "Allowed hostnames",
+      "help": "The hosts the provider must report the captcha was solved on. Empty means the issuer's host.",
+      "advanced": true
+    },
+    "captcha.invisible": {
+      "label": "Invisible widget",
+      "help": "Shows reCAPTCHA v2 as the invisible widget instead of the checkbox. Only for recaptcha_v2."
+    },
+    "captcha.min_score": {
+      "label": "Minimum score",
+      "help": "The lowest reCAPTCHA v3 score accepted, from 0.0 (a bot) to 1.0 (a person). Only for recaptcha_v3.",
+      "default": "0.5",
+      "min": "0",
+      "max": "1"
+    },
+    "captcha.mode": {
+      "label": "Captcha mode",
+      "help": "`always` asks on every request of a guarded flow; `after_failures` only once a network or an email address has had too many failures.",
+      "default": "always"
+    },
+    "captcha.on": {
+      "label": "Guarded flows",
+      "help": "The flows that ask for a captcha: signup, password_login, password_forgot, device_code and email_code. Empty means all of them."
+    },
+    "captcha.provider": {
+      "label": "Captcha provider",
+      "help": "`turnstile` (Cloudflare), `recaptcha_v2` or `recaptcha_v3` (Google). Empty turns captchas off.",
+      "docs": "configuration.md#captcha"
+    },
+    "captcha.recaptcha_net": {
+      "label": "Use recaptcha.net",
+      "help": "Loads and verifies reCAPTCHA through www.recaptcha.net instead of www.google.com, for networks where google.com is blocked.",
+      "advanced": true
+    },
+    "captcha.secret_file": {
+      "label": "Secret key file",
+      "help": "A file holding the provider's secret key, instead of secret_key.",
+      "example": "/run/secrets/captcha"
+    },
+    "captcha.secret_key": {
+      "label": "Secret key",
+      "help": "The provider's secret key, which Gatehouse verifies answers with. It is never sent to the browser. Set it or secret_file.",
+      "file": "secret_file"
+    },
+    "captcha.site_key": {
+      "label": "Site key",
+      "help": "The provider's public key, which the browser renders the widget with."
+    },
+    "captcha.timeout": {
+      "label": "Verification timeout",
+      "help": "How long the call that verifies an answer may take.",
+      "default": "5s",
+      "max": "30s",
+      "advanced": true
+    },
+    "cimd": {
+      "label": "Client metadata documents",
+      "help": "Apps whose client ID is an `https://` URL, registered by the document at that URL.",
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.allow_loopback_redirects": {
+      "label": "Allow loopback redirects",
+      "help": "Lets these apps use loopback redirect URIs, as native apps and command-line tools do. Consent is always asked for them.",
+      "default": "true",
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.allowed_hosts": {
+      "label": "Allowed hosts",
+      "help": "The hosts whose client metadata documents Gatehouse will fetch. Empty means none, which turns the feature off.",
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.cache_max": {
+      "label": "Longest cache time",
+      "help": "The most time a fetched document is kept before it is fetched again, whatever its Cache-Control max-age says.",
+      "default": "24h",
+      "advanced": true,
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.cache_min": {
+      "label": "Shortest cache time",
+      "help": "The least time a fetched document is kept, whatever its Cache-Control max-age says.",
+      "default": "5m",
+      "advanced": true,
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.consent_skip_hosts": {
+      "label": "Hosts that skip consent",
+      "help": "Apps whose client ID is on one of these hosts are treated as first party and skip the consent page, except with loopback redirects.",
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.enabled": {
+      "label": "Client metadata documents",
+      "help": "Treats an `https://` client ID as a client metadata document, fetched from its URL. On when allowed hosts are listed.",
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.max_bytes": {
+      "label": "Largest document",
+      "help": "The most a metadata document may hold; a bigger one is refused.",
+      "default": "16384",
+      "unit": "bytes",
+      "advanced": true,
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.negative_cache": {
+      "label": "Failure cache time",
+      "help": "How long a document that couldn't be fetched or was refused is remembered before it is tried again.",
+      "default": "1m",
+      "advanced": true,
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.redirect_hosts": {
+      "label": "Extra redirect hosts",
+      "help": "Hosts these apps' redirect URIs may use besides the client ID's own host.",
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.theme": {
+      "label": "Theme",
+      "help": "The theme for these apps' sign-in pages, by name. Empty means `ui.theme`.",
+      "example": "default",
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "cimd.timeout": {
+      "label": "Fetch timeout",
+      "help": "How long one fetch of a metadata document may take.",
+      "default": "5s",
+      "advanced": true,
+      "docs": "configuration.md#cimd-client-metadata-documents"
+    },
+    "clients": {
+      "label": "Clients",
+      "help": "The apps that sign people in or get tokens: web apps, command-line tools, devices and services.",
+      "docs": "configuration.md#clients"
+    },
+    "clients.[].access": {
+      "label": "Who may sign in",
+      "help": "The access rule users must match to sign in to the app. Required for apps that sign people in (authorization code, device and CIBA grants).",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "clients.[].access.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "clients.[].access.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "clients.[].access.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "clients.[].access.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "clients.[].access.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "clients.[].backchannel_client_notification_endpoint": {
+      "label": "CIBA notification URL",
+      "help": "Where a ping mode CIBA app is notified that the user decided. https, or http on a loopback address.",
+      "example": "https://helpdesk.example.com/ciba-ping",
+      "docs": "configuration.md#ciba-sign-in-requests"
+    },
+    "clients.[].backchannel_logout_session_required": {
+      "label": "Logout needs session",
+      "help": "Sends the app only logout tokens that name a session (sid), not those that end all of a user's sign-ins at once.",
+      "advanced": true,
+      "docs": "configuration.md#back-channel-logout"
+    },
+    "clients.[].backchannel_logout_uri": {
+      "label": "Back-channel logout URL",
+      "help": "Where the app is sent a logout token when a sign-in to it ends. https, or http on a loopback address. Needs the authorization_code grant.",
+      "example": "https://notes.example.com/backchannel-logout",
+      "docs": "configuration.md#back-channel-logout"
+    },
+    "clients.[].backchannel_token_delivery_mode": {
+      "label": "CIBA delivery mode",
+      "help": "How a CIBA app learns the user decided: poll (it asks the token endpoint) or ping (it is notified). Push is not supported.",
+      "default": "poll",
+      "docs": "configuration.md#ciba-sign-in-requests"
+    },
+    "clients.[].ciba_require_mfa": {
+      "label": "CIBA needs a second factor",
+      "help": "The user can approve this app's CIBA requests only from a sign-in with a second factor or a passkey.",
+      "docs": "configuration.md#ciba-sign-in-requests"
+    },
+    "clients.[].ciba_require_recent_login": {
+      "label": "CIBA needs recent sign-in",
+      "help": "The user can approve this app's CIBA requests only within `account.reauth_window` of signing in, so an unattended signed-in browser can't.",
+      "docs": "configuration.md#ciba-sign-in-requests"
+    },
+    "clients.[].claims": {
+      "label": "Claims",
+      "help": "Extra claims for the app's tokens, each from a user attribute, the user's groups, an upstream claim or a fixed value.",
+      "docs": "configuration.md#claim-mappers"
+    },
+    "clients.[].claims.[].attribute": {
+      "label": "User attribute",
+      "help": "The custom user attribute whose value the claim carries. Set exactly one of attribute, groups, upstream_claim and value.",
+      "example": "department"
+    },
+    "clients.[].claims.[].claim": {
+      "label": "Claim name",
+      "help": "The name of the claim to add to the tokens. Letters, digits and _ . : -; claims Gatehouse sets itself (sub, email, roles and the like) can't be mapped.",
+      "example": "department",
+      "docs": "configuration.md#claim-mappers"
+    },
+    "clients.[].claims.[].groups": {
+      "label": "Groups",
+      "help": "Makes the claim the user's groups: `names` (every group they are in, inherited ones too) or `paths` (the groups they are a member of, as /parent/child)."
+    },
+    "clients.[].claims.[].scope": {
+      "label": "Only with scope",
+      "help": "Adds the claim only to tokens with this scope granted. List the scope in the client's (or resource's) scopes so it can be asked for; empty means always.",
+      "example": "hr",
+      "advanced": true
+    },
+    "clients.[].claims.[].tokens": {
+      "label": "Tokens",
+      "help": "Where the claim goes: id_token, access_token and userinfo. Empty means all three for a client; a resource's claims go in its access tokens only.",
+      "advanced": true
+    },
+    "clients.[].claims.[].upstream": {
+      "label": "Upstream",
+      "help": "The ID of the one upstream whose upstream_claim to read. Empty means any upstream the user signed in through. Only with upstream_claim.",
+      "example": "google"
+    },
+    "clients.[].claims.[].upstream_claim": {
+      "label": "Upstream claim",
+      "help": "A claim the identity provider sent at the user's latest sign-in through it (from the ID token, or a plain OAuth 2.0 provider's user info).",
+      "example": "hd"
+    },
+    "clients.[].claims.[].value": {
+      "label": "Constant value",
+      "help": "A fixed value for the claim: a string, number, boolean or list of strings."
+    },
+    "clients.[].client_id": {
+      "label": "Client ID",
+      "help": "The identifier the app sends as `client_id`. Unique in the realm, and not a URL: URL client IDs are client metadata documents.",
+      "example": "notes",
+      "docs": "configuration.md#clients"
+    },
+    "clients.[].dpop_bound_access_tokens": {
+      "label": "Require DPoP",
+      "help": "Refuses the app's token requests without a DPoP proof (RFC 9449), so all its access tokens are bound to its key.",
+      "advanced": true,
+      "docs": "configuration.md#authorization-request-hardening"
+    },
+    "clients.[].first_party": {
+      "label": "First party",
+      "help": "Skips the consent page (and, with the device grant, the approval page after the code is entered). Consent is still shown for loopback redirect URIs.",
+      "docs": "configuration.md#clients"
+    },
+    "clients.[].grant_types": {
+      "label": "Grant types",
+      "help": "The grants the app may use: authorization_code, refresh_token, client_credentials, token exchange, device_code and CIBA. Empty means authorization_code and refresh_token.",
+      "docs": "configuration.md#service-clients-client-credentials"
+    },
+    "clients.[].groups_claim": {
+      "label": "Groups claim",
+      "help": "Lets the app ask for the groups scope, which puts the user's groups in its tokens: names (every group, inherited ones too) or paths (/parent/child). Empty: no groups scope.",
+      "docs": "configuration.md#groups"
+    },
+    "clients.[].jwks": {
+      "label": "Public keys",
+      "help": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL.",
+      "advanced": true,
+      "docs": "configuration.md#client-authentication"
+    },
+    "clients.[].jwks_uri": {
+      "label": "JWKS URL",
+      "help": "An https URL where the app publishes its public keys, instead of inline keys.",
+      "example": "https://app.example.com/.well-known/jwks.json",
+      "advanced": true,
+      "docs": "configuration.md#client-authentication"
+    },
+    "clients.[].name": {
+      "label": "Name",
+      "help": "The app's name as people see it on the consent page and the account page. Empty means the client ID.",
+      "example": "Notes",
+      "docs": "configuration.md#clients"
+    },
+    "clients.[].organization": {
+      "label": "Organization sign-in",
+      "help": "`required` makes every sign-in for one of the user's organizations; `optional`, only when the request names one or asks for the organization scope. Empty means no organization sign-in.",
+      "needs": "organizations",
+      "docs": "configuration.md#organizations"
+    },
+    "clients.[].post_logout_redirect_uris": {
+      "label": "Post-logout redirect URIs",
+      "help": "Where the app may send people after they sign out at `/logout`, matched exactly. The same rules as redirect URIs.",
+      "docs": "configuration.md#clients"
+    },
+    "clients.[].redirect_uris": {
+      "label": "Redirect URIs",
+      "help": "Where the app may be sent back after sign-in, matched exactly. https, http on a loopback address, or a reverse-domain scheme (`com.example.app:/cb`). Required with the authorization_code grant.",
+      "docs": "configuration.md#clients"
+    },
+    "clients.[].require_acr": {
+      "label": "Required ACR level",
+      "help": "The level from `acr.levels` that every sign-in to this app must reach. Users short of it are asked for a second factor. Empty requires none.",
+      "needs": "acr",
+      "docs": "configuration.md#acr-levels-and-step-up"
+    },
+    "clients.[].require_pushed_authorization_requests": {
+      "label": "Require pushed requests",
+      "help": "Accepts the app's authorization requests only through the pushed authorization request endpoint (RFC 9126).",
+      "advanced": true,
+      "docs": "configuration.md#authorization-request-hardening"
+    },
+    "clients.[].require_signed_request_object": {
+      "label": "Require signed requests",
+      "help": "Accepts the app's authorization requests only as a request object signed with one of its keys (RFC 9101). Needs public keys or a JWKS URL.",
+      "advanced": true,
+      "docs": "configuration.md#authorization-request-hardening"
+    },
+    "clients.[].resources": {
+      "label": "Resources",
+      "help": "The resource URLs the app may request tokens for (RFC 8707). Empty means any configured resource; client_credentials clients must list theirs.",
+      "docs": "configuration.md#clients"
+    },
+    "clients.[].roles": {
+      "label": "Client roles",
+      "help": "The app's own roles, by name, each with an access rule. They go in its tokens' resource_access claim, under its client ID, with the roles scope.",
+      "docs": "configuration.md#client-and-resource-roles"
+    },
+    "clients.[].roles.*.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "clients.[].roles.*.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "clients.[].roles.*.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "clients.[].roles.*.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "clients.[].roles.*.includes": {
+      "label": "Included roles",
+      "help": "Other roles in the same set that everyone with this role also has (\"admin\" includes \"editor\"). Each must be defined, and roles can't include each other in a cycle.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "clients.[].roles.*.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "clients.[].scopes": {
+      "label": "Extra scopes",
+      "help": "Scopes the app may request besides openid, profile, email, roles, offline_access and the scopes of the resource it asks for.",
+      "docs": "configuration.md#clients"
+    },
+    "clients.[].secret_file": {
+      "label": "Secret file",
+      "help": "A file holding the plaintext client secret, instead of the secret hash. Relative paths are from the config file's folder.",
+      "example": "secrets/notes-client",
+      "docs": "configuration.md#clients"
+    },
+    "clients.[].secret_hash": {
+      "label": "Secret hash",
+      "help": "The client secret's hash, `sha256:<hex>`, from `gatehouse secret`. Set this or the secret file for a confidential client; neither makes a public client.",
+      "file": "secret_file",
+      "docs": "configuration.md#clients"
+    },
+    "clients.[].signing_alg": {
+      "label": "Signing algorithm",
+      "help": "Signs this app's ID tokens, and its access tokens when no resource is requested. Empty means `signing.default`.",
+      "example": "EdDSA",
+      "docs": "signing.md#choosing-per-client-or-resource"
+    },
+    "clients.[].theme": {
+      "label": "Theme",
+      "help": "The theme for this app's sign-in pages, by name. Empty means the resource's theme, then `ui.theme`.",
+      "example": "notes",
+      "docs": "theming.md#choosing-a-theme"
+    },
+    "clients.[].tls_client_auth_san_dns": {
+      "label": "Certificate DNS name",
+      "help": "For tls_client_auth, a DNS name the app's certificate must carry as a subject alternative name. Set exactly one certificate identity.",
+      "example": "worker.example.com",
+      "needs": "mtls",
+      "advanced": true,
+      "docs": "configuration.md#client-authentication"
+    },
+    "clients.[].tls_client_auth_san_email": {
+      "label": "Certificate email",
+      "help": "For tls_client_auth, an email address the app's certificate must carry as a subject alternative name. Set exactly one certificate identity.",
+      "example": "worker@example.com",
+      "needs": "mtls",
+      "advanced": true,
+      "docs": "configuration.md#client-authentication"
+    },
+    "clients.[].tls_client_auth_san_ip": {
+      "label": "Certificate IP address",
+      "help": "For tls_client_auth, an IP address the app's certificate must carry as a subject alternative name. Set exactly one certificate identity.",
+      "example": "192.0.2.10",
+      "needs": "mtls",
+      "advanced": true,
+      "docs": "configuration.md#client-authentication"
+    },
+    "clients.[].tls_client_auth_san_uri": {
+      "label": "Certificate URI",
+      "help": "For tls_client_auth, a URI the app's certificate must carry as a subject alternative name. Set exactly one certificate identity.",
+      "example": "https://worker.example.com",
+      "needs": "mtls",
+      "advanced": true,
+      "docs": "configuration.md#client-authentication"
+    },
+    "clients.[].tls_client_auth_subject_dn": {
+      "label": "Certificate subject DN",
+      "help": "For tls_client_auth, the subject DN the app's certificate must have (`CN=worker,O=Example`). Set exactly one certificate identity.",
+      "example": "CN=worker,O=Example",
+      "needs": "mtls",
+      "advanced": true,
+      "docs": "configuration.md#client-authentication"
+    },
+    "clients.[].tls_client_certificate_bound_access_tokens": {
+      "label": "Certificate-bound tokens",
+      "help": "Binds the app's access tokens to the TLS certificate it presents at the token endpoint (RFC 8705). Every token request must then carry one.",
+      "needs": "mtls",
+      "advanced": true,
+      "docs": "configuration.md#client-authentication"
+    },
+    "clients.[].token_endpoint_auth_method": {
+      "label": "Authentication method",
+      "help": "How the app authenticates at the token endpoint: none, client_secret_basic, client_secret_post, private_key_jwt, tls_client_auth or self_signed_tls_client_auth. Empty means chosen from what else is set.",
+      "advanced": true,
+      "docs": "configuration.md#client-authentication"
+    },
+    "clients.[].token_exchange": {
+      "label": "Token exchange",
+      "help": "Which tokens this app may exchange, and for which resources (RFC 8693). Nothing is exchanged unless this allows it.",
+      "docs": "configuration.md#token-exchange"
+    },
+    "clients.[].token_exchange.from_clients": {
+      "label": "From clients",
+      "help": "The client IDs whose users' tokens this client may exchange for new ones. Required: each must be a configured client.",
+      "docs": "configuration.md#token-exchange"
+    },
+    "clients.[].token_exchange.impersonation": {
+      "label": "Impersonation",
+      "help": "Allows an exchange without an actor_token. The new token is then the user's own, with no act claim saying this client acts for them.",
+      "advanced": true
+    },
+    "clients.[].token_exchange.resources": {
+      "label": "For resources",
+      "help": "The resource URLs the new tokens may be for. Required: each must be a configured resource, and in the client's resources when it lists any."
+    },
+    "data_dir": {
+      "label": "Data folder",
+      "help": "Holds the SQLite database, the signing keys and `secret.key`. Empty means `$GATEHOUSE_DATA_DIR`, else `data` beside the config file.",
+      "example": "/var/lib/gatehouse",
+      "docs": "configuration.md#issuer-listen-data"
+    },
+    "database": {
+      "label": "Database",
+      "help": "A SQLite file, or a PostgreSQL URL (`postgres://...?sslmode=verify-full`). Empty means `gatehouse.db` in the data folder.",
+      "example": "postgres://gatehouse@db.example.com/gatehouse?sslmode=verify-full",
+      "docs": "configuration.md#databases"
+    },
+    "dcr": {
+      "label": "Dynamic client registration",
+      "help": "Lets apps register themselves at `/register`.",
+      "docs": "configuration.md#dcr-dynamic-client-registration"
+    },
+    "dcr.allow_loopback_redirects": {
+      "label": "Allow loopback redirects",
+      "help": "Lets registered apps use loopback redirect URIs, as native apps and command-line tools do.",
+      "default": "true",
+      "docs": "configuration.md#dcr-dynamic-client-registration"
+    },
+    "dcr.enabled": {
+      "label": "Dynamic client registration",
+      "help": "Serves `<issuer>/register` (RFC 7591), where anyone can register an app. Prefer client metadata documents where you can.",
+      "docs": "configuration.md#dcr-dynamic-client-registration"
+    },
+    "dcr.max_clients": {
+      "label": "Registered app limit",
+      "help": "The most registered apps the realm keeps, at most half of them not yet used. At the limit, a registration replaces the oldest unused app that is over 30 minutes old.",
+      "default": "50",
+      "unit": "apps",
+      "advanced": true,
+      "docs": "configuration.md#dcr-dynamic-client-registration"
+    },
+    "dcr.redirect_hosts": {
+      "label": "Redirect hosts",
+      "help": "The hosts registered apps' https redirect URIs may use. Empty means only loopback redirects can register.",
+      "docs": "configuration.md#dcr-dynamic-client-registration"
+    },
+    "dpop": {
+      "label": "DPoP",
+      "help": "Settings for proof-of-possession tokens (RFC 9449).",
+      "docs": "configuration.md#dpop-proof-of-possession"
+    },
+    "dpop.nonce_ttl": {
+      "label": "Nonce lifetime",
+      "help": "How long a DPoP nonce is accepted.",
+      "default": "5m",
+      "min": "10s",
+      "max": "1h",
+      "advanced": true,
+      "docs": "configuration.md#dpop-proof-of-possession"
+    },
+    "dpop.proof_max_age": {
+      "label": "Proof age limit",
+      "help": "How old a DPoP proof's iat may be.",
+      "default": "5m",
+      "min": "10s",
+      "max": "1h",
+      "advanced": true,
+      "docs": "configuration.md#dpop-proof-of-possession"
+    },
+    "dpop.require_nonce": {
+      "label": "Require DPoP nonces",
+      "help": "Makes apps include a nonce Gatehouse handed out (the DPoP-Nonce header) in every DPoP proof, so proofs can't be made ahead of time.",
+      "docs": "configuration.md#dpop-proof-of-possession"
+    },
+    "groups": {
+      "label": "Groups",
+      "help": "Groups of users that access rules and roles can name, with their members given by a rule.",
+      "docs": "configuration.md#groups"
+    },
+    "groups.[].description": {
+      "label": "Description",
+      "help": "A short note on who the group is for, shown in the admin console. Up to 512 characters.",
+      "example": "Everyone at Example"
+    },
+    "groups.[].members": {
+      "label": "Members",
+      "help": "The access rule that says who is in the group: emails, domains, subjects or any_user. It can't name other groups: nest the group under a parent instead.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "groups.[].members.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "groups.[].members.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "groups.[].members.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "groups.[].members.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "groups.[].members.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "groups.[].name": {
+      "label": "Group name",
+      "help": "The group's name, which rules, roles and the groups claim use. Letters, digits and _ . - (up to 64), unique in the realm: nesting doesn't qualify it.",
+      "example": "staff",
+      "docs": "configuration.md#groups"
+    },
+    "groups.[].parent": {
+      "label": "Parent group",
+      "help": "Another configured group to nest this one under: its members are members of the parent too. Groups nest at most 8 deep; empty is a top-level group.",
+      "docs": "configuration.md#groups"
+    },
+    "i18n": {
+      "label": "Languages",
+      "help": "The languages pages and emails are offered in, and the default one.",
+      "docs": "configuration.md#localization"
+    },
+    "i18n.default_locale": {
+      "label": "Default language",
+      "help": "The language used when nothing else picks one. Must be one of the offered languages.",
+      "default": "en",
+      "docs": "configuration.md#localization"
+    },
+    "i18n.locales": {
+      "label": "Languages",
+      "help": "The languages offered, as BCP 47 tags of shipped catalogs: en, de, es, fr, pt-BR, ja, zh-Hans, ar. Empty means every shipped language.",
+      "docs": "localization.md#configuration"
+    },
+    "i18n.picker": {
+      "label": "Language picker",
+      "help": "Shows a language picker on the sign-in pages when more than one language is offered.",
+      "default": "true"
+    },
+    "issuer": {
+      "label": "Issuer URL",
+      "help": "The public URL every endpoint lives under, and the iss of every token. https (http for localhost only), ASCII only; it may have a path. Required.",
+      "example": "https://auth.example.com",
+      "docs": "configuration.md#issuer-listen-data"
+    },
+    "ldap": {
+      "label": "LDAP directories",
+      "help": "LDAP or Active Directory servers people sign in to with the password form.",
+      "docs": "directory.md#ldap-and-active-directory"
+    },
+    "ldap.[].attributes": {
+      "label": "Attributes",
+      "help": "Which entry attributes give the user's stable ID, email, name and custom attributes."
+    },
+    "ldap.[].attributes.custom": {
+      "label": "Custom attributes",
+      "help": "Sets Gatehouse custom attributes (attributes:) from entry attributes, as Gatehouse attribute name to LDAP attribute. A string_list gets every value, other types the first.",
+      "needs": "attributes",
+      "docs": "configuration.md#custom-user-attributes"
+    },
+    "ldap.[].attributes.email": {
+      "label": "Email attribute",
+      "help": "The attribute holding the user's email address.",
+      "default": "mail"
+    },
+    "ldap.[].attributes.id": {
+      "label": "ID attribute",
+      "help": "The entry's stable, never reassigned identifier, which links it to the Gatehouse account: entryUUID, objectGUID, ipaUniqueID or nsUniqueId. Required unless a preset sets it; never the DN or the email.",
+      "example": "entryUUID"
+    },
+    "ldap.[].attributes.name": {
+      "label": "Name attribute",
+      "help": "The attribute holding the user's display name. Empty means the preset's, or else cn.",
+      "example": "displayName"
+    },
+    "ldap.[].bind_dn": {
+      "label": "Bind DN",
+      "help": "The DN of the service account users are looked up with, which needs to read user and group entries. Empty means an anonymous search.",
+      "example": "CN=gatehouse,OU=Service Accounts,DC=corp,DC=example,DC=com"
+    },
+    "ldap.[].bind_password": {
+      "label": "Bind password",
+      "help": "The service account's password. Set it or a bind password file, not both; needs the bind DN.",
+      "file": "bind_password_file"
+    },
+    "ldap.[].bind_password_file": {
+      "label": "Bind password file",
+      "help": "A file holding the service account's password. Set it or the bind password, not both.",
+      "example": "/etc/gatehouse/secrets/ldap-bind"
+    },
+    "ldap.[].ca_file": {
+      "label": "CA file",
+      "help": "The certificate authorities (PEM) that verify the server's certificate. Empty means the system's roots.",
+      "example": "/etc/gatehouse/corp-ca.pem"
+    },
+    "ldap.[].groups": {
+      "label": "Groups",
+      "help": "How a user's directory groups are found and which Gatehouse groups they map to."
+    },
+    "ldap.[].groups.base_dn": {
+      "label": "Group search base DN",
+      "help": "Finds groups with a search under this DN instead of a member-of attribute. Empty means no group search.",
+      "example": "OU=Groups,DC=corp,DC=example,DC=com"
+    },
+    "ldap.[].groups.filter": {
+      "label": "Group filter",
+      "help": "An LDAP filter selecting the entries that are groups in the group search. Only with a group search base DN.",
+      "default": "(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup)(objectClass=group))",
+      "advanced": true
+    },
+    "ldap.[].groups.map": {
+      "label": "Group map",
+      "help": "Directory group DN to Gatehouse group name. DNs are compared case-insensitively; the groups are database groups, created when missing, never configured groups.",
+      "docs": "configuration.md#groups"
+    },
+    "ldap.[].groups.member_attribute": {
+      "label": "Member attribute",
+      "help": "The group attribute that lists its members, such as member or uniqueMember. Only with a group search base DN.",
+      "default": "member",
+      "advanced": true
+    },
+    "ldap.[].groups.member_of": {
+      "label": "Member-of attribute",
+      "help": "The user attribute that lists the DNs of their groups (memberOf on Active Directory, FreeIPA and OpenLDAP with the memberof overlay). Set this or a group search base DN, not both.",
+      "example": "memberOf"
+    },
+    "ldap.[].groups.member_uid": {
+      "label": "Member UID attribute",
+      "help": "A user attribute whose value the member attribute holds instead of the user's DN (uid, for memberUid groups). Only with a group search; empty means the DN.",
+      "example": "uid",
+      "advanced": true
+    },
+    "ldap.[].id": {
+      "label": "Directory ID",
+      "help": "Names the directory in metrics, sessions and linked identities: lowercase letters, digits, - and _. Unique among directories and upstreams; local, passkey, email and scim are reserved.",
+      "example": "corp",
+      "docs": "directory.md#ldap-and-active-directory"
+    },
+    "ldap.[].insecure": {
+      "label": "Insecure connection",
+      "help": "Allows plain ldap:// without StartTLS, only to a loopback address (a directory on the same host, or tests).",
+      "advanced": true
+    },
+    "ldap.[].name": {
+      "label": "Name",
+      "help": "The directory's name as people see it, such as on the account page. Empty means the ID.",
+      "example": "Corp directory"
+    },
+    "ldap.[].pool_size": {
+      "label": "Connection pool size",
+      "help": "How many service-account connections are kept open for searches.",
+      "default": "4",
+      "min": "1",
+      "max": "64",
+      "unit": "connections",
+      "advanced": true
+    },
+    "ldap.[].preset": {
+      "label": "Preset",
+      "help": "Fills in the user filter, username attributes, ID, email, name and group attributes of a kind of directory: active_directory, openldap or freeipa (389 Directory Server). Anything set alongside wins.",
+      "example": "active_directory",
+      "docs": "directory.md#ldap-and-active-directory"
+    },
+    "ldap.[].server_name": {
+      "label": "TLS server name",
+      "help": "The name the server's certificate must have, when the URL's host is an address or another name. Empty means the URL's host.",
+      "example": "dc1.corp.example.com",
+      "advanced": true
+    },
+    "ldap.[].sync": {
+      "label": "Sync",
+      "help": "The periodic sync that updates and disables accounts from the directory.",
+      "docs": "directory.md#sync"
+    },
+    "ldap.[].sync.disable_missing": {
+      "label": "Disable missing users",
+      "help": "Disables Gatehouse accounts whose entry is gone or no longer matches the user filter. Accounts disabled in the directory are always disabled.",
+      "default": "true"
+    },
+    "ldap.[].sync.interval": {
+      "label": "Sync interval",
+      "help": "How often the whole directory is searched to update and disable accounts; one instance runs each sync. Empty or 0 turns the sync off.",
+      "min": "5m",
+      "docs": "directory.md#sync"
+    },
+    "ldap.[].sync.page_size": {
+      "label": "Sync page size",
+      "help": "How many entries each page of the sync's search returns.",
+      "default": "500",
+      "min": "1",
+      "max": "5000",
+      "unit": "entries",
+      "advanced": true
+    },
+    "ldap.[].timeout": {
+      "label": "Timeout",
+      "help": "How long connecting, and each operation on the directory, may take.",
+      "default": "5s",
+      "min": "1s",
+      "max": "1m",
+      "advanced": true
+    },
+    "ldap.[].trust_email": {
+      "label": "Trust emails",
+      "help": "Counts the mail attribute as a verified address. Only for a directory whose addresses its administrators set: users who can write their own mail attribute could claim any address."
+    },
+    "ldap.[].url": {
+      "label": "Server URL",
+      "help": "The directory server: ldaps://host[:port] (TLS from the start, port 636) or ldap://host[:port] (port 389, upgraded with StartTLS).",
+      "example": "ldaps://dc1.corp.example.com"
+    },
+    "ldap.[].users": {
+      "label": "User search",
+      "help": "Where user entries are and how a typed username finds one.",
+      "docs": "directory.md#signing-in"
+    },
+    "ldap.[].users.base_dn": {
+      "label": "Base DN",
+      "help": "The DN under which user entries are searched. Required.",
+      "example": "OU=People,DC=corp,DC=example,DC=com"
+    },
+    "ldap.[].users.filter": {
+      "label": "User filter",
+      "help": "An LDAP filter selecting the entries that are users, ANDed with the typed username's match. Empty means the preset's, or else (objectClass=person).",
+      "example": "(objectClass=inetOrgPerson)"
+    },
+    "ldap.[].users.scope": {
+      "label": "Search scope",
+      "help": "How deep the search goes: sub (the base DN and everything under it) or one (only its direct children).",
+      "default": "sub",
+      "advanced": true
+    },
+    "ldap.[].users.username_attributes": {
+      "label": "Username attributes",
+      "help": "The attributes a typed username is matched against (any of them may match), such as uid, sAMAccountName or userPrincipalName. Empty means the preset's, or else uid."
+    },
+    "listen": {
+      "label": "Listen address",
+      "help": "The address and port the server listens on, as `host:port` or `:port`. Server-wide.",
+      "default": ":8080",
+      "example": "127.0.0.1:8080",
+      "docs": "configuration.md#issuer-listen-data"
+    },
+    "local": {
+      "label": "Password accounts",
+      "help": "Accounts kept in Gatehouse itself: sign-up, throttling, email links and passwordless sign-in by email.",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.email_code": {
+      "label": "Email code sign-in",
+      "help": "Passwordless sign-in with a one-time code sent by email. Needs email.",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.email_code.enabled": {
+      "label": "Email code sign-in",
+      "help": "Adds \"Email me a code\" to the sign-in page: people sign in with a one-time code sent to their address. Needs local accounts and email (SMTP, SendGrid or Twilio Email).",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.email_code.length": {
+      "label": "Code length",
+      "help": "How many digits an emailed code has.",
+      "default": "6",
+      "min": "6",
+      "max": "8",
+      "unit": "digits",
+      "advanced": true
+    },
+    "local.email_code.second_factor": {
+      "label": "Email code as second factor",
+      "help": "Also offers an emailed code as the second step after a password, counting toward a second factor that policy or an ACR level requires. It is weaker than an authenticator app or a passkey: a mailbox usually resets the password too.",
+      "docs": "security.md"
+    },
+    "local.email_code.ttl": {
+      "label": "Code lifetime",
+      "help": "How long an emailed code works.",
+      "default": "10m",
+      "min": "1m",
+      "max": "1h",
+      "advanced": true
+    },
+    "local.enabled": {
+      "label": "Password accounts",
+      "help": "Lets people sign in with a password to accounts kept in Gatehouse itself.",
+      "default": "true",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.invite_ttl": {
+      "label": "Invite link lifetime",
+      "help": "How long an invitation link works, for accounts and organizations.",
+      "default": "168h",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.link_ttl": {
+      "label": "Email link lifetime",
+      "help": "How long verification, email change and admin reset links work.",
+      "default": "24h",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.lockout": {
+      "label": "Pause after wrong passwords",
+      "help": "How long password sign-in stays paused once the wrong password limit is reached, and how long wrong guesses are counted for.",
+      "default": "15m",
+      "docs": "security.md#lockout"
+    },
+    "local.magic_link": {
+      "label": "Magic link sign-in",
+      "help": "Adds a sign-in link to the email code's email; it signs in only in the browser that asked. Needs email.",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.magic_link.enabled": {
+      "label": "Magic link sign-in",
+      "help": "Puts a sign-in link in the sign-in email, which works only in the browser that asked for it. Needs local accounts and email (SMTP, SendGrid or Twilio Email).",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.magic_link.ttl": {
+      "label": "Link lifetime",
+      "help": "How long an emailed sign-in link works.",
+      "default": "15m",
+      "min": "1m",
+      "max": "1h",
+      "advanced": true
+    },
+    "local.max_failed_logins": {
+      "label": "Wrong passwords per network",
+      "help": "How many wrong passwords an account takes from one network before password sign-in from there pauses. Ten times as many from everywhere pause sign-in from new networks too.",
+      "default": "5",
+      "unit": "attempts",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.notify_user": {
+      "label": "Email the owner about guessing",
+      "help": "Emails the account's owner when guessing pauses password sign-in from new networks, or a day's wrong passwords reach the alert level.",
+      "default": "true",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.password_min_length": {
+      "label": "Minimum password length (old name)",
+      "help": "The older name of `passwords.min_length`; set one or the other.",
+      "default": "10",
+      "min": "8",
+      "unit": "characters",
+      "advanced": true,
+      "docs": "configuration.md#passwords"
+    },
+    "local.require_verified_email": {
+      "label": "Require a verified email",
+      "help": "Refuses password sign-in until the account's email address is verified. Needs email; left out, it is on exactly when email is set up.",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.reset_ttl": {
+      "label": "Password reset link lifetime",
+      "help": "How long a forgot-password link works.",
+      "default": "1h",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.signup": {
+      "label": "Sign-up",
+      "help": "Who may create an account: `invite` (only admins, with the CLI or the admin API), `domains` (anyone with a verified address at a sign-up domain) or `open` (anyone).",
+      "default": "invite",
+      "docs": "configuration.md#local-accounts"
+    },
+    "local.signup_domains": {
+      "label": "Sign-up domains",
+      "help": "The email domains people may sign up with when sign-up is `domains` (`example.com`). Needs email, since the address must be verified.",
+      "docs": "configuration.md#local-accounts"
+    },
+    "lockout": {
+      "label": "Account lockout",
+      "help": "Locks password and code sign-in to an account after repeated wrong guesses from anywhere. Off unless a limit is set.",
+      "docs": "configuration.md#account-lockout"
+    },
+    "lockout.duration": {
+      "label": "Lock duration",
+      "help": "How long the account stays locked. At most 24 hours: locks are always temporary.",
+      "default": "15m",
+      "min": "1m",
+      "max": "24h"
+    },
+    "lockout.max_failures": {
+      "label": "Failures before a lock",
+      "help": "How many wrong passwords and second-factor codes, together, within the window lock the account. 0 turns the lockout off; otherwise at least 3.",
+      "default": "0",
+      "min": "0",
+      "unit": "failures",
+      "docs": "configuration.md#account-lockout"
+    },
+    "lockout.notify_sms": {
+      "label": "Text the owner",
+      "help": "Also texts the account's verified phone number when it is locked. Needs sms.provider twilio or webhook.",
+      "needs": "sms",
+      "docs": "configuration.md#text-message-notices"
+    },
+    "lockout.notify_user": {
+      "label": "Email the owner",
+      "help": "Emails the account's owner when it is locked.",
+      "default": "true"
+    },
+    "lockout.window": {
+      "label": "Failure window",
+      "help": "How long failures are counted for, from the first.",
+      "default": "15m",
+      "min": "1m",
+      "max": "24h"
+    },
+    "metrics": {
+      "label": "Prometheus metrics",
+      "help": "Serves metrics and health checks on a listener of their own. Off unless its address is set. Server-wide.",
+      "docs": "configuration.md#metrics"
+    },
+    "metrics.listen": {
+      "label": "Metrics listener",
+      "help": "The host:port Prometheus metrics, /healthz and /readyz are served on, apart from the public port. Empty turns it off. Keep it private: it has no authentication.",
+      "example": "127.0.0.1:9090",
+      "docs": "configuration.md#metrics"
+    },
+    "mfa": {
+      "label": "Second-factor policy",
+      "help": "Who must use a second factor, and which kinds are offered.",
+      "docs": "configuration.md#mfa-policy-and-terms"
+    },
+    "mfa.required_for": {
+      "label": "Second factor required for",
+      "help": "An access rule naming the users who must have a second factor; one without is asked to set one up after signing in. Empty means nobody.",
+      "docs": "configuration.md#mfa-policy-and-terms"
+    },
+    "mfa.required_for.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "mfa.required_for.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "mfa.required_for.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "mfa.required_for.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "mfa.required_for.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "mtls": {
+      "label": "Client certificates",
+      "help": "How client TLS certificates reach Gatehouse from the proxy in front, for certificate client authentication. Server-wide.",
+      "docs": "configuration.md#mtls-client-certificates"
+    },
+    "mtls.ca_file": {
+      "label": "CA certificates file",
+      "help": "A PEM file of the CA certificates that tls_client_auth clients' certificates must chain to. Gatehouse checks the chain itself, so the proxy may accept any certificate. Needs client_cert_header.",
+      "example": "/etc/gatehouse/client-ca.pem"
+    },
+    "mtls.client_cert_header": {
+      "label": "Client certificate header",
+      "help": "The header your TLS proxy puts the client's certificate in; setting it turns client certificates on. Read only from trusted_proxies, which must remove any copy the client sent.",
+      "example": "X-Client-Cert",
+      "docs": "configuration.md#mtls-client-certificates"
+    },
+    "organizations": {
+      "label": "Organizations",
+      "help": "Business customers in the realm, each with its members, roles and email domains.",
+      "docs": "organizations.md"
+    },
+    "organizations.enabled": {
+      "label": "Organizations",
+      "help": "Turns on organizations, business customers with their own members, roles, invitations and email domains. Clients that sign people in to one need it.",
+      "docs": "organizations.md"
+    },
+    "organizations.roles": {
+      "label": "Custom organization roles",
+      "help": "Extra roles members of an organization can have, besides owner, admin and member, which always exist. Letters, digits and _ . : -.",
+      "docs": "configuration.md#organizations"
+    },
+    "par": {
+      "label": "Pushed authorization requests",
+      "help": "Settings for the PAR endpoint (RFC 9126).",
+      "docs": "configuration.md#par-pushed-authorization-requests"
+    },
+    "par.request_uri_ttl": {
+      "label": "Request URI lifetime",
+      "help": "How long a pushed request's request_uri can be used.",
+      "default": "1m",
+      "min": "5s",
+      "max": "10m",
+      "advanced": true,
+      "docs": "configuration.md#par-pushed-authorization-requests"
+    },
+    "par.required": {
+      "label": "Require pushed requests",
+      "help": "Accepts authorization requests only through the pushed authorization request endpoint, for every app in the realm.",
+      "docs": "configuration.md#par-pushed-authorization-requests"
+    },
+    "passkeys": {
+      "label": "Passkeys",
+      "help": "Sign-in with passkeys (WebAuthn), on their own or as a second factor.",
+      "docs": "configuration.md#passkeys"
+    },
+    "passkeys.enabled": {
+      "label": "Passkeys",
+      "help": "Lets people sign in with a passkey, and use one as a second factor. Turn it off for an issuer that is an IP address.",
+      "default": "true",
+      "docs": "configuration.md#passkeys"
+    },
+    "passkeys.rp_id": {
+      "label": "Relying party ID",
+      "help": "The domain passkeys are bound to: the issuer's host or a parent domain of it. Empty means the issuer's host.",
+      "example": "auth.example.com",
+      "advanced": true,
+      "docs": "configuration.md#passkeys"
+    },
+    "passkeys.rp_name": {
+      "label": "Relying party name",
+      "help": "The name passkey prompts show; it is also the name in email subjects.",
+      "default": "Gatehouse",
+      "docs": "configuration.md#passkeys"
+    },
+    "passwords": {
+      "label": "Password policy",
+      "help": "How long passwords must be, which are refused, and what happens when one is guessed wrong.",
+      "docs": "configuration.md#passwords"
+    },
+    "passwords.breach_check": {
+      "label": "Breach check",
+      "help": "Refuses passwords known from data breaches, by asking Have I Been Pwned.",
+      "docs": "configuration.md#passwords"
+    },
+    "passwords.breach_check.enabled": {
+      "label": "Check breaches",
+      "help": "Asks the Have I Been Pwned range API whether a new password appears in known breaches. Only the first five hex digits of its SHA-1 leave the server."
+    },
+    "passwords.breach_check.fail_open": {
+      "label": "Accept when unreachable",
+      "help": "Accepts the password when the breach API can't be reached in time, so an outage doesn't stop sign-ups and resets. Set false to refuse it instead.",
+      "default": "true",
+      "advanced": true
+    },
+    "passwords.breach_check.min_count": {
+      "label": "Minimum breach count",
+      "help": "How many breaches a password must have appeared in to be refused.",
+      "default": "1",
+      "min": "1",
+      "unit": "breaches",
+      "advanced": true
+    },
+    "passwords.breach_check.timeout": {
+      "label": "Breach check timeout",
+      "help": "How long to wait for the breach API.",
+      "default": "3s",
+      "max": "30s",
+      "advanced": true
+    },
+    "passwords.common_list": {
+      "label": "Refuse common passwords",
+      "help": "Refuses passwords on the bundled list of the most common ones, also with digits and symbols around them.",
+      "default": "true"
+    },
+    "passwords.context_words": {
+      "label": "Refuse context words",
+      "help": "Refuses passwords that are little more than the account's email address or name, the realm or the issuer's host name.",
+      "default": "true"
+    },
+    "passwords.deny_words": {
+      "label": "Denied words",
+      "help": "More words a password may not be built from, such as the organization's name or its products. Compared like the account's email and name."
+    },
+    "passwords.max_length": {
+      "label": "Maximum length",
+      "help": "The most characters a new password may have. Keep it generous, so passphrases and password managers work.",
+      "default": "512",
+      "min": "64",
+      "max": "4096",
+      "unit": "characters",
+      "advanced": true
+    },
+    "passwords.min_length": {
+      "label": "Minimum length",
+      "help": "The fewest characters a new password may have. Left out, it is local.password_min_length.",
+      "default": "10",
+      "min": "8",
+      "unit": "characters",
+      "docs": "configuration.md#passwords"
+    },
+    "passwords.require_classes": {
+      "label": "Required character classes",
+      "help": "How many of lowercase, uppercase, digits and other characters a password must mix. 0 asks for none, as NIST advises.",
+      "default": "0",
+      "min": "0",
+      "max": "4",
+      "unit": "character classes"
+    },
+    "passwords.wrong_password": {
+      "label": "Wrong password notices",
+      "help": "What a wrong password for an account does besides failing.",
+      "docs": "configuration.md#wrong-passwords"
+    },
+    "passwords.wrong_password.notify_every": {
+      "label": "Notice interval",
+      "help": "The least time between two wrong-password notices to one account, so whoever is guessing can't fill the owner's inbox.",
+      "default": "1h",
+      "min": "5m",
+      "max": "24h",
+      "advanced": true
+    },
+    "passwords.wrong_password.notify_sms": {
+      "label": "Text the owner",
+      "help": "Also texts the account's verified phone number, as often as the email goes. Needs sms.provider twilio or webhook.",
+      "needs": "sms",
+      "docs": "configuration.md#text-message-notices"
+    },
+    "passwords.wrong_password.notify_user": {
+      "label": "Email the owner",
+      "help": "Emails the account's owner when a wrong password is entered for it, with the network it came from. Off by default: the owner's own typos count too."
+    },
+    "rate_limits": {
+      "label": "Rate limits",
+      "help": "How many requests each client address may make per minute, by endpoint. Server-wide.",
+      "docs": "configuration.md#rate-limits"
+    },
+    "rate_limits.api": {
+      "label": "API limit",
+      "help": "Requests per client address per minute to the UI's JSON API, `/userinfo`, `/logout` and the admin API.",
+      "default": "120",
+      "unit": "requests per minute",
+      "advanced": true,
+      "docs": "configuration.md#rate-limits"
+    },
+    "rate_limits.authorize": {
+      "label": "Authorize limit",
+      "help": "Requests per client address per minute to `/authorize`, upstream sign-in and callback, `/resume` and `/account`.",
+      "default": "60",
+      "unit": "requests per minute",
+      "advanced": true,
+      "docs": "configuration.md#rate-limits"
+    },
+    "rate_limits.login": {
+      "label": "Sign-in limit",
+      "help": "Requests per client address per minute for passwords, second factors, passkeys, sign-up, email links, password changes and device codes.",
+      "default": "20",
+      "unit": "requests per minute",
+      "advanced": true,
+      "docs": "configuration.md#rate-limits"
+    },
+    "rate_limits.register": {
+      "label": "Registration limit",
+      "help": "Requests per client address per minute to `/register`.",
+      "default": "10",
+      "unit": "requests per minute",
+      "advanced": true,
+      "docs": "configuration.md#rate-limits"
+    },
+    "rate_limits.scim": {
+      "label": "SCIM limit",
+      "help": "Requests per client address per minute to the SCIM provisioning API.",
+      "default": "600",
+      "unit": "requests per minute",
+      "advanced": true,
+      "docs": "configuration.md#rate-limits"
+    },
+    "rate_limits.token": {
+      "label": "Token limit",
+      "help": "Requests per client address per minute to `/token`, `/revoke`, `/introspect`, `/device_authorization` and `/bc-authorize`.",
+      "default": "120",
+      "unit": "requests per minute",
+      "advanced": true,
+      "docs": "configuration.md#rate-limits"
+    },
+    "redis": {
+      "label": "Redis",
+      "help": "Shares rate limits, email allowances and security notices between instances. Optional; without it each instance counts on its own. Server-wide.",
+      "docs": "configuration.md#redis"
+    },
+    "redis.key_prefix": {
+      "label": "Key prefix",
+      "help": "Starts every key Gatehouse writes in Redis, so it can share a database.",
+      "default": "gatehouse:",
+      "advanced": true,
+      "docs": "configuration.md#redis"
+    },
+    "redis.password": {
+      "label": "Redis password",
+      "help": "The Redis password, unless the URL has one. Use `${NAME}` or the password file to keep it out of the config file.",
+      "file": "password_file",
+      "docs": "configuration.md#redis"
+    },
+    "redis.password_file": {
+      "label": "Redis password file",
+      "help": "A file holding the Redis password, instead of the password. Relative paths are from the config file's folder.",
+      "example": "secrets/redis-password",
+      "docs": "configuration.md#redis"
+    },
+    "redis.url": {
+      "label": "Redis URL",
+      "help": "`redis://host:port/db`, or `rediss://` for TLS. Setting it shares rate limits and email allowances between instances.",
+      "example": "rediss://redis.example.com:6380/0",
+      "docs": "configuration.md#redis"
+    },
+    "resources": {
+      "label": "Resources",
+      "help": "The APIs apps get access tokens for. Each URL becomes its tokens' audience.",
+      "docs": "configuration.md#resources"
+    },
+    "resources.[].access": {
+      "label": "Who may get tokens",
+      "help": "The access rule users must match to get tokens for this API. Required.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "resources.[].access.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "resources.[].access.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "resources.[].access.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "resources.[].access.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "resources.[].access.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "resources.[].claims": {
+      "label": "Claims",
+      "help": "Extra claims for the API's access tokens, each from a user attribute, the user's groups, an upstream claim or a fixed value.",
+      "docs": "configuration.md#claim-mappers"
+    },
+    "resources.[].claims.[].attribute": {
+      "label": "User attribute",
+      "help": "The custom user attribute whose value the claim carries. Set exactly one of attribute, groups, upstream_claim and value.",
+      "example": "department"
+    },
+    "resources.[].claims.[].claim": {
+      "label": "Claim name",
+      "help": "The name of the claim to add to the tokens. Letters, digits and _ . : -; claims Gatehouse sets itself (sub, email, roles and the like) can't be mapped.",
+      "example": "department",
+      "docs": "configuration.md#claim-mappers"
+    },
+    "resources.[].claims.[].groups": {
+      "label": "Groups",
+      "help": "Makes the claim the user's groups: `names` (every group they are in, inherited ones too) or `paths` (the groups they are a member of, as /parent/child)."
+    },
+    "resources.[].claims.[].scope": {
+      "label": "Only with scope",
+      "help": "Adds the claim only to tokens with this scope granted. List the scope in the client's (or resource's) scopes so it can be asked for; empty means always.",
+      "example": "hr",
+      "advanced": true
+    },
+    "resources.[].claims.[].tokens": {
+      "label": "Tokens",
+      "help": "Where the claim goes: id_token, access_token and userinfo. Empty means all three for a client; a resource's claims go in its access tokens only.",
+      "advanced": true
+    },
+    "resources.[].claims.[].upstream": {
+      "label": "Upstream",
+      "help": "The ID of the one upstream whose upstream_claim to read. Empty means any upstream the user signed in through. Only with upstream_claim.",
+      "example": "google"
+    },
+    "resources.[].claims.[].upstream_claim": {
+      "label": "Upstream claim",
+      "help": "A claim the identity provider sent at the user's latest sign-in through it (from the ID token, or a plain OAuth 2.0 provider's user info).",
+      "example": "hd"
+    },
+    "resources.[].claims.[].value": {
+      "label": "Constant value",
+      "help": "A fixed value for the claim: a string, number, boolean or list of strings."
+    },
+    "resources.[].introspection": {
+      "label": "Introspection credentials",
+      "help": "A client ID and secret the API's server uses to call the introspection endpoint (RFC 7662). It then sees only tokens issued for this API.",
+      "docs": "resource-servers.md#introspection"
+    },
+    "resources.[].introspection.client_id": {
+      "label": "Introspection client ID",
+      "help": "The client ID the resource server authenticates with at the introspection endpoint. Unique, not a URL and not any client's ID.",
+      "example": "notes-api",
+      "docs": "resource-servers.md#introspection"
+    },
+    "resources.[].introspection.secret_file": {
+      "label": "Secret file",
+      "help": "A file holding the resource server's secret itself, in place of secret_hash. Only in the config file; relative paths are from its directory.",
+      "example": "/run/secrets/notes-api-secret"
+    },
+    "resources.[].introspection.secret_hash": {
+      "label": "Secret hash",
+      "help": "The SHA-256 hash of the resource server's secret, as `gatehouse secret` prints it (\"sha256:\" and hex). Set this or secret_file.",
+      "file": "secret_file"
+    },
+    "resources.[].name": {
+      "label": "Name",
+      "help": "The API's name as people see it on the consent page. Empty means the URL.",
+      "example": "Notes API",
+      "docs": "configuration.md#resources"
+    },
+    "resources.[].require_acr": {
+      "label": "Required ACR level",
+      "help": "The level from `acr.levels` a sign-in must reach to get tokens for this API. Users short of it are asked for a second factor. Empty requires none.",
+      "needs": "acr",
+      "docs": "configuration.md#acr-levels-and-step-up"
+    },
+    "resources.[].roles": {
+      "label": "Resource roles",
+      "help": "The API's own roles, by name, each with an access rule. They go in its access tokens' resource_access claim, under its URL, with the roles scope.",
+      "docs": "configuration.md#client-and-resource-roles"
+    },
+    "resources.[].roles.*.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "resources.[].roles.*.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "resources.[].roles.*.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "resources.[].roles.*.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "resources.[].roles.*.includes": {
+      "label": "Included roles",
+      "help": "Other roles in the same set that everyone with this role also has (\"admin\" includes \"editor\"). Each must be defined, and roles can't include each other in a cycle.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "resources.[].roles.*.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "resources.[].scopes": {
+      "label": "Scopes",
+      "help": "The scopes apps may request for this API. A request for the API that asks for no scopes gets all of them.",
+      "docs": "configuration.md#resources"
+    },
+    "resources.[].signing_alg": {
+      "label": "Signing algorithm",
+      "help": "Signs access tokens for this API. Empty means `signing.default`.",
+      "example": "RS256",
+      "docs": "signing.md#choosing-per-client-or-resource"
+    },
+    "resources.[].theme": {
+      "label": "Theme",
+      "help": "The theme for sign-ins to this API, by name, when the app sets none. Empty means `ui.theme`.",
+      "example": "notes",
+      "docs": "theming.md#choosing-a-theme"
+    },
+    "resources.[].url": {
+      "label": "URL",
+      "help": "The API's URL, which becomes its access tokens' audience (aud). https, or http for localhost only, with no query or fragment; the scheme and host are lower-cased.",
+      "example": "https://api.example.com/notes",
+      "docs": "configuration.md#resources"
+    },
+    "roles": {
+      "label": "Roles",
+      "help": "The realm's roles, by name, each with an access rule. They go in every access token's roles claim.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "roles.*.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "roles.*.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "roles.*.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "roles.*.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "roles.*.includes": {
+      "label": "Included roles",
+      "help": "Other roles in the same set that everyone with this role also has (\"admin\" includes \"editor\"). Each must be defined, and roles can't include each other in a cycle.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "roles.*.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "saml": {
+      "label": "SAML identity provider",
+      "help": "Gatehouse as a SAML 2.0 identity provider, for the SAML service providers.",
+      "docs": "saml.md#gatehouse-as-an-identity-provider"
+    },
+    "saml.idp": {
+      "label": "SAML identity provider",
+      "help": "Gatehouse as a SAML 2.0 identity provider, which the applications under saml_service_providers sign people in with.",
+      "docs": "saml.md#gatehouse-as-an-identity-provider"
+    },
+    "saml.idp.assertion_ttl": {
+      "label": "Assertion lifetime",
+      "help": "How long a signed assertion may be presented to a service provider. Keep it short, especially with IdP-initiated sign-in.",
+      "default": "5m",
+      "min": "30s",
+      "max": "10m",
+      "advanced": true
+    },
+    "saml.idp.certificate_file": {
+      "label": "Signing certificate file",
+      "help": "The X.509 certificate (PEM) of the signing key file, set together with it. Empty means saml-idp.crt in signing.keys_dir, generated on first start.",
+      "example": "/etc/gatehouse/saml-idp.crt",
+      "advanced": true
+    },
+    "saml.idp.enabled": {
+      "label": "Enabled",
+      "help": "Turns on the SAML identity provider, its metadata and its sign-in and logout endpoints under <issuer>/saml. Service providers can only be listed when it is on.",
+      "docs": "saml.md#gatehouse-as-an-identity-provider"
+    },
+    "saml.idp.entity_id": {
+      "label": "Entity ID",
+      "help": "The URI that names Gatehouse to service providers, at most 1024 characters. Empty means <issuer>/saml/metadata, where the metadata is published.",
+      "example": "https://auth.example.com/saml/metadata",
+      "advanced": true
+    },
+    "saml.idp.key_file": {
+      "label": "Signing key file",
+      "help": "A signing key of your own (PKCS#8 or PKCS#1 PEM), set together with its certificate file. Empty means saml-idp.key in signing.keys_dir, generated with a self-signed certificate on first start.",
+      "example": "/etc/gatehouse/saml-idp.key",
+      "advanced": true
+    },
+    "saml.idp.key_type": {
+      "label": "Signing key type",
+      "help": "The kind of signing key generated when no key file is set: rsa (RSA-3072 with RSA-SHA256, which every service provider accepts) or ecdsa (P-256 with ECDSA-SHA256).",
+      "default": "rsa",
+      "advanced": true
+    },
+    "saml.idp.previous_certificates": {
+      "label": "Previous certificates",
+      "help": "Retired signing certificates (PEM files) still published in the metadata after a key rotation, so service providers that refresh it trust the new key before the old one goes.",
+      "advanced": true
+    },
+    "saml_service_providers": {
+      "label": "SAML service providers",
+      "help": "The applications that sign people in with Gatehouse over SAML 2.0.",
+      "docs": "saml.md#gatehouse-as-an-identity-provider"
+    },
+    "saml_service_providers.[].access": {
+      "label": "Access",
+      "help": "Who may sign in to the service provider: emails, subjects, domains, groups or any user, as for clients. Required.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "saml_service_providers.[].access.any_user": {
+      "label": "Any user",
+      "help": "Every user who can sign in matches. Not allowed in the admin console's rules.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "saml_service_providers.[].access.domains": {
+      "label": "Email domains",
+      "help": "Users with a verified email address at one of these domains match (`example.com`). Subdomains don't match.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "saml_service_providers.[].access.emails": {
+      "label": "Email addresses",
+      "help": "Users whose email address is one of these match, once the address is verified. Case doesn't matter.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "saml_service_providers.[].access.groups": {
+      "label": "Groups",
+      "help": "Members of these groups match, including members of their subgroups. A group's own members rule can't name groups.",
+      "docs": "configuration.md#groups"
+    },
+    "saml_service_providers.[].access.subjects": {
+      "label": "User IDs",
+      "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
+      "docs": "configuration.md#roles-and-access-rules"
+    },
+    "saml_service_providers.[].acs_urls": {
+      "label": "ACS URLs",
+      "help": "The assertion consumer service URLs responses may be posted to, compared exactly. With metadata, only its endpoints also listed here are used; empty means every HTTP-POST endpoint of the metadata."
+    },
+    "saml_service_providers.[].allow_idp_initiated": {
+      "label": "Allow IdP-initiated sign-in",
+      "help": "Lets a sign-in start at Gatehouse (<issuer>/saml/sso/start?sp=...) with an unsolicited response. Leave it off unless the service provider needs it: such responses allow login CSRF and replay.",
+      "docs": "saml.md#idp-initiated-sign-in"
+    },
+    "saml_service_providers.[].attributes": {
+      "label": "Attributes",
+      "help": "The attributes the assertions carry, each with the name the service provider expects and where its values come from. Empty means mail and displayName.",
+      "docs": "saml.md#gatehouse-as-an-identity-provider"
+    },
+    "saml_service_providers.[].attributes.[].attribute": {
+      "label": "User attribute",
+      "help": "Takes the value from a custom user attribute, by its name under attributes. Set one value source per attribute.",
+      "example": "department",
+      "needs": "attributes",
+      "docs": "configuration.md#custom-user-attributes"
+    },
+    "saml_service_providers.[].attributes.[].friendly_name": {
+      "label": "Friendly name",
+      "help": "A readable name sent alongside the attribute's name, such as mail. Empty sends none.",
+      "example": "mail"
+    },
+    "saml_service_providers.[].attributes.[].groups": {
+      "label": "Groups",
+      "help": "Sends the user's groups: names or paths. Set one value source per attribute.",
+      "example": "paths",
+      "docs": "configuration.md#claim-mappers"
+    },
+    "saml_service_providers.[].attributes.[].name": {
+      "label": "Name",
+      "help": "The attribute's name as the service provider expects it, such as a URN or displayName. Each name may be listed once.",
+      "example": "urn:oid:0.9.2342.19200300.100.1.3"
+    },
+    "saml_service_providers.[].attributes.[].name_format": {
+      "label": "Name format",
+      "help": "How the service provider reads the name: uri, basic or unspecified (or the full urn:oasis:names:tc:SAML:2.0:attrname-format URN). Empty means unspecified.",
+      "advanced": true
+    },
+    "saml_service_providers.[].attributes.[].org": {
+      "label": "Organization field",
+      "help": "Takes the value from the organization the sign-in is for: id, slug, name or roles. Set one value source per attribute.",
+      "example": "slug",
+      "needs": "organizations",
+      "docs": "organizations.md"
+    },
+    "saml_service_providers.[].attributes.[].roles": {
+      "label": "Roles",
+      "help": "Set to realm to send the user's realm roles. Set one value source per attribute.",
+      "example": "realm"
+    },
+    "saml_service_providers.[].attributes.[].upstream": {
+      "label": "Upstream",
+      "help": "Limits the upstream claim to the sign-ins through this upstream, by its ID. Only with an upstream claim; empty means any upstream.",
+      "needs": "upstreams"
+    },
+    "saml_service_providers.[].attributes.[].upstream_claim": {
+      "label": "Upstream claim",
+      "help": "Takes the value from a claim the user's upstream gave at their last sign-in through it. Set one value source per attribute.",
+      "needs": "upstreams",
+      "docs": "configuration.md#claim-mappers"
+    },
+    "saml_service_providers.[].attributes.[].user": {
+      "label": "User field",
+      "help": "Takes the value from the user: id, email (only when verified), name or username (the email's local part). Set one value source per attribute.",
+      "example": "email"
+    },
+    "saml_service_providers.[].attributes.[].value": {
+      "label": "Value",
+      "help": "A constant value: a string, number, boolean or list of strings. Set one value source per attribute."
+    },
+    "saml_service_providers.[].certificate_file": {
+      "label": "Certificate file",
+      "help": "The service provider's certificate (PEM) when it publishes no metadata. It verifies signed requests and, with encrypted assertions, is encrypted to.",
+      "example": "/etc/gatehouse/wiki.crt"
+    },
+    "saml_service_providers.[].default_relay_state": {
+      "label": "Default relay state",
+      "help": "The RelayState sent with an IdP-initiated sign-in that names none, at most 80 bytes. Only with IdP-initiated sign-in allowed.",
+      "example": "/",
+      "docs": "saml.md#idp-initiated-sign-in"
+    },
+    "saml_service_providers.[].encrypt_assertion": {
+      "label": "Encrypt assertions",
+      "help": "Encrypts assertions to the service provider's encryption certificate (AES-256-GCM, the key wrapped with RSA-OAEP). Needs its metadata or certificate file."
+    },
+    "saml_service_providers.[].entity_id": {
+      "label": "Entity ID",
+      "help": "The service provider's entity ID, an absolute URI of at most 1024 characters, as its metadata or its own settings give it. Each service provider needs a different one.",
+      "example": "https://wiki.example.com/saml/metadata"
+    },
+    "saml_service_providers.[].metadata_file": {
+      "label": "Metadata file",
+      "help": "A file with the service provider's SAML metadata (its endpoints and certificates). Set this or a metadata URL, not both.",
+      "example": "/etc/gatehouse/wiki-metadata.xml"
+    },
+    "saml_service_providers.[].metadata_refresh": {
+      "label": "Metadata refresh interval",
+      "help": "How often metadata from a metadata URL is fetched again. Only with a metadata URL.",
+      "default": "24h",
+      "min": "5m",
+      "advanced": true
+    },
+    "saml_service_providers.[].metadata_signing_certificate_file": {
+      "label": "Metadata signing certificate file",
+      "help": "A certificate (PEM) the metadata must carry a valid signature from. Only with a metadata URL or file; empty means the metadata needn't be signed.",
+      "example": "/etc/gatehouse/wiki-metadata.crt",
+      "advanced": true
+    },
+    "saml_service_providers.[].metadata_url": {
+      "label": "Metadata URL",
+      "help": "An https URL of the service provider's SAML metadata (its endpoints and certificates), fetched without reaching private addresses and refreshed regularly. Set this or a metadata file, not both.",
+      "example": "https://wiki.example.com/saml/metadata"
+    },
+    "saml_service_providers.[].name": {
+      "label": "Name",
+      "help": "The application's name, shown on the sign-in page. Empty means the entity ID.",
+      "example": "Wiki"
+    },
+    "saml_service_providers.[].name_id_format": {
+      "label": "NameID format",
+      "help": "The subject's NameID: persistent (an opaque ID for the user that differs at each service provider) or email (the user's verified address, which can change: only for service providers that need it).",
+      "default": "persistent"
+    },
+    "saml_service_providers.[].require_acr": {
+      "label": "Required ACR level",
+      "help": "An acr level (from acr.levels) every sign-in to the service provider must reach, with step-up when needed. Empty means no particular level.",
+      "example": "mfa",
+      "needs": "acr",
+      "docs": "configuration.md#acr-levels-and-step-up"
+    },
+    "saml_service_providers.[].sign_assertion": {
+      "label": "Sign assertions",
+      "help": "Signs each assertion. At least one of the assertion and the response must be signed.",
+      "default": "true",
+      "advanced": true
+    },
+    "saml_service_providers.[].sign_response": {
+      "label": "Sign responses",
+      "help": "Signs each response. At least one of the assertion and the response must be signed.",
+      "default": "true",
+      "advanced": true
+    },
+    "saml_service_providers.[].slo_url": {
+      "label": "Single logout URL",
+      "help": "The service provider's single logout endpoint (HTTP-Redirect binding). Only for a service provider without metadata: metadata lists its own endpoints.",
+      "example": "https://wiki.example.com/saml/slo",
+      "docs": "saml.md#single-logout"
+    },
+    "saml_service_providers.[].theme": {
+      "label": "Theme",
+      "help": "The theme of the sign-in pages for this service provider. Empty means ui.theme.",
+      "docs": "theming.md#choosing-a-theme"
+    },
+    "saml_service_providers.[].want_authn_requests_signed": {
+      "label": "Require signed requests",
+      "help": "Refuses authentication requests without a valid signature from the service provider. Needs its metadata or certificate file."
+    },
+    "scim": {
+      "label": "SCIM provisioning",
+      "help": "The SCIM 2.0 service at `/scim/v2`, where an identity provider creates and updates users and groups.",
+      "docs": "directory.md#scim-20-provisioning"
+    },
+    "scim.attributes": {
+      "label": "Attribute map",
+      "help": "Sets Gatehouse custom attributes from SCIM attributes, as Gatehouse attribute name to SCIM attribute (title, or an enterprise extension attribute written with its URN).",
+      "needs": "attributes",
+      "docs": "configuration.md#custom-user-attributes"
+    },
+    "scim.clients": {
+      "label": "Provisioning clients",
+      "help": "Each identity provider that provisions users, with its bearer token. Empty turns the SCIM service off.",
+      "docs": "directory.md#scim-20-provisioning"
+    },
+    "scim.clients.[].id": {
+      "label": "Client ID",
+      "help": "Names the provisioning client in audit events and metrics: lowercase letters, digits, - and _.",
+      "example": "entra"
+    },
+    "scim.clients.[].token_file": {
+      "label": "Token file",
+      "help": "A file holding the client's bearer token itself. Set this or a token hash, not both.",
+      "example": "/etc/gatehouse/secrets/scim-entra"
+    },
+    "scim.clients.[].token_hash": {
+      "label": "Token hash",
+      "help": "The hash of the client's bearer token (sha256:<hex>, from `gatehouse secret`). Set this or a token file, not both.",
+      "file": "token_file"
+    },
+    "scim.delete": {
+      "label": "On delete",
+      "help": "What DELETE /Users/{id} does: disable (the account stays, disabled, and can come back) or delete (the account is deleted).",
+      "default": "disable"
+    },
+    "scim.link_upstream": {
+      "label": "Linked upstream",
+      "help": "An upstream, by ID, whose sign-ins land on the provisioned accounts: a user's externalId is their subject there. Empty means provisioned users sign in some other way.",
+      "example": "entra-oidc",
+      "needs": "upstreams",
+      "docs": "directory.md#how-provisioned-users-sign-in"
+    },
+    "scim.local_passwords": {
+      "label": "Local passwords",
+      "help": "Lets provisioned accounts have a Gatehouse password and sign in with it. Off, the provider decides how they sign in, and a local password can't get around its policy.",
+      "docs": "directory.md#how-provisioned-users-sign-in"
+    },
+    "scim.max_results": {
+      "label": "Page size limit",
+      "help": "The most resources one page of a SCIM list returns.",
+      "default": "200",
+      "min": "1",
+      "max": "1000",
+      "unit": "resources",
+      "advanced": true
+    },
+    "scim.trust_email": {
+      "label": "Trust emails",
+      "help": "Counts the email addresses the provider sends as verified. Only for a provider that sends addresses it has checked."
+    },
+    "secret_key_file": {
+      "label": "Secret key file",
+      "help": "The key that encrypts stored secrets such as TOTP secrets and queued mail. Generated if missing; back it up, and give every instance the same one. Empty means `secret.key` in the data folder.",
+      "example": "/var/lib/gatehouse/secret.key",
+      "docs": "configuration.md#issuer-listen-data"
+    },
+    "sendgrid": {
+      "label": "SendGrid",
+      "help": "Sends email through Twilio SendGrid's Mail Send API instead of SMTP.",
+      "docs": "configuration.md#sendgrid"
+    },
+    "sendgrid.api_key": {
+      "label": "SendGrid API key",
+      "help": "A SendGrid API key with the Mail Send permission. Setting it (or the key file) turns email on.",
+      "file": "api_key_file",
+      "docs": "configuration.md#sendgrid"
+    },
+    "sendgrid.api_key_file": {
+      "label": "SendGrid API key file",
+      "help": "A file holding the SendGrid API key, instead of the key. Relative paths are from the config file's folder.",
+      "example": "secrets/sendgrid-key",
+      "docs": "configuration.md#sendgrid"
+    },
+    "sendgrid.from": {
+      "label": "Sender",
+      "help": "The address emails come from: a verified sender or an address on an authenticated domain. Required.",
+      "example": "Gatehouse <gatehouse@example.com>",
+      "docs": "configuration.md#sendgrid"
+    },
+    "sendgrid.region": {
+      "label": "SendGrid region",
+      "help": "`global` (api.sendgrid.com) or `eu` (api.eu.sendgrid.com, for an EU-pinned subuser).",
+      "default": "global",
+      "docs": "configuration.md#sendgrid"
+    },
+    "sendgrid.timeout": {
+      "label": "API timeout",
+      "help": "How long one call to the SendGrid API may take.",
+      "default": "10s",
+      "min": "1s",
+      "max": "1m",
+      "advanced": true,
+      "docs": "configuration.md#sendgrid"
+    },
+    "signing": {
+      "label": "Signing",
+      "help": "The algorithms and keys tokens are signed with.",
+      "docs": "signing.md"
+    },
+    "signing.algorithms": {
+      "label": "Signing algorithms",
+      "help": "The JWT signing algorithms to enable, each with its own key, published in discovery and the JWKS: RS256/384/512, PS256/384/512, ES256/384/512 and EdDSA. Empty means all ten.",
+      "docs": "signing.md"
+    },
+    "signing.default": {
+      "label": "Default algorithm",
+      "help": "The algorithm tokens are signed with unless a client or resource sets signing_alg. It must be one of the enabled algorithms.",
+      "default": "ES256",
+      "docs": "signing.md#choosing-per-client-or-resource"
+    },
+    "signing.keys_dir": {
+      "label": "Keys directory",
+      "help": "Where the signing keys are kept, one per algorithm, generated on first start. Empty means `keys` in data_dir (`realms/<id>/keys` for a realm other than the default one).",
+      "example": "/var/lib/gatehouse/keys",
+      "advanced": true
+    },
+    "signing.previous_keys": {
+      "label": "Previous keys",
+      "help": "Retired key files (\"path\" or \"ALG:path\") whose public keys stay in the JWKS after a rotation, so tokens they signed keep verifying until they expire.",
+      "advanced": true,
+      "docs": "signing.md#rotation"
+    },
+    "sms": {
+      "label": "Text messages",
+      "help": "Sends codes and notices by SMS. Off unless a provider is set.",
+      "docs": "configuration.md#sms"
+    },
+    "sms.allowed_prefixes": {
+      "label": "Allowed prefixes",
+      "help": "The E.164 prefixes phone numbers may start with: country calling codes such as +1 and +44, or longer ones such as +1415. Required: there is no \"everywhere\".",
+      "docs": "security.md#text-messages"
+    },
+    "sms.blocked_prefixes": {
+      "label": "Blocked prefixes",
+      "help": "Prefixes refused even under an allowed one, such as premium-rate ranges."
+    },
+    "sms.code_length": {
+      "label": "Code length",
+      "help": "How many digits a texted code has. Twilio Verify picks its own.",
+      "default": "6",
+      "min": "6",
+      "max": "8",
+      "unit": "digits"
+    },
+    "sms.code_ttl": {
+      "label": "Code lifetime",
+      "help": "How long a texted code works.",
+      "default": "5m",
+      "min": "1m",
+      "max": "15m"
+    },
+    "sms.limits": {
+      "label": "Message limits",
+      "help": "Caps on how many text messages are sent, against cost and toll fraud. With Redis they are shared by every instance."
+    },
+    "sms.limits.daily_cap": {
+      "label": "Daily cap",
+      "help": "The most messages the realm sends in a day, whoever they are for: the ceiling on what a fraud run can cost.",
+      "default": "500",
+      "min": "1",
+      "unit": "messages"
+    },
+    "sms.limits.per_account_per_day": {
+      "label": "Per account per day",
+      "help": "The most messages sent for one account in a day.",
+      "default": "10",
+      "min": "1",
+      "unit": "messages"
+    },
+    "sms.limits.per_network_per_hour": {
+      "label": "Per network per hour",
+      "help": "The most messages sent in an hour at the request of one client network (an IPv4 address, or an IPv6 /64).",
+      "default": "10",
+      "min": "1",
+      "unit": "messages"
+    },
+    "sms.limits.per_number_per_day": {
+      "label": "Per number per day",
+      "help": "The most messages one phone number is sent in a day.",
+      "default": "10",
+      "min": "1",
+      "unit": "messages"
+    },
+    "sms.limits.per_number_per_hour": {
+      "label": "Per number per hour",
+      "help": "The most messages one phone number is sent in an hour.",
+      "default": "3",
+      "min": "1",
+      "unit": "messages"
+    },
+    "sms.provider": {
+      "label": "SMS provider",
+      "help": "`twilio_verify` (Twilio makes, sends and checks the code), `twilio` (Gatehouse's code, sent by Twilio) or `webhook` (a signed POST to your own service). Empty turns text messages off.",
+      "docs": "configuration.md#sms"
+    },
+    "sms.second_factor": {
+      "label": "SMS as a second factor",
+      "help": "Offers a verified phone number as a second sign-in step. Set false to only verify the numbers people add on the account page.",
+      "default": "true"
+    },
+    "sms.timeout": {
+      "label": "Provider timeout",
+      "help": "How long one call to the provider may take.",
+      "default": "10s",
+      "advanced": true
+    },
+    "sms.twilio": {
+      "label": "Twilio account",
+      "help": "The Twilio account for the twilio and twilio_verify providers."
+    },
+    "sms.twilio.account_sid": {
+      "label": "Account SID",
+      "help": "The Twilio account's SID, which starts with AC."
+    },
+    "sms.twilio.auth_token": {
+      "label": "Auth token",
+      "help": "The Twilio account's auth token. Set it or auth_token_file.",
+      "file": "auth_token_file"
+    },
+    "sms.twilio.auth_token_file": {
+      "label": "Auth token file",
+      "help": "A file holding the Twilio auth token, instead of auth_token.",
+      "example": "/run/secrets/twilio"
+    },
+    "sms.twilio.from": {
+      "label": "Sender number",
+      "help": "The E.164 number messages are sent from, for twilio. Set it or messaging_service_sid.",
+      "example": "+14155550100"
+    },
+    "sms.twilio.messaging_service_sid": {
+      "label": "Messaging service SID",
+      "help": "The Twilio Messaging Service that sends the messages, for twilio, instead of from."
+    },
+    "sms.twilio.verify_service_sid": {
+      "label": "Verify service SID",
+      "help": "The Twilio Verify service that sends and checks the codes, which starts with VA. Required for twilio_verify."
+    },
+    "sms.webhook": {
+      "label": "SMS webhook",
+      "help": "Your own service that sends the messages, for the webhook provider."
+    },
+    "sms.webhook.secret": {
+      "label": "Webhook secret",
+      "help": "The key each request is signed with (HMAC-SHA256), at least 32 characters. Set it or secret_file.",
+      "file": "secret_file"
+    },
+    "sms.webhook.secret_file": {
+      "label": "Webhook secret file",
+      "help": "A file holding the webhook secret, instead of secret.",
+      "example": "/run/secrets/sms-webhook"
+    },
+    "sms.webhook.url": {
+      "label": "Webhook URL",
+      "help": "Where each message is posted as signed JSON. Must be https (http only to localhost).",
+      "example": "https://sms.example.com/send"
+    },
+    "smtp": {
+      "label": "SMTP",
+      "help": "Sends email through a mail server. Configure one of SMTP, SendGrid and Twilio Email; without any, admins hand out links.",
+      "docs": "configuration.md#smtp"
+    },
+    "smtp.from": {
+      "label": "Sender",
+      "help": "The address emails come from, with a display name if you like. Required.",
+      "example": "Gatehouse <gatehouse@example.com>",
+      "docs": "configuration.md#smtp"
+    },
+    "smtp.host": {
+      "label": "SMTP host",
+      "help": "The mail server Gatehouse sends email through. Setting it turns email on.",
+      "example": "smtp.example.com",
+      "docs": "configuration.md#smtp"
+    },
+    "smtp.password": {
+      "label": "SMTP password",
+      "help": "The password for the SMTP user name. Use `${NAME}` or the password file to keep it out of the config file.",
+      "file": "password_file",
+      "docs": "configuration.md#smtp"
+    },
+    "smtp.password_file": {
+      "label": "SMTP password file",
+      "help": "A file holding the SMTP password, instead of the password. Relative paths are from the config file's folder.",
+      "example": "secrets/smtp-password",
+      "docs": "configuration.md#smtp"
+    },
+    "smtp.port": {
+      "label": "SMTP port",
+      "help": "The mail server's port. Empty means 587 with starttls, 465 with tls and 25 with none.",
+      "docs": "configuration.md#smtp"
+    },
+    "smtp.tls": {
+      "label": "SMTP TLS",
+      "help": "`starttls`, `tls` (implicit TLS, usually port 465) or `none` (for a relay on the same machine only).",
+      "default": "starttls",
+      "docs": "configuration.md#smtp"
+    },
+    "smtp.username": {
+      "label": "SMTP user name",
+      "help": "The user name to sign in to the mail server with. Empty sends without signing in.",
+      "example": "gatehouse@example.com",
+      "docs": "configuration.md#smtp"
+    },
+    "telemetry": {
+      "label": "OpenTelemetry",
+      "help": "Exports metrics and traces to an OTLP collector. Off unless an endpoint is set. Server-wide.",
+      "docs": "configuration.md#telemetry"
+    },
+    "telemetry.metrics": {
+      "label": "Metrics export",
+      "help": "Pushing the server's metrics to the collector."
+    },
+    "telemetry.metrics.enabled": {
+      "label": "Push metrics",
+      "help": "Pushes the server's metrics to the collector when otlp.endpoint is set. Set false to send traces only.",
+      "default": "true"
+    },
+    "telemetry.metrics.export_interval": {
+      "label": "Export interval",
+      "help": "How often metrics are pushed.",
+      "default": "1m",
+      "min": "5s",
+      "advanced": true
+    },
+    "telemetry.otlp": {
+      "label": "OTLP collector",
+      "help": "The OpenTelemetry collector metrics and traces are exported to. Nothing is exported until its endpoint is set.",
+      "docs": "configuration.md#telemetry"
+    },
+    "telemetry.otlp.endpoint": {
+      "label": "Collector endpoint",
+      "help": "The collector's base URL for http/protobuf (/v1/metrics and /v1/traces are added), or host:port for grpc. Setting it turns export on.",
+      "example": "https://otel.example.com:4318"
+    },
+    "telemetry.otlp.headers": {
+      "label": "Export headers",
+      "help": "Headers sent with every export, usually the collector's token."
+    },
+    "telemetry.otlp.headers_file": {
+      "label": "Headers file",
+      "help": "A file of more export headers, one \"Name: value\" per line, to keep tokens out of the config file. Lines starting with # are comments.",
+      "example": "secrets/otlp-headers"
+    },
+    "telemetry.otlp.insecure": {
+      "label": "Export without TLS",
+      "help": "Sends without TLS, to an http:// endpoint or plaintext gRPC. Only for a collector on localhost; an http:// endpoint needs it."
+    },
+    "telemetry.otlp.protocol": {
+      "label": "OTLP protocol",
+      "help": "`http/protobuf` or `grpc`.",
+      "default": "http/protobuf",
+      "advanced": true
+    },
+    "telemetry.otlp.timeout": {
+      "label": "Export timeout",
+      "help": "How long one export may take.",
+      "default": "10s",
+      "min": "1s",
+      "max": "1m",
+      "advanced": true
+    },
+    "telemetry.resource_attributes": {
+      "label": "Resource attributes",
+      "help": "More resource attributes sent with everything exported, such as deployment.environment.name. Names are lowercase, with dots and underscores.",
+      "advanced": true
+    },
+    "telemetry.service_name": {
+      "label": "Service name",
+      "help": "The service.name resource attribute sent with everything exported.",
+      "default": "gatehouse",
+      "advanced": true
+    },
+    "telemetry.traces": {
+      "label": "Tracing",
+      "help": "Recording traces and exporting them to the collector.",
+      "docs": "observability.md#tracing"
+    },
+    "telemetry.traces.db_statements": {
+      "label": "Record SQL statements",
+      "help": "Adds each database query's SQL text, without its values, to its span.",
+      "advanced": true
+    },
+    "telemetry.traces.enabled": {
+      "label": "Record traces",
+      "help": "Records spans and exports them to the collector. Needs otlp.endpoint."
+    },
+    "telemetry.traces.sample_ratio": {
+      "label": "Sample ratio",
+      "help": "The share of traces kept, from 0 (none) to 1 (all). Requests that arrive with a traceparent header from outside are sampled by it too.",
+      "default": "0.1",
+      "min": "0",
+      "max": "1"
+    },
+    "terms": {
+      "label": "Terms of service",
+      "help": "Terms everyone accepts once at sign-in, and again for each new version.",
+      "docs": "configuration.md#mfa-policy-and-terms"
+    },
+    "terms.required": {
+      "label": "Require acceptance",
+      "help": "Asks everyone to accept the current version once, at their next sign-in, before returning to the app."
+    },
+    "terms.url": {
+      "label": "Terms URL",
+      "help": "Where the terms are published; the acceptance page links to it. An http(s) URL, needed when any terms setting is set.",
+      "example": "https://example.com/terms"
+    },
+    "terms.version": {
+      "label": "Terms version",
+      "help": "The name of the current terms; changing it asks everyone to accept again. Letters, digits and . _ - (up to 64). Needed when any terms setting is set.",
+      "example": "2026-01",
+      "docs": "configuration.md#mfa-policy-and-terms"
+    },
+    "tokens": {
+      "label": "Tokens and sessions",
+      "help": "How long tokens, codes and browser sessions last.",
+      "docs": "configuration.md#tokens"
+    },
+    "tokens.access_ttl": {
+      "label": "Access token lifetime",
+      "help": "How long an access token works.",
+      "default": "10m",
+      "docs": "configuration.md#tokens"
+    },
+    "tokens.ciba_request_ttl": {
+      "label": "CIBA request lifetime",
+      "help": "How long a CIBA sign-in request waits for the user, and the most an app's requested_expiry may ask for.",
+      "default": "5m",
+      "docs": "configuration.md#tokens"
+    },
+    "tokens.code_ttl": {
+      "label": "Authorization code lifetime",
+      "help": "How long an authorization code can be exchanged for tokens.",
+      "default": "2m",
+      "advanced": true,
+      "docs": "configuration.md#tokens"
+    },
+    "tokens.device_code_ttl": {
+      "label": "Device code lifetime",
+      "help": "How long a device authorization (RFC 8628) waits for the user to enter the code.",
+      "default": "10m",
+      "docs": "configuration.md#tokens"
+    },
+    "tokens.id_token_ttl": {
+      "label": "ID token lifetime",
+      "help": "How long an ID token is valid (its exp).",
+      "default": "10m",
+      "docs": "configuration.md#tokens"
+    },
+    "tokens.interaction_ttl": {
+      "label": "Sign-in page lifetime",
+      "help": "How long a sign-in or consent page stays usable once opened.",
+      "default": "15m",
+      "advanced": true,
+      "docs": "configuration.md#tokens"
+    },
+    "tokens.refresh_absolute_ttl": {
+      "label": "Refresh token lifetime",
+      "help": "The most time a grant's refresh tokens keep working, however often they are used.",
+      "default": "2160h",
+      "docs": "configuration.md#tokens"
+    },
+    "tokens.refresh_sliding_ttl": {
+      "label": "Refresh token idle time",
+      "help": "How long a refresh token works without being used. Must not be longer than the refresh token lifetime.",
+      "default": "336h",
+      "docs": "configuration.md#tokens"
+    },
+    "tokens.session_idle_ttl": {
+      "label": "Session idle time",
+      "help": "How long a browser session lasts without being used.",
+      "default": "24h",
+      "docs": "configuration.md#tokens"
+    },
+    "tokens.session_max_ttl": {
+      "label": "Session lifetime",
+      "help": "The most time a browser session lasts, however often it is used.",
+      "default": "336h",
+      "docs": "configuration.md#tokens"
+    },
+    "trusted_proxies": {
+      "label": "Trusted proxies",
+      "help": "Addresses or CIDR ranges of the proxies whose `X-Forwarded-For` (and client certificate header) Gatehouse trusts. Empty trusts none.",
+      "docs": "configuration.md#issuer-listen-data"
+    },
+    "twilio_email": {
+      "label": "Twilio Email",
+      "help": "Sends email through the Twilio Email API instead of SMTP.",
+      "docs": "configuration.md#twilio-email"
+    },
+    "twilio_email.api_key_secret": {
+      "label": "Twilio API key secret",
+      "help": "The API key's secret, or the auth token with an account SID.",
+      "file": "api_key_secret_file",
+      "docs": "configuration.md#twilio-email"
+    },
+    "twilio_email.api_key_secret_file": {
+      "label": "Twilio API key secret file",
+      "help": "A file holding the API key secret, instead of the secret. Relative paths are from the config file's folder.",
+      "example": "secrets/twilio-secret",
+      "docs": "configuration.md#twilio-email"
+    },
+    "twilio_email.api_key_sid": {
+      "label": "Twilio API key SID",
+      "help": "An API key SID (SK...) or the account SID (AC...). Setting it turns email on.",
+      "docs": "configuration.md#twilio-email"
+    },
+    "twilio_email.from": {
+      "label": "Sender",
+      "help": "The address emails come from, with a display name, on a domain verified in the Twilio Console. Plain ASCII only.",
+      "example": "Gatehouse <gatehouse@example.com>",
+      "docs": "configuration.md#twilio-email"
+    },
+    "twilio_email.timeout": {
+      "label": "API timeout",
+      "help": "How long one call to the Twilio Email API may take.",
+      "default": "10s",
+      "min": "1s",
+      "max": "1m",
+      "advanced": true,
+      "docs": "configuration.md#twilio-email"
+    },
+    "ui": {
+      "label": "User interface",
+      "help": "Where the UI and its themes come from, and the default theme.",
+      "docs": "configuration.md#ui"
+    },
+    "ui.dir": {
+      "label": "Custom UI folder",
+      "help": "Serves your own build of the UI from this folder instead of the embedded one. Relative paths are from the config file's folder.",
+      "example": "ui/dist",
+      "advanced": true,
+      "docs": "theming.md#replacing-the-ui"
+    },
+    "ui.theme": {
+      "label": "Default theme",
+      "help": "The theme for pages and emails, by name, when the app or API sets none.",
+      "default": "default",
+      "docs": "theming.md#choosing-a-theme"
+    },
+    "ui.themes_dir": {
+      "label": "Themes folder",
+      "help": "The folder holding your theme folders (`<name>/theme.json`, a logo, extra CSS). Relative paths are from the config file's folder.",
+      "example": "themes",
+      "docs": "theming.md#choosing-a-theme"
+    },
+    "upstreams": {
+      "label": "Upstream providers",
+      "help": "External identity providers people sign in with: OpenID Connect, plain OAuth 2.0 (such as GitHub) or SAML.",
+      "docs": "configuration.md#upstreams"
+    },
+    "upstreams.[].authorization_endpoint": {
+      "label": "Authorization endpoint",
+      "help": "The provider's authorization URL, where users are sent to sign in. Only for type oauth2, which needs it (or a preset).",
+      "example": "https://oauth.example.com/authorize",
+      "advanced": true
+    },
+    "upstreams.[].claims": {
+      "label": "Profile fields",
+      "help": "Which fields of the user info response hold the account ID and the profile. Only for type oauth2.",
+      "docs": "configuration.md#plain-oauth-20-providers-and-presets"
+    },
+    "upstreams.[].claims.email": {
+      "label": "Email field",
+      "help": "The field with the user's email address. Empty means the provider gives none (or emails_endpoint does).",
+      "example": "email"
+    },
+    "upstreams.[].claims.email_verified": {
+      "label": "Email verified field",
+      "help": "A true/false field that says whether the email is verified. Empty means the email counts as unverified and is dropped, unless trust_email is set.",
+      "example": "verified"
+    },
+    "upstreams.[].claims.name": {
+      "label": "Name field",
+      "help": "The field with the user's display name.",
+      "example": "name"
+    },
+    "upstreams.[].claims.picture": {
+      "label": "Picture field",
+      "help": "The field with the URL of the user's profile picture.",
+      "example": "avatar_url"
+    },
+    "upstreams.[].claims.preferred_username": {
+      "label": "Username field",
+      "help": "The field with the user's username, also used as the name when the name field is empty.",
+      "example": "login"
+    },
+    "upstreams.[].claims.sub": {
+      "label": "Account ID field",
+      "help": "The field with the provider's stable, never reassigned ID for the account (a number or an opaque string). Never an email or a username, which can change hands. Required for type oauth2.",
+      "example": "id"
+    },
+    "upstreams.[].client_id": {
+      "label": "Client ID",
+      "help": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml."
+    },
+    "upstreams.[].client_secret": {
+      "label": "Client secret",
+      "help": "The client secret from the provider. Not for type saml, nor with token_endpoint_auth_method none.",
+      "file": "client_secret_file"
+    },
+    "upstreams.[].client_secret_file": {
+      "label": "Client secret file",
+      "help": "A file holding the client secret, in place of client_secret. Relative paths are from the config file's directory.",
+      "example": "/run/secrets/google-client-secret"
+    },
+    "upstreams.[].emails_endpoint": {
+      "label": "Emails endpoint",
+      "help": "An API URL that lists the user's addresses the way GitHub's /user/emails does. When set, the email is the primary address from it, and only if it is verified.",
+      "example": "https://api.example.com/user/emails",
+      "advanced": true
+    },
+    "upstreams.[].id": {
+      "label": "Upstream ID",
+      "help": "A short name for the provider, used in its redirect URI (`<issuer>/callback/<id>`) and in `<id>:<sub>` subjects. Lowercase letters, digits, - and _; local, passkey and unlinked are reserved.",
+      "example": "google",
+      "docs": "configuration.md#upstreams"
+    },
+    "upstreams.[].issuer": {
+      "label": "Issuer URL",
+      "help": "The OpenID Connect issuer, whose discovery document gives the endpoints. Only for type oidc, which needs it.",
+      "example": "https://accounts.google.com"
+    },
+    "upstreams.[].name": {
+      "label": "Display name",
+      "help": "What the sign-in page's button and the account page call the provider. Empty means the preset's name, or else the ID.",
+      "example": "Google"
+    },
+    "upstreams.[].pkce": {
+      "label": "PKCE",
+      "help": "Sends a PKCE (S256) challenge with each sign-in. Turn it off only for an oauth2 provider that refuses it; OIDC upstreams always use it.",
+      "default": "true",
+      "advanced": true
+    },
+    "upstreams.[].preset": {
+      "label": "Preset",
+      "help": "A well-known provider whose settings to fill in: github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value.",
+      "docs": "configuration.md#plain-oauth-20-providers-and-presets"
+    },
+    "upstreams.[].saml": {
+      "label": "SAML settings",
+      "help": "The settings of a type saml upstream, an external SAML 2.0 identity provider.",
+      "docs": "configuration.md#saml-identity-providers"
+    },
+    "upstreams.[].saml.certificate_file": {
+      "label": "Service provider certificate file",
+      "help": "The certificate (PEM) of the service provider key file, set together with it. Empty means saml-sp.crt in signing.keys_dir, generated on first start.",
+      "example": "/etc/gatehouse/saml-sp.crt",
+      "advanced": true
+    },
+    "upstreams.[].saml.email": {
+      "label": "Email attribute",
+      "help": "The attribute holding the user's email address. It is only taken as verified with trusted emails on.",
+      "example": "mail"
+    },
+    "upstreams.[].saml.entity_id": {
+      "label": "Entity ID",
+      "help": "Gatehouse's entity ID at the identity provider, an absolute URI. Empty means <issuer>/saml/sp/<upstream id>, where Gatehouse's metadata for it is published.",
+      "example": "https://auth.example.com/saml/sp/corp",
+      "advanced": true
+    },
+    "upstreams.[].saml.groups": {
+      "label": "Groups attribute",
+      "help": "The attribute holding the user's groups, kept as the groups upstream claim for claim mappers.",
+      "example": "memberOf",
+      "docs": "configuration.md#claim-mappers"
+    },
+    "upstreams.[].saml.idp_entity_id": {
+      "label": "Identity provider entity ID",
+      "help": "Picks the identity provider, by entity ID, in metadata that describes several. Empty when the metadata has only one.",
+      "example": "https://idp.example.com",
+      "advanced": true
+    },
+    "upstreams.[].saml.key_file": {
+      "label": "Service provider key file",
+      "help": "Gatehouse's own RSA key (PEM), which signs requests and decrypts assertions; set with its certificate file. Empty means saml-sp.key in signing.keys_dir, generated on first start.",
+      "example": "/etc/gatehouse/saml-sp.key",
+      "advanced": true
+    },
+    "upstreams.[].saml.metadata_file": {
+      "label": "Metadata file",
+      "help": "A file with the identity provider's SAML metadata. A file you have checked pins the identity provider. Set this or a metadata URL, not both.",
+      "example": "/etc/gatehouse/idp-metadata.xml"
+    },
+    "upstreams.[].saml.metadata_refresh": {
+      "label": "Metadata refresh interval",
+      "help": "How often metadata from the metadata URL is fetched again. Only with a metadata URL.",
+      "default": "24h",
+      "min": "5m",
+      "advanced": true
+    },
+    "upstreams.[].saml.metadata_signing_certificate_file": {
+      "label": "Metadata signing certificate file",
+      "help": "A certificate (PEM) the metadata must carry a valid signature from. Empty means the metadata needn't be signed.",
+      "example": "/etc/gatehouse/idp-metadata.crt",
+      "advanced": true
+    },
+    "upstreams.[].saml.metadata_url": {
+      "label": "Metadata URL",
+      "help": "An https URL of the identity provider's SAML metadata (its endpoints and signing certificates), refreshed regularly. Set this or a metadata file, not both.",
+      "example": "https://idp.example.com/saml/metadata",
+      "docs": "saml.md#gatehouse-as-a-service-provider-saml-upstreams"
+    },
+    "upstreams.[].saml.name": {
+      "label": "Name attribute",
+      "help": "The attribute holding the user's display name.",
+      "example": "displayName"
+    },
+    "upstreams.[].saml.previous_key_files": {
+      "label": "Previous key files",
+      "help": "Retired service provider keys (PEM files) still tried for decrypting assertions after a key rotation.",
+      "advanced": true
+    },
+    "upstreams.[].saml.require_signed": {
+      "label": "Required signatures",
+      "help": "What must carry the identity provider's signature: either (the response, or else every assertion), response, assertion or both. Unsigned responses are always refused.",
+      "default": "either",
+      "advanced": true
+    },
+    "upstreams.[].saml.sign_requests": {
+      "label": "Sign requests",
+      "help": "Signs the authentication requests sent to the identity provider.",
+      "default": "true",
+      "advanced": true
+    },
+    "upstreams.[].saml.subject": {
+      "label": "Subject attribute",
+      "help": "The attribute holding the user's stable, never reassigned ID at the identity provider, never an email. Empty means the NameID, which must then not be transient.",
+      "example": "employeeID"
+    },
+    "upstreams.[].saml.trust_email": {
+      "label": "Trust emails",
+      "help": "Counts the email attribute as a verified address. Only for identity providers that only ever assert addresses their users have confirmed; needs the email attribute."
+    },
+    "upstreams.[].scopes": {
+      "label": "Scopes",
+      "help": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, or the preset's scopes."
+    },
+    "upstreams.[].token_endpoint": {
+      "label": "Token endpoint",
+      "help": "The provider's token URL, where Gatehouse exchanges the code for an access token. Only for type oauth2, which needs it (or a preset).",
+      "example": "https://oauth.example.com/token",
+      "advanced": true
+    },
+    "upstreams.[].token_endpoint_auth_method": {
+      "label": "Token endpoint authentication",
+      "help": "How Gatehouse authenticates at the token endpoint: client_secret_basic, client_secret_post, or none (a public client: PKCE only, no secret). Only for type oauth2.",
+      "default": "client_secret_basic",
+      "advanced": true
+    },
+    "upstreams.[].trust_email": {
+      "label": "Trust email",
+      "help": "Counts the mapped email as verified when the provider has no field that says so. Only for providers that return confirmed addresses alone: otherwise whoever holds an unverified address there could claim it here.",
+      "advanced": true
+    },
+    "upstreams.[].type": {
+      "label": "Provider type",
+      "help": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity provider). A preset sets it.",
+      "default": "oidc"
+    },
+    "upstreams.[].userinfo_endpoint": {
+      "label": "User info endpoint",
+      "help": "The provider's API URL that says who signed in, read with the access token. Only for type oauth2, which needs it (or a preset).",
+      "example": "https://api.example.com/user",
+      "advanced": true
+    },
+    "webhooks": {
+      "label": "Webhooks",
+      "help": "HTTP endpoints the realm's audited events are sent to, signed.",
+      "docs": "configuration.md#webhooks"
+    },
+    "webhooks.[].events": {
+      "label": "Events",
+      "help": "The event types to send, or \"*\" for all of them. Required.",
+      "docs": "observability.md#event-types"
+    },
+    "webhooks.[].id": {
+      "label": "Webhook ID",
+      "help": "Names the webhook in the admin API, the CLI and the delivery log: 1 to 63 lowercase letters, digits, - and _. Unique in the realm.",
+      "example": "crm",
+      "docs": "configuration.md#webhooks"
+    },
+    "webhooks.[].include_pii": {
+      "label": "Include personal data",
+      "help": "Adds the client's IP address and the user's email address, name and account state to each event. Without it, an event names the user only by their Gatehouse ID."
+    },
+    "webhooks.[].previous_secret": {
+      "label": "Previous signing secret",
+      "help": "The secret being replaced, while receivers move to the new one. Each delivery then carries a signature with both.",
+      "file": "previous_secret_file",
+      "advanced": true
+    },
+    "webhooks.[].previous_secret_file": {
+      "label": "Previous signing secret file",
+      "help": "A file holding the previous signing secret, instead of previous_secret.",
+      "advanced": true
+    },
+    "webhooks.[].retry_for": {
+      "label": "Retry for",
+      "help": "How long a failing delivery is retried, with exponential backoff, before it is given up.",
+      "default": "24h",
+      "min": "1m",
+      "max": "168h",
+      "advanced": true
+    },
+    "webhooks.[].secret": {
+      "label": "Signing secret",
+      "help": "The secret deliveries are signed with: \"whsec_\" and the base64 of 24 to 64 random bytes, as `gatehouse webhooks secret` makes. Set it or secret_file.",
+      "file": "secret_file"
+    },
+    "webhooks.[].secret_file": {
+      "label": "Signing secret file",
+      "help": "A file holding the signing secret, instead of secret.",
+      "example": "secrets/webhook-crm"
+    },
+    "webhooks.[].timeout": {
+      "label": "Attempt timeout",
+      "help": "How long one delivery attempt may take.",
+      "default": "10s",
+      "min": "1s",
+      "max": "30s",
+      "advanced": true
+    },
+    "webhooks.[].url": {
+      "label": "Endpoint URL",
+      "help": "Where the events are posted. Must be https (http only to localhost), without credentials or a fragment; redirects aren't followed.",
+      "example": "https://hooks.example.com/gatehouse"
+    }
+  }
+}

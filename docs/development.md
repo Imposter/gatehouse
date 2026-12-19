@@ -13,6 +13,40 @@ The Vite dev server proxies `/api`, `/theme`, `/login`, `/callback`, `/account`,
 on `http://localhost:8080`. See `ui/vite.config.ts`. `npm run typecheck` type-checks the UI. The UI build emits no inline
 scripts or styles, which keeps it compatible with the CSP.
 
+## Configuration fields
+
+Every field of the config file has a label, a line of help and its limits, written once
+next to the Go field in `internal/config`. The console's forms, and the field reference,
+read them from `internal/config/catalog.json`, which `go generate ./internal/config` makes
+from the doc comments and tags.
+
+A field's doc comment is `Label: help.`: the label names the field for people, and the help
+is the rest of its first paragraph, in full sentences. Anything after a blank `//` line is a
+note for developers and isn't shown. Tags add what a program uses:
+
+```go
+	// Lock duration: How long the account stays locked. At most 24 hours: locks are
+	// always temporary.
+	Duration Duration `yaml:"duration" default:"15m" min:"1m" max:"24h"`
+```
+
+| Tag | Meaning |
+|---|---|
+| `default` | What leaving the field out means, when it is a fixed value. Leave it out when the loader works the default out from other settings, and say so in the help. |
+| `min`, `max` | Limits the loader enforces, for numbers and durations. |
+| `unit` | What a number counts: `attempts`, `requests per minute`, `bytes`. |
+| `example` | A typical value, with example.com names. Never anything shaped like a secret. |
+| `needs` | A top-level setting the field only works with, such as `sms`. |
+| `file` | On a secret, its sibling field that reads it from a file instead. |
+| `advanced` | `true` for fields most people never change: forms fold them away. |
+| `docs` | A docs page and heading that explain the field: `configuration.md#account-lockout`. |
+
+After adding or changing a field, run `go generate ./internal/config` and commit
+`catalog.json`. The tests in `internal/config/catalogen` fail when a field has no
+`Label: help.` comment, when `catalog.json` is out of date, when a tag doesn't fit its field
+(a `docs` heading that doesn't exist, a limit on a string), and when a `default` tag
+disagrees with what the loader does with a file that sets only the issuer.
+
 ## The database and migrations
 
 The store (`internal/store`) uses [GORM](https://gorm.io) and runs on SQLite (through the

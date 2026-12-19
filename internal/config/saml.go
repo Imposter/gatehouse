@@ -14,80 +14,111 @@ import (
 // (saml_service_providers). Gatehouse as a SAML service provider, signing people in at an
 // external SAML identity provider, is an upstream of type saml (UpstreamSAML).
 type SAML struct {
-	IdP *SAMLIdP `yaml:"idp"`
+	// SAML identity provider: Gatehouse as a SAML 2.0 identity provider, which the
+	// applications under saml_service_providers sign people in with.
+	IdP *SAMLIdP `yaml:"idp" docs:"saml.md#gatehouse-as-an-identity-provider"`
 }
 
 // SAMLIdP is the realm's SAML identity provider.
 type SAMLIdP struct {
-	Enabled bool `yaml:"enabled"`
-	// EntityID names the identity provider. Default <issuer>/saml/metadata (where its
-	// metadata is published).
-	EntityID string `yaml:"entity_id"`
-	// KeyType is the signing key generated in signing.keys_dir when key_file is not set:
-	// rsa (RSA-3072 with RSA-SHA256, the default: every service provider takes it) or ecdsa
-	// (P-256 with ECDSA-SHA256).
-	KeyType string `yaml:"key_type"`
-	// KeyFile and CertificateFile are a signing key (PKCS#8 or PKCS#1 PEM) and its X.509
-	// certificate (PEM) of your own. Default: saml-idp.key and saml-idp.crt in
-	// signing.keys_dir, generated (with a self-signed certificate) on first start.
-	KeyFile         string `yaml:"key_file"`
-	CertificateFile string `yaml:"certificate_file"`
-	// PreviousCertificates are retired signing certificates (PEM files) still published in
-	// the metadata after a rotation, so service providers that refresh it trust the new key
+	// Enabled: Turns on the SAML identity provider, its metadata and its sign-in and logout
+	// endpoints under <issuer>/saml. Service providers can only be listed when it is on.
+	Enabled bool `yaml:"enabled" docs:"saml.md#gatehouse-as-an-identity-provider"`
+	// Entity ID: The URI that names Gatehouse to service providers, at most 1024
+	// characters. Empty means <issuer>/saml/metadata, where the metadata is published.
+	EntityID string `yaml:"entity_id" example:"https://auth.example.com/saml/metadata" advanced:"true"`
+	// Signing key type: The kind of signing key generated when no key file is set: rsa
+	// (RSA-3072 with RSA-SHA256, which every service provider accepts) or ecdsa (P-256 with
+	// ECDSA-SHA256).
+	KeyType string `yaml:"key_type" default:"rsa" advanced:"true"`
+	// Signing key file: A signing key of your own (PKCS#8 or PKCS#1 PEM), set together with
+	// its certificate file. Empty means saml-idp.key in signing.keys_dir, generated with a
+	// self-signed certificate on first start.
+	KeyFile string `yaml:"key_file" example:"/etc/gatehouse/saml-idp.key" advanced:"true"`
+	// Signing certificate file: The X.509 certificate (PEM) of the signing key file, set
+	// together with it. Empty means saml-idp.crt in signing.keys_dir, generated on first
+	// start.
+	CertificateFile string `yaml:"certificate_file" example:"/etc/gatehouse/saml-idp.crt" advanced:"true"`
+	// Previous certificates: Retired signing certificates (PEM files) still published in the
+	// metadata after a key rotation, so service providers that refresh it trust the new key
 	// before the old one goes.
-	PreviousCertificates []string `yaml:"previous_certificates"`
-	// AssertionTTL is how long an assertion may be presented. Default 5m, at most 10m.
-	AssertionTTL Duration `yaml:"assertion_ttl"`
+	PreviousCertificates []string `yaml:"previous_certificates" advanced:"true"`
+	// Assertion lifetime: How long a signed assertion may be presented to a service provider.
+	// Keep it short, especially with IdP-initiated sign-in.
+	AssertionTTL Duration `yaml:"assertion_ttl" default:"5m" min:"30s" max:"10m" advanced:"true"`
 }
 
 // SAMLServiceProvider is an application that signs people in with Gatehouse over SAML.
 type SAMLServiceProvider struct {
-	EntityID string `yaml:"entity_id" json:"entity_id"`
-	Name     string `yaml:"name" json:"name,omitempty"`
-	// ACSURLs are the assertion consumer service URLs responses may go to, compared
-	// exactly. With metadata, only its endpoints that are also listed here are used; without
-	// acs_urls, every HTTP-POST endpoint of the metadata.
+	// Entity ID: The service provider's entity ID, an absolute URI of at most 1024
+	// characters, as its metadata or its own settings give it. Each service provider needs a
+	// different one.
+	EntityID string `yaml:"entity_id" json:"entity_id" example:"https://wiki.example.com/saml/metadata"`
+	// Name: The application's name, shown on the sign-in page. Empty means the entity ID.
+	Name string `yaml:"name" json:"name,omitempty" example:"Wiki"`
+	// ACS URLs: The assertion consumer service URLs responses may be posted to, compared
+	// exactly. With metadata, only its endpoints also listed here are used; empty means every
+	// HTTP-POST endpoint of the metadata.
+	//
+	// Required when the service provider has no metadata. Each must be https, or http on a
+	// loopback address.
 	ACSURLs []string `yaml:"acs_urls" json:"acs_urls,omitempty"`
-	// SLOURL is the service provider's single logout endpoint (HTTP-Redirect binding), when
-	// it publishes no metadata.
-	SLOURL string `yaml:"slo_url" json:"slo_url,omitempty"`
-	// MetadataURL or MetadataFile is the service provider's SAML metadata: its endpoints and
-	// certificates. A URL is fetched over https (through the address guard: no private
-	// addresses) and refreshed every metadata_refresh; with metadata_signing_certificate_file
-	// it must carry a valid signature made with that certificate.
-	MetadataURL                    string   `yaml:"metadata_url" json:"metadata_url,omitempty"`
-	MetadataFile                   string   `yaml:"metadata_file" json:"metadata_file,omitempty"`
-	MetadataSigningCertificateFile string   `yaml:"metadata_signing_certificate_file" json:"-"`
-	MetadataRefresh                Duration `yaml:"metadata_refresh" json:"metadata_refresh,omitempty"`
-	// CertificateFile is the service provider's certificate (PEM), when it publishes no
-	// metadata: it verifies signed requests and, with encrypt_assertion, encrypts to it.
-	CertificateFile string `yaml:"certificate_file" json:"-"`
-	// NameIDFormat is the subject's NameID: persistent (the default: an opaque identifier
-	// for the user that is the same at every sign-in to this service provider and differs
-	// at every other one) or email (the user's verified address, which can change: only for
-	// service providers that need it).
-	NameIDFormat string `yaml:"name_id_format" json:"name_id_format,omitempty"`
-	// Attributes are the assertion's attributes. Default: mail and displayName.
-	Attributes []*SAMLAttribute `yaml:"attributes" json:"attributes,omitempty"`
-	// Access says who may sign in to the service provider.
-	Access *Access `yaml:"access" json:"access,omitempty"`
-	// RequireACR is the acr level every sign-in to the service provider must reach.
-	RequireACR string `yaml:"require_acr" json:"require_acr,omitempty"`
-	// SignAssertion and SignResponse sign the assertion and the response. Both default
-	// true; at least one must be.
-	SignAssertion *bool `yaml:"sign_assertion" json:"sign_assertion,omitempty"`
-	SignResponse  *bool `yaml:"sign_response" json:"sign_response,omitempty"`
-	// EncryptAssertion encrypts assertions to the service provider's encryption
-	// certificate (AES-256-GCM, the key wrapped with RSA-OAEP).
+	// Single logout URL: The service provider's single logout endpoint (HTTP-Redirect
+	// binding). Only for a service provider without metadata: metadata lists its own
+	// endpoints.
+	SLOURL string `yaml:"slo_url" json:"slo_url,omitempty" example:"https://wiki.example.com/saml/slo" docs:"saml.md#single-logout"`
+	// Metadata URL: An https URL of the service provider's SAML metadata (its endpoints and
+	// certificates), fetched without reaching private addresses and refreshed regularly. Set
+	// this or a metadata file, not both.
+	MetadataURL string `yaml:"metadata_url" json:"metadata_url,omitempty" example:"https://wiki.example.com/saml/metadata"`
+	// Metadata file: A file with the service provider's SAML metadata (its endpoints and
+	// certificates). Set this or a metadata URL, not both.
+	MetadataFile string `yaml:"metadata_file" json:"metadata_file,omitempty" example:"/etc/gatehouse/wiki-metadata.xml"`
+	// Metadata signing certificate file: A certificate (PEM) the metadata must carry a valid
+	// signature from. Only with a metadata URL or file; empty means the metadata needn't be
+	// signed.
+	MetadataSigningCertificateFile string `yaml:"metadata_signing_certificate_file" json:"-" example:"/etc/gatehouse/wiki-metadata.crt" advanced:"true"`
+	// Metadata refresh interval: How often metadata from a metadata URL is fetched again.
+	// Only with a metadata URL.
+	MetadataRefresh Duration `yaml:"metadata_refresh" json:"metadata_refresh,omitempty" default:"24h" min:"5m" advanced:"true"`
+	// Certificate file: The service provider's certificate (PEM) when it publishes no
+	// metadata. It verifies signed requests and, with encrypted assertions, is encrypted to.
+	CertificateFile string `yaml:"certificate_file" json:"-" example:"/etc/gatehouse/wiki.crt"`
+	// NameID format: The subject's NameID: persistent (an opaque ID for the user that differs
+	// at each service provider) or email (the user's verified address, which can change:
+	// only for service providers that need it).
+	NameIDFormat string `yaml:"name_id_format" json:"name_id_format,omitempty" default:"persistent"`
+	// Attributes: The attributes the assertions carry, each with the name the service
+	// provider expects and where its values come from. Empty means mail and displayName.
+	Attributes []*SAMLAttribute `yaml:"attributes" json:"attributes,omitempty" docs:"saml.md#gatehouse-as-an-identity-provider"`
+	// Access: Who may sign in to the service provider: emails, subjects, domains, groups or
+	// any user, as for clients. Required.
+	Access *Access `yaml:"access" json:"access,omitempty" docs:"configuration.md#roles-and-access-rules"`
+	// Required ACR level: An acr level (from acr.levels) every sign-in to the service
+	// provider must reach, with step-up when needed. Empty means no particular level.
+	RequireACR string `yaml:"require_acr" json:"require_acr,omitempty" example:"mfa" needs:"acr" docs:"configuration.md#acr-levels-and-step-up"`
+	// Sign assertions: Signs each assertion. At least one of the assertion and the response
+	// must be signed.
+	SignAssertion *bool `yaml:"sign_assertion" json:"sign_assertion,omitempty" default:"true" advanced:"true"`
+	// Sign responses: Signs each response. At least one of the assertion and the response
+	// must be signed.
+	SignResponse *bool `yaml:"sign_response" json:"sign_response,omitempty" default:"true" advanced:"true"`
+	// Encrypt assertions: Encrypts assertions to the service provider's encryption
+	// certificate (AES-256-GCM, the key wrapped with RSA-OAEP). Needs its metadata or
+	// certificate file.
 	EncryptAssertion bool `yaml:"encrypt_assertion" json:"encrypt_assertion,omitempty"`
-	// WantAuthnRequestsSigned refuses authentication requests without a valid signature.
+	// Require signed requests: Refuses authentication requests without a valid signature
+	// from the service provider. Needs its metadata or certificate file.
 	WantAuthnRequestsSigned bool `yaml:"want_authn_requests_signed" json:"want_authn_requests_signed,omitempty"`
-	// AllowIDPInitiated lets a sign-in start at Gatehouse (<issuer>/saml/sso/start?sp=...)
-	// with an unsolicited response. Off by default: see docs/saml.md for the risk.
-	AllowIDPInitiated bool `yaml:"allow_idp_initiated" json:"allow_idp_initiated,omitempty"`
-	// DefaultRelayState is the RelayState of an IdP-initiated sign-in that names none.
-	DefaultRelayState string `yaml:"default_relay_state" json:"default_relay_state,omitempty"`
-	Theme             string `yaml:"theme" json:"theme,omitempty"`
+	// Allow IdP-initiated sign-in: Lets a sign-in start at Gatehouse
+	// (<issuer>/saml/sso/start?sp=...) with an unsolicited response. Leave it off unless the
+	// service provider needs it: such responses allow login CSRF and replay.
+	AllowIDPInitiated bool `yaml:"allow_idp_initiated" json:"allow_idp_initiated,omitempty" docs:"saml.md#idp-initiated-sign-in"`
+	// Default relay state: The RelayState sent with an IdP-initiated sign-in that names none,
+	// at most 80 bytes. Only with IdP-initiated sign-in allowed.
+	DefaultRelayState string `yaml:"default_relay_state" json:"default_relay_state,omitempty" example:"/" docs:"saml.md#idp-initiated-sign-in"`
+	// Theme: The theme of the sign-in pages for this service provider. Empty means ui.theme.
+	Theme string `yaml:"theme" json:"theme,omitempty" docs:"theming.md#choosing-a-theme"`
 
 	metadataSigningCert string
 	certificate         string
@@ -98,23 +129,38 @@ type SAMLServiceProvider struct {
 // Roles, Org, Attribute, Groups, UpstreamClaim and Value is set; the last four are the
 // sources of claim mappers.
 type SAMLAttribute struct {
-	Name         string `yaml:"name" json:"name"`
-	FriendlyName string `yaml:"friendly_name" json:"friendly_name,omitempty"`
-	// NameFormat: uri (urn:oasis:names:tc:SAML:2.0:attrname-format:uri), basic or
-	// unspecified (the default).
-	NameFormat string `yaml:"name_format" json:"name_format,omitempty"`
-	// User is a field of the user: id, email (when verified), name or username (the
-	// email's local part).
-	User string `yaml:"user" json:"user,omitempty"`
-	// Roles is "realm": the user's realm roles.
-	Roles string `yaml:"roles" json:"roles,omitempty"`
-	// Org is a field of the organization the sign-in is for: id, slug, name or roles.
-	Org           string `yaml:"org" json:"org,omitempty"`
-	Attribute     string `yaml:"attribute" json:"attribute,omitempty"`
-	Groups        string `yaml:"groups" json:"groups,omitempty"`
-	UpstreamClaim string `yaml:"upstream_claim" json:"upstream_claim,omitempty"`
-	Upstream      string `yaml:"upstream" json:"upstream,omitempty"`
-	Value         any    `yaml:"value" json:"value,omitempty"`
+	// Name: The attribute's name as the service provider expects it, such as a URN or
+	// displayName. Each name may be listed once.
+	Name string `yaml:"name" json:"name" example:"urn:oid:0.9.2342.19200300.100.1.3"`
+	// Friendly name: A readable name sent alongside the attribute's name, such as mail.
+	// Empty sends none.
+	FriendlyName string `yaml:"friendly_name" json:"friendly_name,omitempty" example:"mail"`
+	// Name format: How the service provider reads the name: uri, basic or unspecified (or
+	// the full urn:oasis:names:tc:SAML:2.0:attrname-format URN). Empty means unspecified.
+	NameFormat string `yaml:"name_format" json:"name_format,omitempty" advanced:"true"`
+	// User field: Takes the value from the user: id, email (only when verified), name or
+	// username (the email's local part). Set one value source per attribute.
+	User string `yaml:"user" json:"user,omitempty" example:"email"`
+	// Roles: Set to realm to send the user's realm roles. Set one value source per
+	// attribute.
+	Roles string `yaml:"roles" json:"roles,omitempty" example:"realm"`
+	// Organization field: Takes the value from the organization the sign-in is for: id, slug,
+	// name or roles. Set one value source per attribute.
+	Org string `yaml:"org" json:"org,omitempty" example:"slug" needs:"organizations" docs:"organizations.md"`
+	// User attribute: Takes the value from a custom user attribute, by its name under
+	// attributes. Set one value source per attribute.
+	Attribute string `yaml:"attribute" json:"attribute,omitempty" example:"department" needs:"attributes" docs:"configuration.md#custom-user-attributes"`
+	// Groups: Sends the user's groups: names or paths. Set one value source per attribute.
+	Groups string `yaml:"groups" json:"groups,omitempty" example:"paths" docs:"configuration.md#claim-mappers"`
+	// Upstream claim: Takes the value from a claim the user's upstream gave at their last
+	// sign-in through it. Set one value source per attribute.
+	UpstreamClaim string `yaml:"upstream_claim" json:"upstream_claim,omitempty" needs:"upstreams" docs:"configuration.md#claim-mappers"`
+	// Upstream: Limits the upstream claim to the sign-ins through this upstream, by its ID.
+	// Only with an upstream claim; empty means any upstream.
+	Upstream string `yaml:"upstream" json:"upstream,omitempty" needs:"upstreams"`
+	// Value: A constant value: a string, number, boolean or list of strings. Set one value
+	// source per attribute.
+	Value any `yaml:"value" json:"value,omitempty"`
 
 	mapper *ClaimMapper
 }
@@ -411,43 +457,57 @@ func absPath(baseDir, p string) string {
 // provider (ADFS, Okta, Entra ID, Shibboleth, ...) Gatehouse signs people in at, as a
 // service provider.
 type UpstreamSAML struct {
-	// MetadataURL or MetadataFile is the identity provider's metadata (its endpoints and
-	// signing certificates). A URL is fetched over https and refreshed every
-	// metadata_refresh; with metadata_signing_certificate_file it must carry a valid
-	// signature made with that certificate. A file you checked pins the identity provider.
-	MetadataURL                    string   `yaml:"metadata_url"`
-	MetadataFile                   string   `yaml:"metadata_file"`
-	MetadataSigningCertificateFile string   `yaml:"metadata_signing_certificate_file"`
-	MetadataRefresh                Duration `yaml:"metadata_refresh"`
-	// IdPEntityID picks the identity provider in metadata that describes several.
-	IdPEntityID string `yaml:"idp_entity_id"`
-	// EntityID is Gatehouse's entity ID at the identity provider. Default
-	// <issuer>/saml/sp/<upstream id> (where its metadata is published).
-	EntityID string `yaml:"entity_id"`
-	// RequireSigned is what must carry the identity provider's signature: either (the
-	// default: the response, or else every assertion), response, assertion or both.
-	// Unsigned responses are always refused.
-	RequireSigned string `yaml:"require_signed"`
-	// Subject is the attribute holding the user's stable, never reassigned ID at the
-	// identity provider. Default: the NameID, which must then not be transient.
-	Subject string `yaml:"subject"`
-	// Email, Name and Groups name the attributes holding the profile. The email is only
-	// taken as verified with trust_email.
-	Email  string `yaml:"email"`
-	Name   string `yaml:"name"`
-	Groups string `yaml:"groups"`
-	// TrustEmail counts the email attribute as a verified address: only for identity
-	// providers that only ever assert addresses their users have confirmed.
+	// Metadata URL: An https URL of the identity provider's SAML metadata (its endpoints and
+	// signing certificates), refreshed regularly. Set this or a metadata file, not both.
+	MetadataURL string `yaml:"metadata_url" example:"https://idp.example.com/saml/metadata" docs:"saml.md#gatehouse-as-a-service-provider-saml-upstreams"`
+	// Metadata file: A file with the identity provider's SAML metadata. A file you have
+	// checked pins the identity provider. Set this or a metadata URL, not both.
+	MetadataFile string `yaml:"metadata_file" example:"/etc/gatehouse/idp-metadata.xml"`
+	// Metadata signing certificate file: A certificate (PEM) the metadata must carry a valid
+	// signature from. Empty means the metadata needn't be signed.
+	MetadataSigningCertificateFile string `yaml:"metadata_signing_certificate_file" example:"/etc/gatehouse/idp-metadata.crt" advanced:"true"`
+	// Metadata refresh interval: How often metadata from the metadata URL is fetched again.
+	// Only with a metadata URL.
+	MetadataRefresh Duration `yaml:"metadata_refresh" default:"24h" min:"5m" advanced:"true"`
+	// Identity provider entity ID: Picks the identity provider, by entity ID, in metadata
+	// that describes several. Empty when the metadata has only one.
+	IdPEntityID string `yaml:"idp_entity_id" example:"https://idp.example.com" advanced:"true"`
+	// Entity ID: Gatehouse's entity ID at the identity provider, an absolute URI. Empty means
+	// <issuer>/saml/sp/<upstream id>, where Gatehouse's metadata for it is published.
+	EntityID string `yaml:"entity_id" example:"https://auth.example.com/saml/sp/corp" advanced:"true"`
+	// Required signatures: What must carry the identity provider's signature: either (the
+	// response, or else every assertion), response, assertion or both. Unsigned responses
+	// are always refused.
+	RequireSigned string `yaml:"require_signed" default:"either" advanced:"true"`
+	// Subject attribute: The attribute holding the user's stable, never reassigned ID at the
+	// identity provider, never an email. Empty means the NameID, which must then not be
+	// transient.
+	Subject string `yaml:"subject" example:"employeeID"`
+	// Email attribute: The attribute holding the user's email address. It is only taken as
+	// verified with trusted emails on.
+	Email string `yaml:"email" example:"mail"`
+	// Name attribute: The attribute holding the user's display name.
+	Name string `yaml:"name" example:"displayName"`
+	// Groups attribute: The attribute holding the user's groups, kept as the groups upstream
+	// claim for claim mappers.
+	Groups string `yaml:"groups" example:"memberOf" docs:"configuration.md#claim-mappers"`
+	// Trust emails: Counts the email attribute as a verified address. Only for identity
+	// providers that only ever assert addresses their users have confirmed; needs the email
+	// attribute.
 	TrustEmail bool `yaml:"trust_email"`
-	// SignRequests signs authentication requests. Default true.
-	SignRequests *bool `yaml:"sign_requests"`
-	// KeyFile and CertificateFile are Gatehouse's service provider key (RSA, PEM) and
-	// certificate: it signs requests and decrypts encrypted assertions. Default:
-	// saml-sp.key and saml-sp.crt in signing.keys_dir, generated on first start.
-	KeyFile         string `yaml:"key_file"`
-	CertificateFile string `yaml:"certificate_file"`
-	// PreviousKeyFiles are retired keys still tried for decryption after a rotation.
-	PreviousKeyFiles []string `yaml:"previous_key_files"`
+	// Sign requests: Signs the authentication requests sent to the identity provider.
+	SignRequests *bool `yaml:"sign_requests" default:"true" advanced:"true"`
+	// Service provider key file: Gatehouse's own RSA key (PEM), which signs requests and
+	// decrypts assertions; set with its certificate file. Empty means saml-sp.key in
+	// signing.keys_dir, generated on first start.
+	KeyFile string `yaml:"key_file" example:"/etc/gatehouse/saml-sp.key" advanced:"true"`
+	// Service provider certificate file: The certificate (PEM) of the service provider key
+	// file, set together with it. Empty means saml-sp.crt in signing.keys_dir, generated on
+	// first start.
+	CertificateFile string `yaml:"certificate_file" example:"/etc/gatehouse/saml-sp.crt" advanced:"true"`
+	// Previous key files: Retired service provider keys (PEM files) still tried for
+	// decrypting assertions after a key rotation.
+	PreviousKeyFiles []string `yaml:"previous_key_files" advanced:"true"`
 
 	metadataSigningCert string
 }
