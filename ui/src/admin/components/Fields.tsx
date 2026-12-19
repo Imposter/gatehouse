@@ -275,6 +275,8 @@ export function ListField(p: {
   placeholder?: string;
   mono?: boolean;
   disabled?: boolean;
+  /** The label for screen readers only (a form row that shows it already). */
+  hideLabel?: boolean;
 }) {
   const { t } = useUI();
   const id = useId();
@@ -287,7 +289,7 @@ export function ListField(p: {
   };
   return (
     <div className={fieldClass} role="group" aria-labelledby={id}>
-      <span id={id} className={labelClass}>
+      <span id={id} className={cn(labelClass, p.hideLabel && "sr-only")}>
         {p.label}
       </span>
       {p.hint && <Hint>{p.hint}</Hint>}
@@ -346,6 +348,8 @@ export function ChipsField(p: {
   hint?: ReactNode;
   error?: ReactNode;
   disabled?: boolean;
+  /** The label for screen readers only (a form row that shows it already). */
+  hideLabel?: boolean;
 }) {
   const { t } = useUI();
   const id = useId();
@@ -360,7 +364,7 @@ export function ChipsField(p: {
   };
   return (
     <div className={fieldClass}>
-      <Label htmlFor={id} className={labelClass}>
+      <Label htmlFor={id} className={cn(labelClass, p.hideLabel && "sr-only")}>
         {p.label}
       </Label>
       <div
