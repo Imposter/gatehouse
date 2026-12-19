@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +49,7 @@ type tokenClaims struct {
 	Confirmation *Confirmation `json:"cnf,omitempty"`
 	AuthTime     int64         `json:"auth_time,omitempty"`
 	ACR          string        `json:"acr,omitempty"`
+	AMR          []string      `json:"amr,omitempty"`
 }
 
 func at(unix int64) *jwt.NumericDate { return jwt.NewNumericDate(time.Unix(unix, 0)) }
@@ -90,6 +92,15 @@ func TestVerify(t *testing.T) {
 	c, err := v.Verify(context.Background(), is.sign(t, 0, "at+jwt", good))
 	if err != nil || c.Subject != "u1" || !c.HasScope("mcp:tools") || !c.HasRole("admin") {
 		t.Fatalf("good token: %v %+v", err, c)
+	}
+	if c.SecondFactor() {
+		t.Errorf("a token without amr shows a second factor: %v", c.AMR)
+	}
+	for amr, want := range map[string]bool{"pwd": false, "fed": false, "pwd otp mfa": true, "hwk user mfa": true} {
+		c, err := v.Verify(context.Background(), is.sign(t, 0, "at+jwt", with(func(c *tokenClaims) { c.AMR = strings.Fields(amr) })))
+		if err != nil || c.SecondFactor() != want {
+			t.Errorf("amr %q: %v, second factor %v", amr, err, c != nil && c.SecondFactor())
+		}
 	}
 	bad := map[string]string{
 		"id token typ":    is.sign(t, 0, "JWT", good),

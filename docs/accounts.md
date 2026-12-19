@@ -147,7 +147,8 @@ password asks for the current one instead.
 
 ## Sign-in methods in tokens (`amr`)
 
-ID tokens carry RFC 8176 method references:
+ID tokens and access tokens carry RFC 8176 method references. Tokens from a refresh keep the
+`amr` of the sign-in that made the grant:
 
 | Sign-in | `amr` |
 |---|---|
