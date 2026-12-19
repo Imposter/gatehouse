@@ -106,6 +106,24 @@ func TestSchemaEnumsLoad(t *testing.T) {
 			t.Errorf("signing.default %s: %v", v, err)
 		}
 	}
+	// What a list left out means is a value the file may say, and is what the code uses.
+	for path, vs := range unsetLists {
+		if path != "signing.algorithms" {
+			t.Errorf("%s: no check", path)
+			continue
+		}
+		cfg, err := Parse([]byte(base+"signing: {algorithms: ["+strings.Join(vs, ", ")+"]}\n"), t.TempDir())
+		if err != nil {
+			t.Fatalf("signing.algorithms: %v", err)
+		}
+		unset, err := Parse([]byte(base), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(cfg.Signing.Algs(), unset.Signing.Algs()) {
+			t.Errorf("signing.algorithms: %v, left out %v", cfg.Signing.Algs(), unset.Signing.Algs())
+		}
+	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "captcha"), []byte("test-value\n"), 0o600); err != nil {
 		t.Fatal(err)

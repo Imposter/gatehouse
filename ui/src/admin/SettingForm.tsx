@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useUI } from "../App";
 import { ChipsField, Field, IconButton, Icon, ListField, Select, Toggle } from "./components";
 import { redacted } from "./opsMath";
@@ -37,7 +37,45 @@ export function readTree(text: string): { tree?: YNode; error?: string } {
   }
 }
 
-export function SettingForm({ name, schema, text, onText, effective }: { name: string; schema: SchemaField; text: string; onText: (s: string) => void; effective: string }) {
+/** A sentence with a command in it, the command as code that reads left to right in any locale. */
+function withCommand(text: string, command: string): ReactNode {
+  const i = text.indexOf(command);
+  if (i < 0) return text;
+  return (
+    <>
+      {text.slice(0, i)}
+      <code dir="ltr" className="font-mono">
+        {command}
+      </code>
+      {text.slice(i + command.length)}
+    </>
+  );
+}
+
+/** Tells the form which of its inline YAML fields don't read now (by an ID of each). */
+const BrokenContext = createContext<(id: string, broken: boolean) => void>(() => {});
+
+/**
+ * The form of a setting. onBroken gets how many of its inline YAML fields don't read: while
+ * one doesn't, the text holds that field's last value that did, and the editor waits.
+ */
+export function SettingForm(props: { name: string; schema: SchemaField; text: string; onText: (s: string) => void; effective: string; onBroken?: (n: number) => void }) {
+  const broken = useRef(new Set<string>());
+  const { onBroken } = props;
+  const report = useRef((id: string, bad: boolean) => {
+    const had = broken.current.size;
+    if (bad) broken.current.add(id);
+    else broken.current.delete(id);
+    if (broken.current.size !== had) onBroken?.(broken.current.size);
+  });
+  return (
+    <BrokenContext.Provider value={report.current}>
+      <FormBody {...props} />
+    </BrokenContext.Provider>
+  );
+}
+
+function FormBody({ name, schema, text, onText, effective }: { name: string; schema: SchemaField; text: string; onText: (s: string) => void; effective: string }) {
   const { t } = useUI();
   const { tree, error } = readTree(text);
   if (!tree) {
@@ -132,7 +170,7 @@ function FieldControl({ root, field: f, node, path, eff, set }: { root: string; 
   const name = f.name ?? "";
   const control = controlOf(f);
   if (f.secret && (control === "scalar" || !node || node.t === "scalar")) {
-    return <Field label={name} value={textOf(node)} onChange={() => {}} readOnly mono placeholder={redacted} hint={t("admin.ops.set.form.secret_hint")} />;
+    return <Field label={name} value={textOf(node)} onChange={() => {}} readOnly mono placeholder={redacted} hint={withCommand(t("admin.ops.set.form.secret_hint"), "gatehouse config set-secret")} />;
   }
   if (!fits(f, node)) return <InlineYaml label={name} node={node} onChange={(v) => set(path, v)} />;
   switch (control) {
@@ -183,6 +221,12 @@ function InlineYaml({ label, node, onChange, hint }: { label: string; node: YNod
   const { t } = useUI();
   const [draft, setDraft] = useState<string>();
   const [err, setErr] = useState<string>();
+  const id = useId();
+  const report = useContext(BrokenContext);
+  useEffect(() => {
+    report(id, !!err);
+    return () => report(id, false);
+  }, [err, id, report]);
   const text = draft ?? (node ? writeYamlTree(node) : "");
   return (
     <Field

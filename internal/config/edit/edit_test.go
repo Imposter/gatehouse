@@ -518,3 +518,32 @@ smtp:
 		t.Fatalf("got:\n%s", got)
 	}
 }
+
+// MergeValue takes a value as the server loaded it: a ${NAME} reference whose expansion is
+// unchanged stays, a changed one is replaced, a new one is refused.
+func TestMergeValue(t *testing.T) {
+	d := doc(t, "smtp:\n  host: ${SMTP_HOST}\n  password: ${SMTP_PASSWORD}\n  port: 587\n")
+	expand := func(s string) string {
+		return strings.NewReplacer("${SMTP_HOST}", "mail.example.com", "${SMTP_PASSWORD}", "pw").Replace(s)
+	}
+	type smtp struct {
+		Host     string `yaml:"host"`
+		Password string `yaml:"password"`
+		Port     int    `yaml:"port"`
+	}
+	if err := d.MergeValue("smtp", smtp{"mail.example.com", "${SMTP_PASSWORD}", 2525}, expand); err != nil {
+		t.Fatal(err)
+	}
+	if text := out(t, d); !strings.Contains(text, "host: ${SMTP_HOST}") || !strings.Contains(text, "password: ${SMTP_PASSWORD}") || !strings.Contains(text, "port: 2525") {
+		t.Errorf("the references or the port:\n%s", text)
+	}
+	if err := d.MergeValue("smtp", smtp{"other.example.com", "pw", 2525}, expand); err != nil {
+		t.Fatal(err)
+	}
+	if text := out(t, d); !strings.Contains(text, "host: other.example.com") || !strings.Contains(text, "password: ${SMTP_PASSWORD}") {
+		t.Errorf("the changed host:\n%s", text)
+	}
+	if err := d.MergeValue("smtp", smtp{"${HOME}", "pw", 2525}, expand); !errors.Is(err, ErrEnvReference) {
+		t.Errorf("a new reference: %v", err)
+	}
+}
