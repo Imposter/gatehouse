@@ -117,6 +117,23 @@ its canonical BCP 47 tag, and embedded in the binary. Each maps a message id to 
   `#one`, `#two`, `#few`, `#many` and `#other` in Arabic. The number is `{n}`.
 - Ids starting with `mail.` are the emails' and are not sent to the browser.
 
+### The configuration's words
+
+The admin console's Settings page names and explains every configuration field and every
+fixed value. Those words have their own catalogs, in
+[`ui/locales/config`](../ui/locales/config), so sign-in pages never load them:
+
+- `en.json` is made by `go generate ./internal/config` from the Go doc comments (see
+  [Configuration fields](development.md#configuration-fields)). Don't edit it by hand. Its
+  keys are `field.<path>.label`, `field.<path>.help`, `option.<path>.<value>.label` and
+  `option.<path>.<value>.help`, where `<path>` is the field's dotted path, with `[]` for a
+  list's item and `*` for a mapping's value (`field.upstreams.[].client_id.label`).
+- Each other language's file maps the same keys to `{"text": ..., "source": ...}`: the
+  translation and the English it translates. When the English changes, the translation is
+  stale and the console shows the English until it is translated again.
+  `go test ./internal/i18n` names every missing, stale or extra key.
+- The console loads them from `GET /admin/api/v1/settings/words?locale=<tag>`.
+
 ## Adding or fixing a language
 
 1. Copy `ui/locales/en.json` to `ui/locales/<tag>.json` (for example `it.json`, `pt-PT.json`)

@@ -88,6 +88,18 @@ var options = map[string][]Option{
 		{CaptchaRecaptchaV2, "Google reCAPTCHA v2", "The checkbox, or invisible."},
 		{CaptchaRecaptchaV3, "Google reCAPTCHA v3", "A score, with no challenge: requests below the minimum score are refused."},
 	},
+	"upstreams.[].type": {
+		{UpstreamOIDC, "OpenID Connect", "Any OpenID Connect provider: the issuer's discovery document gives the endpoints."},
+		{UpstreamOAuth2, "OAuth 2.0", "A plain OAuth 2.0 provider with a user info API: you give the endpoints."},
+		{UpstreamSAMLType, "SAML 2.0", "A SAML 2.0 identity provider, set up under saml."},
+	},
+	"upstreams.[].preset": {
+		{"github", "GitHub", "A GitHub OAuth app."},
+		{"gitlab", "GitLab", "GitLab.com, through OpenID Connect."},
+		{"discord", "Discord", "A Discord application."},
+		{"facebook", "Facebook", "A Meta app with Facebook Login."},
+		{"x", "X", "An X (Twitter) app with OAuth 2.0."},
+	},
 	"captcha.mode": {
 		{"always", "Always", "Every request in the guarded flows needs the captcha."},
 		{"after_failures", "After failures", "Only once a network or an email address has failed several times."},

@@ -162,7 +162,7 @@
       "docs": "configuration.md#roles-and-access-rules"
     },
     "admin.console.reauth_window": {
-      "label": "Reauthentication window",
+      "label": "Re-authentication window",
       "help": "How recent a sign-in the console's sensitive changes need. Empty or 0 uses account.reauth_window.",
       "advanced": true
     },
