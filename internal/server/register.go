@@ -112,12 +112,25 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if len(meta.GrantTypes) == 0 {
 		meta.GrantTypes = []string{"authorization_code", "refresh_token"}
 	}
+	// Grant types Gatehouse doesn't support are dropped, not refused (RFC 7591 §3.2.1 lets
+	// the server change the metadata; the response says what was registered). A client
+	// only ever gets authorization_code and refresh_token anyway.
+	var kept, dropped []string
 	for _, g := range meta.GrantTypes {
-		if g != "authorization_code" && g != "refresh_token" {
-			bad("invalid_client_metadata", "unsupported grant type")
-			return
+		if g == "authorization_code" || g == "refresh_token" {
+			kept = append(kept, g)
+		} else {
+			dropped = append(dropped, truncate(g, 128))
 		}
 	}
+	if len(kept) == 0 {
+		bad("invalid_client_metadata", "unsupported grant type")
+		return
+	}
+	if len(dropped) > 0 {
+		s.log.Debug("registration lists unsupported grant types; ignored", "grant_types", dropped)
+	}
+	meta.GrantTypes = slices.Compact(kept)
 	if len(meta.ResponseTypes) == 0 {
 		meta.ResponseTypes = []string{"code"}
 	}
