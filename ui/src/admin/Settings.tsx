@@ -26,6 +26,8 @@ import {
 import { diffLineKind, redacted, redactedCount, sectionOfKey, settingOrigin, settingsSections, settingTarget, settingText, type SettingOrigin } from "./opsMath";
 import { link } from "./route";
 import { CodeBlock } from "./pages/opsParts";
+import { formFirst, hasForm, type SchemaField } from "./settingsForm";
+import { readTree, SettingForm } from "./SettingForm";
 import { errorCode } from "../ui";
 import { cn } from "@/lib/utils";
 
@@ -59,6 +61,9 @@ export function Settings() {
   const { session, can } = useConsole();
   usePage({ title: t("admin.nav.settings") });
   const { data, err, reload } = useLoad(() => ops.settings());
+  // The settings' shapes, for the forms (without them, the editor is the YAML alone).
+  const schema = useLoad(() => ops.settingsSchema().catch(() => ({ settings: [] })));
+  const shapes = useMemo(() => new Map((schema.data?.settings ?? []).map((f) => [f.name ?? "", f])), [schema.data]);
   const realm = data?.realm || session.realm;
   const editable = !!data?.editable && can("admin");
   return (
@@ -73,7 +78,7 @@ export function Settings() {
           {realm && <span className="text-[0.8125rem]">{t("admin.ops.set.realm", { realm })}</span>}
         </div>
       )}
-      {!data ? <Pending err={err} onRetry={reload} /> : <Sections doc={data} editable={editable} reload={reload} />}
+      {!data ? <Pending err={err} onRetry={reload} /> : <Sections doc={data} editable={editable} reload={reload} shapes={shapes} />}
     </>
   );
 }
@@ -149,7 +154,7 @@ function YamlText({ yaml, q }: { yaml: string; q: string }) {
 
 type Shown = "set" | "all";
 
-function Sections({ doc, editable, reload }: { doc: SettingsDoc; editable: boolean; reload: () => unknown }) {
+function Sections({ doc, editable, reload, shapes }: { doc: SettingsDoc; editable: boolean; reload: () => unknown; shapes: Map<string, SchemaField> }) {
   const { t } = useUI();
   const f = useFormat();
   const [q, setQ] = useState("");
@@ -206,7 +211,7 @@ function Sections({ doc, editable, reload }: { doc: SettingsDoc; editable: boole
           <Panel key={sec.id} id={`set-${sec.id}`} title={label(sec.id)}>
             <ul className="m-0 flex list-none flex-col gap-3 p-0">
               {sec.settings.map((st) => (
-                <SettingRow key={st.key} setting={st} doc={doc} editable={editable} q={needle} reload={reload} />
+                <SettingRow key={st.key} setting={st} doc={doc} editable={editable} q={needle} reload={reload} shape={shapes.get(st.key)} />
               ))}
             </ul>
           </Panel>
@@ -219,7 +224,21 @@ function Sections({ doc, editable, reload }: { doc: SettingsDoc; editable: boole
 const originTone: Record<SettingOrigin, Tone> = { realm: "primary", inherited: "neutral", server: "info", file: "neutral", default: "neutral" };
 
 /** One setting: its key, where its value comes from, the file's text and the effective value; Edit for admins. */
-function SettingRow({ setting: st, doc, editable, q, reload }: { setting: Setting; doc: SettingsDoc; editable: boolean; q: string; reload: () => unknown }) {
+function SettingRow({
+  setting: st,
+  doc,
+  editable,
+  q,
+  reload,
+  shape,
+}: {
+  setting: Setting;
+  doc: SettingsDoc;
+  editable: boolean;
+  q: string;
+  reload: () => unknown;
+  shape?: SchemaField;
+}) {
   const { t } = useUI();
   const [editing, setEditing] = useState(false);
   const origin = settingOrigin(st, doc.multi);
@@ -252,7 +271,7 @@ function SettingRow({ setting: st, doc, editable, q, reload }: { setting: Settin
         )}
       </div>
       {editing && doc.hash ? (
-        <SettingEditor setting={st} doc={doc} hash={doc.hash} onClose={() => setEditing(false)} reload={reload} />
+        <SettingEditor setting={st} doc={doc} hash={doc.hash} onClose={() => setEditing(false)} reload={reload} shape={shape} />
       ) : (
         <>
           {own !== undefined ? (
@@ -291,17 +310,37 @@ function Details({ summary, children }: { summary: string; children: ReactNode }
   );
 }
 
+type Mode = "form" | "yaml";
+
 /**
  * The editor of one setting: its YAML at the level the change goes to (this realm or every
- * realm), Preview for the file's diff (and whether the server would load it), then Save.
+ * realm), as a form made from the setting's shape or as the YAML itself, Preview for the
+ * file's diff (and whether the server would load it), then Save. The form writes the YAML,
+ * so Preview and Save are the same either way.
  */
-function SettingEditor({ setting: st, doc, hash, onClose, reload }: { setting: Setting; doc: SettingsDoc; hash: string; onClose: () => void; reload: () => unknown }) {
+function SettingEditor({
+  setting: st,
+  doc,
+  hash,
+  onClose,
+  reload,
+  shape,
+}: {
+  setting: Setting;
+  doc: SettingsDoc;
+  hash: string;
+  onClose: () => void;
+  reload: () => unknown;
+  shape?: SchemaField;
+}) {
   const { t } = useUI();
   const ops = useOps();
   const toast = useToast();
   const target = settingTarget(st, doc.multi);
   const [at, setAt] = useState(target.at);
   const [text, setText] = useState(() => settingText(st, target.at));
+  const withForm = !!shape && hasForm(shape);
+  const [mode, setMode] = useState<Mode>(() => (withForm && formFirst(shape!) && readTree(text).tree ? "form" : "yaml"));
   const [preview, setPreview] = useState<{ text: string; at: string; result: SettingPreview }>();
   const previewing = useAsyncAction();
   const saving = useAsyncAction();
@@ -325,15 +364,30 @@ function SettingEditor({ setting: st, doc, hash, onClose, reload }: { setting: S
           ]}
         />
       )}
-      <Field
-        label={t("admin.ops.set.edit_label", { key: st.key })}
-        hint={t("admin.ops.set.edit_hint", { key: st.key, redacted })}
-        value={text}
-        onChange={setText}
-        rows={Math.min(24, Math.max(4, text.split("\n").length + 1))}
-        mono
-        autoFocus
-      />
+      {withForm && (
+        <FilterChips<Mode>
+          label={t("admin.ops.set.mode")}
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "form", label: t("admin.ops.set.mode.form") },
+            { value: "yaml", label: t("admin.ops.set.mode.yaml") },
+          ]}
+        />
+      )}
+      {mode === "form" && shape ? (
+        <SettingForm key={at} name={st.key} schema={shape} text={text} onText={setText} effective={st.effective} />
+      ) : (
+        <Field
+          label={t("admin.ops.set.edit_label", { key: st.key })}
+          hint={t("admin.ops.set.edit_hint", { key: st.key, redacted })}
+          value={text}
+          onChange={setText}
+          rows={Math.min(24, Math.max(4, text.split("\n").length + 1))}
+          mono
+          autoFocus
+        />
+      )}
       {current && (
         <div className="flex flex-col gap-2">
           {current.diff ? (
