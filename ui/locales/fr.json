@@ -1611,6 +1611,7 @@
   "admin.ops.event.login": "Connexion",
   "admin.ops.event.login_denied": "Connexion refusée",
   "admin.ops.event.login_failed": "Échec de connexion",
+  "admin.ops.event.sign_in_refused": "Demande de connexion refusée",
   "admin.ops.event.logout": "Déconnexion",
   "admin.ops.event.mail_dropped": "E-mail abandonné",
   "admin.ops.event.mail_failed": "Échec de l’e-mail",

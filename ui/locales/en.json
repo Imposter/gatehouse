@@ -1611,6 +1611,7 @@
   "admin.ops.event.login": "Signed in",
   "admin.ops.event.login_denied": "Sign-in denied",
   "admin.ops.event.login_failed": "Sign-in failed",
+  "admin.ops.event.sign_in_refused": "Sign-in request refused",
   "admin.ops.event.logout": "Signed out",
   "admin.ops.event.mail_dropped": "Email dropped",
   "admin.ops.event.mail_failed": "Email failed",

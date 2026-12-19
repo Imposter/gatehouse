@@ -1759,6 +1759,7 @@
   "admin.ops.event.login": "سجّل الدخول",
   "admin.ops.event.login_denied": "رُفض تسجيل الدخول",
   "admin.ops.event.login_failed": "فشل تسجيل الدخول",
+  "admin.ops.event.sign_in_refused": "رُفض طلب تسجيل الدخول",
   "admin.ops.event.logout": "سجّل الخروج",
   "admin.ops.event.mail_dropped": "أُسقط البريد",
   "admin.ops.event.mail_failed": "فشل البريد",

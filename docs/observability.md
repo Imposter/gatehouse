@@ -7,6 +7,8 @@
 - [Metrics](#metrics): OpenTelemetry metrics, scraped by Prometheus on a listener of their
   own, pushed over OTLP, or both.
 - [Tracing](#tracing): OpenTelemetry traces over OTLP, sampled; off by default.
+- [Refused sign-ins](#refused-sign-ins): why a sign-in request ended on the error page,
+  logged and audited.
 - [What is never recorded](#what-is-never-recorded) in a metric or a span.
 - [Health and readiness](#health-and-readiness): `/healthz` and `/readyz`.
 
@@ -125,7 +127,8 @@ Without it an event names a user only by their Gatehouse ID (their `sub`).
 Not sent: token issuance and refusals (`code_issued`, `token_refreshed`, `refresh_denied`,
 ...: high volume, and [metrics](#metrics) count them), Gatehouse's own deliveries (mail,
 text messages, `email_code_sent`, back-channel notifications), and requests whose outcome
-is an event of its own (`ciba_requested`, `email_change_requested`).
+is an event of its own (`ciba_requested`, `email_change_requested`), and
+[refused sign-in requests](#refused-sign-ins) (`sign_in_refused`: anyone can make those up).
 
 ### Verifying a message
 
@@ -290,6 +293,40 @@ and a statement's shape is seldom worth it.
 **Headers.** `telemetry.otlp.headers` (or `headers_file`, one `Name: value` per line, kept
 out of the config) are sent with every export, usually a collector's token.
 `insecure: true` exports without TLS, and only to a collector on localhost (a sidecar).
+
+## Refused sign-ins
+
+When a sign-in request ends on Gatehouse's error page instead of going back to the app, the
+page only says what kind of problem it was ("This app is not allowed to use this sign-in",
+"This link has expired"). The real reason goes to the log and the audit log:
+
+```
+level=INFO msg="sign-in refused" error=invalid_client client_id=https://app.example.com/oauth/client reason="client metadata document refused: client_id host \"app.example.com\" is not allowlisted" path=/authorize user="" ip=203.0.113.7
+```
+
+and a `sign_in_refused` audit event with the `client_id`, the user if someone is signed in,
+the source address, and in its detail `error` (the page's code), `reason` and `path`. Find
+them in the console's audit log (Sign-in > Sign-in request refused), with
+`gatehouse audit --event sign_in_refused`, or with `GET /admin/api/v1/audit?event=sign_in_refused`.
+
+They cover `/authorize` (an unknown client, a metadata document refused and why, a
+registered client that is gone, a redirect URI that isn't registered, a malformed, pushed or
+signed request refused), resuming after sign-in, and signing in with an upstream provider
+(an expired or foreign sign-in, the provider unavailable, cancelled or its answer refused).
+Some reasons, as they read:
+
+| `reason` | What to do |
+| --- | --- |
+| `client metadata document refused: client_id host "…" is not allowlisted` | Add the app's host to [`cimd.allowed_hosts`](configuration.md). |
+| `client metadata document refused: response_types must be ["code"]` | The app's document asks for a flow Gatehouse doesn't support. |
+| `not a configured client, and no registered client has this ID …` | The app registered itself (DCR) and the registration is gone: it registers again when it next connects. |
+| `redirect_uri is not one the client registered: …` | The app sent a callback it didn't register. Only the URI's scheme, host and path are recorded. |
+
+A redirect URI's query and fragment are never recorded, nor are the request's other
+parameters. Since anyone can send `/authorize` a made-up `client_id`, refusals are
+recorded at most 10 a minute from one network (a /24, or a /48 for IPv6) and 120 a minute
+in all. Past that the browser still gets the error page, and Gatehouse logs one warning a
+minute that some refusals weren't recorded.
 
 ## What is never recorded
 

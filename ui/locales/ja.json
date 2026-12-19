@@ -1574,6 +1574,7 @@
   "admin.ops.event.login": "サインイン",
   "admin.ops.event.login_denied": "サインイン拒否",
   "admin.ops.event.login_failed": "サインイン失敗",
+  "admin.ops.event.sign_in_refused": "サインイン要求を拒否",
   "admin.ops.event.logout": "サインアウト",
   "admin.ops.event.mail_dropped": "メール破棄",
   "admin.ops.event.mail_failed": "メール送信失敗",

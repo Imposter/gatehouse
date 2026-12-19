@@ -196,19 +196,23 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	form, err := parseForm(w, r)
 	if err != nil {
-		s.errorPage(w, r, "invalid_request")
+		s.refuseSignIn(w, r, "invalid_request", "", "the request could not be parsed: "+err.Error())
 		return
 	}
 
 	// Until client and redirect URI are verified, errors are shown here, never redirected.
 	clientID, ok := single(form, "client_id")
 	if !ok || clientID == "" {
-		s.errorPage(w, r, "invalid_request")
+		s.refuseSignIn(w, r, "invalid_request", form.Get("client_id"), "client_id is missing or given more than once")
 		return
 	}
 	cl, err := s.resolveClient(r.Context(), clientID)
-	if err != nil || !cl.allowsGrant(config.GrantAuthCode) {
-		s.errorPage(w, r, "invalid_client")
+	if err != nil {
+		s.refuseSignIn(w, r, "invalid_client", clientID, refusalReason(err))
+		return
+	}
+	if !cl.allowsGrant(config.GrantAuthCode) {
+		s.refuseSignIn(w, r, "invalid_client", clientID, "the client may not use the authorization_code grant")
 		return
 	}
 	var p *store.AuthParams
@@ -216,16 +220,15 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		// A pushed request (RFC 9126): its parameters are the only ones that count.
 		uri, ok := single(form, "request_uri")
 		if !ok || form.Has("request") {
-			s.errorPage(w, r, "invalid_request")
+			s.refuseSignIn(w, r, "invalid_request", cl.ID, "request_uri given more than once, or with request")
 			return
 		}
 		if p, err = s.takePushed(r.Context(), cl, uri); err != nil {
-			s.log.Info("request_uri refused", "client_id", truncate(cl.ID, 256), "reason", err.Error())
-			s.errorPage(w, r, "expired")
+			s.refuseSignIn(w, r, "expired", cl.ID, "request_uri refused: "+err.Error())
 			return
 		}
 		if p.RedirectURI, ok = cl.registeredRedirect(p.RedirectURI); !ok { // (the client's registration changed since)
-			s.errorPage(w, r, "invalid_redirect_uri")
+			s.refuseSignIn(w, r, "invalid_redirect_uri", cl.ID, "the pushed request's redirect_uri is no longer registered: "+uriForLog(p.RedirectURI))
 			return
 		}
 	} else {
@@ -234,12 +237,11 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			// A request object (RFC 9101): only its parameters count.
 			raw, ok := single(form, "request")
 			if !ok {
-				s.errorPage(w, r, "invalid_request")
+				s.refuseSignIn(w, r, "invalid_request", cl.ID, "request given more than once")
 				return
 			}
 			if params, err = s.requestObject(r.Context(), cl, raw); err != nil {
-				s.log.Info("request object refused", "client_id", truncate(cl.ID, 256), "reason", err.Error())
-				s.errorPage(w, r, "invalid_request")
+				s.refuseSignIn(w, r, "invalid_request", cl.ID, "request object refused: "+err.Error())
 				return
 			}
 			signed = true
@@ -247,7 +249,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		var perr *authReqError
 		if p, perr = s.validateAuthRequest(cl, params); perr != nil {
 			if perr.page {
-				s.errorPage(w, r, perr.code)
+				s.refuseSignIn(w, r, perr.code, cl.ID, perr.desc)
 			} else {
 				s.authError(w, r, p, perr.code, perr.desc)
 			}
@@ -306,12 +308,12 @@ func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthPa
 	get := func(k string) (string, bool) { return single(form, k) }
 	requested, ok := get("redirect_uri")
 	if !ok || requested == "" {
-		return nil, &authReqError{code: "invalid_redirect_uri", page: true}
+		return nil, &authReqError{code: "invalid_redirect_uri", desc: "redirect_uri is missing or given more than once", page: true}
 	}
 	// From here on, the URI the client registered: the response never goes to request text.
 	redirectURI, ok := cl.registeredRedirect(requested)
 	if !ok {
-		return nil, &authReqError{code: "invalid_redirect_uri", page: true}
+		return nil, &authReqError{code: "invalid_redirect_uri", desc: "redirect_uri is not one the client registered: " + uriForLog(requested), page: true}
 	}
 	state, _ := get("state")
 	p := &store.AuthParams{ClientID: cl.ID, RedirectURI: redirectURI, State: state}
@@ -512,7 +514,7 @@ func (s *Server) proceed(w http.ResponseWriter, r *http.Request, interactionID s
 func (s *Server) issueCode(w http.ResponseWriter, r *http.Request, ix *store.Interaction, cl *client, u *store.User, sess *store.Session) {
 	target, err := s.codeRedirect(r, ix, cl, u, sess)
 	if err != nil {
-		s.errorPage(w, r, "expired")
+		s.refuseSignIn(w, r, "expired", cl.ID, "issuing the code failed: "+err.Error())
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
