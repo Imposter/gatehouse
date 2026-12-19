@@ -767,3 +767,53 @@ func TestSigningAlgorithms(t *testing.T) {
 		t.Errorf("resource server rejected an EdDSA token: %d", st)
 	}
 }
+
+// Claude's real metadata document lists jwt-bearer, which Gatehouse doesn't support: the
+// sign-in works, and the client still can't use anything but the code and refresh grants.
+func TestMCPClaudeWebExtraGrantTypes(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.cimd.mu.Lock()
+	// As https://claude.ai/oauth/mcp-oauth-client-metadata served it in December 2026.
+	e.cimd.docs[claudeWebCIMD] = `{"client_id":"https://claude.ai/oauth/mcp-oauth-client-metadata","client_name":"Claude","client_uri":"https://claude.ai","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:jwt-bearer"],"response_types":["code"],"token_endpoint_auth_method":"none"}`
+	e.cimd.mu.Unlock()
+	a := &authReq{clientID: claudeWebCIMD, redirect: "https://claude.ai/api/mcp/auth_callback", resource: resourceURL}
+	tok := e.browser().loginTokens(a)
+	if atClaims(t, tok.AccessToken).Audience != resourceURL || tok.RefreshToken == "" {
+		t.Fatalf("tokens %+v", tok)
+	}
+	cl, err := e.gh.resolveClient(e.ctx(), claudeWebCIMD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cl.allowsGrant("urn:ietf:params:oauth:grant-type:jwt-bearer") || !cl.allowsGrant("refresh_token") {
+		t.Errorf("grants %v", cl.GrantTypes)
+	}
+}
+
+// A registration listing a grant type Gatehouse doesn't support gets the ones it does;
+// one listing none of them is refused.
+func TestDCRExtraGrantTypes(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "dcr: {enabled: true, redirect_hosts: [claude.ai]}\n")
+	reg := func(body string) (int, map[string]any) {
+		res, err := http.Post(e.issuer+"/register", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	st, out := reg(`{"client_name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:jwt-bearer"]}`)
+	if st != 201 {
+		t.Fatalf("register: %d %v", st, out)
+	}
+	if g, _ := json.Marshal(out["grant_types"]); string(g) != `["authorization_code","refresh_token"]` {
+		t.Errorf("registered grant_types %s", g)
+	}
+	if st, _ := reg(`{"redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"grant_types":["client_credentials"]}`); st != 400 {
+		t.Errorf("no supported grant type: %d", st)
+	}
+}
