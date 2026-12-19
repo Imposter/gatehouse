@@ -21,6 +21,8 @@
 //	gatehouse audit  [--event NAME] [--limit N] [--json]
 //	gatehouse webhooks list | deliveries ID [--status S] [--limit N] [--json] | redeliver ID DELIVERY
 //	                 | test ID | secret
+//	gatehouse mail test ADDRESS      send a test email now, through the realm's provider
+//	gatehouse sms test NUMBER        send a test text message now (E.164, an allowed prefix)
 //	gatehouse clients|resources list | show KEY | create FILE | update KEY FILE | delete KEY | rotate-secret KEY
 //	gatehouse roles  list | show NAME | create NAME FILE | update NAME FILE | delete NAME
 //	gatehouse health                 exit 0 if the local server answers /healthz
@@ -234,6 +236,10 @@ func run(args []string) error {
 		return audit(rest)
 	case "webhooks":
 		return webhooksCmd(rest)
+	case "mail":
+		return testSendCmd("mail", "ADDRESS", (*server.Server).SendTestMail)(rest)
+	case "sms":
+		return testSendCmd("sms", "NUMBER", (*server.Server).SendTestSMS)(rest)
 	case "clients":
 		return entitiesCmd(config.KindClient, "clients")(rest)
 	case "resources":
@@ -1089,6 +1095,32 @@ func metricsMux(h interface{ ReadyHandler() http.Handler }, prom http.Handler) h
 	})
 	mux.Handle("GET /readyz", h.ReadyHandler())
 	return mux
+}
+
+// testSendCmd is "gatehouse mail test ADDRESS" and "gatehouse sms test NUMBER": a test
+// message sent from here, now, with the provider's answer.
+func testSendCmd(name, what string, send func(*server.Server, context.Context, string, string) (*server.SendResult, error)) func([]string) error {
+	usage := "usage: gatehouse " + name + " test " + what
+	return func(args []string) error {
+		args = configFirst(args)
+		if len(args) == 0 || args[0] != "test" {
+			return errors.New(usage)
+		}
+		return withServer(args[1:], func(_ *store.Store, srv *server.Server, fs *flag.FlagSet) error {
+			if fs.NArg() != 1 {
+				return errors.New(usage)
+			}
+			res, err := send(srv, context.Background(), fs.Arg(0), "cli")
+			if err != nil {
+				return err
+			}
+			if res.Error != "" {
+				return fmt.Errorf("%s didn't take the message: %s", res.Provider, res.Error)
+			}
+			fmt.Printf("sent through %s to %s\n", res.Provider, fs.Arg(0))
+			return nil
+		}, nil, true)
+	}
 }
 
 const webhooksUsage = "usage: gatehouse webhooks list | deliveries ID [--status pending|delivered|failed] [--limit N] [--json] | redeliver ID DELIVERY | test ID | secret"

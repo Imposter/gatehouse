@@ -24,6 +24,7 @@ import {
   Plus,
   ScrollText,
   Search,
+  Send,
   Shield,
   SlidersHorizontal,
   ToggleRight,
@@ -72,6 +73,7 @@ const icons = {
   info: Info,
   external: ExternalLink,
   more: Ellipsis,
+  send: Send,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof icons;

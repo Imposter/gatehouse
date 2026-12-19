@@ -559,6 +559,8 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 		admin("GET "+p+"/admin/api/v1/webhooks/{id}/deliveries", needView, s.adminWebhookDeliveries)
 		admin("POST "+p+"/admin/api/v1/webhooks/{id}/deliveries/{delivery}/redeliver", needOperate, s.adminRedeliverWebhook)
 		admin("POST "+p+"/admin/api/v1/webhooks/{id}/test", needOperate, s.adminTestWebhook)
+		admin("POST "+p+"/admin/api/v1/mail/test", needAdmin, s.adminTestMail)
+		admin("POST "+p+"/admin/api/v1/sms/test", needAdmin, s.adminTestSMS)
 		admin("GET "+p+"/admin/api/v1/directories", needView, s.adminDirectories)
 		admin("POST "+p+"/admin/api/v1/directories/{id}/sync", needOperate, s.adminSyncDirectory)
 		admin("GET "+p+"/admin/api/v1/scim", needView, s.adminSCIM)
