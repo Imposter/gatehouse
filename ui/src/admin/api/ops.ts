@@ -3,6 +3,7 @@ import { request } from "../../api";
 import type { AuditEvent, Dashboard, RealmLink, User, Webhook, WebhookDelivery } from "../adminApi";
 import { useConsole } from "../context";
 import { base, query as q } from "../paths";
+import type { SettingsSchema } from "../settingsForm";
 
 // The admin API calls of the Operations pages (dashboard, directories, webhooks, audit,
 // settings), typed as docs/admin.md's "Response shapes" give them.
@@ -226,6 +227,8 @@ export function opsApi(csrf: string) {
     testWebhook: (id: string) => call<{ msg_id: string }>("POST", `${base}/webhooks/${e(id)}/test`, {}),
 
     settings: () => call<SettingsDoc>("GET", `${base}/settings`),
+    /** Each setting's shape, from the config types: what its form is made from. */
+    settingsSchema: () => call<SettingsSchema>("GET", `${base}/settings/schema`),
     features: () => call<FeaturesDoc>("GET", `${base}/features`),
     previewSetting: (c: SettingChange) => call<SettingPreview>("POST", `${base}/settings/preview`, c),
     saveSetting: (c: SettingChange) => call<SettingSaved>("PUT", `${base}/settings`, c),
