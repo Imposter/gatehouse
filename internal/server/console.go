@@ -582,7 +582,7 @@ func redactNode(n *yaml.Node) {
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
-			if v.Kind == yaml.ScalarNode && v.Value != "" && secretKey.MatchString(k.Value) {
+			if v.Kind == yaml.ScalarNode && v.Value != "" && secretKey.MatchString(k.Value) && !nonTextKeys()[k.Value] {
 				v.Value, v.Tag, v.Style = "[redacted]", "!!str", 0
 				continue
 			}

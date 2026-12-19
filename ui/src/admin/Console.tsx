@@ -20,6 +20,7 @@ import { Webhooks } from "./Webhooks";
 import { Saml } from "./Saml";
 import { Audit } from "./Audit";
 import { Settings } from "./Settings";
+import { Features } from "./Features";
 import { Directories } from "./Directories";
 import { Grants } from "./Grants";
 import "./admin.css";
@@ -154,6 +155,8 @@ function View({ section, id }: { section: string; id?: string }): ReactNode {
       return <Audit />;
     case "settings":
       return <Settings />;
+    case "features":
+      return <Features />;
     default:
       return <NotFound />;
   }

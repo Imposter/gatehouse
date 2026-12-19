@@ -118,6 +118,7 @@ func TestConsoleAuthorizationMatrix(t *testing.T) {
 		"list users":    {"GET", "/users", nil},
 		"audit":         {"GET", "/audit", nil},
 		"settings":      {"GET", "/settings", nil},
+		"features":      {"GET", "/features", nil},
 		"stats":         {"GET", "/stats", nil},
 		"instances":     {"GET", "/instances", nil},
 		"disable":       {"POST", "/users/" + target + "/disable", nil},
@@ -126,7 +127,7 @@ func TestConsoleAuthorizationMatrix(t *testing.T) {
 		"create group":  {"POST", "/groups", adminGroupBody{Name: "g1"}},
 	}
 	allowed := map[string][]string{ // who may: v(iewer), o(perator), a(dmin)
-		"list users": {"v", "o", "a"}, "audit": {"v", "o", "a"}, "settings": {"v", "o", "a"}, "stats": {"v", "o", "a"},
+		"list users": {"v", "o", "a"}, "audit": {"v", "o", "a"}, "settings": {"v", "o", "a"}, "features": {"v", "o", "a"}, "stats": {"v", "o", "a"},
 		"instances": {"v", "o", "a"},
 		"disable":   {"o", "a"}, "reset mfa": {"o", "a"}, "create client": {"a"}, "create group": {"a"},
 	}

@@ -3,6 +3,7 @@ import { request } from "../../api";
 import type { AuditEvent, Dashboard, Instance, InstanceSummary, RealmLink, User, Webhook, WebhookDelivery } from "../adminApi";
 import { useConsole } from "../context";
 import { base, query as q } from "../paths";
+import type { SettingsSchema } from "../settingsForm";
 
 // The admin API calls of the Operations pages (dashboard, directories, webhooks, audit,
 // settings), typed as docs/admin.md's "Response shapes" give them.
@@ -167,6 +168,44 @@ export interface SettingSaved {
   restart_required?: boolean;
 }
 
+/** The change that switches a feature: the field at path (from the top) set to the YAML value on or off; options for a small enum. */
+export interface FeatureToggle {
+  key: string;
+  path: string;
+  on: string;
+  off: string;
+  options?: string[];
+}
+
+/** Something a feature needs, which the server checks when the file loads. */
+export interface FeatureRequirement {
+  /** email, local, sms, otlp, cimd_hosts, terms or console. */
+  id: string;
+  /** The setting that provides it. */
+  key: string;
+  met: boolean;
+}
+
+/** GET /features: one feature of the realm, worked out from its configuration. */
+export interface Feature {
+  id: string;
+  group: "sign_in" | "security" | "protocols" | "integrations" | "operations";
+  on: boolean;
+  /** The top-level setting that controls it, and the field (from the top). */
+  key: string;
+  path: string;
+  /** The field's value, for a small enum (local.signup). */
+  value?: string;
+  /** Set where one field switches it; otherwise it is changed on its setting. */
+  toggle?: FeatureToggle;
+  requires?: FeatureRequirement[];
+}
+
+export interface FeaturesDoc {
+  realm: string;
+  features: Feature[];
+}
+
 const e = encodeURIComponent;
 
 /** The Operations calls, with the console session's CSRF token. */
@@ -194,6 +233,9 @@ export function opsApi(csrf: string) {
     testWebhook: (id: string) => call<{ msg_id: string }>("POST", `${base}/webhooks/${e(id)}/test`, {}),
 
     settings: () => call<SettingsDoc>("GET", `${base}/settings`),
+    /** Each setting's shape, from the config types: what its form is made from. */
+    settingsSchema: () => call<SettingsSchema>("GET", `${base}/settings/schema`),
+    features: () => call<FeaturesDoc>("GET", `${base}/features`),
     previewSetting: (c: SettingChange) => call<SettingPreview>("POST", `${base}/settings/preview`, c),
     saveSetting: (c: SettingChange) => call<SettingSaved>("PUT", `${base}/settings`, c),
   };

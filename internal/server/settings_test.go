@@ -178,3 +178,93 @@ func TestUnflow(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// The settings' shapes, from the config types, with the server's secrets marked.
+func TestSettingsSchema(t *testing.T) {
+	e := newEnv(t, "")
+	var out settingsSchema
+	e.mustAdmin(200, "GET", "/settings/schema", nil).into(&out)
+	byName := map[string]config.Field{}
+	for _, f := range out.Settings {
+		byName[f.Name] = f
+	}
+	if len(out.Settings) != len(config.SettingKeys()) {
+		t.Fatalf("%d settings, want %d", len(out.Settings), len(config.SettingKeys()))
+	}
+	if f := byName["listen"]; f.Kind != config.KindString || !f.Restart {
+		t.Errorf("listen: %+v", f)
+	}
+	up := byName["upstreams"]
+	if up.Kind != config.KindList || up.Item == nil || up.Item.Kind != config.KindObject {
+		t.Fatalf("upstreams: %+v", up)
+	}
+	secrets := map[string]bool{}
+	for _, f := range up.Item.Fields {
+		secrets[f.Name] = f.Secret
+	}
+	if !secrets["client_secret"] || secrets["client_secret_file"] || secrets["client_id"] {
+		t.Errorf("upstream secrets: %v", secrets)
+	}
+	var signup config.Field
+	for _, f := range byName["local"].Fields {
+		if f.Name == "signup" {
+			signup = f
+		}
+	}
+	if len(signup.Enum) != 3 {
+		t.Errorf("local.signup: %+v", signup)
+	}
+}
+
+// A key the secret pattern matches but whose value is a number isn't a secret: shown, and
+// changed.
+func TestSettingsNotSecrets(t *testing.T) {
+	e := newEnv(t, "#configfile\n")
+	var out settingsResponse
+	e.mustAdmin(200, "GET", "/settings", nil).into(&out)
+	if s := settingOf(t, out, "local"); !strings.Contains(s.Effective, "password_min_length: 10") {
+		t.Errorf("local effective: %q", s.Effective)
+	}
+	var res struct {
+		Changed bool `json:"changed"`
+	}
+	e.mustAdmin(200, "PUT", "/settings", settingChange{Key: "local", At: "top", YAML: "password_min_length: 14\n", Hash: out.Hash}).into(&res)
+	if cfg, err := config.Load(e.configFile); err != nil || !res.Changed || cfg.Local.PasswordMinLength != 14 {
+		t.Errorf("password_min_length: %v %+v", err, res)
+	}
+	e.mustAdmin(200, "GET", "/settings", nil).into(&out)
+	if s := settingOf(t, out, "local"); !strings.Contains(s.TopYAML, "password_min_length: 14") {
+		t.Errorf("local: %q", s.TopYAML)
+	}
+	for _, k := range []string{"client_secret", "password", "secret_key", "token_hash"} {
+		if !isSecretKey(k) {
+			t.Errorf("%s isn't a secret", k)
+		}
+	}
+	for _, k := range []string{"password_min_length", "local_passwords", "passwords", "client_secret_file"} {
+		if isSecretKey(k) {
+			t.Errorf("%s is a secret", k)
+		}
+	}
+}
+
+// The file's secrets aren't shown in a diff, in its context lines either.
+func TestRedactText(t *testing.T) {
+	src := "smtp:\n  host: mail.example.com\n  password: hunter2-not-real   # the relay's\n" +
+		"sendgrid: {api_key: 'abc''xyz', from: a@example.com}\n" +
+		"upstreams:\n  - id: x\n    client_secret: \"q\\\"z\"\n    client_secret_file: secrets/x\n" +
+		"database: postgres://gh:pw-not-real@db/gh\n" +
+		"admin:\n  token_hash: sha256:00\n  key: ${ADMIN_KEY}\n" +
+		"signing:\n  private_key: |\n    line one\n    line two\n  default: ES256\n"
+	got := string(redactText([]byte(src)))
+	for _, leak := range []string{"hunter2", "abc", "xyz", `q\"z`, "pw-not-real", "line one", "line two"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%q shown:\n%s", leak, got)
+		}
+	}
+	for _, kept := range []string{"# the relay's", "from: a@example.com", "client_secret_file: secrets/x", "sha256:00", "${ADMIN_KEY}", "default: ES256", "mail.example.com", "postgres://gh:redacted@db/gh"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("%q not kept:\n%s", kept, got)
+		}
+	}
+}
