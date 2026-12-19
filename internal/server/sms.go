@@ -101,6 +101,47 @@ func (s *Server) sendSMSCode(w http.ResponseWriter, r *http.Request, key string,
 	return true
 }
 
+// canText reports whether u can be sent a notice by text message: sms sends Gatehouse's own
+// text, and u has a verified number it may send to.
+func (s *Server) canText(u *store.User) bool {
+	return s.sms != nil && !s.sms.OwnCodes() && u.Phone != "" && u.PhoneVerified && s.cfg().SMS.PhoneAllowed(u.Phone)
+}
+
+// textNotice texts a security notice (purpose: mail.sms.<purpose>) to u's verified number,
+// in the background: the sign-in that set it off answers as fast as it would without it, so
+// the answer's timing doesn't tell whether the account has a number. It counts toward the
+// number's, the account's and the realm's limits as a code does, and is audited as one.
+func (s *Server) textNotice(r *http.Request, u *store.User, purpose, text string) {
+	cfg := &s.cfg().SMS
+	ctx := context.WithoutCancel(r.Context())
+	l := cfg.Limits
+	hour := quotaWindow{keys: []string{"num:" + u.Phone}, limits: []int{l.PerNumberPerHour}, window: time.Hour}
+	day := quotaWindow{
+		keys:   []string{"num:" + u.Phone, "acct:" + s.cfg().RealmID() + ":" + u.ID, "realm:" + s.cfg().RealmID()},
+		limits: []int{l.PerNumberPerDay, l.PerAccountPerDay, l.DailyCap},
+		window: 24 * time.Hour,
+	}
+	detail := map[string]any{"purpose": purpose, "to": maskPhone(u.Phone)}
+	locale := s.mailText(r, u).cat.Tag
+	s.texting.Add(1)
+	go func() {
+		defer s.texting.Done()
+		if !s.allowSMS(ctx, hour, day) {
+			s.log.Warn("text message dropped: limit reached", "purpose", purpose)
+			s.auditCtx(ctx, store.AuditEvent{Event: "sms_dropped", UserID: u.ID, Detail: detail})
+			return
+		}
+		sctx, cancel := context.WithTimeout(ctx, cfg.Timeout.D())
+		defer cancel()
+		if err := s.sms.Send(sctx, sms.Message{To: u.Phone, Text: text, Locale: locale}); err != nil {
+			s.log.Warn("text message not sent", "err", err, "purpose", purpose)
+			s.auditCtx(ctx, store.AuditEvent{Event: "sms_failed", UserID: u.ID, Detail: detail})
+			return
+		}
+		s.auditCtx(ctx, store.AuditEvent{Event: "sms_sent", UserID: u.ID, Detail: detail})
+	}()
+}
+
 // checkCode uses up one guess at the code stored under key for userID, and returns the
 // code's row if the guess was right (the code is then used). A code sent by text message
 // through a provider that makes its own is checked with the provider.
