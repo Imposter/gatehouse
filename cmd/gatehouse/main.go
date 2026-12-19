@@ -75,6 +75,8 @@ func main() {
 type configFile struct {
 	path   string
 	reload func() error
+	// instance is the ID this process records itself as (serve's heartbeat), or "".
+	instance string
 }
 
 func newServer(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics.Metrics, tp trace.TracerProvider, file configFile) (*server.Server, *keys.Set, error) {
@@ -82,7 +84,7 @@ func newServer(cfg *config.Config, st *store.Store, log *slog.Logger, m *metrics
 	if err != nil {
 		return nil, nil, fmt.Errorf("realm %s: %w", cfg.RealmID(), err)
 	}
-	srv, err := server.New(cfg, st.Realm(cfg.RealmID()), ks, server.Options{UI: ui.FS(), Logger: log, Metrics: m, TracerProvider: tp, ConfigFile: file.path, Reload: file.reload})
+	srv, err := server.New(cfg, st.Realm(cfg.RealmID()), ks, server.Options{UI: ui.FS(), Logger: log, Metrics: m, TracerProvider: tp, ConfigFile: file.path, Reload: file.reload, InstanceID: file.instance})
 	if err != nil {
 		return nil, nil, fmt.Errorf("realm %s: %w", cfg.RealmID(), err)
 	}
@@ -416,6 +418,7 @@ func serve(args []string) error {
 	// A client, resource or role changed in the console is written to the config file and
 	// applied at once.
 	var srv *reloader
+	instance := store.NewID()
 	reload := func() error {
 		changed, err := srv.Reload(false)
 		if changed {
@@ -424,7 +427,7 @@ func serve(args []string) error {
 		return err
 	}
 	srv, err = newReloader(ctx, *path, cfg, hash, log, func(c *config.Config) (handler, func() error, error) {
-		return newHandler(c, st, log, m, tel.Tracer, configFile{path: *path, reload: reload})
+		return newHandler(c, st, log, m, tel.Tracer, configFile{path: *path, reload: reload, instance: instance})
 	})
 	if err != nil {
 		return err
@@ -446,6 +449,11 @@ func serve(args []string) error {
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
 	go srv.watch(ctx, 2*time.Second, hup)
+	beating := make(chan struct{})
+	go func() {
+		defer close(beating)
+		newHeartbeat(st, instance, srv.Applied, srv.Changed(), log).run(ctx)
+	}()
 	errc := make(chan error, 2)
 	go func() { errc <- hs.ListenAndServe() }()
 	log.Info("gatehouse listening", "addr", cfg.Listen, "realms", len(cfg.Realms()), "version", version)
@@ -460,6 +468,11 @@ func serve(args []string) error {
 	}
 	select {
 	case err := <-errc:
+		stop()
+		select {
+		case <-beating:
+		case <-time.After(5 * time.Second):
+		}
 		return err
 	case <-ctx.Done():
 	}
@@ -473,6 +486,10 @@ func serve(args []string) error {
 	// instance, or after the restart.
 	if !srv.wait(shutdown) {
 		log.Warn("stopped while sending email or delivering notifications; they are sent again later")
+	}
+	select { // this instance is removed from the database
+	case <-beating:
+	case <-shutdown.Done():
 	}
 	return err
 }

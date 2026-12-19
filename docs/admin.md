@@ -111,7 +111,8 @@ of two ways, and the same handlers serve both:
 | `GET /admin/api/v1/audit?event=&user_id=&client_id=&ip=&since=&until=&before=&limit=` | V | Audit events, newest first: up to `limit` (at most 1000, default 100), filtered by `event`, `user_id`, `client_id` and `ip` (exact), at or after `since` and before `until` (unix seconds), and older than the event ID `before`. `{"events", "next_before"}`: `next_before` is the `before` of the next page (`0` after the last). `400` for a time or ID that isn't a number. |
 | `GET /admin/api/v1/audit/events` | V | Every audit event name Gatehouse writes, sorted, for a picker: `{"events": [{"name", "webhook_type"}]}` (`webhook_type` is the [webhook](observability.md#webhooks) event it is sent as, or `""`). |
 | `GET /admin/api/v1/attributes` | V | The realm's [attribute definitions](configuration.md#custom-user-attributes): `{"attributes": [{"name", "type", "label", "description", "user_editable", "required_at_signup", "pattern", "max_length", "max_items"}]}` (`type` is `string`, `bool`, `int` or `string_list`). |
-| `GET /admin/api/v1/stats` | V | The dashboard: `counts` (users, disabled users, live sessions and grants, groups, organizations), how many clients, resources and roles, the outboxes' backlog, each webhook's pending and failed deliveries, the latest audit events, runtime definitions left out (`problems`), and from the audit log over the last 24 hours `logins_24h` (completed sign-ins; each starts a session), `active_users_24h` (the users who signed in) and `failed_logins_24h` ([shape](#dashboard)). |
+| `GET /admin/api/v1/stats` | V | The dashboard: `counts` (users, disabled users, live sessions and grants, groups, organizations), how many clients, resources and roles, the outboxes' backlog, each webhook's pending and failed deliveries, the latest audit events, runtime definitions left out (`problems`), and from the audit log over the last 24 hours `logins_24h` (completed sign-ins; each starts a session), `active_users_24h` (the users who signed in) and `failed_logins_24h` ([shape](#dashboard)), and the running `instances` with whether they run different configurations or versions. |
+| `GET /admin/api/v1/instances` | V | The instances sharing the database, seen in the last 2 minutes, each with its host name, version and config file's hash, and whether they run more than one configuration (`config_drift`) or version (`version_drift`) ([shape](#instances)). |
 | `GET /admin/api/v1/settings` | V | The realm's settings, one per top-level key ([shape](#settings)), and `yaml`: the configuration as loaded, with every secret, hash, key and password replaced by `[redacted]`. |
 | `GET /admin/api/v1/settings/schema` | V | The shape of each top-level setting, from the config types, for the Settings page's forms: `{"settings": [field]}` ([shape](#settings)). |
 | `GET /admin/api/v1/features` | V | The realm's features, worked out from its configuration: what is on, the setting behind each, and the change that switches it ([shape](#features)). |
@@ -382,9 +383,53 @@ as the page's last user.
   "webhooks": [{"id": string, "pending": int, "failed": int}],
   "recent_audit": [AuditEvent],     // the latest 10
   "problems": [{"kind": string, "name": string, "problem": string}],
-  "logins_24h": int, "active_users_24h": int, "failed_logins_24h": int
+  "logins_24h": int, "active_users_24h": int, "failed_logins_24h": int,
+  "instances": InstanceSummary      // see Instances
 }
 ```
+
+#### Instances
+
+Each running `gatehouse serve` records itself in the database when it starts, every 30
+seconds, and at once when a reload applies another config file; it removes itself when it
+stops. An instance counts as live when it was seen in the last 2 minutes; one that stopped
+without saying so (killed, its host gone) drops out then, and its row is deleted a day
+later. Instances are per process: one serving several realms is one instance, and every
+realm's console lists the same ones.
+
+An instance's configuration is the SHA-256 of its config file's bytes as it last applied
+them (the hash the reloader computes to notice a change). Two instances whose files differ in
+any byte, a comment included, count as running different configurations; secrets read from
+other files (`secret_file`, `${VAR}`) are not part of it. A change that doesn't apply (it
+doesn't load, or needs a restart) leaves the hash of the configuration still running.
+
+`GET /admin/api/v1/instances`:
+
+```
+{
+  "live": int,
+  "config_drift": bool,             // the live instances run more than one config file
+  "version_drift": bool,            // ... more than one version
+  "configs": [InstanceGroup],       // by config hash, most instances first
+  "versions": [InstanceGroup],      // by version, most instances first
+  "instances": [{
+    "id": string,                   // random, chosen when the process starts
+    "hostname": string, "version": string,
+    "config_hash": string,          // hex SHA-256 of the config file
+    "started_at": int, "seen_at": int,
+    "current": bool                 // the instance that answered this request
+  }]                                // first started first
+}
+
+InstanceGroup: {"value": string,    // the config hash, or the version
+                "instances": int, "hostnames": [string], "current": bool}
+```
+
+The dashboard's `instances` is the same without the list. The console's dashboard warns when
+the live instances run different configurations (with each one's short hash, how many
+instances run it and on which hosts) or versions, and lists the instances when there is
+more than one. The `gatehouse_instances_config_hashes` metric is the number of distinct
+configurations ([Observability](observability.md)).
 
 #### Directories
 
@@ -460,7 +505,8 @@ clients, resources and roles, impersonation) also need a sign-in within `reauth_
 console asks to confirm it's you when one is older.
 
 **Pages.** A dashboard (counts, outboxes, webhooks, definitions left out, recent
-activity); users (search, details, every operator and admin action above); groups;
+activity, and a warning when the instances sharing the database run different
+configurations or versions); users (search, details, every operator and admin action above); groups;
 organizations (members, roles, invitations); clients, resources and roles (the config
 file's read-only, runtime ones edited as JSON, secrets shown once); webhooks (deliveries,
 send again, test); the audit log (filter by event or user, page back through it); the

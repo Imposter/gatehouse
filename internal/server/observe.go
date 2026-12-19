@@ -290,6 +290,8 @@ func RegisterMetrics(m *metrics.Metrics, realms ...*Server) (unregister func() e
 	age := gauge("gatehouse.outbox.oldest_age", "Age of the oldest message waiting in an outbox (0 when empty), by realm and queue.", "s")
 	dbUp := gauge("gatehouse.database.up", "1 if the database answered at this collection and its schema is current, else 0.", "")
 	redisUp := gauge("gatehouse.redis.up", "1 if Redis answered a ping at this collection, else 0 (absent without Redis).", "")
+	live := gauge("gatehouse.instances.live", "Instances sharing the database seen in the last two minutes (every instance reports the same).", "{instance}")
+	configs := gauge("gatehouse.instances.config_hashes", "Distinct config files the live instances run: more than 1 means they run different configurations.", "{config}")
 	// The database/sql pool, as the semantic conventions' db.client.connection metrics.
 	conns := gauge("db.client.connection.count", "Connections in the pool, by state (idle, used).", "{connection}")
 	maxConns := gauge("db.client.connection.max", "The most connections the pool opens.", "{connection}")
@@ -342,8 +344,13 @@ func RegisterMetrics(m *metrics.Metrics, realms ...*Server) (unregister func() e
 			}
 			o.ObserveFloat64(redisUp, v)
 		}
+		if list, err := first.liveInstances(ctx); err == nil {
+			sum := summarizeInstances(list, "")
+			o.ObserveFloat64(live, float64(sum.Live))
+			o.ObserveFloat64(configs, float64(len(sum.Configs)))
+		}
 		return nil
-	}, pending, age, dbUp, redisUp, conns, maxConns, waits, waited)
+	}, pending, age, dbUp, redisUp, live, configs, conns, maxConns, waits, waited)
 	if err != nil {
 		return none, err
 	}

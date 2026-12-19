@@ -293,6 +293,9 @@ type adminDashboard struct {
 	Logins24h       int64 `json:"logins_24h"`
 	ActiveUsers24h  int64 `json:"active_users_24h"`
 	FailedLogins24h int64 `json:"failed_logins_24h"`
+	// The instances sharing the database, and whether they run different configurations
+	// or versions.
+	Instances instanceSummary `json:"instances"`
 }
 
 type outboxHealth struct {
@@ -355,6 +358,11 @@ func (s *Server) adminStats(w http.ResponseWriter, r *http.Request) {
 	if out.Recent, err = s.store.AuditPage(ctx, store.AuditFilter{Limit: 10}); err != nil || out.Recent == nil {
 		out.Recent = []*store.AuditEvent{}
 	}
+	live, err := s.liveInstances(ctx)
+	if err != nil {
+		live = nil
+	}
+	out.Instances = summarizeInstances(live, s.instanceID)
 	s.runtime.mu.Lock()
 	for _, p := range s.runtime.problems {
 		out.Problems = append(out.Problems, entityProblem{p.Kind, p.Name, p.Err.Error()})
