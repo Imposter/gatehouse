@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -15,6 +16,13 @@ import (
 // it word for word (it is the file's own, shown back). A YAML alias in the file is
 // accepted where src leaves it as it is; changing it is refused (ErrAlias).
 func (d *Doc) Merge(path, src string) error {
+	return d.MergeRefs(path, src, nil)
+}
+
+// MergeRefs is Merge where a new ${NAME} reference is also accepted when ref says it is
+// meant: ref gets the mapping key the value is under and the value, which is a reference
+// and nothing else (a secret's "${SMTP_PASSWORD}", to be read from the environment).
+func (d *Doc) MergeRefs(path, src string, ref func(key, value string) bool) error {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -23,7 +31,7 @@ func (d *Doc) Merge(path, src string) error {
 	if len(doc.Content) > 0 && !(doc.Content[0].Kind == yaml.ScalarNode && doc.Content[0].Tag == "!!null") {
 		nn = doc.Content[0]
 	}
-	return d.merge(path, nn, nil)
+	return d.merge(path, nn, nil, ref)
 }
 
 // MergeValue is Merge with the new value as a Go value (a struct with yaml tags, a node,
@@ -35,10 +43,10 @@ func (d *Doc) MergeValue(path string, value any, expand func(string) string) err
 	if err := nn.Encode(value); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	return d.merge(path, &nn, expand)
+	return d.merge(path, &nn, expand, nil)
 }
 
-func (d *Doc) merge(path string, nn *yaml.Node, expand func(string) string) error {
+func (d *Doc) merge(path string, nn *yaml.Node, expand func(string) string, ref func(key, value string) bool) error {
 	steps, err := parsePath(path)
 	if err != nil {
 		return err
@@ -63,7 +71,7 @@ func (d *Doc) merge(path string, nn *yaml.Node, expand func(string) string) erro
 			nn = keepRefs(old, nn, expand)
 		}
 	}
-	if bad := newRef(nn, refs); bad != "" {
+	if bad := newRef(nn, refs, lastKey(steps), ref); bad != "" {
 		return fmt.Errorf("%s: %q: %w", path, bad, ErrEnvReference)
 	}
 	if old == nil {
@@ -184,14 +192,35 @@ func keepRefs(old, nn *yaml.Node, expand func(string) string) *yaml.Node {
 }
 
 // newRef is a scalar of n with a ${...} that isn't one of allowed ("" if none).
-func newRef(n *yaml.Node, allowed map[string]bool) string {
+func newRef(n *yaml.Node, allowed map[string]bool, key string, ref func(key, value string) bool) string {
 	if n.Kind == yaml.ScalarNode && strings.Contains(n.Value, "${") && !allowed[n.Value] {
+		if ref != nil && onlyRef.MatchString(n.Value) && ref(key, n.Value) {
+			return ""
+		}
 		return n.Value
 	}
-	for _, c := range n.Content {
-		if s := newRef(c, allowed); s != "" {
+	for i, c := range n.Content {
+		k := ""
+		if n.Kind == yaml.MappingNode {
+			if i%2 == 0 {
+				continue // a key
+			}
+			k = n.Content[i-1].Value
+		}
+		if s := newRef(c, allowed, k, ref); s != "" {
 			return s
 		}
 	}
 	return ""
+}
+
+// onlyRef is a value that is a ${NAME} reference and nothing else.
+var onlyRef = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
+
+// lastKey is the mapping key the path ends at ("" for a list's item or the document).
+func lastKey(steps []step) string {
+	if len(steps) == 0 || steps[len(steps)-1].list {
+		return ""
+	}
+	return steps[len(steps)-1].key
 }

@@ -26,7 +26,39 @@ export interface SchemaField {
   restart?: boolean;
   /** What a list left out of the file means, where that isn't an empty list (signing.algorithms: all of them). */
   unset?: string[];
+  /** The values it takes, with their English words (the page's are in the words catalog). */
+  options?: FieldOption[];
+  // The field's words and facts, from the catalogue (Go doc comments and tags), in English.
+  label?: string;
+  help?: string;
+  /** What applies when it's left out, written as in the file. */
+  default?: string;
+  min?: string;
+  max?: string;
+  unit?: string;
+  example?: string;
+  /** The top-level setting it needs set up. */
+  needs?: string;
+  /** A secret's sibling field that names a file holding it. */
+  file?: string;
+  /** Most setups leave it alone: the form folds it away. */
+  advanced?: boolean;
+  /** Where it's documented: a file in docs/ and an anchor. */
+  docs?: string;
 }
+
+/** One value a field takes, and its words. */
+export interface FieldOption {
+  value: string;
+  label: string;
+  help?: string;
+}
+
+/** A field's key in the catalogue: its parent's key and its name ("[]" for a list's item, "*" for a mapping's value). */
+export const catalogKey = (parent: string, name: string) => (parent ? `${parent}.${name}` : name);
+
+/** A problem's path (from the top of the file) as one key, to find a field's problems. */
+export const problemKey = (path: (string | number)[]) => path.map(String).join("\u0000");
 
 export interface SettingsSchema {
   settings: SchemaField[];
@@ -35,12 +67,13 @@ export interface SettingsSchema {
 const scalarKinds: FieldKind[] = ["string", "int", "float", "bool", "duration"];
 export const isScalarKind = (k: FieldKind) => scalarKinds.includes(k);
 
-/** The controls a field gets: a scalar's input, a list of scalars, a nested object, or YAML. */
-export type FieldControl = "scalar" | "scalars" | "object" | "yaml";
+/** The controls a field gets: a scalar's input, a list of scalars, a nested object, a list of objects (as cards), or YAML. */
+export type FieldControl = "scalar" | "scalars" | "object" | "items" | "yaml";
 
 export function controlOf(f: SchemaField): FieldControl {
   if (isScalarKind(f.kind)) return "scalar";
   if (f.kind === "list" && f.item && isScalarKind(f.item.kind)) return "scalars";
+  if (f.kind === "list" && f.item?.kind === "object") return "items";
   if (f.kind === "object") return "object";
   return "yaml";
 }
@@ -50,11 +83,12 @@ export const hasForm = (f: SchemaField) => controlOf(f) !== "yaml";
 
 /**
  * Whether the form shows all of a setting without falling back to YAML: a value, a list of
- * values, or an object whose fields are all of known shape (lists of objects and mappings
- * are YAML inside the form, which is fine; a field of no fixed shape isn't).
+ * values, a list of objects, or an object, whose fields are all of known shape (mappings are
+ * YAML inside the form, which is fine; a field of no fixed shape isn't).
  */
 export function formFirst(f: SchemaField): boolean {
-  const known = (x: SchemaField): boolean => x.kind !== "any" && (x.kind !== "object" || (x.fields ?? []).every(known));
+  const known = (x: SchemaField): boolean =>
+    x.kind !== "any" && (x.kind !== "object" || (x.fields ?? []).every(known)) && (controlOf(x) !== "items" || known(x.item!));
   return hasForm(f) && known(f);
 }
 
@@ -441,9 +475,14 @@ export function fits(f: SchemaField, n: YNode | undefined): boolean {
       return n.t === "list" && n.items.every((x) => x.t === "scalar");
     case "object":
       return n.t === "map";
+    case "items":
+      return n.t === "list" && n.items.every((x) => x.t === "map" || (x.t === "scalar" && isNull(x.raw)));
   }
   return true;
 }
+
+/** Whether a node is left out: missing, or a null (the same to the server). */
+export const isUnset = (n: YNode | undefined) => !n || (n.t === "scalar" && isNull(n.raw));
 
 /**
  * The value a field starts with when it's added: what the realm uses now for a value or a
@@ -468,6 +507,13 @@ const durationRe = /^[-+]?((\d+(\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h))+$/;
 
 /** Whether text is a Go duration ("90s", "1h30m", "0"). */
 export const isDuration = (s: string) => s === "0" || durationRe.test(s);
+
+/** A Go duration as people write it: 15m0s is 15m, 1h0m0s is 1h, 1m30s stays. */
+export function shortDuration(s: string): string {
+  if (!isDuration(s) || s === "0") return s;
+  // Go writes 0s after minutes or hours, and 0m after hours.
+  return s.replace(/([hm])0s$/, "$1").replace(/h0m$/, "h");
+}
 
 /** Whether text is a value of a field's kind ("" and ${ENV} references pass: the server checks those). */
 export function validValue(kind: FieldKind, s: string): boolean {
@@ -496,7 +542,8 @@ export interface SummaryFact {
 /** What names a list's item: the first of these fields that it has. */
 const nameFields = ["id", "client_id", "name", "url", "entity_id"];
 
-function itemLabel(n: YNode, i: number): string {
+/** What a list's item is called: its id, name or URL, else its number. */
+export function itemLabel(n: YNode, i: number): string {
   if (n.t === "scalar") return scalarValue(n.raw);
   if (n.t === "map") for (const f of nameFields) {
     const v = textOf(n.entries.find(([k]) => k === f)?.[1]);

@@ -521,6 +521,26 @@ smtp:
 
 // MergeValue takes a value as the server loaded it: a ${NAME} reference whose expansion is
 // unchanged stays, a changed one is replaced, a new one is refused.
+// MergeRefs takes a new ${NAME} where the caller says it is meant, and only a whole one.
+func TestMergeRefs(t *testing.T) {
+	d := doc(t, sample)
+	secret := func(key, _ string) bool { return key == "password" }
+	if err := d.MergeRefs("smtp", "host: smtp.example.com\npassword: ${MAIL_PASSWORD}\nfrom: \"Gatehouse <id@example.com>\"\n", secret); err != nil {
+		t.Fatal(err)
+	}
+	if text := out(t, d); !strings.Contains(text, "password: ${MAIL_PASSWORD}") {
+		t.Errorf("the reference wasn't written:\n%s", text)
+	}
+	for _, src := range []string{
+		"host: ${HOME}\npassword: ${MAIL_PASSWORD}\n",           // not a key the caller allows
+		"host: smtp.example.com\npassword: x${MAIL_PASSWORD}\n", // not a reference alone
+	} {
+		if err := d.MergeRefs("smtp", src, secret); !errors.Is(err, ErrEnvReference) {
+			t.Errorf("%q: %v", src, err)
+		}
+	}
+}
+
 func TestMergeValue(t *testing.T) {
 	d := doc(t, "smtp:\n  host: ${SMTP_HOST}\n  password: ${SMTP_PASSWORD}\n  port: 587\n")
 	expand := func(s string) string {
