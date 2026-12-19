@@ -18,9 +18,11 @@ import {
   Layers,
   LayoutDashboard,
   Link2,
+  Loader2,
   Lock,
   LogOut,
   Menu,
+  Pencil,
   Plus,
   ScrollText,
   Search,
@@ -74,6 +76,8 @@ const icons = {
   external: ExternalLink,
   more: Ellipsis,
   send: Send,
+  spinner: Loader2,
+  edit: Pencil,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof icons;

@@ -525,8 +525,11 @@ work with the console alone: an admin token is optional once the console is conf
 
 ### Settings
 
-The Settings page shows each top-level setting of the realm, where its value comes from and
-what the realm ends up with:
+The Settings page shows each top-level setting of the realm by topic (sign-in, security,
+email and SMS, applications, directory, operations, server), with its name, what it's for,
+its values at a glance and where they come from; **Show YAML** shows the file's text for it
+and what the realm ends up with (the defaults filled in). It opens on the settings the file
+sets (**Configured**); **All** adds the ones left at their defaults. The badges:
 
 | Badge | The value |
 |---|---|
@@ -536,7 +539,8 @@ what the realm ends up with:
 | In the file | Set in a file without `realms`. |
 | Default | Not in the file: the defaults apply. |
 
-Admins change a setting there when the server was started with a config file: they edit
+Admins change a setting there when the server was started with a config file: **Edit**
+(or **Set up**, for one left at its defaults) opens it in a side panel, where they edit
 what goes under the key (only that), and for a setting a realm may set on its own, choose
 whether the change is the realm's or every realm's. A setting is edited as a **form** made
 from its type (switches, numbers, durations, choices of the values the code accepts, lists
@@ -545,8 +549,10 @@ whole setting. The form shows the fields set in the file, and **Add a field** ad
 starting from what the realm uses now (a section starts empty), so saving doesn't write every
 default into the file; removing every field takes the setting out of the file. Lists of
 sections (`upstreams`, `webhooks`, ...) and mappings are YAML inside the form, and YAML the
-form can't read (anchors, tags, text over several lines) is edited as YAML. **Preview** shows the change to
-the file as a diff, and whether the server would load the file with it; **Save** writes it.
+form can't read (anchors, tags, text over several lines) is edited as YAML. Each change is checked as it's
+made: the panel says whether the server would load the file with it (and why not, if it
+wouldn't), with the change to the file as a diff under **Show the change to the config
+file**; **Save** writes it once the check passes.
 Only what changed is written: the rest of the file, its comments, spacing and quotes stay
 as they were. A backup is kept beside it, and the change is applied at once, except for
 `listen`, `data_dir`, `database`, `secret_key_file`, `metrics` and `telemetry`, which
@@ -623,14 +629,16 @@ integrations, operations): local accounts, sign-up, passkeys, email codes and li
 second factors, captcha, lockout, password checks, terms, PAR, DPoP nonces, dynamic
 registration, client ID metadata documents, device flow, CIBA, token exchange,
 organizations, SAML, LDAP, SCIM, webhooks, runtime configuration, Redis, metrics and
-telemetry, ... Each says whether it is on, where its setting comes from (the badges of the
-settings page), whether a change waits for a restart, and what it needs that the realm
-doesn't have yet (email for email codes, `telemetry.otlp.endpoint` for tracing, ...).
+telemetry, ... Each says whether it is on, whether a change waits for a restart, and what it needs that
+the realm doesn't have yet (email for email codes, `telemetry.otlp.endpoint` for tracing,
+...; each links to the setting that provides it). A search and **On** / **Off** narrow the
+list, and the icon at the end of each row opens its setting.
 
 A feature that one field switches has a switch, for admins when the server has a config
 file: it sets that field (`passkeys.enabled`, `local.signup`, `dcr.enabled`, ...) in the
 setting's YAML, in the realm's entry or at the top level as the settings page would by
-default, and shows the diff of the file before it is saved, as **Preview** does. A change
+default, and asks first, with the server's check of the change and its diff, as the settings
+panel does. A change
 the server wouldn't load (turning on email codes without email) shows why, and isn't
 saved. The others (identity providers, captcha, webhooks, who reaches the console, ...)
 link to their setting. The `GET /admin/api/v1/features` answer:
