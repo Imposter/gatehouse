@@ -54,6 +54,7 @@ Every request needs these checks:
 | `email`, `email_verified` | Present only when the `email` scope was granted and the email is verified. Add `email` to a resource's `scopes` if its server needs the address. |
 | `auth_time` | When the user signed in. |
 | `acr` | The [acr level](configuration.md#acr-levels-and-step-up) the sign-in reached, when levels are configured. |
+| `amr` | How the user signed in, as RFC 8176 method references ([Accounts](accounts.md#sign-in-methods-in-tokens-amr)): `mfa`, `otp` or `hwk` mean a second factor or a passkey (`claims.SecondFactor()` in the Go package). A refreshed token keeps the `amr` of the sign-in that made the grant. Grants made before access tokens carried `amr` have none: to require a second factor, refuse tokens whose `amr` doesn't show one, and tokens with no `amr`. |
 | `iat`, `nbf`, `exp`, `jti` | `exp` is 10 minutes after `iat` by default. |
 | `cnf` | `{"x5t#S256": ...}` when the token is bound to the client's TLS certificate (RFC 8705). Accept it only on a connection with that certificate: the base64url SHA-256 of its DER. `{"jkt": ...}` when it is bound to a DPoP key (RFC 9449): see [DPoP](#dpop). A token can carry both. |
 | `act` | Set on a token from a [token exchange](configuration.md#token-exchange) in which a service acts for the user: `{"sub": "<the acting client>"}`, with the earlier actor nested in its own `act` when the user's token was itself exchanged. `sub` is still the user, `client_id` the acting client. Absent on the user's own tokens (and on impersonation). |

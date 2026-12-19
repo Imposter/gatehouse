@@ -50,7 +50,10 @@ type Claims struct {
 	AuthTime  int64            `json:"auth_time"`
 	// ACR is the authentication context class the user's sign-in reached (the server's
 	// acr.levels), or "".
-	ACR           string   `json:"acr,omitempty"`
+	ACR string `json:"acr,omitempty"`
+	// AMR lists how the user signed in for the grant (RFC 8176), also in refreshed tokens.
+	// Tokens of grants made before Gatehouse put amr in access tokens have none.
+	AMR           []string `json:"amr,omitempty"`
 	GrantID       string   `json:"grant_id"` // every token issued for a user has one
 	Email         string   `json:"email,omitempty"`
 	EmailVerified bool     `json:"email_verified,omitempty"`
@@ -108,6 +111,14 @@ func (c *Claims) HasScope(scope string) bool { return slices.Contains(c.Scopes()
 
 // HasRole reports whether the user has role.
 func (c *Claims) HasRole(role string) bool { return slices.Contains(c.Roles, role) }
+
+// SecondFactor reports whether the grant's sign-in used more than a password: amr has mfa,
+// otp, hwk, swk or sc. A token without amr reports false.
+func (c *Claims) SecondFactor() bool {
+	return slices.ContainsFunc(c.AMR, func(m string) bool {
+		return slices.Contains([]string{"mfa", "otp", "hwk", "swk", "sc"}, m)
+	})
+}
 
 type Config struct {
 	// Issuer is Gatehouse's issuer URL, exactly as in its discovery document.

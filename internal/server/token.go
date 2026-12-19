@@ -32,6 +32,7 @@ type AccessClaims struct {
 	JTI           string   `json:"jti"`
 	AuthTime      int64    `json:"auth_time,omitempty"` // a user's tokens only
 	ACR           string   `json:"acr,omitempty"`       // the level the sign-in reached (acr.levels)
+	AMR           []string `json:"amr,omitempty"`       // RFC 8176 methods of the grant's sign-in, kept on refresh
 	GrantID       string   `json:"grant_id,omitempty"`  // a user's tokens only
 	Email         string   `json:"email,omitempty"`
 	EmailVerified bool     `json:"email_verified,omitempty"`
@@ -413,7 +414,7 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 		s.store.DCRClientUsed(ctx, cl.ID) // still in use: not pruned while its grants refresh
 	}
 	s.audit(r, store.AuditEvent{Event: "token_refreshed", ClientID: cl.ID, UserID: user.ID, Resource: g.Resource, GrantID: g.ID})
-	s.respondTokens(w, cl, user, g, scopes, next, "", "", "", bind)
+	s.respondTokens(w, cl, user, g, scopes, next, "", "", g.AMR, bind) // the amr of the grant's sign-in
 }
 
 // refreshBinding is the DPoP key a new grant's refresh tokens are bound to: a public
@@ -449,7 +450,7 @@ func (s *Server) respondTokensAs(w http.ResponseWriter, cl *client, u *store.Use
 	at := AccessClaims{
 		Issuer: s.cfg().Issuer, Subject: u.ID, Audience: aud, ClientID: cl.ID, Scope: strings.Join(scopes, " "),
 		IssuedAt: now, NotBefore: now, Expiry: now + ttl, JTI: store.NewID(), AuthTime: g.AuthTime, GrantID: g.ID,
-		ACR: s.acrOf(g.AMR), Cnf: bind, Act: act,
+		ACR: s.acrOf(g.AMR), AMR: strings.Fields(g.AMR), Cnf: bind, Act: act,
 	}
 	s.fillAccess(ctx, &at, p, cl, res, scopes, g.OrgID)
 	// The email goes to the client and resource only when the email scope was granted

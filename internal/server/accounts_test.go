@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -128,6 +129,9 @@ func TestSignupVerifyAndPasswordLogin(t *testing.T) {
 	}
 	if amr := idt.AMR; len(amr) != 1 || amr[0] != "pwd" {
 		t.Errorf("amr %v", idt.AMR)
+	}
+	if amr := atClaims(t, tokens.AccessToken).AMR; len(amr) != 1 || amr[0] != "pwd" {
+		t.Errorf("access token amr %v", amr)
 	}
 
 	// Signing up again with the same address doesn't reveal the account: the owner gets an email.
@@ -348,6 +352,21 @@ func TestTOTPAndRecoveryCodes(t *testing.T) {
 	tok := b2.finish(out, a)
 	if amr := idtClaims(t, tok.IDToken).AMR; len(amr) != 3 || amr[1] != "otp" {
 		t.Errorf("amr %v", amr)
+	}
+	// The access token carries the same amr, and a refreshed one keeps the amr of the
+	// sign-in that made the grant, so a resource server can require a second factor.
+	if amr := atClaims(t, tok.AccessToken).AMR; fmt.Sprint(amr) != "[pwd otp mfa]" {
+		t.Errorf("access token amr %v", amr)
+	}
+	st, ref := e.refreshTokens("web", tok.RefreshToken, "")
+	if st != 200 {
+		t.Fatalf("refresh %d %v", st, ref)
+	}
+	if amr := atClaims(t, ref.AccessToken).AMR; fmt.Sprint(amr) != "[pwd otp mfa]" {
+		t.Errorf("refreshed access token amr %v", amr)
+	}
+	if amr := idtClaims(t, ref.IDToken).AMR; fmt.Sprint(amr) != "[pwd otp mfa]" {
+		t.Errorf("refreshed id token amr %v", amr)
 	}
 
 	// A recovery code works once.
