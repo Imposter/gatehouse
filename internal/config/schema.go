@@ -168,9 +168,13 @@ var (
 
 // Schema is the shape of every top-level setting, in the order of SettingKeys. secret says
 // whether a key's value is a secret.
-func Schema(secret func(key string) bool) []Field {
+func Schema(secret func(key string) bool) []Field { return SchemaFrom(Catalog(), secret) }
+
+// SchemaFrom is Schema with each field's words from docs (by catalogue path), for a
+// catalogue that isn't the one built in (go generate's, as it makes it).
+func SchemaFrom(docs map[string]Doc, secret func(key string) bool) []Field {
 	var out []Field
-	for _, f := range objectFields(reflect.TypeFor[Config](), "", secret, nil) {
+	for _, f := range objectFields(reflect.TypeFor[Config](), "", secret, docs, nil) {
 		f.Restart = slices.Contains(RestartKeys, f.Name)
 		out = append(out, f)
 	}
@@ -178,7 +182,7 @@ func Schema(secret func(key string) bool) []Field {
 }
 
 // objectFields are a struct's yaml fields (an ,inline struct's in its place).
-func objectFields(t reflect.Type, path string, secret func(string) bool, seen []reflect.Type) []Field {
+func objectFields(t reflect.Type, path string, secret func(string) bool, docs map[string]Doc, seen []reflect.Type) []Field {
 	var out []Field
 	for i := range t.NumField() {
 		sf := t.Field(i)
@@ -195,7 +199,7 @@ func objectFields(t reflect.Type, path string, secret func(string) bool, seen []
 				ft = ft.Elem()
 			}
 			if ft.Kind() == reflect.Struct {
-				out = append(out, objectFields(ft, path, secret, seen)...)
+				out = append(out, objectFields(ft, path, secret, docs, seen)...)
 			}
 			continue
 		}
@@ -206,10 +210,10 @@ func objectFields(t reflect.Type, path string, secret func(string) bool, seen []
 		if path != "" {
 			p = path + "." + name
 		}
-		f := shape(sf.Type, p, secret, seen)
+		f := shape(sf.Type, p, secret, docs, seen)
 		f.Name = name
 		f.Secret = secret != nil && secret(name)
-		if d, ok := Catalog()[p]; ok {
+		if d, ok := docs[p]; ok {
 			f.Doc = &d
 		}
 		out = append(out, f)
@@ -218,7 +222,7 @@ func objectFields(t reflect.Type, path string, secret func(string) bool, seen []
 }
 
 // shape is the field of a type, at path (the catalogue's form).
-func shape(t reflect.Type, path string, secret func(string) bool, seen []reflect.Type) Field {
+func shape(t reflect.Type, path string, secret func(string) bool, docs map[string]Doc, seen []reflect.Type) Field {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -240,19 +244,19 @@ func shape(t reflect.Type, path string, secret func(string) bool, seen []reflect
 	case reflect.Float32, reflect.Float64:
 		return Field{Kind: KindFloat}
 	case reflect.Slice, reflect.Array:
-		item := shape(t.Elem(), path+".[]", secret, seen)
+		item := shape(t.Elem(), path+".[]", secret, docs, seen)
 		return Field{Kind: KindList, Item: &item, Unset: slices.Clone(unsetLists[path])}
 	case reflect.Map:
 		if t.Key().Kind() != reflect.String {
 			return Field{Kind: KindAny}
 		}
-		v := shape(t.Elem(), path+".*", secret, seen)
+		v := shape(t.Elem(), path+".*", secret, docs, seen)
 		return Field{Kind: KindMap, Value: &v}
 	case reflect.Struct:
 		if slices.Contains(seen, t) { // a type within itself
 			return Field{Kind: KindAny}
 		}
-		return Field{Kind: KindObject, Fields: objectFields(t, path, secret, append(seen, t))}
+		return Field{Kind: KindObject, Fields: objectFields(t, path, secret, docs, append(seen, t))}
 	}
 	return Field{Kind: KindAny}
 }
