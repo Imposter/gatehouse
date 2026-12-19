@@ -1268,6 +1268,7 @@
   "admin.ops.set.form.choose": "選択…",
   "admin.ops.set.form.yaml_hint": "YAML で記述します。",
   "admin.ops.set.form.yaml_invalid": "この YAML を読み取れません: {reason}",
+  "admin.ops.set.form.fix_first": "プレビューまたは保存するには、上で示された YAML フィールドを修正してください。",
   "admin.ops.set.at": "変更の対象",
   "admin.ops.set.at.realm": "この realm",
   "admin.ops.set.at.realm_body": "{realm} だけ。すべての realm で共有する値より優先されます。",

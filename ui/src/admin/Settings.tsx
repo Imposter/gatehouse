@@ -1,7 +1,7 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useUI } from "../App";
 import { useOps, type Setting, type SettingPreview, type SettingsDoc } from "./api/ops";
-import { useConsole, usePage } from "./context";
+import { useConsole, usePage, useRoute } from "./context";
 import {
   ActionError,
   Badge,
@@ -158,7 +158,18 @@ function Sections({ doc, editable, reload, shapes }: { doc: SettingsDoc; editabl
   const { t } = useUI();
   const f = useFormat();
   const [q, setQ] = useState("");
-  const [shownFilter, setShown] = useState<Shown>("set");
+  // ?setting=<key> (the Features page's links) opens at that setting's row, among all of
+  // them when it's only at its default.
+  const want = useRoute().query.setting;
+  const wantDefault = !!want && doc.settings.some((st) => st.key === want && st.source === "default");
+  const [shownFilter, setShown] = useState<Shown>(wantDefault ? "all" : "set");
+  useEffect(() => {
+    if (!want) return;
+    if (wantDefault) setShown("all");
+    setQ("");
+    const id = requestAnimationFrame(() => document.getElementById(`setting-${want}`)?.scrollIntoView({ block: "start" }));
+    return () => cancelAnimationFrame(id);
+  }, [want, wantDefault]);
   const all = useMemo(() => sectionsOf(doc.settings), [doc.settings]);
   const secrets = redactedCount(doc.yaml);
   const label = (id: string) => t(`admin.ops.set.section.${id}`);
@@ -342,11 +353,13 @@ function SettingEditor({
   const withForm = !!shape && hasForm(shape);
   const [mode, setMode] = useState<Mode>(() => (withForm && formFirst(shape!) && readTree(text).tree ? "form" : "yaml"));
   const [preview, setPreview] = useState<{ text: string; at: string; result: SettingPreview }>();
+  const [broken, setBroken] = useState(0);
+  const waiting = mode === "form" && broken > 0;
   const previewing = useAsyncAction();
   const saving = useAsyncAction();
   const change = { key: st.key, at, yaml: text, hash };
   const current = preview && preview.text === text && preview.at === at ? preview.result : undefined;
-  const canSave = !!current && current.diff !== "" && !current.problem;
+  const canSave = !!current && current.diff !== "" && !current.problem && !waiting;
   const err = saving.err ?? previewing.err;
   return (
     <div className="flex flex-col gap-3.5">
@@ -376,7 +389,7 @@ function SettingEditor({
         />
       )}
       {mode === "form" && shape ? (
-        <SettingForm key={at} name={st.key} schema={shape} text={text} onText={setText} effective={st.effective} />
+        <SettingForm key={at} name={st.key} schema={shape} text={text} onText={setText} effective={st.effective} onBroken={setBroken} />
       ) : (
         <Field
           label={t("admin.ops.set.edit_label", { key: st.key })}
@@ -413,12 +426,19 @@ function SettingEditor({
         </div>
       )}
       <ActionError err={err} onRetry={isStale(err) ? () => reload() : undefined} />
+      {waiting && (
+        <p className="m-0 flex items-center gap-2 text-[0.8125rem] text-danger-foreground" role="status">
+          <Icon name="alert" size={16} />
+          {t("admin.ops.set.form.fix_first")}
+        </p>
+      )}
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>
           {t("admin.cancel")}
         </Button>
         <Button
           busy={previewing.busy}
+          disabled={waiting}
           onClick={() => {
             saving.clear();
             const sent = { text, at };

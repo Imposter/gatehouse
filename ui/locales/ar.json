@@ -1448,6 +1448,7 @@
   "admin.ops.set.form.choose": "اختر…",
   "admin.ops.set.form.yaml_hint": "مكتوب بصيغة YAML.",
   "admin.ops.set.form.yaml_invalid": "تعذّرت قراءة YAML هذا: {reason}",
+  "admin.ops.set.form.fix_first": "أصلح حقل YAML المحدد أعلاه لتتمكن من المعاينة أو الحفظ.",
   "admin.ops.set.at": "تغييره لـ",
   "admin.ops.set.at.realm": "هذا النطاق",
   "admin.ops.set.at.realm_body": "{realm} فقط، بدلًا من القيمة المشتركة بين كل النطاقات.",

@@ -24,6 +24,8 @@ export interface SchemaField {
   enum?: string[];
   secret?: boolean;
   restart?: boolean;
+  /** What a list left out of the file means, where that isn't an empty list (signing.algorithms: all of them). */
+  unset?: string[];
 }
 
 export interface SettingsSchema {
@@ -445,12 +447,15 @@ export function fits(f: SchemaField, n: YNode | undefined): boolean {
 
 /**
  * The value a field starts with when it's added: what the realm uses now for a value or a
- * list of values (from the effective settings), else empty, so adding an object doesn't
+ * list of values (from the effective settings), else what leaving it out means (the field's
+ * unset values, so signing.algorithms doesn't start as an empty list the server refuses), else empty, so adding an object doesn't
  * write every default into the file.
  */
 export function startValue(f: SchemaField, effective: YNode | undefined): YNode {
   const c = controlOf(f);
   if (c === "scalar" && effective?.t === "scalar" && !isNull(effective.raw) && scalarValue(effective.raw) !== "[redacted]") return effective;
+  if (c === "scalars" && effective?.t === "list" && effective.items.length > 0 && effective.items.every((x) => x.t === "scalar")) return effective;
+  if (c === "scalars" && f.unset?.length) return { t: "list", items: f.unset.map((v) => scalarFor(f.item?.kind ?? "string", v)) };
   if (c === "scalars" && effective?.t === "list" && effective.items.every((x) => x.t === "scalar")) return effective;
   if (c === "scalar") return f.kind === "bool" ? { t: "scalar", raw: "false" } : f.kind === "string" || f.kind === "duration" ? { t: "scalar", raw: '""' } : nullNode;
   if (f.kind === "list" || c === "scalars") return { t: "list", items: [] };

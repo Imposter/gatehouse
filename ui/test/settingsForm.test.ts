@@ -194,6 +194,12 @@ test("startValue: what the realm uses for a value, empty for an object", () => {
   assert.deepEqual(startValue({ kind: "bool" }, undefined), { t: "scalar", raw: "false" });
   assert.deepEqual(startValue({ kind: "string" }, undefined), { t: "scalar", raw: '""' });
   assert.deepEqual(startValue({ kind: "int" }, undefined), { t: "scalar", raw: "" });
+  // A list whose absence means "all of them" starts from all of them, not from an empty list.
+  const algs: SchemaField = { kind: "list", item: { kind: "string" }, unset: ["RS256", "ES256"] };
+  const all = { t: "list", items: [{ t: "scalar", raw: "RS256" }, { t: "scalar", raw: "ES256" }] };
+  assert.deepEqual(startValue(algs, undefined), all);
+  assert.deepEqual(startValue(algs, { t: "list", items: [] }), all);
+  assert.deepEqual(startValue(algs, { t: "list", items: [{ t: "scalar", raw: "EdDSA" }] }), { t: "list", items: [{ t: "scalar", raw: "EdDSA" }] });
 });
 
 test("isDuration and validValue check values lightly", () => {

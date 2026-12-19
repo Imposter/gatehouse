@@ -1304,6 +1304,7 @@
   "admin.ops.set.form.choose": "Choisir…",
   "admin.ops.set.form.yaml_hint": "Écrit en YAML.",
   "admin.ops.set.form.yaml_invalid": "Ce YAML ne peut pas être lu : {reason}",
+  "admin.ops.set.form.fix_first": "Corrigez le champ YAML signalé ci-dessus pour prévisualiser ou enregistrer.",
   "admin.ops.set.at": "Le modifier pour",
   "admin.ops.set.at.realm": "Ce realm",
   "admin.ops.set.at.realm_body": "Seulement {realm}, à la place de la valeur partagée par tous les realms.",

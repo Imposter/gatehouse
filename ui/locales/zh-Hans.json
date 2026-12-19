@@ -1268,6 +1268,7 @@
   "admin.ops.set.form.choose": "选择…",
   "admin.ops.set.form.yaml_hint": "以 YAML 编写。",
   "admin.ops.set.form.yaml_invalid": "无法读取此 YAML：{reason}",
+  "admin.ops.set.form.fix_first": "请修正上方标出的 YAML 字段，然后才能预览或保存。",
   "admin.ops.set.at": "更改范围",
   "admin.ops.set.at.realm": "此 realm",
   "admin.ops.set.at.realm_body": "仅 {realm}，优先于所有 realm 共享的值。",
