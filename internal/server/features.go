@@ -25,7 +25,7 @@ type featureToggle struct {
 }
 
 // featureRequirement is something a feature needs that the validator checks: ID names it
-// ("email", "local", "sms", "otlp", "cimd_hosts", "terms", "console"), Key is the setting
+// ("email", "local", "sms", "sms_text", "lockout", "otlp", "cimd_hosts", "terms", "console"), Key is the setting
 // that provides it, Met whether the realm has it now.
 type featureRequirement struct {
 	ID  string `json:"id"`
@@ -62,9 +62,12 @@ type requirement struct {
 }
 
 var requirements = map[string]requirement{
-	"email":      {"smtp", (*config.Config).MailEnabled},
-	"local":      {"local", (*config.Config).LocalEnabled},
-	"sms":        {"sms", (*config.Config).SMSEnabled},
+	"email": {"smtp", (*config.Config).MailEnabled},
+	"local": {"local", (*config.Config).LocalEnabled},
+	"sms":   {"sms", (*config.Config).SMSEnabled},
+	// sms_text: a provider that sends Gatehouse's own text (Twilio Verify sends only codes).
+	"sms_text":   {"sms", func(c *config.Config) bool { return c.SMSEnabled() && c.SMS.Provider != config.SMSTwilioVerify }},
+	"lockout":    {"lockout", func(c *config.Config) bool { return c.Lockout.Enabled() }},
 	"otlp":       {"telemetry", func(c *config.Config) bool { return c.Telemetry.OTLP.Endpoint != "" }},
 	"cimd_hosts": {"cimd", func(c *config.Config) bool { return len(c.CIMD.AllowedHosts) > 0 }},
 	"terms":      {"terms", func(c *config.Config) bool { return c.Terms.Version != "" && c.Terms.URL != "" }},
@@ -140,6 +143,10 @@ var features = []featureDef{
 		on: func(c *config.Config) bool { return c.Passwords.BreachCheck.Enabled }},
 	{id: "wrong_password_notify", group: "security", path: "passwords.wrong_password.notify_user", toggle: true,
 		on: func(c *config.Config) bool { return c.Passwords.WrongPassword.NotifyUser }},
+	{id: "wrong_password_sms", group: "security", path: "passwords.wrong_password.notify_sms", toggle: true,
+		on: func(c *config.Config) bool { return c.Passwords.WrongPassword.NotifySMS }, requires: []string{"sms_text"}},
+	{id: "lockout_sms", group: "security", path: "lockout.notify_sms", toggle: true,
+		on: func(c *config.Config) bool { return c.Lockout.NotifySMS }, requires: []string{"sms_text", "lockout"}},
 	{id: "terms", group: "security", path: "terms.required", toggle: true, on: (*config.Config).TermsRequired, requires: []string{"terms"}},
 	// Changing who reaches the console from the console could lock its admins out: these
 	// are changed on the setting.

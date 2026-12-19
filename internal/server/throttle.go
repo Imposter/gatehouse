@@ -144,11 +144,19 @@ func (s *Server) wrongPassword(r *http.Request, u *store.User) {
 		return
 	}
 	wp := &s.cfg().Passwords.WrongPassword
-	if !wp.NotifyUser || u.Email == "" || !s.allowNotice(r.Context(), "wrong_password:"+u.ID, wp.NotifyEvery.D()) {
+	email := wp.NotifyUser && u.Email != ""
+	text := wp.NotifySMS && s.canText(u)
+	if !email && !text || !s.allowNotice(r.Context(), "wrong_password:"+u.ID, wp.NotifyEvery.D()) {
 		return
 	}
 	s.audit(r, store.AuditEvent{Event: "wrong_password_notified", UserID: u.ID})
 	m := s.mailText(r, u)
+	if text {
+		s.textNotice(r, u, "wrong_password", m.T("mail.sms.wrong_password", "name", s.cfg().Passkeys.RPName, "ip", ipFrom(r.Context())))
+	}
+	if !email {
+		return
+	}
 	l := letter{
 		text:    m,
 		Subject: m.T("mail.wrong_password.subject"),
@@ -195,17 +203,25 @@ func (s *Server) countTowardLockout(r *http.Request, u *store.User) bool {
 		return false
 	}
 	s.audit(r, store.AuditEvent{Event: "account_locked_out", UserID: u.ID, Detail: map[string]any{"until": until, "failures": l.MaxFailures}})
-	if !l.Notify() || u.Email == "" {
-		return false // no lock email: a wrong-password email may still go
+	email := l.Notify() && u.Email != ""
+	text := l.NotifySMS && s.canText(u)
+	if !email && !text {
+		return false // no lock notice: a wrong-password notice may still go
 	}
 	if !s.allowNotice(r.Context(), "lockout:"+u.ID, l.Duration.D()) {
+		return true
+	}
+	m := s.mailText(r, u)
+	if text {
+		s.textNotice(r, u, "locked_out", m.T("mail.sms.locked_out", "name", s.cfg().Passkeys.RPName, "duration", m.duration(l.Duration.D())))
+	}
+	if !email {
 		return true
 	}
 	link := ""
 	if s.cfg().LocalEnabled() && s.mailer != nil {
 		link = s.cfg().URL("/ui/forgot")
 	}
-	m := s.mailText(r, u)
 	l2 := letter{text: m, Subject: m.T("mail.locked_out.subject"), Intro: m.T("mail.locked_out.intro", "duration", m.duration(l.Duration.D()))}
 	if link != "" {
 		l2.Action, l2.Link, l2.Note = m.T("mail.locked_out.action"), link, m.T("mail.locked_out.note")

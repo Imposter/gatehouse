@@ -116,9 +116,11 @@ type Server struct {
 	sms        sms.Provider
 	mailWorker mailWorker
 	notices    onceEvery
-	shared     *shared // Redis, when configured (one client for every realm)
-	box        *secretBox
-	webauthn   *webauthn.WebAuthn
+	// texting is the text-message notices being sent in the background (Close waits).
+	texting  sync.WaitGroup
+	shared   *shared // Redis, when configured (one client for every realm)
+	box      *secretBox
+	webauthn *webauthn.WebAuthn
 	// Back-channel notifications (logout tokens, CIBA pings): their HTTP clients, and the
 	// worker's wake-up.
 	bcConfigured, bcOther *http.Client
@@ -322,6 +324,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 
 // Close releases the connections the server holds besides the store's (Redis).
 func (s *Server) Close() error {
+	s.texting.Wait()
 	if s.shared != nil {
 		return s.shared.close()
 	}
