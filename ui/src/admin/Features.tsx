@@ -5,7 +5,7 @@ import { useConsole, usePage } from "./context";
 import { ActionError, Badge, Button, Dialog, Icon, PageHeader, Panel, Pending, useAsyncAction, useLoad, useToast, type Tone } from "./components";
 import { featureChange } from "./featureYaml";
 import { diffLineKind, settingOrigin, type SettingOrigin } from "./opsMath";
-import { link } from "./route";
+import { link, linkWith } from "./route";
 import { CodeBlock } from "./pages/opsParts";
 import { errorCode } from "../ui";
 import { Switch } from "@/components/ui/switch";
@@ -18,22 +18,6 @@ const originTone: Record<SettingOrigin, Tone> = { realm: "primary", inherited: "
 
 /** The settings with pages of their own: a feature read from them links there. */
 const ownPage = ["clients", "resources", "roles"];
-
-/** Opens the settings page at a setting's row (once it has rendered). */
-function openSetting(key: string) {
-  if (ownPage.includes(key)) {
-    location.hash = link(key);
-    return;
-  }
-  location.hash = link("settings");
-  let tries = 0;
-  const look = () => {
-    const row = document.getElementById(`setting-${key}`);
-    if (row) row.scrollIntoView({ block: "start" });
-    else if (++tries < 40) setTimeout(look, 75);
-  };
-  setTimeout(look, 0);
-}
 
 /** A pending change: the feature, the value its field gets, and the change to the file. */
 interface PendingChange {
@@ -174,11 +158,7 @@ function FeatureCard({
         ))}
         <span className="min-w-0 flex-1" />
         <a
-          href={ownPage.includes(f.key) ? link(f.key) : link("settings")}
-          onClick={(e) => {
-            e.preventDefault();
-            openSetting(f.key);
-          }}
+          href={ownPage.includes(f.key) ? link(f.key) : linkWith({ setting: f.key }, "settings")}
           className="font-mono text-xs text-primary hover:underline"
           title={t("admin.features.open_setting")}
         >

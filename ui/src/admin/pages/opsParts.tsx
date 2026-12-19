@@ -109,11 +109,12 @@ export function BlockLabel({ children }: { children: ReactNode }) {
   return <h3 className="m-0 text-xs font-semibold tracking-wider text-muted-foreground uppercase">{children}</h3>;
 }
 
-/** A block of machine text (a JSON body, YAML), scrolling rather than overflowing. */
+/** A block of machine text (a JSON body, YAML), left to right in any locale, scrolling rather than overflowing. */
 export function CodeBlock({ children, label, className }: { children: ReactNode; label?: string; className?: string }) {
   return (
     <pre
       tabIndex={0}
+      dir="ltr"
       aria-label={label}
       className={cn(
         "m-0 max-h-[40rem] w-full overflow-auto rounded-md border border-border-subtle bg-surface-sunken px-3.5 py-3 font-mono text-[0.8125rem] leading-relaxed whitespace-pre text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",

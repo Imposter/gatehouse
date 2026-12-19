@@ -241,7 +241,7 @@ func TestSettingsNotSecrets(t *testing.T) {
 			t.Errorf("%s isn't a secret", k)
 		}
 	}
-	for _, k := range []string{"password_min_length", "local_passwords", "passwords", "client_secret_file"} {
+	for _, k := range []string{"password_min_length", "local_passwords", "passwords", "client_secret_file", "site_key"} {
 		if isSecretKey(k) {
 			t.Errorf("%s is a secret", k)
 		}

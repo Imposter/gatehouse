@@ -578,11 +578,14 @@ func (s *Server) adminRotateSecret(kind string) http.HandlerFunc {
 // secretKey are the settings whose values the settings view never shows.
 var secretKey = regexp.MustCompile(`(?i)(secret|password|token_hash|token_file|private|_key$|^key$)`)
 
+// publicKeys match secretKey but aren't secrets: a captcha's site key is in every login page.
+var publicKeys = map[string]bool{"site_key": true}
+
 func redactNode(n *yaml.Node) {
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
-			if v.Kind == yaml.ScalarNode && v.Value != "" && secretKey.MatchString(k.Value) && !nonTextKeys()[k.Value] {
+			if v.Kind == yaml.ScalarNode && v.Value != "" && secretKey.MatchString(k.Value) && !nonTextKeys()[k.Value] && !publicKeys[k.Value] {
 				v.Value, v.Tag, v.Style = "[redacted]", "!!str", 0
 				continue
 			}
