@@ -34,36 +34,44 @@ var CaptchaFlows = []string{CaptchaSignup, CaptchaPasswordLogin, CaptchaPassword
 // Gatehouse with the provider (the secret key never reaches the browser), and fails closed:
 // when the provider can't be reached, the request is refused.
 type Captcha struct {
-	// Provider: turnstile, recaptcha_v2 or recaptcha_v3.
-	Provider string `yaml:"provider"`
-	// SiteKey is public: the browser renders the widget with it.
+	// Captcha provider: `turnstile` (Cloudflare), `recaptcha_v2` or `recaptcha_v3` (Google).
+	// Empty turns captchas off.
+	Provider string `yaml:"provider" docs:"configuration.md#captcha"`
+	// Site key: The provider's public key, which the browser renders the widget with.
 	SiteKey string `yaml:"site_key"`
-	// SecretKey (or SecretFile, a file holding it) is for verifying answers.
-	SecretKey  string `yaml:"secret_key"`
-	SecretFile string `yaml:"secret_file"`
-	// On lists the flows to guard: signup, password_login, password_forgot, device_code,
-	// email_code.
-	// Default: all of them.
+	// Secret key: The provider's secret key, which Gatehouse verifies answers with. It is
+	// never sent to the browser. Set it or secret_file.
+	SecretKey string `yaml:"secret_key" file:"secret_file"`
+	// Secret key file: A file holding the provider's secret key, instead of secret_key.
+	SecretFile string `yaml:"secret_file" example:"/run/secrets/captcha"`
+	// Guarded flows: The flows that ask for a captcha: signup, password_login,
+	// password_forgot, device_code and email_code. Empty means all of them.
 	On []string `yaml:"on"`
-	// Mode: always (every request of a guarded flow needs a captcha; the default) or
-	// after_failures (only once a network or an email address has had Failures failures
-	// within FailureWindow: wrong passwords and device codes, and for sign-up and reset
-	// requests every request counts).
-	Mode          string   `yaml:"mode"`
-	Failures      int      `yaml:"failures"`       // default 3
-	FailureWindow Duration `yaml:"failure_window"` // default 1h
-	// MinScore is the lowest reCAPTCHA v3 score accepted (0.0 bot to 1.0 human). Default 0.5.
-	MinScore float64 `yaml:"min_score"`
-	// Invisible renders reCAPTCHA v2 as the invisible widget instead of the checkbox.
+	// Captcha mode: `always` asks on every request of a guarded flow; `after_failures` only
+	// once a network or an email address has had too many failures.
+	//
+	// Failures are wrong passwords and device codes; for sign-up and reset requests every
+	// request counts.
+	Mode string `yaml:"mode" default:"always"`
+	// Failures before a captcha: With after_failures, how many failures within the failure
+	// window bring up the captcha.
+	Failures int `yaml:"failures" default:"3" min:"1" unit:"failures"`
+	// Failure window: With after_failures, how long failures are counted for.
+	FailureWindow Duration `yaml:"failure_window" default:"1h" min:"1m" max:"24h"`
+	// Minimum score: The lowest reCAPTCHA v3 score accepted, from 0.0 (a bot) to 1.0 (a
+	// person). Only for recaptcha_v3.
+	MinScore float64 `yaml:"min_score" default:"0.5" min:"0" max:"1"`
+	// Invisible widget: Shows reCAPTCHA v2 as the invisible widget instead of the checkbox.
+	// Only for recaptcha_v2.
 	Invisible bool `yaml:"invisible"`
-	// RecaptchaNet loads and verifies reCAPTCHA through www.recaptcha.net instead of
-	// www.google.com (for networks where google.com is blocked).
-	RecaptchaNet bool `yaml:"recaptcha_net"`
-	// Hostnames the provider must report the captcha was solved on. Default: the issuer's
-	// host.
-	Hostnames []string `yaml:"hostnames"`
-	// Timeout for the verification call. Default 5s.
-	Timeout Duration `yaml:"timeout"`
+	// Use recaptcha.net: Loads and verifies reCAPTCHA through www.recaptcha.net instead of
+	// www.google.com, for networks where google.com is blocked.
+	RecaptchaNet bool `yaml:"recaptcha_net" advanced:"true"`
+	// Allowed hostnames: The hosts the provider must report the captcha was solved on.
+	// Empty means the issuer's host.
+	Hostnames []string `yaml:"hostnames" advanced:"true"`
+	// Verification timeout: How long the call that verifies an answer may take.
+	Timeout Duration `yaml:"timeout" default:"5s" max:"30s" advanced:"true"`
 }
 
 // Enabled says whether captchas are configured.

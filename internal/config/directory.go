@@ -24,99 +24,136 @@ import (
 // sign-in. The directory owns the password: Gatehouse never stores, checks the strength of,
 // resets or changes it.
 type LDAP struct {
-	ID   string `yaml:"id"`
-	Name string `yaml:"name"`
-	// Preset fills in the attributes and filters of a kind of directory: active_directory,
-	// openldap or freeipa (389 Directory Server). Any of them can be overridden.
-	Preset string `yaml:"preset"`
-	// URL is ldaps://host[:port] (TLS from the start) or ldap://host[:port], which is
-	// upgraded with StartTLS. Plain ldap:// without StartTLS is refused unless Insecure is
-	// set and the host is the loopback interface.
-	URL      string `yaml:"url"`
-	Insecure bool   `yaml:"insecure"`
-	// CAFile verifies the server's certificate (PEM) instead of the system roots.
-	CAFile string `yaml:"ca_file"`
-	// ServerName is the name the certificate must have. Default: the URL's host.
-	ServerName string `yaml:"server_name"`
-	// BindDN and BindPassword (or BindPasswordFile) are the service account the entries
-	// are found with. Neither: an anonymous search.
-	BindDN           string         `yaml:"bind_dn"`
-	BindPassword     string         `yaml:"bind_password"`
-	BindPasswordFile string         `yaml:"bind_password_file"`
-	Users            LDAPUserSearch `yaml:"users"`
-	Attributes       LDAPAttributes `yaml:"attributes"`
-	Groups           LDAPGroups     `yaml:"groups"`
-	// TrustEmail counts the mail attribute as a verified address. Only for a directory
+	// Directory ID: Names the directory in metrics, sessions and linked identities:
+	// lowercase letters, digits, - and _. Unique among directories and upstreams; local,
+	// passkey, email and scim are reserved.
+	ID string `yaml:"id" example:"corp" docs:"directory.md#ldap-and-active-directory"`
+	// Name: The directory's name as people see it, such as on the account page. Empty means
+	// the ID.
+	Name string `yaml:"name" example:"Corp directory"`
+	// Preset: Fills in the user filter, username attributes, ID, email, name and group
+	// attributes of a kind of directory: active_directory, openldap or freeipa (389 Directory
+	// Server). Anything set alongside wins.
+	Preset string `yaml:"preset" example:"active_directory" docs:"directory.md#ldap-and-active-directory"`
+	// Server URL: The directory server: ldaps://host[:port] (TLS from the start, port 636)
+	// or ldap://host[:port] (port 389, upgraded with StartTLS).
+	URL string `yaml:"url" example:"ldaps://dc1.corp.example.com"`
+	// Insecure connection: Allows plain ldap:// without StartTLS, only to a loopback address
+	// (a directory on the same host, or tests).
+	Insecure bool `yaml:"insecure" advanced:"true"`
+	// CA file: The certificate authorities (PEM) that verify the server's certificate.
+	// Empty means the system's roots.
+	CAFile string `yaml:"ca_file" example:"/etc/gatehouse/corp-ca.pem"`
+	// TLS server name: The name the server's certificate must have, when the URL's host is
+	// an address or another name. Empty means the URL's host.
+	ServerName string `yaml:"server_name" example:"dc1.corp.example.com" advanced:"true"`
+	// Bind DN: The DN of the service account users are looked up with, which needs to read
+	// user and group entries. Empty means an anonymous search.
+	BindDN string `yaml:"bind_dn" example:"CN=gatehouse,OU=Service Accounts,DC=corp,DC=example,DC=com"`
+	// Bind password: The service account's password. Set it or a bind password file, not
+	// both; needs the bind DN.
+	BindPassword string `yaml:"bind_password" file:"bind_password_file"`
+	// Bind password file: A file holding the service account's password. Set it or the bind
+	// password, not both.
+	BindPasswordFile string `yaml:"bind_password_file" example:"/etc/gatehouse/secrets/ldap-bind"`
+	// User search: Where user entries are and how a typed username finds one.
+	Users LDAPUserSearch `yaml:"users" docs:"directory.md#signing-in"`
+	// Attributes: Which entry attributes give the user's stable ID, email, name and custom
+	// attributes.
+	Attributes LDAPAttributes `yaml:"attributes"`
+	// Groups: How a user's directory groups are found and which Gatehouse groups they map
+	// to.
+	Groups LDAPGroups `yaml:"groups"`
+	// Trust emails: Counts the mail attribute as a verified address. Only for a directory
 	// whose addresses its administrators set: users who can write their own mail attribute
-	// could claim any address here.
+	// could claim any address.
 	TrustEmail bool `yaml:"trust_email"`
-	// PoolSize is how many service-account connections are kept open. Default 4.
-	PoolSize int `yaml:"pool_size"`
-	// Timeout bounds connecting and each operation. Default 5s.
-	Timeout Duration `yaml:"timeout"`
-	Sync    LDAPSync `yaml:"sync"`
+	// Connection pool size: How many service-account connections are kept open for
+	// searches.
+	PoolSize int `yaml:"pool_size" default:"4" min:"1" max:"64" unit:"connections" advanced:"true"`
+	// Timeout: How long connecting, and each operation on the directory, may take.
+	Timeout Duration `yaml:"timeout" default:"5s" min:"1s" max:"1m" advanced:"true"`
+	// Sync: The periodic sync that updates and disables accounts from the directory.
+	Sync LDAPSync `yaml:"sync" docs:"directory.md#sync"`
 
 	tls *tls.Config
 }
 
 // LDAPUserSearch says where the entries are and how a typed username finds one.
 type LDAPUserSearch struct {
-	BaseDN string `yaml:"base_dn"`
-	// Scope: sub (default: the base and everything under it) or one (its children).
-	Scope string `yaml:"scope"`
-	// Filter selects the entries that are users, e.g. (objectClass=person). The typed
-	// username is matched against UsernameAttributes, escaped (RFC 4515), and ANDed with it.
-	Filter string `yaml:"filter"`
-	// UsernameAttributes are what a user may type: uid, sAMAccountName,
-	// userPrincipalName, mail... Any of them may match.
+	// Base DN: The DN under which user entries are searched. Required.
+	BaseDN string `yaml:"base_dn" example:"OU=People,DC=corp,DC=example,DC=com"`
+	// Search scope: How deep the search goes: sub (the base DN and everything under it) or
+	// one (only its direct children).
+	Scope string `yaml:"scope" default:"sub" advanced:"true"`
+	// User filter: An LDAP filter selecting the entries that are users, ANDed with the typed
+	// username's match. Empty means the preset's, or else (objectClass=person).
+	Filter string `yaml:"filter" example:"(objectClass=inetOrgPerson)"`
+	// Username attributes: The attributes a typed username is matched against (any of them
+	// may match), such as uid, sAMAccountName or userPrincipalName. Empty means the preset's,
+	// or else uid.
 	UsernameAttributes []string `yaml:"username_attributes"`
 }
 
 // LDAPAttributes maps entry attributes to the Gatehouse profile.
 type LDAPAttributes struct {
-	// ID is the entry's stable, never reassigned identifier: entryUUID, objectGUID,
-	// ipaUniqueID or nsUniqueId. Never the DN or the email, which change (and can be
-	// reused for someone else).
-	ID    string `yaml:"id"`
-	Email string `yaml:"email"`
-	Name  string `yaml:"name"`
-	// Custom sets Gatehouse attributes (attributes:) from entry attributes: Gatehouse
-	// attribute name -> LDAP attribute (names are the operator's, so it is a map). A
-	// string_list gets every value; the other types the first.
-	Custom map[string]string `yaml:"custom"`
+	// ID attribute: The entry's stable, never reassigned identifier, which links it to the
+	// Gatehouse account: entryUUID, objectGUID, ipaUniqueID or nsUniqueId. Required unless a
+	// preset sets it; never the DN or the email.
+	//
+	// DNs, emails and usernames change and can be reused for someone else, so they are
+	// refused.
+	ID string `yaml:"id" example:"entryUUID"`
+	// Email attribute: The attribute holding the user's email address.
+	Email string `yaml:"email" default:"mail"`
+	// Name attribute: The attribute holding the user's display name. Empty means the
+	// preset's, or else cn.
+	Name string `yaml:"name" example:"displayName"`
+	// Custom attributes: Sets Gatehouse custom attributes (attributes:) from entry
+	// attributes, as Gatehouse attribute name to LDAP attribute. A string_list gets every
+	// value, other types the first.
+	Custom map[string]string `yaml:"custom" needs:"attributes" docs:"configuration.md#custom-user-attributes"`
 }
 
 // LDAPGroups maps directory groups to Gatehouse groups (database groups, created when
 // missing). Membership of a mapped group follows the directory at every sign-in and sync;
 // the groups that aren't mapped are left alone.
 type LDAPGroups struct {
-	// MemberOf is the user attribute that lists the DNs of their groups (memberOf on
-	// Active Directory, FreeIPA and OpenLDAP with the memberof overlay).
-	MemberOf string `yaml:"member_of"`
-	// Or a group search: groups under BaseDN matching Filter whose MemberAttribute holds
-	// the user's DN (member, uniqueMember) or, with MemberUID, the value of that user
-	// attribute (memberUid holding uid).
-	BaseDN          string `yaml:"base_dn"`
-	Filter          string `yaml:"filter"`
-	MemberAttribute string `yaml:"member_attribute"`
-	MemberUID       string `yaml:"member_uid"`
-	// Map is directory group DN -> Gatehouse group name (DNs are the operator's, so it is
-	// a map). DNs are compared case-insensitively.
-	Map map[string]string `yaml:"map"`
+	// Member-of attribute: The user attribute that lists the DNs of their groups (memberOf on
+	// Active Directory, FreeIPA and OpenLDAP with the memberof overlay). Set this or a group
+	// search base DN, not both.
+	MemberOf string `yaml:"member_of" example:"memberOf"`
+	// Group search base DN: Finds groups with a search under this DN instead of a member-of
+	// attribute. Empty means no group search.
+	BaseDN string `yaml:"base_dn" example:"OU=Groups,DC=corp,DC=example,DC=com"`
+	// Group filter: An LDAP filter selecting the entries that are groups in the group
+	// search. Only with a group search base DN.
+	Filter string `yaml:"filter" default:"(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup)(objectClass=group))" advanced:"true"`
+	// Member attribute: The group attribute that lists its members, such as member or
+	// uniqueMember. Only with a group search base DN.
+	MemberAttribute string `yaml:"member_attribute" default:"member" advanced:"true"`
+	// Member UID attribute: A user attribute whose value the member attribute holds instead
+	// of the user's DN (uid, for memberUid groups). Only with a group search; empty means
+	// the DN.
+	MemberUID string `yaml:"member_uid" example:"uid" advanced:"true"`
+	// Group map: Directory group DN to Gatehouse group name. DNs are compared
+	// case-insensitively; the groups are database groups, created when missing, never
+	// configured groups.
+	Map map[string]string `yaml:"map" docs:"configuration.md#groups"`
 
 	mapped map[string]string // normalized DN -> group
 }
 
 // LDAPSync is the periodic sync. Off unless Interval is set.
 type LDAPSync struct {
-	// Interval between syncs (at least 5m). One instance runs each sync.
-	Interval Duration `yaml:"interval"`
-	// DisableMissing disables Gatehouse users whose entry is gone (or no longer matches
-	// the user filter). Default true. Users whose entry is disabled in the directory
-	// (Active Directory's userAccountControl, nsAccountLock) are always disabled.
-	DisableMissing *bool `yaml:"disable_missing"`
-	// PageSize is the size of each page of the sync's search. Default 500.
-	PageSize int `yaml:"page_size"`
+	// Sync interval: How often the whole directory is searched to update and disable
+	// accounts; one instance runs each sync. Empty or 0 turns the sync off.
+	Interval Duration `yaml:"interval" min:"5m" docs:"directory.md#sync"`
+	// Disable missing users: Disables Gatehouse accounts whose entry is gone or no longer
+	// matches the user filter. Accounts disabled in the directory are always disabled.
+	DisableMissing *bool `yaml:"disable_missing" default:"true"`
+	// Sync page size: How many entries each page of the sync's search returns.
+	PageSize int `yaml:"page_size" default:"500" min:"1" max:"5000" unit:"entries" advanced:"true"`
 }
 
 // Presets of the directories most deployments have.
@@ -419,34 +456,42 @@ func IsLDAPAttribute(s string) bool {
 // provider (Entra ID, Okta, ...) to create, update, disable and delete users and groups.
 // Off unless a client is configured.
 type SCIM struct {
-	Clients []*SCIMClient `yaml:"clients"`
-	// Delete is what DELETE /Users/{id} does: disable (the default: the account stays,
-	// disabled, and can come back) or delete.
-	Delete string `yaml:"delete"`
-	// TrustEmail counts the addresses the provider sends as verified (the provider has
-	// checked them).
+	// Provisioning clients: Each identity provider that provisions users, with its bearer
+	// token. Empty turns the SCIM service off.
+	Clients []*SCIMClient `yaml:"clients" docs:"directory.md#scim-20-provisioning"`
+	// On delete: What DELETE /Users/{id} does: disable (the account stays, disabled, and can
+	// come back) or delete (the account is deleted).
+	Delete string `yaml:"delete" default:"disable"`
+	// Trust emails: Counts the email addresses the provider sends as verified. Only for a
+	// provider that sends addresses it has checked.
 	TrustEmail bool `yaml:"trust_email"`
-	// LinkUpstream is an upstream (upstreams:) whose sign-ins land on the provisioned
-	// accounts: a user's externalId is their subject (sub) at that upstream.
-	LinkUpstream string `yaml:"link_upstream"`
-	// Attributes sets Gatehouse attributes from SCIM attributes: Gatehouse attribute name ->
-	// SCIM attribute ("title", or a schema URN and attribute: "urn:ietf:params:scim:schemas:
-	// extension:enterprise:2.0:User:department"). Names are the operator's, so it is a map.
-	Attributes map[string]string `yaml:"attributes"`
-	// MaxResults is the most resources one page lists. Default 200.
-	MaxResults int `yaml:"max_results"`
-	// LocalPasswords lets provisioned accounts have a Gatehouse password (set through a
-	// reset link or the account page) and sign in with it. Default false: the provider
-	// decides how they sign in, and a local password would get around its policy.
-	LocalPasswords bool `yaml:"local_passwords"`
+	// Linked upstream: An upstream, by ID, whose sign-ins land on the provisioned accounts: a
+	// user's externalId is their subject there. Empty means provisioned users sign in some
+	// other way.
+	LinkUpstream string `yaml:"link_upstream" example:"entra-oidc" needs:"upstreams" docs:"directory.md#how-provisioned-users-sign-in"`
+	// Attribute map: Sets Gatehouse custom attributes from SCIM attributes, as Gatehouse
+	// attribute name to SCIM attribute (title, or an enterprise extension attribute written
+	// with its URN).
+	Attributes map[string]string `yaml:"attributes" needs:"attributes" docs:"configuration.md#custom-user-attributes"`
+	// Page size limit: The most resources one page of a SCIM list returns.
+	MaxResults int `yaml:"max_results" default:"200" min:"1" max:"1000" unit:"resources" advanced:"true"`
+	// Local passwords: Lets provisioned accounts have a Gatehouse password and sign in with
+	// it. Off, the provider decides how they sign in, and a local password can't get around
+	// its policy.
+	LocalPasswords bool `yaml:"local_passwords" docs:"directory.md#how-provisioned-users-sign-in"`
 }
 
 // SCIMClient is a provisioning client: an identity provider with its bearer token.
 type SCIMClient struct {
-	ID string `yaml:"id"`
-	// TokenHash ("sha256:<hex>", from `gatehouse secret`) or TokenFile (the token itself).
-	TokenHash string `yaml:"token_hash"`
-	TokenFile string `yaml:"token_file"`
+	// Client ID: Names the provisioning client in audit events and metrics: lowercase
+	// letters, digits, - and _.
+	ID string `yaml:"id" example:"entra"`
+	// Token hash: The hash of the client's bearer token (sha256:<hex>, from `gatehouse
+	// secret`). Set this or a token file, not both.
+	TokenHash string `yaml:"token_hash" file:"token_file"`
+	// Token file: A file holding the client's bearer token itself. Set this or a token hash,
+	// not both.
+	TokenFile string `yaml:"token_file" example:"/etc/gatehouse/secrets/scim-entra"`
 
 	digest []byte
 }

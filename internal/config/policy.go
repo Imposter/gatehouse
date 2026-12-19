@@ -9,21 +9,27 @@ import (
 
 // MFA is the realm's second-factor policy (mfa).
 type MFA struct {
-	// RequiredFor lists the users who must have a second factor (an authenticator app, a
-	// passkey, or a phone number when sms is a second factor). One without is asked to set
-	// one up after signing in, before returning to the app. Default: nobody.
-	RequiredFor *Access `yaml:"required_for"`
+	// Second factor required for: An access rule naming the users who must have a second
+	// factor; one without is asked to set one up after signing in. Empty means nobody.
+	//
+	// A second factor is an authenticator app, a passkey, or a phone number when sms is a
+	// second factor.
+	RequiredFor *Access `yaml:"required_for" docs:"configuration.md#mfa-policy-and-terms"`
 }
 
 // Terms are the realm's terms of service (terms). With required, everyone accepts the
 // current version once, at their next sign-in, before returning to the app; a new version
 // asks again. Acceptance is kept per user (version and time) and audited.
 type Terms struct {
-	// Version names the current terms ("2026-01"); changing it asks everyone again.
-	Version string `yaml:"version"`
-	// URL is where the terms are; the page links to it.
-	URL      string `yaml:"url"`
-	Required bool   `yaml:"required"`
+	// Terms version: The name of the current terms; changing it asks everyone to accept
+	// again. Letters, digits and . _ - (up to 64). Needed when any terms setting is set.
+	Version string `yaml:"version" example:"2026-01" docs:"configuration.md#mfa-policy-and-terms"`
+	// Terms URL: Where the terms are published; the acceptance page links to it. An http(s)
+	// URL, needed when any terms setting is set.
+	URL string `yaml:"url" example:"https://example.com/terms"`
+	// Require acceptance: Asks everyone to accept the current version once, at their next
+	// sign-in, before returning to the app.
+	Required bool `yaml:"required"`
 }
 
 // Required actions: what a user may be asked to do after signing in, before returning to

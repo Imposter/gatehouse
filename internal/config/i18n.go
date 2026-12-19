@@ -12,14 +12,15 @@ import (
 // the app's ui_locales, then the user's saved choice, then the language picker's cookie,
 // then the browser's Accept-Language, then DefaultLocale.
 type I18n struct {
-	// DefaultLocale is used when nothing else matches. Default en.
-	DefaultLocale string `yaml:"default_locale"`
-	// Locales lists the languages offered (BCP 47 tags of shipped catalogs: en, de, es, fr,
-	// pt-BR, ja, zh-Hans, ar, ...). Default: every shipped catalog.
-	Locales []string `yaml:"locales"`
-	// Picker shows a language picker on the sign-in pages when more than one language is
-	// offered. Default true.
-	Picker *bool `yaml:"picker"`
+	// Default language: The language used when nothing else picks one. Must be one of the
+	// offered languages.
+	DefaultLocale string `yaml:"default_locale" default:"en" docs:"configuration.md#localization"`
+	// Languages: The languages offered, as BCP 47 tags of shipped catalogs: en, de, es, fr,
+	// pt-BR, ja, zh-Hans, ar. Empty means every shipped language.
+	Locales []string `yaml:"locales" docs:"localization.md#configuration"`
+	// Language picker: Shows a language picker on the sign-in pages when more than one
+	// language is offered.
+	Picker *bool `yaml:"picker" default:"true"`
 }
 
 // Offered lists the enabled locales, the default first. Without a finished configuration

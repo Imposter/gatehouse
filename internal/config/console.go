@@ -12,28 +12,36 @@ import (
 // and second factors, sessions, grants, group membership, webhook redelivery); Viewer
 // only reads. The console is on when any rule is set.
 type Console struct {
-	Access    *Access `yaml:"access"` // the admin level
+	// Console admins: An access rule naming who gets the admin console at the admin level:
+	// everything the admin API does. Any rule turns the console on.
+	Access *Access `yaml:"access" docs:"admin.md#admin-console"`
+	// Console operators: An access rule naming who gets the console at the operator level:
+	// support work such as disabling, unlocking, reset links, second factors and sessions.
 	Operators *Access `yaml:"operators"`
-	Viewers   *Access `yaml:"viewers"`
-	// RequireMFA admits only sessions signed in with a second factor or a passkey (amr
-	// mfa). Default true.
-	RequireMFA *bool `yaml:"require_mfa"`
-	// ReauthWindow: the console's sensitive changes need a sign-in this recent. Default
-	// account.reauth_window.
-	ReauthWindow Duration `yaml:"reauth_window"`
-	// Impersonation lets support staff sign in as a user for a while. Off unless set.
-	Impersonation *Impersonation `yaml:"impersonation"`
+	// Console viewers: An access rule naming who gets the console read-only.
+	Viewers *Access `yaml:"viewers"`
+	// Require a second factor: Admits only console sessions signed in with a second factor
+	// or a passkey.
+	RequireMFA *bool `yaml:"require_mfa" default:"true"`
+	// Reauthentication window: How recent a sign-in the console's sensitive changes need.
+	// Empty or 0 uses account.reauth_window.
+	ReauthWindow Duration `yaml:"reauth_window" advanced:"true"`
+	// Impersonation: Lets support staff sign in as a user for a while, from the console.
+	// Off unless set; it needs a console rule.
+	Impersonation *Impersonation `yaml:"impersonation" docs:"admin.md#impersonation"`
 }
 
 // Impersonation is signing in as another user from the console, for support.
 type Impersonation struct {
-	// Access is who may impersonate (console users only, of any level).
+	// Who may impersonate: An access rule naming the console users, of any level, who may
+	// sign in as a user. Required; it can't be every user.
 	Access *Access `yaml:"access"`
-	// TTL is how long an impersonation lasts. Default 15m, between 1m and 1h.
-	TTL Duration `yaml:"ttl"`
-	// NotifyUser emails the user when someone starts impersonating them. Default true.
-	NotifyUser *bool `yaml:"notify_user"`
-	// AllowAdmins allows impersonating users who are console users themselves.
+	// Impersonation length: How long one impersonation lasts.
+	TTL Duration `yaml:"ttl" default:"15m" min:"1m" max:"1h"`
+	// Email the user: Emails the user when someone starts impersonating them.
+	NotifyUser *bool `yaml:"notify_user" default:"true"`
+	// Impersonate console users: Allows impersonating users who have console access
+	// themselves.
 	AllowAdmins bool `yaml:"allow_admins"`
 }
 
