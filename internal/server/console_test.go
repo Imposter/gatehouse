@@ -120,6 +120,7 @@ func TestConsoleAuthorizationMatrix(t *testing.T) {
 		"settings":      {"GET", "/settings", nil},
 		"features":      {"GET", "/features", nil},
 		"stats":         {"GET", "/stats", nil},
+		"instances":     {"GET", "/instances", nil},
 		"disable":       {"POST", "/users/" + target + "/disable", nil},
 		"reset mfa":     {"POST", "/users/" + target + "/reset-mfa", nil},
 		"create client": {"POST", "/clients", client},
@@ -127,7 +128,8 @@ func TestConsoleAuthorizationMatrix(t *testing.T) {
 	}
 	allowed := map[string][]string{ // who may: v(iewer), o(perator), a(dmin)
 		"list users": {"v", "o", "a"}, "audit": {"v", "o", "a"}, "settings": {"v", "o", "a"}, "features": {"v", "o", "a"}, "stats": {"v", "o", "a"},
-		"disable": {"o", "a"}, "reset mfa": {"o", "a"}, "create client": {"a"}, "create group": {"a"},
+		"instances": {"v", "o", "a"},
+		"disable":   {"o", "a"}, "reset mfa": {"o", "a"}, "create client": {"a"}, "create group": {"a"},
 	}
 	who := map[string]*consoleBrowser{"v": viewer, "o": operator, "a": admin}
 	for _, level := range []string{"v", "o", "a"} {

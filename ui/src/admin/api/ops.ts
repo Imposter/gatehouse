@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { request } from "../../api";
-import type { AuditEvent, Dashboard, RealmLink, User, Webhook, WebhookDelivery } from "../adminApi";
+import type { AuditEvent, Dashboard, Instance, InstanceSummary, RealmLink, User, Webhook, WebhookDelivery } from "../adminApi";
 import { useConsole } from "../context";
 import { base, query as q } from "../paths";
 import type { SettingsSchema } from "../settingsForm";
@@ -17,6 +17,11 @@ export interface OpsStats extends Dashboard {
   /** The users who signed in. */
   active_users_24h: number;
   failed_logins_24h: number;
+}
+
+/** GET /instances: the instances seen in the last 2 minutes, first started first. */
+export interface OpsInstances extends InstanceSummary {
+  instances: Instance[];
 }
 
 /** What one directory sync did. */
@@ -208,6 +213,7 @@ export function opsApi(csrf: string) {
   const call = <T>(method: string, path: string, body?: unknown) => request<T>(method, path, csrf, body);
   return {
     stats: () => call<OpsStats>("GET", `${base}/stats`),
+    instances: () => call<OpsInstances>("GET", `${base}/instances`),
     /** How many users a status filter matches (locked, disabled, ...), from the users list's total. */
     userCount: async (status: string) => (await call<{ total: number }>("GET", `${base}/users${q({ status, limit: 1 })}`)).total,
     /** One user by ID, for showing a name instead of the ID (undefined when there's none). */

@@ -60,6 +60,8 @@ export interface Attention {
   detail?: ReactNode;
   /** The raw error behind it, if any: small, mono and wrapped under the sentence. */
   raw?: string;
+  /** More under the sentence, on lines of its own (a list of what is affected). */
+  more?: ReactNode;
   href?: string;
   action?: string;
 }
@@ -77,6 +79,7 @@ export function AttentionList({ label, items }: { label: string; items: Attentio
             <strong className="font-semibold text-foreground">{x.title}</strong>
             {x.detail && <span className="text-muted-foreground">{x.detail}</span>}
             {x.raw && <span className="basis-full font-mono text-xs break-words whitespace-pre-wrap text-muted-foreground">{x.raw}</span>}
+            {x.more && <div className="basis-full text-muted-foreground">{x.more}</div>}
           </div>
           {x.href && x.action && (
             <a href={x.href} className="shrink-0 font-semibold whitespace-nowrap no-underline hover:underline">

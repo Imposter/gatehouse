@@ -244,6 +244,8 @@ suffixes, with the same attributes (dots for underscores).
 | `gatehouse_outbox_oldest_age_seconds` | `realm`, `queue` | The oldest waiting message's age: alert on it. |
 | `gatehouse_database_up` | | 1 if the database answered at this collection and its schema is current. |
 | `gatehouse_redis_up` | | 1 if Redis answered (only with `redis`). |
+| `gatehouse_instances_live` | | Instances sharing the database seen in the last two minutes (from their heartbeats; every instance reports the same count). |
+| `gatehouse_instances_config_hashes` | | Distinct config files the live instances run: alert when it stays above 1 (instances run different configurations; see the console's dashboard). |
 | `db_client_connection_count` | `db_client_connection_state` (`idle`, `used`) | The database connection pool, as the semantic conventions name it; also `db_client_connection_max`, `db_client_connection_wait_count_total` and `db_client_connection_wait_time_seconds_total`. |
 | `gatehouse_build_info` | `version` | Build information. |
 | `go_*` | | The Go runtime (`go_memory_used_bytes`, `go_goroutine_count`, ...), from OpenTelemetry's runtime instrumentation. |

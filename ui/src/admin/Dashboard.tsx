@@ -1,8 +1,10 @@
+import type { ReactNode } from "react";
 import { useUI } from "../App";
-import { useOps, type Directory, type OpsStats } from "./api/ops";
+import { useOps, type Directory, type OpsInstances, type OpsStats } from "./api/ops";
 import { useConsole, usePage } from "./context";
 import { Badge, ButtonLink, DataTable, EventBadge, Muted, PageHeader, Panel, Pending, useFormat, useLoad, WhenCell, type Column } from "./components";
-import type { AuditEvent } from "./adminApi";
+import type { AuditEvent, Instance, InstanceGroup } from "./adminApi";
+import { hostList, shortHash } from "./format";
 import { link, linkWith } from "./route";
 import { AttentionList, PanelLink, StatTile, StatTiles, UserLink, useDuration, useUserNames, type Attention } from "./pages/opsParts";
 
@@ -14,23 +16,26 @@ interface DashData {
   /** Locked accounts, when the users list could say. */
   locked?: number;
   directories: Directory[];
+  /** The instances sharing the database, when the list could be read. */
+  instances?: OpsInstances;
 }
 
 /** The dashboard: what needs attention, counts, the last 24 hours, queues, applications and recent activity. */
 export function Dashboard() {
-  const { t } = useUI();
+  const { t, locale } = useUI();
   const f = useFormat();
   const duration = useDuration();
   const { session, can } = useConsole();
   const ops = useOps();
   usePage({ title: t("admin.nav.dashboard") });
   const { data, err, reload } = useLoad<DashData>(async () => {
-    const [stats, locked, directories] = await Promise.all([
+    const [stats, locked, directories, instances] = await Promise.all([
       ops.stats(),
       ops.userCount("locked").catch(() => undefined),
       ops.directories().catch(() => [] as Directory[]),
+      ops.instances().catch(() => undefined),
     ]);
-    return { stats, locked, directories };
+    return { stats, locked, directories, instances };
   });
   const users = useUserNames(data?.stats.recent_audit.map((e) => e.user_id) ?? []);
   const n = f.number;
@@ -116,6 +121,48 @@ export function Dashboard() {
       });
     }
   }
+  // Instances sharing the database that run different config files, or versions: which
+  // runs what, on which hosts.
+  const groups = (list: InstanceGroup[], label: (g: InstanceGroup) => ReactNode) => (
+    <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+      {list.map((g) => (
+        <li key={g.value}>
+          {label(g)} {plural("admin.ops.dash.on_hosts", g.instances, { hosts: hostList(g.hostnames, locale) })}
+          {g.current && (
+            <>
+              {" "}
+              <Badge>{t("admin.ops.dash.this_instance")}</Badge>
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+  const inst = s.instances;
+  if (inst.config_drift) {
+    attention.push({
+      key: "config-drift",
+      tone: "warning",
+      title: plural("admin.ops.dash.config_drift", inst.configs.length),
+      detail: t("admin.ops.dash.config_drift_detail"),
+      more: groups(inst.configs, (g) => (
+            <code className="font-mono text-xs text-foreground" title={g.value}>
+              {shortHash(g.value)}
+            </code>
+          )),
+    });
+  }
+  if (inst.version_drift) {
+    attention.push({
+      key: "version-drift",
+      tone: "warning",
+      title: plural("admin.ops.dash.version_drift", inst.versions.length),
+      detail: t("admin.ops.dash.version_drift_detail"),
+      more: groups(inst.versions, (g) => (
+            <code className="font-mono text-xs text-foreground">{g.value}</code>
+          )),
+    });
+  }
   if (data.locked) {
     attention.push({
       key: "locked",
@@ -155,6 +202,44 @@ export function Dashboard() {
       cell: (o) => (o.pending > 0 && o.oldest_age_seconds >= backlogAge ? <Badge tone="warning">{n(o.pending)}</Badge> : n(o.pending)),
     },
     { key: "oldest", header: t("admin.col.oldest"), numeric: true, cell: (o) => (o.pending ? duration(o.oldest_age_seconds) : null) },
+  ];
+  /** A value other than the one most instances run (the groups come most instances first). */
+  const odd = (list: InstanceGroup[], v: string) => list.length > 1 && list[0].value !== v;
+  const instanceCols: Column<Instance>[] = [
+    {
+      key: "host",
+      header: t("admin.ops.col.host"),
+      width: "l",
+      cell: (i) => (
+        <>
+          {i.hostname || <Muted>—</Muted>}
+          {i.current && (
+            <>
+              {" "}
+              <Badge>{t("admin.ops.dash.this_instance")}</Badge>
+            </>
+          )}
+        </>
+      ),
+    },
+    {
+      key: "version",
+      header: t("admin.ops.col.version"),
+      nowrap: true,
+      cell: (i) => (odd(inst.versions, i.version) ? <Badge tone="warning" mono>{i.version}</Badge> : <Muted mono>{i.version}</Muted>),
+    },
+    {
+      key: "config",
+      header: t("admin.ops.col.config"),
+      nowrap: true,
+      cell: (i) => (
+        <span title={i.config_hash}>
+          {odd(inst.configs, i.config_hash) ? <Badge tone="warning" mono>{shortHash(i.config_hash)}</Badge> : <Muted mono>{shortHash(i.config_hash)}</Muted>}
+        </span>
+      ),
+    },
+    { key: "started", header: t("admin.col.started"), cell: (i) => <WhenCell unix={i.started_at} />, hideOnPhone: true },
+    { key: "seen", header: t("admin.col.last_seen"), cell: (i) => <WhenCell unix={i.seen_at} /> },
   ];
   const auditCols: Column<AuditEvent>[] = [
     {
@@ -207,6 +292,11 @@ export function Dashboard() {
           <DataTable caption={t("admin.ops.dash.applications")} columns={appCols} rows={apps} rowKey={(a) => a.kind} />
         </Panel>
       </div>
+      {data.instances && data.instances.instances.length > 1 && (
+        <Panel flush title={t("admin.ops.dash.instances")} note={t("admin.ops.dash.instances_note")}>
+          <DataTable caption={t("admin.ops.dash.instances")} columns={instanceCols} rows={data.instances.instances} rowKey={(i) => i.id} />
+        </Panel>
+      )}
       <Panel flush title={t("admin.recent_audit")} actions={<PanelLink href={link("audit")}>{t("admin.ops.dash.open_audit")}</PanelLink>}>
         <DataTable caption={t("admin.recent_audit")} columns={auditCols} rows={s.recent_audit} rowKey={(e) => String(e.id)} />
       </Panel>

@@ -814,6 +814,8 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		// (webhooks removed from the config, say).
 		{&webhookDelivery{}, "created_at < ? AND status <> ?", []any{t - int64(WebhookLogKept.Seconds()), WebhookPending}},
 		{&webhookDelivery{}, "expires_at < ? AND claimed_until < ?", []any{t - int64(WebhookLogKept.Seconds()), t}},
+		// Instances that stopped without saying so (killed, or their host gone).
+		{&Instance{}, "seen_at < ?", []any{t - InstanceForgottenAfter}},
 	} {
 		if err := db.Where(d.where, d.args...).Delete(d.model).Error; err != nil {
 			return err

@@ -59,7 +59,9 @@ also rereads the files that secrets come from (`*_file`), which the watcher does
   finish on the old configuration.
 - Without [Redis](#redis), the rate-limit and captcha counters start again from zero after a
   reload, as they do after a restart.
-- With several instances, each one watches its own copy of the file.
+- With several instances, each one watches its own copy of the file. Each records the hash of
+  the file it runs in the database, and the console's dashboard warns when the instances run
+  different files (or versions); see [Instances](admin.md#instances).
 
 ## Issuer, listen, data
 
@@ -103,7 +105,9 @@ database: postgres://gatehouse:${DB_PASSWORD}@db.internal:5432/gatehouse?sslmode
   schema.
 - **Starting several instances.** The first to start creates or upgrades the schema while
   the others wait. Every instance needs the same `issuer`, the same signing keys and the
-  same `secret.key`: create them on one, then copy `data_dir` (or mount one volume).
+  same `secret.key`: create them on one, then copy `data_dir` (or mount one volume). Give
+  them the same config file too: the console's dashboard warns when the live instances run
+  different ones, or different versions ([Instances](admin.md#instances)).
 - **Limits across instances.** Guess counting, lockouts and registration caps are kept in
   the database, so they hold across instances. The request rate limits, the hourly email
   quota and the "at most once" security notices are kept in each instance's memory, so with
