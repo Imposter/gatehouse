@@ -95,16 +95,16 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("interaction")
 	ix, err := s.store.PendingInteraction(r.Context(), id)
 	if err != nil || (ix.Kind != "authorize" && ix.Kind != "device" && ix.Kind != "saml") || ix.UserID == "" {
-		s.errorPage(w, r, "expired")
+		s.refuseSignIn(w, r, "expired", "", "no sign-in in progress with this interaction (expired, finished, or never started)")
 		return
 	}
 	if ix.BrowserHash != store.Hash(s.cookieValue(r, cookieBrowser)) {
-		s.errorPage(w, r, "wrong_browser")
+		s.refuseSignIn(w, r, "wrong_browser", ix.Params.ClientID, "the sign-in was started in another browser")
 		return
 	}
 	sess, user := s.currentSession(r)
 	if sess == nil || sess.IDHash != ix.SessionHash || user.ID != ix.UserID {
-		s.errorPage(w, r, "expired")
+		s.refuseSignIn(w, r, "expired", ix.Params.ClientID, "the session that signed in has ended or changed")
 		return
 	}
 	if ix.Kind == "saml" {
@@ -113,12 +113,12 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 	}
 	cl, err := s.resolveClient(r.Context(), ix.Params.ClientID)
 	if err != nil {
-		s.errorPage(w, r, "invalid_client")
+		s.refuseSignIn(w, r, "invalid_client", ix.Params.ClientID, "after sign-in: "+refusalReason(err))
 		return
 	}
 	if ix.Kind == "device" {
 		if sess.ImpersonatorID != "" { // a device's tokens would not say who signed in
-			s.errorPage(w, r, "impersonating")
+			s.refuseSignIn(w, r, "impersonating", cl.ID, "a device can't be approved while impersonating")
 			return
 		}
 		s.proceedDevice(w, r, id, ix, cl, user, sess)

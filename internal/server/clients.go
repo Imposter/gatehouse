@@ -73,9 +73,30 @@ var defaultGrants = []string{config.GrantAuthCode, config.GrantRefresh}
 
 var errUnknownClient = errors.New("unknown client")
 
+// clientRefused says why a client_id didn't resolve, for the logs and the audit log (never
+// for the page, which only says the app isn't allowed). errors.Is(err, errUnknownClient).
+type clientRefused struct{ reason string }
+
+func (e *clientRefused) Error() string        { return "unknown client: " + e.reason }
+func (e *clientRefused) Is(target error) bool { return target == errUnknownClient }
+
+func refusedClient(reason string) error { return &clientRefused{reason: reason} }
+
+// refusalReason is the reason in err, if it is a clientRefused.
+func refusalReason(err error) string {
+	var cr *clientRefused
+	if errors.As(err, &cr) {
+		return cr.reason
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) {
 	if id == "" {
-		return nil, errUnknownClient
+		return nil, refusedClient("no client_id")
 	}
 	if c := s.cfg().Client(id); c != nil {
 		cl := &client{
@@ -98,11 +119,12 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 		doc, err := s.cimd.Get(ctx, id)
 		if err != nil {
 			s.log.Warn("refused client metadata document", "client_id", truncate(id, 256), "reason", err.Error())
-			return nil, errUnknownClient
+			return nil, refusedClient("client metadata document refused: " + err.Error())
 		}
 		if doc.IDTokenAlg != "" && !s.keys.Enabled(doc.IDTokenAlg) {
-			s.log.Warn("refused client metadata document", "client_id", id, "reason", "id_token_signed_response_alg is not enabled: "+doc.IDTokenAlg)
-			return nil, errUnknownClient
+			reason := "id_token_signed_response_alg is not enabled: " + truncate(doc.IDTokenAlg, 32)
+			s.log.Warn("refused client metadata document", "client_id", truncate(id, 256), "reason", reason)
+			return nil, refusedClient("client metadata document refused: " + reason)
 		}
 		return &client{ID: id, Name: doc.ClientName, Kind: kindCIMD, Host: doc.Host, RedirectURIs: doc.RedirectURIs, Theme: s.cfg().CIMD.Theme, SigningAlg: doc.IDTokenAlg,
 			GrantTypes: defaultGrants, AuthMethods: []string{doc.AuthMethod}, JWKS: doc.JWKS, JWKSURI: doc.JWKSURI, public: doc.AuthMethod == config.AuthNone,
@@ -110,12 +132,15 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 	}
 	if s.cfg().DCR.Enabled {
 		d, err := s.store.DCRClient(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, refusedClient("not a configured client, and no registered client has this ID (unused registrations are removed after a while)")
+		}
 		if err != nil {
-			return nil, errUnknownClient
+			return nil, refusedClient("reading the registered client failed: " + err.Error())
 		}
 		var meta dcrMetadata
 		if err := json.Unmarshal(d.Metadata, &meta); err != nil {
-			return nil, errUnknownClient
+			return nil, refusedClient("the registered client's metadata is unreadable")
 		}
 		if meta.TokenEndpointAuthMethod == "" {
 			meta.TokenEndpointAuthMethod = config.AuthNone
@@ -128,7 +153,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 		var set *jose.JSONWebKeySet
 		if meta.TokenEndpointAuthMethod == config.AuthPrivateKeyJWT {
 			if set, err = keys.ParseClientJWKS(meta.JWKS); err != nil {
-				return nil, errUnknownClient
+				return nil, refusedClient("the registered client's keys are unreadable")
 			}
 		}
 		return &client{
@@ -141,7 +166,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			},
 		}, nil
 	}
-	return nil, errUnknownClient
+	return nil, refusedClient("not a configured client (dynamic registration is off, and only https:// client IDs are metadata documents)")
 }
 
 func (c *client) DisplayName() string {
