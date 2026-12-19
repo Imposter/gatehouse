@@ -28,6 +28,7 @@ import { link } from "./route";
 import { CodeBlock } from "./pages/opsParts";
 import { formFirst, hasForm, type SchemaField } from "./settingsForm";
 import { readTree, SettingForm } from "./SettingForm";
+import { TestSendButton, testKindOf } from "./TestSend";
 import { errorCode } from "../ui";
 import { cn } from "@/lib/utils";
 
@@ -251,8 +252,11 @@ function SettingRow({
   shape?: SchemaField;
 }) {
   const { t } = useUI();
+  const { can } = useConsole();
   const [editing, setEditing] = useState(false);
   const origin = settingOrigin(st, doc.multi);
+  // A provider that's set up can be tried: a message sent now, with its answer.
+  const testKind = st.source !== "default" && can("admin") ? testKindOf[st.key] : undefined;
   const own = st.source === "realm" ? st.realm_yaml : st.source === "top" ? st.top_yaml : undefined;
   const elsewhere = st.locked === "elsewhere" && (st.key === "clients" || st.key === "resources" || st.key === "roles");
   return (
@@ -262,6 +266,7 @@ function SettingRow({
         <Badge tone={originTone[origin]}>{t(`admin.ops.set.origin.${origin}`)}</Badge>
         {st.restart && <Badge tone="warning">{t("admin.ops.set.restart")}</Badge>}
         <span className="min-w-0 flex-1" />
+        {testKind && !editing && <TestSendButton kind={testKind} />}
         {elsewhere ? (
           <a href={link(st.key)} className="text-[0.8125rem] font-semibold text-primary">
             {t("admin.ops.set.open_page", { page: t(`admin.nav.${st.key}`) })}

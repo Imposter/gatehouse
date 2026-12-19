@@ -143,6 +143,7 @@ var notSent = []string{
 	"code_issued", "client_token_issued", "device_code_issued", "token_refreshed", "token_exchanged",
 	"refresh_denied", "token_exchange_denied", "ciba_requested",
 	"mail_failed", "mail_dropped", "sms_sent", "sms_failed", "sms_dropped",
+	"mail_test_sent", "mail_test_failed", "sms_test_sent", "sms_test_failed",
 	"backchannel_logout_delivered", "backchannel_logout_failed", "ciba_ping_delivered", "ciba_ping_failed",
 	"email_code_sent", "email_change_requested", "password_reset_link",
 	"saml_assertion_issued", "wrong_password_notified",
