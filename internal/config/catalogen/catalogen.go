@@ -289,8 +289,8 @@ func EncodeMessages[T any](m map[string]T) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Write makes the catalogue from dir's Go files and writes dir/catalog.json and the UI's
-// English config field catalog. It fails, writing nothing, when a field can't be described.
+// Write makes the catalogue from dir's Go files and writes dir/catalog.json, the UI's
+// English config field catalog, docs/config-reference.md and docs/config.schema.json. It fails, writing nothing, when a field can't be described.
 func Write(dir string) error {
 	cat, problems, err := Build(dir)
 	if err != nil {
@@ -307,8 +307,14 @@ func Write(dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "catalog.json"), b, 0o644); err != nil {
+	js, err := JSONSchema(cat)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, LocaleDir, "en.json"), en, 0o644)
+	for name, data := range map[string][]byte{"catalog.json": b, LocaleDir + "/en.json": en, ReferenceFile: Reference(cat), JSONSchemaFile: js} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }

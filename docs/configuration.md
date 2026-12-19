@@ -13,14 +13,35 @@ Gatehouse reads one YAML file. [`gatehouse.example.yaml`](../gatehouse.example.y
 - Secrets can come from files (`client_secret_file`, `secret_file`, `password_file`,
   `token_file`), which suits Docker secrets.
 
+Every field is listed, with its label, help, default and limits, in the
+[field reference](config-reference.md). `gatehouse config explain PATH` prints the same for
+one field, and `gatehouse check-config` lists each problem at its field and line, with a
+suggestion for a misspelt key:
+
+```console
+$ gatehouse check-config
+gatehouse: gatehouse.yaml won't load:
+  lockout.duraton: lockout has no field "duraton" (did you mean duration?) (line 4)
+```
+
+Editors that read JSON Schema (VS Code with the YAML extension, JetBrains IDEs, Neovim with
+`yaml-language-server`) can check the file as you type and complete its keys. Put this line at
+the top of the file, or print the schema for your version with `gatehouse config schema`:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Imposter/gatehouse/main/docs/config.schema.json
+```
+
 ## Editing from the command line
 
 `gatehouse config` changes the file in place. Only the lines a change touches are written
 anew: comments, layout, quoting and `${NAME}` references elsewhere stay exactly as they are,
-and a change is saved only if the whole file still passes `check-config`. The admin
+and a change is saved only if the whole file still passes `check-config`; if it doesn't, the
+problems are listed field by field and the file is left as it was. The admin
 console's [Settings](admin.md#settings) page makes the same changes.
 
 ```sh
+gatehouse config explain lockout.duration   # what a field is: type, default, limits, options
 gatehouse config get local.signup
 gatehouse config set local.signup open
 gatehouse config set local.signup_domains '[example.com, example.org]'
