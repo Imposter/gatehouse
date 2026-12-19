@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -65,5 +66,69 @@ func TestConfigCommand(t *testing.T) {
 		if _, err := cmd("", bad...); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+func TestConfigExplainAndSchema(t *testing.T) {
+	run := func(args ...string) (string, error) {
+		var out strings.Builder
+		err := configCmd(args, strings.NewReader(""), &out, io.Discard)
+		return out.String(), err
+	}
+	out, err := run("explain", "lockout.duration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"lockout.duration: Lock duration", "default   15m", "limits    1m to 24h"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("explain is missing %q:\n%s", want, out)
+		}
+	}
+	out, err = run("explain", "smtp.tls")
+	if err != nil || !strings.Contains(out, "starttls") || !strings.Contains(out, "Values:") {
+		t.Errorf("explain smtp.tls = %q, %v", out, err)
+	}
+	out, err = run("explain", "upstreams[0]")
+	if err != nil || !strings.Contains(out, "client_secret") {
+		t.Errorf("explain upstreams[0] = %q, %v", out, err)
+	}
+	if _, err := run("explain", "lockout.duraton"); err == nil || !strings.Contains(err.Error(), "did you mean duration") {
+		t.Errorf("a misspelt path gave %v", err)
+	}
+	if _, err := run("explain"); err == nil {
+		t.Error("explain with no path worked")
+	}
+	out, err = run("schema")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s config.JSONSchema
+	if err := json.Unmarshal([]byte(out), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.ID != config.JSONSchemaID || s.Properties["lockout"] == nil {
+		t.Errorf("schema = %+v", s)
+	}
+}
+
+func TestConfigProblems(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "gatehouse.yaml")
+	if err := os.WriteFile(path, []byte("issuer: https://id.example.com\nlockout:\n  max_failures: 5\n  duraton: 5m\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := checkConfig([]string{"--config", path})
+	if err == nil || !strings.Contains(err.Error(), "lockout.duraton") || !strings.Contains(err.Error(), "did you mean duration") || !strings.Contains(err.Error(), "line 4") {
+		t.Errorf("check-config gave %v", err)
+	}
+	if err := os.WriteFile(path, []byte("issuer: https://id.example.com\nlockout:\n  max_failures: 5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkConfig([]string{"--config", path}); err != nil {
+		t.Fatal(err)
+	}
+	err = configCmd([]string{"set", "lockout.duration", "48h", "--config", path}, strings.NewReader(""), io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "wasn't saved") || !strings.Contains(err.Error(), "lockout.duration") {
+		t.Errorf("set gave %v", err)
 	}
 }

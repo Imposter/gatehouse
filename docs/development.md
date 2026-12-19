@@ -41,11 +41,13 @@ note for developers and isn't shown. Tags add what a program uses:
 | `advanced` | `true` for fields most people never change: forms fold them away. |
 | `docs` | A docs page and heading that explain the field: `configuration.md#account-lockout`. |
 
-After adding or changing a field, run `go generate ./internal/config` and commit
-`catalog.json`. The tests in `internal/config/catalogen` fail when a field has no
-`Label: help.` comment, when `catalog.json` is out of date, when a tag doesn't fit its field
-(a `docs` heading that doesn't exist, a limit on a string), and when a `default` tag
-disagrees with what the loader does with a file that sets only the issuer.
+After adding or changing a field, run `go generate ./internal/config` and commit what it
+writes: `catalog.json`, the English words in `ui/locales/config/en.json`, the
+[field reference](config-reference.md) and the editors' [JSON Schema](config.schema.json).
+The tests in `internal/config/catalogen` fail when a field has no `Label: help.` comment,
+when any of those is out of date, when a tag doesn't fit its field (a `docs` heading that
+doesn't exist, a limit on a string), and when a `default` tag disagrees with what the loader
+does with a file that sets only the issuer.
 
 ## The database and migrations
 
