@@ -3872,8 +3872,8 @@
     "source": "PKCE"
   },
   "field.upstreams.[].preset.help": {
-    "text": "設定を補完する有名なプロバイダー: github、gitlab、discord、facebook、x。自分で設定した値はプリセットの値より優先されます。",
-    "source": "A well-known provider whose settings to fill in: github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value."
+    "text": "設定を補完する有名なプロバイダー: google、apple、github、gitlab、discord、facebook、x。自分で設定した値はプリセットの値より優先されます。",
+    "source": "A well-known provider whose settings to fill in: google, apple, github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value."
   },
   "field.upstreams.[].preset.label": {
     "text": "プリセット",
@@ -4503,6 +4503,14 @@
     "text": "HTTP（protobuf）",
     "source": "HTTP (protobuf)"
   },
+  "option.upstreams.[].preset.apple.help": {
+    "text": "Appleでサインイン。Apple デベロッパアカウントの鍵を apple に設定します。",
+    "source": "Sign in with Apple, with the key from your Apple developer account under apple."
+  },
+  "option.upstreams.[].preset.apple.label": {
+    "text": "Apple",
+    "source": "Apple"
+  },
   "option.upstreams.[].preset.discord.help": {
     "text": "Discord アプリケーション。",
     "source": "A Discord application."
@@ -4534,6 +4542,14 @@
   "option.upstreams.[].preset.gitlab.label": {
     "text": "GitLab",
     "source": "GitLab"
+  },
+  "option.upstreams.[].preset.google.help": {
+    "text": "Google Cloud の OAuth クライアント。",
+    "source": "A Google Cloud OAuth client."
+  },
+  "option.upstreams.[].preset.google.label": {
+    "text": "Google",
+    "source": "Google"
   },
   "option.upstreams.[].preset.x.help": {
     "text": "OAuth 2.0 を使う X（Twitter）アプリ。",

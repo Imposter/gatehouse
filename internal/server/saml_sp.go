@@ -365,7 +365,7 @@ func (s *Server) handleSAMLACSContinue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ix.Params.ConfirmEmail != "" && !(in.Fresh && hasPrompt(&ix.Params, "login")) {
-		// Not a fresh sign-in at the provider: it confirms no email link (see oidcProfile).
+		// Not a fresh sign-in at the provider: it confirms no email link (see upstreamAnswered).
 		ix.Params.ConfirmEmail = ""
 	}
 	cl, _ := s.interactionClient(r.Context(), ix.Params.ClientID)

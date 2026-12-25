@@ -3872,8 +3872,8 @@
     "source": "PKCE"
   },
   "field.upstreams.[].preset.help": {
-    "text": "Un proveedor conocido cuyos ajustes se rellenan: github, gitlab, discord, facebook o x. Lo que definas tú tiene prioridad sobre el valor del preajuste.",
-    "source": "A well-known provider whose settings to fill in: github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value."
+    "text": "Un proveedor conocido cuyos ajustes se rellenan: google, apple, github, gitlab, discord, facebook o x. Lo que definas tú tiene prioridad sobre el valor del preajuste.",
+    "source": "A well-known provider whose settings to fill in: google, apple, github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value."
   },
   "field.upstreams.[].preset.label": {
     "text": "Preajuste",
@@ -4503,6 +4503,14 @@
     "text": "HTTP (protobuf)",
     "source": "HTTP (protobuf)"
   },
+  "option.upstreams.[].preset.apple.help": {
+    "text": "Iniciar sesión con Apple, con la clave de tu cuenta de desarrollador de Apple en apple.",
+    "source": "Sign in with Apple, with the key from your Apple developer account under apple."
+  },
+  "option.upstreams.[].preset.apple.label": {
+    "text": "Apple",
+    "source": "Apple"
+  },
   "option.upstreams.[].preset.discord.help": {
     "text": "Una aplicación de Discord.",
     "source": "A Discord application."
@@ -4534,6 +4542,14 @@
   "option.upstreams.[].preset.gitlab.label": {
     "text": "GitLab",
     "source": "GitLab"
+  },
+  "option.upstreams.[].preset.google.help": {
+    "text": "Un cliente OAuth de Google Cloud.",
+    "source": "A Google Cloud OAuth client."
+  },
+  "option.upstreams.[].preset.google.label": {
+    "text": "Google",
+    "source": "Google"
   },
   "option.upstreams.[].preset.x.help": {
     "text": "Una app de X (Twitter) con OAuth 2.0.",

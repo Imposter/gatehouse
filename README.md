@@ -43,7 +43,7 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 
 ### 🔑 Sign-in your way
 
-- **Upstream OpenID Connect** providers: Google or any issuer
+- **Google** and any other **OpenID Connect** provider
 - **OAuth 2.0 providers**: GitHub, Discord, Facebook and X presets, or any with a user info API
 - **[Sign in with Apple](docs/configuration.md#sign-in-with-apple)**: Gatehouse signs the client secrets, and
   revokes the tokens when an account is deleted

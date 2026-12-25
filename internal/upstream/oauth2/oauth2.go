@@ -1,4 +1,7 @@
-package server
+// Package oauth2 signs people in at a plain OAuth 2.0 provider (type: oauth2): no discovery
+// and no ID token. The access token from the code exchange reads the user info endpoint, and
+// the configured claim mapping picks the profile out of it.
+package oauth2
 
 import (
 	"bytes"
@@ -15,24 +18,31 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/Imposter/gatehouse/internal/config"
-	"github.com/Imposter/gatehouse/internal/store"
+	"github.com/Imposter/gatehouse/internal/upstream"
 )
 
-// Plain OAuth 2.0 upstreams (type: oauth2): no discovery and no ID token. The access token
-// from the code exchange reads the user info endpoint, and the configured claim mapping
-// picks the profile out of it.
+const (
+	// maxUserinfo bounds a user info (or emails) response.
+	maxUserinfo  = 1 << 20
+	maxRedirects = 5
+)
 
-// maxUserinfo bounds a user info (or emails) response.
-const maxUserinfo = 1 << 20
+// Provider is a plain OAuth 2.0 provider.
+type Provider struct {
+	cfg   *config.Upstream
+	oauth oauth2.Config
+	http  *http.Client
+}
 
-func (s *Server) oauth2Upstream(uc *config.Upstream) *upstreamClient {
+// New is the provider for an upstream of type oauth2.
+func New(uc *config.Upstream, redirectURL string, client *http.Client) *Provider {
 	style := oauth2.AuthStyleInHeader
 	if uc.TokenEndpointAuthMethod != "client_secret_basic" {
 		style = oauth2.AuthStyleInParams // client_secret_post, or none: client_id only
 	}
 	// The endpoints are https (config checks that), and a redirect must not take the code,
 	// the client secret or the access token anywhere that isn't.
-	hc := *s.upHTTP
+	hc := *client
 	next := hc.CheckRedirect
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" && !config.IsLoopbackHost(req.URL.Hostname()) {
@@ -41,83 +51,100 @@ func (s *Server) oauth2Upstream(uc *config.Upstream) *upstreamClient {
 		if next != nil {
 			return next(req, via)
 		}
-		if len(via) >= 5 {
+		if len(via) >= maxRedirects {
 			return errors.New("too many redirects")
 		}
 		return nil
 	}
-	return &upstreamClient{
+	return &Provider{
 		cfg: uc,
-		oauth: &oauth2.Config{
+		oauth: oauth2.Config{
 			ClientID:     uc.ClientID,
 			ClientSecret: uc.ClientSecret,
 			Endpoint:     oauth2.Endpoint{AuthURL: uc.AuthorizationEndpoint, TokenURL: uc.TokenEndpoint, AuthStyle: style},
-			RedirectURL:  s.cfg().URL("/callback/" + uc.ID),
+			RedirectURL:  redirectURL,
 			Scopes:       uc.Scopes,
 		},
 		http: &hc,
 	}
 }
 
-// oauth2Profile reads who signed in at a plain OAuth 2.0 upstream.
-func (s *Server) oauth2Profile(ctx context.Context, up *upstreamClient, tok *oauth2.Token) (*store.Profile, error) {
+// LoginURL implements upstream.Provider. There is no ID token, so no nonce, and no prompt or
+// max_age: they are OpenID Connect parameters a plain OAuth 2.0 provider doesn't define.
+func (p *Provider) LoginURL(r upstream.Request) string {
+	var opts []oauth2.AuthCodeOption
+	if p.cfg.UsePKCE() {
+		opts = append(opts, oauth2.S256ChallengeOption(r.Verifier))
+	}
+	return p.oauth.AuthCodeURL(r.State, opts...)
+}
+
+// Identify implements upstream.Provider.
+func (p *Provider) Identify(ctx context.Context, a upstream.Answer, r upstream.Request) (*upstream.Identity, error) {
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, p.http)
+	var opts []oauth2.AuthCodeOption
+	if p.cfg.UsePKCE() {
+		opts = append(opts, oauth2.VerifierOption(r.Verifier))
+	}
+	tok, err := p.oauth.Exchange(ctx, a.Code, opts...)
+	if err != nil {
+		return nil, &upstream.Refusal{Reason: "the code exchange failed", Err: err}
+	}
+	id, err := p.userinfo(ctx, tok)
+	if err != nil {
+		return nil, &upstream.Refusal{Reason: "the user info was rejected", Err: err}
+	}
+	return id, nil
+}
+
+// userinfo reads who signed in.
+func (p *Provider) userinfo(ctx context.Context, tok *oauth2.Token) (*upstream.Identity, error) {
 	if tok.AccessToken == "" || (tok.TokenType != "" && !strings.EqualFold(tok.TokenType, "bearer")) {
 		return nil, fmt.Errorf("token response: want a bearer access token, got type %q", tok.TokenType)
 	}
 	var info userinfoDoc
-	if err := upstreamGet(ctx, up.http, up.cfg.UserinfoEndpoint, tok.AccessToken, &info.v); err != nil {
-		return nil, fmt.Errorf("user info: %w", err)
+	if err := get(ctx, p.http, p.cfg.UserinfoEndpoint, tok.AccessToken, &info.v); err != nil {
+		return nil, err
 	}
-	m := &up.cfg.Claims
+	m := &p.cfg.Claims
 	sub, ok := info.id(m.Subject)
 	if !ok {
-		return nil, fmt.Errorf("user info has no usable %q (the account ID)", m.Subject)
+		return nil, fmt.Errorf("no usable %q (the account ID)", m.Subject)
 	}
-	p := &store.Profile{Upstream: up.cfg.ID, Subject: sub, Name: info.str(m.Name), Picture: info.str(m.Picture)}
-	if p.Name == "" {
-		p.Name = info.str(m.PreferredUsername)
+	id := &upstream.Identity{Subject: sub, Name: info.str(m.Name), Picture: info.str(m.Picture)}
+	if id.Name == "" {
+		id.Name = info.str(m.PreferredUsername)
 	}
-
-	var email string
-	var verified bool
 	switch {
-	case up.cfg.EmailsEndpoint != "":
+	case p.cfg.EmailsEndpoint != "":
 		var list []providerEmail
-		if err := upstreamGet(ctx, up.http, up.cfg.EmailsEndpoint, tok.AccessToken, &list); err != nil {
-			// The sign-in goes ahead without an email rather than failing.
-			s.log.Warn("upstream emails unavailable", "upstream", up.cfg.ID, "err", err)
+		// Without its emails the sign-in goes ahead, with no address, rather than failing.
+		if err := get(ctx, p.http, p.cfg.EmailsEndpoint, tok.AccessToken, &list); err != nil {
+			id.Warning = fmt.Errorf("emails unavailable: %w", err)
 		}
 		for _, e := range list {
 			if e.Primary && e.Verified {
-				email, verified = e.Email, true
+				id.Email, id.EmailVerified = e.Email, true
 			}
 		}
 	case m.Email != "":
-		email = info.str(m.Email)
+		id.Email = info.str(m.Email)
 		if m.EmailVerified != "" {
-			verified = info.boolean(m.EmailVerified)
+			id.EmailVerified = upstream.Truth(info.at(m.EmailVerified))
 		} else {
-			verified = up.cfg.TrustEmail
+			id.EmailVerified = p.cfg.TrustEmail
 		}
 	}
-	email = strings.ToLower(strings.TrimSpace(email))
-	if verified && email != "" && strings.Contains(email, "@") {
-		// Only verified addresses are ever used or shown.
-		p.Email, p.EmailVerified = email, true
+	if raw, err := json.Marshal(info.v); err == nil {
+		id.Claims = raw
 	}
-
-	if keep := s.cfg().KeptUpstreamClaims(); len(keep) > 0 {
-		if raw, err := json.Marshal(info.v); err == nil {
-			p.Claims = store.KeepClaims(raw, keep)
-		}
+	if p.cfg.Preset == config.PresetDiscord {
+		id.Picture = discordAvatar(sub, id.Picture)
 	}
-	if up.cfg.Preset == "discord" {
-		p.Picture = discordAvatar(sub, p.Picture)
+	if u, err := url.Parse(id.Picture); err != nil || u.Scheme != "https" || u.Host == "" {
+		id.Picture = "" // only an https image URL is shown
 	}
-	if u, err := url.Parse(p.Picture); err != nil || u.Scheme != "https" || u.Host == "" {
-		p.Picture = "" // only an https image URL is shown
-	}
-	return p, nil
+	return id, nil
 }
 
 // providerEmail is one entry of a GitHub-style emails endpoint.
@@ -137,8 +164,8 @@ func discordAvatar(id, hash string) string {
 	return "https://cdn.discordapp.com/avatars/" + url.PathEscape(id) + "/" + hash + ".png"
 }
 
-// upstreamGet fetches a JSON document from a provider API with the access token.
-func upstreamGet(ctx context.Context, hc *http.Client, endpoint, accessToken string, v any) error {
+// get fetches a JSON document from a provider API with the access token.
+func get(ctx context.Context, hc *http.Client, endpoint, accessToken string, v any) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
 		return err
@@ -192,18 +219,6 @@ func (d *userinfoDoc) at(path string) any {
 func (d *userinfoDoc) str(path string) string {
 	s, _ := d.at(path).(string)
 	return strings.TrimSpace(s)
-}
-
-// boolean reads a true/false field, also "true" as some providers send it. Anything else is
-// false.
-func (d *userinfoDoc) boolean(path string) bool {
-	switch v := d.at(path).(type) {
-	case bool:
-		return v
-	case string:
-		return strings.EqualFold(v, "true")
-	}
-	return false
 }
 
 var integerRe = regexp.MustCompile(`^-?[0-9]+$`)

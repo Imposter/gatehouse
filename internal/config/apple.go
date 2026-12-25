@@ -35,6 +35,9 @@ type UpstreamApple struct {
 // UpstreamAppleType is the type of a Sign in with Apple upstream.
 const UpstreamAppleType = "apple"
 
+// appleName is what the provider is called unless the configuration says otherwise.
+const appleName = "Apple"
+
 // appleScopes are the scopes Apple has.
 var appleScopes = []string{"name", "email"}
 

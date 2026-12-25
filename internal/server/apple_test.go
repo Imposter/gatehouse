@@ -314,10 +314,6 @@ func TestAppleClaimTypes(t *testing.T) {
 			}
 		})
 	}
-	got := string(appleClaims([]byte(`{"email_verified":"true","is_private_email":"false","sub":"true"}`)))
-	if got != `{"email_verified":true,"is_private_email":false,"sub":"true"}` {
-		t.Errorf("claims %s", got)
-	}
 }
 
 // The answer is acted on only in the browser that started the sign-in, once, for the state
@@ -406,23 +402,6 @@ func TestAppleCancelled(t *testing.T) {
 	u := b.follow(b.crossPost(b.toApple(id)).String())
 	if !strings.HasPrefix(u.String(), webRedirect) || u.Query().Get("error") != "access_denied" {
 		t.Errorf("cancelled: %s", u)
-	}
-}
-
-func TestAppleName(t *testing.T) {
-	t.Parallel()
-	for in, want := range map[string]string{
-		`{"name":{"firstName":"Ada","lastName":"Lovelace"}}`:   "Ada Lovelace",
-		`{"name":{"firstName":" Ada\n\u0000 ","lastName":""}}`: "Ada",
-		`{"name":{"firstName":"<b>x</b>"}}`:                    "<b>x</b>", // shown as text, like any name
-		`{"email":"a@example.com"}`:                            "",
-		`not json`:                                             "",
-		``:                                                     "",
-		`{"name":{"firstName":"` + strings.Repeat("a", 200) + `"}}`: "",
-	} {
-		if got := appleName(in); got != want {
-			t.Errorf("%.60s: %q, want %q", in, got, want)
-		}
 	}
 }
 

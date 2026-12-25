@@ -52,6 +52,10 @@ func TestAppleUpstream(t *testing.T) {
 			t.Errorf("%s: %+v", name, up)
 		}
 	}
+	// As a preset, like the other well-known providers.
+	if c, err := Parse([]byte("issuer: https://auth.example.com\nupstreams:\n  - {id: apple, preset: apple, client_id: com.example.web, apple: {"+ids+"private_key_file: k.p8}}\n"), dir); err != nil || !c.Upstream("apple").IsApple() {
+		t.Errorf("preset: %v", err)
+	}
 	t.Setenv("TEST_APPLE_P384", strings.ReplaceAll(applePEM(t, elliptic.P384()), "\n", " "))
 	const file = "private_key_file: k.p8"
 	for name, rest := range map[string]string{

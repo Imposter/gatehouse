@@ -3872,8 +3872,8 @@
     "source": "PKCE"
   },
   "field.upstreams.[].preset.help": {
-    "text": "要填入其设置的知名提供方：github、gitlab、discord、facebook 或 x。你自己设置的任何项都会覆盖预设值。",
-    "source": "A well-known provider whose settings to fill in: github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value."
+    "text": "要填入其设置的知名提供方：google、apple、github、gitlab、discord、facebook 或 x。你自己设置的任何项都会覆盖预设值。",
+    "source": "A well-known provider whose settings to fill in: google, apple, github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value."
   },
   "field.upstreams.[].preset.label": {
     "text": "预设",
@@ -4503,6 +4503,14 @@
     "text": "HTTP（protobuf）",
     "source": "HTTP (protobuf)"
   },
+  "option.upstreams.[].preset.apple.help": {
+    "text": "通过 Apple 登录，使用你的 Apple 开发者账户中的密钥，在 apple 下设置。",
+    "source": "Sign in with Apple, with the key from your Apple developer account under apple."
+  },
+  "option.upstreams.[].preset.apple.label": {
+    "text": "Apple",
+    "source": "Apple"
+  },
   "option.upstreams.[].preset.discord.help": {
     "text": "Discord 应用。",
     "source": "A Discord application."
@@ -4534,6 +4542,14 @@
   "option.upstreams.[].preset.gitlab.label": {
     "text": "GitLab",
     "source": "GitLab"
+  },
+  "option.upstreams.[].preset.google.help": {
+    "text": "Google Cloud OAuth 客户端。",
+    "source": "A Google Cloud OAuth client."
+  },
+  "option.upstreams.[].preset.google.label": {
+    "text": "Google",
+    "source": "Google"
   },
   "option.upstreams.[].preset.x.help": {
     "text": "使用 OAuth 2.0 的 X（Twitter）应用。",

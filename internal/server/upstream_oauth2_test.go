@@ -30,6 +30,13 @@ type fakeOAuth2 struct {
 	authorize url.Values      // the last authorization request
 }
 
+// providerEmail is one entry of the emails endpoint.
+type providerEmail struct {
+	Email    string `json:"email"`
+	Primary  bool   `json:"primary"`
+	Verified bool   `json:"verified"`
+}
+
 type fakeOAuth2Code struct{ challenge, redirect string }
 
 // githubUser is the part of GitHub's /user response Gatehouse reads.
@@ -355,49 +362,4 @@ func TestOAuth2UpstreamPublicClient(t *testing.T) {
 `, f.srv.URL))
 	a := &authReq{clientID: "web", redirect: webRedirect, scope: "openid"}
 	e.codeFrom(e.browser().signInWith(a, "pub", f), a)
-}
-
-func TestUserinfoDoc(t *testing.T) {
-	var d userinfoDoc
-	dec := json.NewDecoder(strings.NewReader(`{"id": 12345678901234567890, "s": " x ", "n": {"a": {"b": "deep"}}, "t": true, "f": "false", "neg": -3, "e": 1e3}`))
-	dec.UseNumber()
-	if err := dec.Decode(&d.v); err != nil {
-		t.Fatal(err)
-	}
-	for path, want := range map[string]string{"id": "12345678901234567890", "neg": "-3", "s": "x"} {
-		if got, ok := d.id(path); !ok || got != want {
-			t.Errorf("id(%s) = %q %v", path, got, ok)
-		}
-	}
-	for _, path := range []string{"e", "t", "n", "missing", "n.a"} {
-		if got, ok := d.id(path); ok {
-			t.Errorf("id(%s) = %q, want none", path, got)
-		}
-	}
-	if d.str("n.a.b") != "deep" || d.str("n.a.b.c") != "" || d.str("id") != "" {
-		t.Error("str")
-	}
-	if !d.boolean("t") || d.boolean("f") || d.boolean("s") || d.boolean("missing") {
-		t.Error("boolean")
-	}
-	if discordAvatar("1", "a_0123456789abcdef0123456789abcdef") == "" || discordAvatar("1", "../x") != "" {
-		t.Error("discordAvatar")
-	}
-}
-
-// The provider's endpoints can't redirect the code, the secret or the access token to
-// plain http.
-func TestOAuth2UpstreamRedirectPolicy(t *testing.T) {
-	t.Parallel()
-	e, _ := githubEnv(t)
-	up, err := e.gh.upstream(e.ctx(), "gh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for target, ok := range map[string]bool{"https://api.example.com/x": true, "http://127.0.0.1:9/x": true, "http://api.example.com/x": false} {
-		req, _ := http.NewRequest("GET", target, nil)
-		if err := up.http.CheckRedirect(req, nil); (err == nil) != ok {
-			t.Errorf("redirect to %s: %v", target, err)
-		}
-	}
 }

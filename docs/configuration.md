@@ -243,7 +243,7 @@ user info API with the access token and reads the profile from the fields you ma
 ```yaml
 upstreams:
   - id: github
-    preset: github             # github | gitlab | discord | facebook | x
+    preset: github             # google | apple | github | gitlab | discord | facebook | x
     client_id: ${GITHUB_CLIENT_ID}
     client_secret: ${GITHUB_CLIENT_SECRET}
 ```
@@ -309,18 +309,39 @@ upstreams:
   providers (for Microsoft, a tenant's issuer,
   `https://login.microsoftonline.com/<tenant id>/v2.0`; personal accounts are the tenant
   `9188040d-6c67-4c5b-b112-36a304b66dad`).
-- Sign in with Apple is a type of its own: [`apple`](#sign-in-with-apple).
+- [Google](#google) and [Sign in with Apple](#sign-in-with-apple) have presets too.
+
+### Google
+
+```yaml
+upstreams:
+  - id: google
+    preset: google
+    client_id: ${GOOGLE_CLIENT_ID}
+    client_secret: ${GOOGLE_CLIENT_SECRET}
+```
+
+The preset is OpenID Connect with Google's issuer. Setting `issuer: https://accounts.google.com`
+yourself is the same thing. In the Google Cloud console, create an OAuth client of type *Web
+application* and register `<issuer>/callback/<id>` as an authorized redirect URI.
+
+- Google has no `prompt=login`. When Gatehouse needs a fresh sign-in ("confirm it's you"), it asks
+  Google for the account chooser instead: the person has to pick their account, but Google may
+  not ask for the password. If that isn't enough for you, ask for a
+  [second factor](#mfa-policy-and-terms). A sign-in with Google confirms no email link.
+- Google Workspace accounts have an `hd` claim with their domain, which a
+  [claim mapper](#claim-mappers) can pass on to apps.
 
 ### Sign in with Apple
 
-`type: apple` signs people in with their Apple account. Apple's client secret is a JWT that
+`preset: apple` signs people in with their Apple account. Apple's client secret is a JWT that
 expires, so Gatehouse is given the key instead and signs a secret for each request, valid for
 five minutes.
 
 ```yaml
 upstreams:
   - id: apple
-    type: apple
+    preset: apple                       # or type: apple
     client_id: com.example.web          # the Services ID
     apple:
       team_id: DEF123GHIJ

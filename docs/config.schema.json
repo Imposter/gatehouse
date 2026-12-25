@@ -7161,11 +7161,13 @@
                 },
                 "preset": {
                   "title": "Preset",
-                  "description": "A well-known provider whose settings to fill in: github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#plain-oauth-20-providers-and-presets.",
+                  "description": "A well-known provider whose settings to fill in: google, apple, github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#plain-oauth-20-providers-and-presets.",
                   "anyOf": [
                     {
                       "type": "string",
                       "enum": [
+                        "google",
+                        "apple",
                         "github",
                         "gitlab",
                         "discord",
@@ -9488,11 +9490,13 @@
           },
           "preset": {
             "title": "Preset",
-            "description": "A well-known provider whose settings to fill in: github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#plain-oauth-20-providers-and-presets.",
+            "description": "A well-known provider whose settings to fill in: google, apple, github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#plain-oauth-20-providers-and-presets.",
             "anyOf": [
               {
                 "type": "string",
                 "enum": [
+                  "google",
+                  "apple",
                   "github",
                   "gitlab",
                   "discord",

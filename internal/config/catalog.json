@@ -2695,7 +2695,7 @@
     },
     "upstreams.[].preset": {
       "label": "Preset",
-      "help": "A well-known provider whose settings to fill in: github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value.",
+      "help": "A well-known provider whose settings to fill in: google, apple, github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value.",
       "docs": "configuration.md#plain-oauth-20-providers-and-presets"
     },
     "upstreams.[].saml": {

@@ -95,9 +95,11 @@ var options = map[string][]Option{
 		{UpstreamAppleType, "Sign in with Apple", "Apple accounts, with the key from your Apple developer account under apple."},
 	},
 	"upstreams.[].preset": {
+		{PresetGoogle, "Google", "A Google Cloud OAuth client."},
+		{UpstreamAppleType, "Apple", "Sign in with Apple, with the key from your Apple developer account under apple."},
 		{"github", "GitHub", "A GitHub OAuth app."},
 		{"gitlab", "GitLab", "GitLab.com, through OpenID Connect."},
-		{"discord", "Discord", "A Discord application."},
+		{PresetDiscord, "Discord", "A Discord application."},
 		{"facebook", "Facebook", "A Meta app with Facebook Login."},
 		{"x", "X", "An X (Twitter) app with OAuth 2.0."},
 	},
