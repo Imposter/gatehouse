@@ -1,4 +1,5 @@
-package server
+// Package theme loads the themes that dress the pages and emails.
+package theme
 
 import (
 	"bytes"
@@ -8,11 +9,8 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"mime"
-	"net/http"
 	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,10 +18,13 @@ import (
 	"github.com/Imposter/gatehouse/internal/i18n"
 )
 
+// DefaultName is the built-in theme, which every other one builds on.
+const DefaultName = "default"
+
 //go:embed themes
 var builtinThemes embed.FS
 
-// A theme is a folder with theme.json, an optional logo and an optional extra stylesheet:
+// File is a theme.json. A theme is a folder with theme.json, an optional logo and an optional extra stylesheet:
 //
 //	{
 //	  "name": "Cairn",
@@ -40,7 +41,7 @@ var builtinThemes embed.FS
 //
 // Tokens become CSS custom properties (--gh-color-primary, ...) in /theme/<name>/theme.css,
 // so themes need no inline styles and the pages keep a strict Content-Security-Policy.
-type themeFile struct {
+type File struct {
 	Name       string            `json:"name"`
 	Extends    string            `json:"extends"`
 	Logo       string            `json:"logo"`
@@ -48,17 +49,17 @@ type themeFile struct {
 	Favicon    string            `json:"favicon"`
 	Tokens     map[string]string `json:"tokens"`
 	DarkTokens map[string]string `json:"dark_tokens"`
-	Strings    themeStrings      `json:"strings"`
+	Strings    Strings           `json:"strings"`
 	CSS        string            `json:"css"`
 }
 
-// themeStrings are a theme's overrides of the UI's (and emails') messages.
-type themeStrings struct {
+// Strings are a theme's overrides of the UI's (and emails') messages.
+type Strings struct {
 	All      map[string]string            // open-ended: message id -> text, in every language
 	ByLocale map[string]map[string]string // open-ended: locale -> message id -> text
 }
 
-func (t *themeStrings) UnmarshalJSON(b []byte) error {
+func (t *Strings) UnmarshalJSON(b []byte) error {
 	// Open-ended: a key is a message id (with a text) or a locale (with a map of texts).
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(b, &raw); err != nil {
@@ -87,8 +88,8 @@ func (t *themeStrings) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (t themeStrings) clone() themeStrings {
-	out := themeStrings{All: maps.Clone(t.All), ByLocale: map[string]map[string]string{}}
+func (t Strings) clone() Strings {
+	out := Strings{All: maps.Clone(t.All), ByLocale: map[string]map[string]string{}}
 	if out.All == nil {
 		out.All = map[string]string{}
 	}
@@ -99,7 +100,7 @@ func (t themeStrings) clone() themeStrings {
 }
 
 // merge layers u over t.
-func (t *themeStrings) merge(u themeStrings) {
+func (t *Strings) merge(u Strings) {
 	maps.Copy(t.All, u.All)
 	for k, v := range u.ByLocale {
 		if t.ByLocale[k] == nil {
@@ -109,27 +110,58 @@ func (t *themeStrings) merge(u themeStrings) {
 	}
 }
 
-// themeOverrides are a theme's overrides for one language, the locale's own last (they
-// win).
-func (s *Server) themeOverrides(t *theme, locale string) i18n.Overrides {
-	if t == nil {
-		return nil
-	}
-	return i18n.Overrides{t.file.Strings.All, t.file.Strings.ByLocale[locale]}
-}
-
-type theme struct {
-	id       string
-	file     themeFile
+// Theme is a theme with everything it inherits merged in.
+type Theme struct {
+	// ID is the name of its folder.
+	ID   string
+	File File
+	// CSS is its generated stylesheet.
+	CSS      []byte
 	fsys     fs.FS
-	css      []byte
 	cssExtra []byte
 	assets   map[string]fs.FS // file name -> folder that has it (own or inherited)
 }
 
-type themeSet struct{ themes map[string]*theme }
+// Set is every theme there is, by name.
+type Set struct{ themes map[string]*Theme }
 
-func (t *themeSet) has(name string) bool { _, ok := t.themes[name]; return ok }
+// NewSet is a set of the given themes.
+func NewSet(themes ...*Theme) *Set {
+	s := &Set{themes: map[string]*Theme{}}
+	for _, t := range themes {
+		s.themes[t.ID] = t
+	}
+	return s
+}
+
+// Has reports whether there is a theme of this name.
+func (t *Set) Has(name string) bool { _, ok := t.themes[name]; return ok }
+
+// Get is the theme of this name, or the default one.
+func (t *Set) Get(name string) *Theme {
+	if th, ok := t.themes[name]; ok {
+		return th
+	}
+	return t.themes[DefaultName]
+}
+
+// Overrides are the theme's messages for one language, the locale's own last (they win).
+func (t *Theme) Overrides(locale string) i18n.Overrides {
+	if t == nil {
+		return nil
+	}
+	return i18n.Overrides{t.File.Strings.All, t.File.Strings.ByLocale[locale]}
+}
+
+// Asset reads one of the files the theme names (a logo, the favicon), its own or inherited.
+func (t *Theme) Asset(name string) ([]byte, bool) {
+	fsys, ok := t.assets[name]
+	if !ok || !assetNameRe.MatchString(name) {
+		return nil, false
+	}
+	b, err := fs.ReadFile(fsys, name)
+	return b, err == nil
+}
 
 var (
 	themeNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -147,8 +179,9 @@ func validToken(name, value string) error {
 	return nil
 }
 
-func loadThemes(dir string) (*themeSet, error) {
-	raw := map[string]*theme{}
+// Load reads the built-in themes and those in dir ("" for none).
+func Load(dir string) (*Set, error) {
+	raw := map[string]*Theme{}
 	builtin, _ := fs.Sub(builtinThemes, "themes")
 	read := func(fsys fs.FS, root string) error {
 		entries, err := fs.ReadDir(fsys, root)
@@ -170,13 +203,13 @@ func loadThemes(dir string) (*themeSet, error) {
 			if err != nil {
 				return err
 			}
-			var tf themeFile
+			var tf File
 			dec := json.NewDecoder(bytes.NewReader(b))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&tf); err != nil {
 				return fmt.Errorf("theme %s: %w", e.Name(), err)
 			}
-			raw[e.Name()] = &theme{id: e.Name(), file: tf, fsys: sub}
+			raw[e.Name()] = &Theme{ID: e.Name(), File: tf, fsys: sub}
 		}
 		return nil
 	}
@@ -188,9 +221,9 @@ func loadThemes(dir string) (*themeSet, error) {
 			return nil, fmt.Errorf("themes_dir: %w", err)
 		}
 	}
-	set := &themeSet{themes: map[string]*theme{}}
-	var resolve func(name string, seen []string) (*theme, error)
-	resolve = func(name string, seen []string) (*theme, error) {
+	set := NewSet()
+	var resolve func(name string, seen []string) (*Theme, error)
+	resolve = func(name string, seen []string) (*Theme, error) {
 		if t, ok := set.themes[name]; ok {
 			return t, nil
 		}
@@ -201,11 +234,11 @@ func loadThemes(dir string) (*themeSet, error) {
 		if slices.Contains(seen, name) {
 			return nil, fmt.Errorf("theme %s: extends loop", name)
 		}
-		parentName := t.file.Extends
-		if parentName == "" && name != "default" {
-			parentName = "default"
+		parentName := t.File.Extends
+		if parentName == "" && name != DefaultName {
+			parentName = DefaultName
 		}
-		merged := themeFile{Tokens: map[string]string{}, DarkTokens: map[string]string{}, Strings: themeStrings{}.clone()}
+		merged := File{Tokens: map[string]string{}, DarkTokens: map[string]string{}, Strings: Strings{}.clone()}
 		t.assets = map[string]fs.FS{}
 		var parentCSS []byte
 		if parentName != "" {
@@ -213,12 +246,12 @@ func loadThemes(dir string) (*themeSet, error) {
 			if err != nil {
 				return nil, fmt.Errorf("theme %s: %w", name, err)
 			}
-			merged = parent.file
-			merged.Tokens, merged.DarkTokens, merged.Strings = maps.Clone(parent.file.Tokens), maps.Clone(parent.file.DarkTokens), parent.file.Strings.clone()
+			merged = parent.File
+			merged.Tokens, merged.DarkTokens, merged.Strings = maps.Clone(parent.File.Tokens), maps.Clone(parent.File.DarkTokens), parent.File.Strings.clone()
 			maps.Copy(t.assets, parent.assets)
-			parentCSS = parent.extraCSS()
+			parentCSS = parent.cssExtra
 		}
-		f := t.file
+		f := t.File
 		maps.Copy(merged.Tokens, f.Tokens)
 		maps.Copy(merged.DarkTokens, f.DarkTokens)
 		merged.Strings.merge(f.Strings)
@@ -268,8 +301,8 @@ func loadThemes(dir string) (*themeSet, error) {
 			}
 			extra = b
 		}
-		t.file = merged
-		t.css = renderCSS(merged, append(parentCSS, extra...))
+		t.File = merged
+		t.CSS = renderCSS(merged, append(parentCSS, extra...))
 		t.cssExtra = append(parentCSS, extra...)
 		set.themes[name] = t
 		return t, nil
@@ -282,9 +315,7 @@ func loadThemes(dir string) (*themeSet, error) {
 	return set, nil
 }
 
-func (t *theme) extraCSS() []byte { return t.cssExtra }
-
-func renderCSS(f themeFile, extra []byte) []byte {
+func renderCSS(f File, extra []byte) []byte {
 	var b bytes.Buffer
 	b.WriteString("/* generated by gatehouse */\n:root {\n")
 	for _, k := range slices.Sorted(maps.Keys(f.Tokens)) {
@@ -300,77 +331,4 @@ func renderCSS(f themeFile, extra []byte) []byte {
 	}
 	b.Write(extra)
 	return b.Bytes()
-}
-
-func (s *Server) themeByName(name string) *theme {
-	if t, ok := s.themes.themes[name]; ok {
-		return t
-	}
-	return s.themes.themes["default"]
-}
-
-func (s *Server) handleThemeCSS(w http.ResponseWriter, r *http.Request) {
-	t := s.themeByName(r.PathValue("name"))
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=300")
-	w.Write(t.css)
-}
-
-func (s *Server) handleThemeJSON(w http.ResponseWriter, r *http.Request) {
-	t := s.themeByName(r.PathValue("name"))
-	asset := func(name string) string {
-		if name == "" {
-			return ""
-		}
-		return s.cfg().URL("/theme/" + t.id + "/assets/" + name)
-	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
-	w.Header().Set("Content-Type", "application/json")
-	writeJSONPublic(w, themeInfo{
-		ID:         t.id,
-		Name:       t.file.Name,
-		Logo:       asset(t.file.Logo),
-		LogoDark:   asset(t.file.LogoDark),
-		Favicon:    asset(t.file.Favicon),
-		Stylesheet: s.cfg().URL("/theme/" + t.id + "/theme.css"),
-		Strings:    t.file.Strings.All,
-		Locales:    t.file.Strings.ByLocale,
-	})
-}
-
-// themeInfo is a theme as the UI loads it.
-type themeInfo struct {
-	ID         string            `json:"id"`
-	Name       string            `json:"name"`
-	Logo       string            `json:"logo"`
-	LogoDark   string            `json:"logo_dark"`
-	Favicon    string            `json:"favicon"`
-	Stylesheet string            `json:"stylesheet"`
-	Strings    map[string]string `json:"strings"` // open-ended: message id -> text, every language
-	// Locales are overrides for one language each, over Strings.
-	Locales map[string]map[string]string `json:"locale_strings,omitempty"` // open-ended: locale -> message id -> text
-}
-
-func (s *Server) handleThemeAsset(w http.ResponseWriter, r *http.Request) {
-	t := s.themeByName(r.PathValue("name"))
-	name := r.PathValue("file")
-	fsys, ok := t.assets[name]
-	if !ok || !assetNameRe.MatchString(name) {
-		http.NotFound(w, r)
-		return
-	}
-	b, err := fs.ReadFile(fsys, name)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	ctype := mime.TypeByExtension(filepath.Ext(name))
-	if ctype == "" {
-		ctype = "application/octet-stream"
-	}
-	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	// SVGs are served as images but can contain script; this keeps them inert.
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-	w.Write(b)
 }

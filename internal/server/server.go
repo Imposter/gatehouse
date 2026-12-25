@@ -32,6 +32,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/sms"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/telemetry"
+	"github.com/Imposter/gatehouse/internal/theme"
 	"github.com/Imposter/gatehouse/internal/upstream"
 	"github.com/Imposter/gatehouse/internal/webhooks"
 )
@@ -109,7 +110,7 @@ type Server struct {
 	jwks       *jwks.Fetcher
 	log        *slog.Logger
 	ui         fs.FS
-	themes     *themeSet
+	themes     *theme.Set
 	upHTTP     *http.Client
 	upMu       sync.Mutex
 	upstreams  map[string]upstream.Provider
@@ -227,28 +228,28 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	if cfg.UI.Dir != "" {
 		s.ui = osDirFS(cfg.UI.Dir)
 	}
-	themes, err := loadThemes(cfg.UI.ThemesDir)
+	themes, err := theme.Load(cfg.UI.ThemesDir)
 	if err != nil {
 		return nil, err
 	}
 	s.themes = themes
 	for _, name := range []string{cfg.UI.Theme, cfg.CIMD.Theme} {
-		if name != "" && !themes.has(name) {
+		if name != "" && !themes.Has(name) {
 			return nil, errors.New("theme " + name + " is not defined")
 		}
 	}
 	for _, c := range cfg.Clients {
-		if c.Theme != "" && !themes.has(c.Theme) {
+		if c.Theme != "" && !themes.Has(c.Theme) {
 			return nil, errors.New("client " + c.ID + ": theme " + c.Theme + " is not defined")
 		}
 	}
 	for _, rs := range cfg.Resources {
-		if rs.Theme != "" && !themes.has(rs.Theme) {
+		if rs.Theme != "" && !themes.Has(rs.Theme) {
 			return nil, errors.New("resource " + rs.URL + ": theme " + rs.Theme + " is not defined")
 		}
 	}
 	for _, sp := range cfg.SAMLServiceProviders {
-		if sp.Theme != "" && !themes.has(sp.Theme) {
+		if sp.Theme != "" && !themes.Has(sp.Theme) {
 			return nil, errors.New("saml service provider " + sp.EntityID + ": theme " + sp.Theme + " is not defined")
 		}
 	}

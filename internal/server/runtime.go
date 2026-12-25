@@ -93,14 +93,14 @@ func runtimeOf(ents []*store.ConfigEntity) (config.Runtime, []*config.RuntimeErr
 func (s *Server) themeProblems(rt *config.Runtime) []*config.RuntimeError {
 	var bad []*config.RuntimeError
 	rt.Clients = slices.DeleteFunc(rt.Clients, func(c *config.Client) bool {
-		if c.Theme != "" && !s.themes.has(c.Theme) {
+		if c.Theme != "" && !s.themes.Has(c.Theme) {
 			bad = append(bad, &config.RuntimeError{Kind: config.KindClient, Name: c.ID, Err: fmt.Errorf("theme %s is not defined", c.Theme)})
 			return true
 		}
 		return false
 	})
 	rt.Resources = slices.DeleteFunc(rt.Resources, func(r *config.Resource) bool {
-		if r.Theme != "" && !s.themes.has(r.Theme) {
+		if r.Theme != "" && !s.themes.Has(r.Theme) {
 			bad = append(bad, &config.RuntimeError{Kind: config.KindResource, Name: r.URL, Err: fmt.Errorf("theme %s is not defined", r.Theme)})
 			return true
 		}

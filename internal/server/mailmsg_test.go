@@ -15,14 +15,15 @@ import (
 	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/secretbox"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
+	"github.com/Imposter/gatehouse/internal/theme"
 )
 
 func composer(tokens map[string]string) *Server {
-	th := &theme{file: themeFile{Tokens: tokens}}
+	th := &theme.Theme{ID: theme.DefaultName, File: theme.File{Tokens: tokens}}
 	cfg := &config.Config{Issuer: "https://id.example.com"}
 	cfg.Passkeys.RPName = `Acme <b>"ID"</b>`
 	cfg.UI.Theme = "default"
-	return withConfig(&Server{themes: &themeSet{themes: map[string]*theme{"default": th}}}, cfg)
+	return withConfig(&Server{themes: theme.NewSet(th)}, cfg)
 }
 
 func TestLetterEscapes(t *testing.T) {

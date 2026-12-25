@@ -75,11 +75,11 @@ func (s *Server) mailStyle() mailStyle {
 		Font:    `-apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`,
 		Heading: `-apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`,
 	}
-	t := s.themeByName(s.cfg().UI.Theme)
+	t := s.themes.Get(s.cfg().UI.Theme)
 	if t == nil {
 		return st
 	}
-	tok := t.file.Tokens
+	tok := t.File.Tokens
 	for key, dst := range map[string]*template.CSS{
 		"color-bg": &st.Bg, "color-surface": &st.Surface, "color-text": &st.Text, "color-muted": &st.Muted,
 		"color-border": &st.Border, "color-primary": &st.Primary, "color-primary-text": &st.PrimaryText,

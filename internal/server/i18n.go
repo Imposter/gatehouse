@@ -251,7 +251,7 @@ type mailText struct {
 
 func (s *Server) mailText(r *http.Request, u *store.User) mailText {
 	cat := s.mailCatalog(r, u)
-	return mailText{cat: cat, o: s.themeOverrides(s.themeByName(s.cfg().UI.Theme), cat.Tag)}
+	return mailText{cat: cat, o: s.themes.Get(s.cfg().UI.Theme).Overrides(cat.Tag)}
 }
 
 func (m mailText) T(id string, vars ...string) string { return m.cat.T(id, m.o, vars...) }
