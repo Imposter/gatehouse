@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Imposter/gatehouse/internal/captcha"
 )
 
 // fakePwned is the Have I Been Pwned range API: GET /range/{prefix} lists the suffixes of
@@ -61,7 +63,7 @@ func (f *fakePwned) setDown(down bool) { f.mu.Lock(); f.down = down; f.mu.Unlock
 type fakeCaptcha struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
-	answers map[string]siteverifyResponse
+	answers map[string]captcha.Response
 	used    map[string]bool
 	secrets []string // the secret each siteverify call carried
 	reuse   bool     // accept a token again (to test Gatehouse's own replay check)
@@ -70,7 +72,7 @@ type fakeCaptcha struct {
 }
 
 func newFakeCaptcha(t *testing.T) *fakeCaptcha {
-	f := &fakeCaptcha{answers: map[string]siteverifyResponse{}, used: map[string]bool{}}
+	f := &fakeCaptcha{answers: map[string]captcha.Response{}, used: map[string]bool{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		f.mu.Lock()
@@ -84,9 +86,9 @@ func newFakeCaptcha(t *testing.T) *fakeCaptcha {
 		a, ok := f.answers[tok]
 		switch {
 		case !ok:
-			a = siteverifyResponse{ErrorCodes: []string{"invalid-input-response"}}
+			a = captcha.Response{ErrorCodes: []string{"invalid-input-response"}}
 		case f.used[tok] && !f.reuse:
-			a = siteverifyResponse{ErrorCodes: []string{"timeout-or-duplicate"}}
+			a = captcha.Response{ErrorCodes: []string{"timeout-or-duplicate"}}
 		}
 		f.used[tok] = true
 		w.Header().Set("Content-Type", "application/json")
@@ -98,12 +100,12 @@ func newFakeCaptcha(t *testing.T) *fakeCaptcha {
 
 // issue returns a token the provider vouches for: solved on localhost just now, for the
 // action, with any changes from edit.
-func (f *fakeCaptcha) issue(action, cdata string, edit ...func(*siteverifyResponse)) string {
+func (f *fakeCaptcha) issue(action, cdata string, edit ...func(*captcha.Response)) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.n++
 	tok := fmt.Sprintf("token-%d", f.n)
-	a := siteverifyResponse{Success: true, ChallengeTS: time.Now().UTC().Format(time.RFC3339), Hostname: "localhost", Action: action, CData: cdata}
+	a := captcha.Response{Success: true, ChallengeTS: time.Now().UTC().Format(time.RFC3339), Hostname: "localhost", Action: action, CData: cdata}
 	for _, e := range edit {
 		e(&a)
 	}

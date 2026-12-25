@@ -20,6 +20,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/Imposter/gatehouse/internal/captcha"
 	"github.com/Imposter/gatehouse/internal/cimd"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/i18n"
@@ -135,8 +136,8 @@ type Server struct {
 	deliveries            deliveryWorker
 	// passwords checks new passwords (passwords in the config).
 	passwords password.Checker
-	captcha   *captchaVerifier // nil without captcha
-	failures  failureCounts    // for captcha after_failures mode, without Redis
+	captcha   *captcha.Verifier // nil without captcha
+	failures  failureCounts     // for captcha after_failures mode, without Redis
 	// The realm's offered languages, for matching (i18n.go).
 	matcher     *i18n.Matcher
 	matcherOnce sync.Once
@@ -204,8 +205,8 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		s.passwords.BreachURL = password.DefaultBreachURL
 	}
 	if cfg.Captcha.Enabled() {
-		s.captcha = newCaptchaVerifier(&cfg.Captcha, opts.CaptchaVerifyURL)
-		s.captcha.http = telemetry.Client(s.captcha.http, tp, "captcha")
+		s.captcha = captcha.New(&cfg.Captcha, opts.CaptchaVerifyURL)
+		s.captcha.HTTP = telemetry.Client(s.captcha.HTTP, tp, "captcha")
 	}
 	cimdRT, jwksRT, bcRT := opts.CIMDTransport, opts.JWKSTransport, opts.BackchannelTransport
 	if tp != nil {

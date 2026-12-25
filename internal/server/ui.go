@@ -10,6 +10,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/Imposter/gatehouse/internal/captcha"
 )
 
 // fontTypes are the content types of the font files the UI bundles (Inter, served from
@@ -54,7 +56,7 @@ func (s *Server) handleUIPageNamed(w http.ResponseWriter, r *http.Request, page 
 	csp := contentSecurityPolicy
 	if s.captcha != nil && slices.Contains(captchaPages, page) {
 		// Only the pages that may show the widget allow the provider's origins.
-		csp = captchaCSP(&s.cfg().Captcha)
+		csp = captcha.CSP(&s.cfg().Captcha)
 	}
 	nonce := styleNonce()
 	w.Header().Set("Content-Security-Policy", withStyleNonce(csp, nonce))
