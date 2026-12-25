@@ -77,7 +77,7 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 
 ### 🛡 Strict by default
 
-- **PKCE S256** for every client, and exact redirect URIs
+- **PKCE S256** for every client (confidential ones can opt out per client, for apps that can't send it), and exact redirect URIs
 - **Rotating refresh tokens** with reuse detection
 - Asymmetric signing only
 - A **strict CSP**, with no inline code

@@ -590,6 +590,13 @@
       "needs": "organizations",
       "docs": "configuration.md#organizations"
     },
+    "clients.[].pkce": {
+      "label": "PKCE",
+      "help": "Whether the app's authorization requests must carry a PKCE (S256) challenge: required or optional. Only a confidential app may make it optional, and a challenge it sends is still checked.",
+      "default": "required",
+      "advanced": true,
+      "docs": "configuration.md#pkce"
+    },
     "clients.[].post_logout_redirect_uris": {
       "label": "Post-logout redirect URIs",
       "help": "Where the app may send people after they sign out at `/logout`, matched exactly. The same rules as redirect URIs.",

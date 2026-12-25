@@ -340,16 +340,19 @@ func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthPa
 	}
 	challenge, _ := get("code_challenge")
 	method, _ := get("code_challenge_method")
-	if challenge == "" {
+	switch {
+	case challenge == "" && method == "" && cl.pkceOptional():
+		// pkce: optional, for a confidential client that sends no challenge: the code is
+		// bound to the client by its authentication at the token endpoint.
+	case challenge == "":
 		return fail("invalid_request", "PKCE code_challenge is required")
-	}
-	if method != "S256" {
+	case method != "S256":
 		return fail("invalid_request", "code_challenge_method must be S256")
-	}
-	if !pkceChallenge.MatchString(challenge) {
+	case !pkceChallenge.MatchString(challenge):
 		return fail("invalid_request", "malformed code_challenge")
+	default:
+		p.CodeChallenge = challenge
 	}
-	p.CodeChallenge = challenge
 	if jkt, _ := get("dpop_jkt"); jkt != "" {
 		if !dpop.ValidJKT(jkt) {
 			return fail("invalid_request", "malformed dpop_jkt")

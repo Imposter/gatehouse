@@ -277,7 +277,15 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 		return
 	}
 	verifier := form.Get("code_verifier")
-	if len(verifier) < 43 || len(verifier) > 128 || subtle.ConstantTimeCompare([]byte(pkceS256(verifier)), []byte(code.CodeChallenge)) != 1 {
+	if code.CodeChallenge == "" {
+		// Only a pkce: optional client gets a code without a challenge. A verifier for it
+		// is refused (RFC 9700 §2.1.1: a PKCE downgrade), as is the code once the client
+		// no longer allows it.
+		if _, sent := form["code_verifier"]; sent || !cl.pkceOptional() {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "PKCE verification failed")
+			return
+		}
+	} else if len(verifier) < 43 || len(verifier) > 128 || subtle.ConstantTimeCompare([]byte(pkceS256(verifier)), []byte(code.CodeChallenge)) != 1 {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "PKCE verification failed")
 		return
 	}

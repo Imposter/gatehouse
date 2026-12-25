@@ -329,6 +329,7 @@ clients:
     #   - {claim: department, attribute: department}
     #   - {claim: hd, upstream_claim: hd, upstream: google, tokens: [id_token]}
     # organization: required     # every sign-in is for one of the user's organizations (or optional)
+    # pkce: optional             # default required; optional only for a confidential app that can't send PKCE
     # grant_types: [authorization_code, refresh_token]   # the default; add client_credentials for a service
     # Instead of a secret, sign client assertions (private_key_jwt) with keys published here:
     # jwks_uri: https://notes.example.com/.well-known/jwks.json   # or jwks: {keys: [...]}

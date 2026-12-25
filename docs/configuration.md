@@ -1181,6 +1181,7 @@ clients:
     groups_claim: names               # the groups scope: see Groups
     claims: [{claim: department, attribute: department}]   # see Claim mappers
     organization: optional            # see Organizations
+    pkce: required                    # the default; optional for a confidential app that can't send PKCE: see PKCE
 ```
 
 - Redirect URIs must be https, http on a loopback address, or a reverse-domain custom
@@ -1210,6 +1211,38 @@ and `client_assertion`, a JWT it signs with one of its keys (any asymmetric algo
 
 Every endpoint that authenticates clients (`/token`, `/revoke`, `/introspect`) takes every
 method.
+
+### PKCE
+
+Every authorization request must carry a PKCE challenge (`code_challenge` with
+`code_challenge_method=S256`), from confidential clients too, and the token request the
+matching `code_verifier`. Some apps' built-in OpenID Connect sign-in never sends one (Gitea
+and Portainer, for example). For such an app, if it is confidential, PKCE can be made
+optional:
+
+```yaml
+clients:
+  - client_id: gitea
+    name: Gitea
+    secret_hash: sha256:...
+    redirect_uris: [https://git.example.com/user/oauth2/gatehouse/callback]
+    access: {any_user: true}
+    pkce: optional                    # default required
+```
+
+| `pkce` | |
+|---|---|
+| `required` | The default. An authorization request without a challenge is refused (`invalid_request`). |
+| `optional` | A request may leave out `code_challenge` and `code_challenge_method`. The code is then bound to the client by its authentication at the token endpoint, and a token request that sends a `code_verifier` for it is refused (a PKCE downgrade, RFC 9700 §2.1.1). A request that does send a challenge is checked as usual: only `S256`, and the token request needs the matching verifier. |
+
+- `optional` is only for confidential clients (a secret, keys or a certificate) with the
+  `authorization_code` grant. A public client has nothing but PKCE to bind the code to it,
+  so `optional` on one is refused when the config is checked.
+- Prefer `required` whenever the app supports PKCE: it also protects a code that leaks
+  before it is redeemed. With `optional`, have the app send a `nonce`, which binds its ID
+  token to the browser's sign-in.
+- Metadata-document and registered clients always need PKCE. Discovery advertises
+  `code_challenge_methods_supported: ["S256"]` either way.
 
 ### Service clients (client credentials)
 

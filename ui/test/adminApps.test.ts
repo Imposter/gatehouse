@@ -92,6 +92,13 @@ test("the server's grant and authentication rules", () => {
   assert.equal(k({ ...svc, token_endpoint_auth_method: "client_secret_basic", resources: ["r"], redirect_uris: ["https://a.example/cb"] }).redirect_uris, "redirect_needs_code");
   assert.equal(k({ ...svc, token_endpoint_auth_method: "client_secret_basic", resources: ["r"], first_party: true }).first_party, "first_party");
   assert.equal(k({ ...svc, token_endpoint_auth_method: "client_secret_basic", resources: ["r"], require_pushed_authorization_requests: true }).require_pushed_authorization_requests, "needs_code");
+  // pkce: optional is for confidential clients with the authorization code grant.
+  const web = { ...base, redirect_uris: ["https://a.example/cb"] };
+  assert.deepEqual(k({ ...web, token_endpoint_auth_method: "client_secret_basic", pkce: "optional" }), {});
+  assert.deepEqual(k({ ...web, token_endpoint_auth_method: "none", pkce: "required" }), {});
+  assert.equal(k({ ...web, token_endpoint_auth_method: "none", pkce: "optional" }).pkce, "needs_confidential");
+  assert.equal(k({ ...web, token_endpoint_auth_method: "client_secret_basic", pkce: "off" }).pkce, "pkce_value");
+  assert.equal(k({ ...svc, token_endpoint_auth_method: "client_secret_basic", resources: ["r"], pkce: "optional" }).pkce, "needs_code");
 });
 
 test("access, logout, CIBA and token exchange rules", () => {

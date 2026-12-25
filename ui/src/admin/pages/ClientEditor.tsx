@@ -402,6 +402,15 @@ function Editor({
             onChange={(v) => set({ require_pushed_authorization_requests: v })}
             disabled={disabled}
           />
+          {(g(GRANT.code) || problems.pkce) && (
+            <Toggle
+              label={t("admin.apps.client.pkce_optional")}
+              description={text(problems.pkce) ?? t("admin.apps.client.pkce_optional_d")}
+              checked={draft.pkce === "optional"}
+              onChange={(v) => set({ pkce: v ? "optional" : undefined })}
+              disabled={disabled}
+            />
+          )}
           <Toggle
             label={t("admin.apps.client.signed_request")}
             description={text(problems.require_signed_request_object) ?? t("admin.apps.client.signed_request_d")}

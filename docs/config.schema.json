@@ -1103,6 +1103,24 @@
             "description": "`required` makes every sign-in for one of the user's organizations; `optional`, only when the request names one or asks for the organization scope. Empty means no organization sign-in. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#organizations.",
             "type": "string"
           },
+          "pkce": {
+            "title": "PKCE",
+            "description": "Whether the app's authorization requests must carry a PKCE (S256) challenge: required or optional. Only a confidential app may make it optional, and a challenge it sends is still checked. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#pkce.",
+            "default": "required",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "required",
+                  "optional"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+              }
+            ]
+          },
           "post_logout_redirect_uris": {
             "title": "Post-logout redirect URIs",
             "description": "Where the app may send people after they sign out at `/logout`, matched exactly. The same rules as redirect URIs. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#clients.",
@@ -3884,6 +3902,24 @@
                   "title": "Organization sign-in",
                   "description": "`required` makes every sign-in for one of the user's organizations; `optional`, only when the request names one or asks for the organization scope. Empty means no organization sign-in. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#organizations.",
                   "type": "string"
+                },
+                "pkce": {
+                  "title": "PKCE",
+                  "description": "Whether the app's authorization requests must carry a PKCE (S256) challenge: required or optional. Only a confidential app may make it optional, and a challenge it sends is still checked. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#pkce.",
+                  "default": "required",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "required",
+                        "optional"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+                    }
+                  ]
                 },
                 "post_logout_redirect_uris": {
                   "title": "Post-logout redirect URIs",

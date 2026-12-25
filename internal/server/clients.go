@@ -52,6 +52,7 @@ type client struct {
 	RequireACR             string                // the acr level its sign-ins must reach
 	RequireSigned          bool                  // authorization requests only as signed request objects (RFC 9101)
 	DPoPBound              bool                  // every token request must carry a DPoP proof (RFC 9449)
+	PKCEOptional           bool                  // authorization requests may leave out the PKCE challenge (confidential clients only)
 	// Back-channel logout (OpenID Connect Back-Channel Logout 1.0): where its logout tokens
 	// go, and whether each must name a session.
 	BackchannelLogoutURI             string
@@ -107,7 +108,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			GrantTypes: c.GrantTypes, AuthMethods: c.AuthMethods(), JWKS: c.KeySet(), JWKSURI: c.JWKSURI,
 			BoundTokens: c.CertificateBoundTokens, Exchange: c.TokenExchange,
 			RequirePAR: c.RequirePAR, RequireACR: c.RequireACR, RequireSigned: c.RequireSignedRequestObject, DPoPBound: c.DPoPBoundAccessTokens,
-			BackchannelLogoutURI: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
+			PKCEOptional: c.AllowsNoPKCE() && !c.Public(), BackchannelLogoutURI: c.BackchannelLogoutURI, BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
 			CIBAMode: c.BackchannelTokenDeliveryMode, CIBANotifyURI: c.BackchannelClientNotificationEndpoint,
 			CIBARecentLogin: c.CIBARequireRecentLogin, CIBAMFA: c.CIBARequireMFA,
 			public: c.Public(), checkSecret: c.CheckSecret, Config: c,
@@ -185,6 +186,10 @@ func (c *client) DisplayName() string {
 // requiresResource: clients that aren't configured here (metadata-document and registered clients) must say
 // which resource they want, so their tokens are always audience-restricted.
 func (c *client) requiresResource() bool { return c.Kind != kindConfig }
+
+// pkceOptional: the client may leave the PKCE challenge out (pkce: optional). Only
+// configured confidential clients can.
+func (c *client) pkceOptional() bool { return c.PKCEOptional && !c.public && c.Kind == kindConfig }
 
 func (c *client) mayUseResource(r *config.Resource) bool {
 	return len(c.Resources) == 0 || slices.Contains(c.Resources, r.URL)

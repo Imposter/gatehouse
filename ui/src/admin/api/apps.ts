@@ -86,6 +86,8 @@ export interface ClientSpec {
   groups_claim?: string;
   claims?: ClaimMapper[];
   organization?: string;
+  /** "required" (the default) or "optional", for a confidential client that can't send PKCE. */
+  pkce?: string;
 }
 
 /** A resource's introspection credentials (config.Credentials). */

@@ -182,6 +182,7 @@ A change waits for a restart.
 | `clients[].claims[].scope` | text |  | **Only with scope**. Adds the claim only to tokens with this scope granted. List the scope in the client's (or resource's) scopes so it can be asked for; empty means always. Example: `hr`. Advanced. |
 | `clients[].claims[].tokens` | list of text |  | **Tokens**. Where the claim goes: id_token, access_token and userinfo. Empty means all three for a client; a resource's claims go in its access tokens only. Advanced. |
 | `clients[].organization` | text |  | **Organization sign-in**. `required` makes every sign-in for one of the user's organizations; `optional`, only when the request names one or asks for the organization scope. Empty means no organization sign-in. Needs `organizations` set up. [More](configuration.md#organizations). |
+| `clients[].pkce` | text | `required` | **PKCE**. Whether the app's authorization requests must carry a PKCE (S256) challenge: required or optional. Only a confidential app may make it optional, and a challenge it sends is still checked. `required`: Required. Every authorization request carries a PKCE (S256) challenge. `optional`: Optional. For a confidential app that can't send a challenge. One it does send is still checked. Advanced. [More](configuration.md#pkce). |
 
 ## `resources`: Resources
 

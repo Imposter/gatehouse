@@ -871,6 +871,14 @@
     "text": "Login por organização",
     "source": "Organization sign-in"
   },
+  "field.clients.[].pkce.help": {
+    "text": "Se as solicitações de autorização do app devem trazer um desafio PKCE (S256): required ou optional. Só um app confidencial pode torná-lo opcional, e um desafio que ele envie ainda é verificado.",
+    "source": "Whether the app's authorization requests must carry a PKCE (S256) challenge: required or optional. Only a confidential app may make it optional, and a challenge it sends is still checked."
+  },
+  "field.clients.[].pkce.label": {
+    "text": "PKCE",
+    "source": "PKCE"
+  },
   "field.clients.[].post_logout_redirect_uris.help": {
     "text": "Para onde o app pode mandar as pessoas depois que saem em `/logout`, com correspondência exata. As mesmas regras das URIs de redirecionamento.",
     "source": "Where the app may send people after they sign out at `/logout`, matched exactly. The same rules as redirect URIs."
@@ -4238,6 +4246,22 @@
   "option.captcha.provider.turnstile.label": {
     "text": "Cloudflare Turnstile",
     "source": "Cloudflare Turnstile"
+  },
+  "option.clients.[].pkce.optional.help": {
+    "text": "Para um app confidencial que não consegue enviar um desafio. Um desafio que ele envie ainda é verificado.",
+    "source": "For a confidential app that can't send a challenge. One it does send is still checked."
+  },
+  "option.clients.[].pkce.optional.label": {
+    "text": "Opcional",
+    "source": "Optional"
+  },
+  "option.clients.[].pkce.required.help": {
+    "text": "Toda solicitação de autorização traz um desafio PKCE (S256).",
+    "source": "Every authorization request carries a PKCE (S256) challenge."
+  },
+  "option.clients.[].pkce.required.label": {
+    "text": "Obrigatório",
+    "source": "Required"
   },
   "option.local.signup.domains.help": {
     "text": "Qualquer pessoa com um endereço verificado em um dos domínios de cadastro pode criar uma conta. Requer e-mail.",

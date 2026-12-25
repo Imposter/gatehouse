@@ -319,6 +319,9 @@ func (c *Config) finishClientAuth(cl *Client) error {
 			return errors.New("client_credentials needs resources: the APIs the client may call")
 		}
 	}
+	if err := cl.finishPKCE(seen, m); err != nil {
+		return err
+	}
 	if err := cl.finishBackchannel(seen, m); err != nil {
 		return err
 	}
@@ -426,6 +429,34 @@ func (c *Config) IntrospectingResource(id string) *Resource {
 	}
 	return nil
 }
+
+// PKCE settings of a client.
+const (
+	PKCERequired = "required"
+	PKCEOptional = "optional"
+)
+
+// finishPKCE checks the client's pkce setting: optional is only for confidential clients
+// with the authorization_code grant.
+func (cl *Client) finishPKCE(seen map[string]bool, authMethod string) error {
+	switch cl.PKCE {
+	case "", PKCERequired: // empty means required
+	case PKCEOptional:
+		if authMethod == AuthNone {
+			return errors.New("pkce: optional is for confidential clients only: a public client must send a PKCE challenge (give the client a secret, keys or a certificate, or use required)")
+		}
+		if !seen[GrantAuthCode] {
+			return errors.New("pkce: optional is for clients with the authorization_code grant")
+		}
+	default:
+		return fmt.Errorf("pkce: %q is not supported (required or optional)", cl.PKCE)
+	}
+	return nil
+}
+
+// AllowsNoPKCE reports whether the client may make authorization requests without a PKCE
+// challenge (pkce: optional).
+func (cl *Client) AllowsNoPKCE() bool { return cl.PKCE == PKCEOptional }
 
 // finishBackchannel checks the client's back-channel logout and CIBA settings.
 func (cl *Client) finishBackchannel(seen map[string]bool, authMethod string) error {

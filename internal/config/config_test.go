@@ -232,6 +232,60 @@ func TestClientAuthConfig(t *testing.T) {
 	}
 }
 
+// pkce: optional is for confidential clients with the authorization code grant only.
+func TestClientPKCE(t *testing.T) {
+	const res = "resources: [{url: \"https://api.example.com\", scopes: [api:read], access: {any_user: true}}]\n"
+	const jwk = `{"keys":[{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0","kid":"k1"}]}`
+	web := `redirect_uris: ["https://a.example.com/cb"], access: {any_user: true}`
+	ok := map[string]struct {
+		raw      string
+		optional bool
+	}{
+		"left out":           {"clients: [{client_id: w, " + web + "}]\n", false},
+		"required, public":   {"clients: [{client_id: w, pkce: required, " + web + "}]\n", false},
+		"optional, secret":   {"clients: [{client_id: w, pkce: optional, secret_hash: \"" + HashSecret("s") + "\", " + web + "}]\n", true},
+		"optional, post":     {"clients: [{client_id: w, pkce: optional, token_endpoint_auth_method: client_secret_post, secret_hash: \"" + HashSecret("s") + "\", " + web + "}]\n", true},
+		"optional, key auth": {"clients: [{client_id: w, pkce: optional, jwks: " + jwk + ", " + web + "}]\n", true},
+	}
+	for name, c := range ok {
+		cfg, err := Parse([]byte(base+c.raw), t.TempDir())
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if got := cfg.Client("w").AllowsNoPKCE(); got != c.optional {
+			t.Errorf("%s: AllowsNoPKCE() = %v", name, got)
+		}
+	}
+	bad := map[string]string{
+		"optional, public":    "clients: [{client_id: w, pkce: optional, " + web + "}]\n",
+		"optional, auth none": "clients: [{client_id: w, pkce: optional, token_endpoint_auth_method: none, " + web + "}]\n",
+		"optional, no code":   res + "clients: [{client_id: w, pkce: optional, secret_hash: \"" + HashSecret("s") + "\", grant_types: [client_credentials], resources: [\"https://api.example.com\"]}]\n",
+		"not a value":         "clients: [{client_id: w, pkce: plain, secret_hash: \"" + HashSecret("s") + "\", " + web + "}]\n",
+		"off is not a value":  "clients: [{client_id: w, pkce: \"off\", secret_hash: \"" + HashSecret("s") + "\", " + web + "}]\n",
+	}
+	for name, raw := range bad {
+		if _, err := Parse([]byte(base+raw), t.TempDir()); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// The problem is placed at the field, for check-config and the console.
+	raw := []byte(base + "clients: [{client_id: w, pkce: optional, " + web + "}]\n")
+	_, err := Parse(raw, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "client w: pkce: optional is for confidential clients only") {
+		t.Fatalf("public client: %v", err)
+	}
+	probs := ExplainError(raw, err)
+	if len(probs) != 1 || probs[0].Field != "clients.[].pkce" || len(probs[0].Path) != 3 || probs[0].Path[2].Key != "pkce" || probs[0].Code != ProblemInvalid {
+		t.Errorf("public client: problems %+v", probs)
+	}
+	raw = []byte(base + "clients: [{client_id: w, pkce: plain, secret_hash: \"" + HashSecret("s") + "\", " + web + "}]\n")
+	_, err = Parse(raw, t.TempDir())
+	if probs := ExplainError(raw, err); len(probs) != 1 || probs[0].Field != "clients.[].pkce" || probs[0].Code != ProblemNotOption {
+		t.Errorf("not a value: problems %+v", probs)
+	}
+}
+
 func TestRedis(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "redis-pw"), []byte("s3cret\n"), 0o600)
