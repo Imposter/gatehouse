@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/clientnet"
+	"github.com/Imposter/gatehouse/internal/otp"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
 
@@ -164,8 +165,8 @@ func TestSecondFactorGuessesAreLimited(t *testing.T) {
 	b.signup("mfa@example.com")
 	csrf := account(t, b).CSRF
 	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
-	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	secret, _ := otp.Decode(as[totpSetup](setup).Secret)
+	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": otp.Code(secret, time.Now().Unix()/30)}); st != 200 {
 		t.Fatal("confirm")
 	}
 	atk := e.browser()

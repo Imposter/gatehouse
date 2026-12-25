@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Imposter/gatehouse/internal/otp"
 )
 
 const lockoutYAML = accountsYAML + "lockout: {max_failures: 4, window: 15m, duration: 15m}\n"
@@ -98,8 +100,8 @@ func TestLockoutCountsCodes(t *testing.T) {
 	uid := idtClaims(t, tok.IDToken).Subject
 	csrf := account(t, b).CSRF
 	_, out := b.call("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(as[totpSetup](out).Secret)
-	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	secret, _ := otp.Decode(as[totpSetup](out).Secret)
+	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": otp.Code(secret, time.Now().Unix()/30)}); st != 200 {
 		t.Fatal("totp confirm")
 	}
 	e.passwordTry("tia@example.com", "not the password") // 1
@@ -117,7 +119,7 @@ func TestLockoutCountsCodes(t *testing.T) {
 		t.Fatal("not locked after wrong codes")
 	}
 	// Even the right code is refused now (this caller knows the password, so it may know).
-	if st, out := nb.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": totpCode(secret, time.Now().Unix()/30+1)}); st != 429 || out.Error != "locked" {
+	if st, out := nb.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": otp.Code(secret, time.Now().Unix()/30+1)}); st != 429 || out.Error != "locked" {
 		t.Errorf("right code while locked: %d %v", st, out)
 	}
 	// The owner's reset link ends the lock.

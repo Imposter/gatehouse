@@ -15,6 +15,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/otp"
 )
 
 func mailsAbout(e *env, to, subject string) int {
@@ -36,8 +37,8 @@ func setupTOTP(t *testing.T, e *env, ip, email string) []byte {
 	b.signup(email)
 	csrf := account(t, b).CSRF
 	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
-	if st, out := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	secret, _ := otp.Decode(as[totpSetup](setup).Secret)
+	if st, out := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": otp.Code(secret, time.Now().Unix()/30)}); st != 200 {
 		t.Fatalf("totp confirm %d %v", st, out)
 	}
 	return secret
@@ -151,7 +152,7 @@ func TestRightCodeAtTheLimitDoesNotLock(t *testing.T) {
 	for j := range 4 {
 		b.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": fmt.Sprintf("%06d", j)})
 	}
-	if st, out := b.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": totpCode(secret, time.Now().Unix()/30+1)}); st != 200 {
+	if st, out := b.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": otp.Code(secret, time.Now().Unix()/30+1)}); st != 200 {
 		t.Fatalf("fifth guess, right code: %d %v", st, out)
 	}
 	if n := countRows(t, e, `SELECT count(*) FROM login_throttle WHERE locked_until > ? AND source NOT LIKE '%day'`, time.Now().Unix()); n != 0 {
@@ -175,7 +176,7 @@ func TestResetEndsPendingSecondStep(t *testing.T) {
 	if st, out := owner.send("/api/v1/password/reset", map[string]any{"token": linkToken(t, reset.Body), "password": "the owner's new password"}); st != 200 {
 		t.Fatalf("reset: %d %v", st, out)
 	}
-	if st, _ := atk.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": totpCode(secret, time.Now().Unix()/30+1)}); st == 200 {
+	if st, _ := atk.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": otp.Code(secret, time.Now().Unix()/30+1)}); st == 200 {
 		t.Error("old-password second step completed after the reset")
 	}
 }

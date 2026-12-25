@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/otp"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -467,7 +468,7 @@ func TestPasswordlessAccount(t *testing.T) {
 	if m := as[apiLoginStep](out).Methods; st != 200 || !slices.Contains(m, factorTOTP) || !slices.Contains(m, factorPasskey) {
 		t.Fatalf("after the code: %d %v", st, out)
 	}
-	st, out = nb.call("POST", "/api/v1/interactions/"+nid+"/mfa", ncsrf, map[string]any{"method": factorTOTP, "code": totpCode(secret, time.Now().Unix()/30+1)})
+	st, out = nb.call("POST", "/api/v1/interactions/"+nid+"/mfa", ncsrf, map[string]any{"method": factorTOTP, "code": otp.Code(secret, time.Now().Unix()/30+1)})
 	if st != 200 {
 		t.Fatalf("second step: %d %v", st, out)
 	}

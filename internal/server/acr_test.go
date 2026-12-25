@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/otp"
 )
 
 const acrYAML = accountsYAML + `
@@ -74,7 +75,7 @@ func TestACRStepUp(t *testing.T) {
 	if st != 200 || ix.Stage != "mfa" || !slices.Contains(ix.Methods, "totp") {
 		t.Fatalf("step-up page: %d %+v", st, ix)
 	}
-	st, out := b.call("POST", "/api/v1/interactions/"+id+"/mfa", ix.CSRF, map[string]any{"method": "totp", "code": totpCode(secret, time.Now().Unix()/30+1)})
+	st, out := b.call("POST", "/api/v1/interactions/"+id+"/mfa", ix.CSRF, map[string]any{"method": "totp", "code": otp.Code(secret, time.Now().Unix()/30+1)})
 	if st != 200 {
 		t.Fatalf("totp: %d %v", st, out)
 	}

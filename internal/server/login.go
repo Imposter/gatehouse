@@ -12,6 +12,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/otp"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -297,7 +298,7 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 		case factorTOTP:
 			ok = s.checkTOTP(ctx, u.ID, body.Code)
 		case factorRecovery:
-			if ok, _ = s.store.UseRecoveryCode(ctx, u.ID, store.Hash(normRecoveryCode(body.Code))); ok {
+			if ok, _ = s.store.UseRecoveryCode(ctx, u.ID, store.Hash(otp.NormalizeRecoveryCode(body.Code))); ok {
 				s.audit(r, store.AuditEvent{Event: "recovery_code_used", UserID: u.ID})
 			}
 		case factorEmail, factorSMS:
@@ -344,7 +345,7 @@ func (s *Server) checkTOTP(ctx context.Context, userID, code string) bool {
 	if err != nil {
 		return false
 	}
-	step := totpMatch(secret, code, time.Now())
+	step := otp.Match(secret, code, time.Now())
 	if step == 0 {
 		return false
 	}
