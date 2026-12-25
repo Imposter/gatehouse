@@ -22,7 +22,7 @@ const strongPW = "correct horse battery staple"
 func (b *browser) loginPage(a *authReq) (id, csrf string) {
 	b.e.t.Helper()
 	u := b.follow(b.e.authorizeURL(a))
-	if u.Path != "/ui/login" {
+	if !strings.HasSuffix(u.Path, "/ui/login") {
 		b.e.t.Fatalf("expected the login page, got %s", u)
 	}
 	id = u.Query().Get("i")

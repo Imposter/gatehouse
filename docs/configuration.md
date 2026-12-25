@@ -243,7 +243,7 @@ user info API with the access token and reads the profile from the fields you ma
 ```yaml
 upstreams:
   - id: github
-    preset: github             # github | gitlab | discord | facebook | x
+    preset: github             # google | apple | github | gitlab | discord | facebook | x
     client_id: ${GITHUB_CLIENT_ID}
     client_secret: ${GITHUB_CLIENT_SECRET}
 ```
@@ -309,9 +309,93 @@ upstreams:
   providers (for Microsoft, a tenant's issuer,
   `https://login.microsoftonline.com/<tenant id>/v2.0`; personal accounts are the tenant
   `9188040d-6c67-4c5b-b112-36a304b66dad`).
-- **Sign in with Apple** isn't supported: it returns the email and name only with
-  `response_mode=form_post`, a cross-site POST that can't carry Gatehouse's browser cookie,
-  and its client secret is a JWT you would have to re-sign every six months.
+- [Google](#google) and [Sign in with Apple](#sign-in-with-apple) have presets too.
+
+### Google
+
+```yaml
+upstreams:
+  - id: google
+    preset: google
+    client_id: ${GOOGLE_CLIENT_ID}
+    client_secret: ${GOOGLE_CLIENT_SECRET}
+```
+
+The preset is OpenID Connect with Google's issuer. Setting `issuer: https://accounts.google.com`
+yourself is the same thing. In the Google Cloud console, create an OAuth client of type *Web
+application* and register `<issuer>/callback/<id>` as an authorized redirect URI.
+
+- Google has no `prompt=login`. When Gatehouse needs a fresh sign-in ("confirm it's you"), it asks
+  Google for the account chooser instead: the person has to pick their account, but Google may
+  not ask for the password. If that isn't enough for you, ask for a
+  [second factor](#mfa-policy-and-terms). A sign-in with Google confirms no email link.
+- Google Workspace accounts have an `hd` claim with their domain, which a
+  [claim mapper](#claim-mappers) can pass on to apps.
+
+### Sign in with Apple
+
+`preset: apple` signs people in with their Apple account. Apple's client secret is a JWT that
+expires, so Gatehouse is given the key instead and signs a secret for each request, valid for
+five minutes.
+
+```yaml
+upstreams:
+  - id: apple
+    preset: apple                       # or type: apple
+    client_id: com.example.web          # the Services ID
+    apple:
+      team_id: DEF123GHIJ
+      key_id: ABC123DEFG
+      private_key_file: /run/secrets/apple-signin.p8   # or private_key: "${APPLE_PRIVATE_KEY}"
+    # name: Apple                       # the default
+    # scopes: [name, email]             # the default
+```
+
+`private_key` takes the contents of the `.p8` file, headers included. In an environment
+variable its line breaks may be spaces or `\n`; put the reference in double quotes.
+
+**In your Apple developer account** (Certificates, Identifiers & Profiles; it needs a paid
+membership):
+
+1. An **App ID** with the *Sign in with Apple* capability, enabled as a primary App ID. Apple
+   asks for one even if you only have a website.
+2. A **Services ID** (Identifiers, +, Services IDs). Its identifier is `client_id`. Enable
+   *Sign in with Apple* on it and press Configure: choose the primary App ID, and under Website
+   URLs enter the issuer's domain (`auth.example.com`) and the return URL
+   **`<issuer>/callback/<id>`** (`https://auth.example.com/callback/apple`). Apple takes neither
+   `localhost`, an IP address nor http. Each realm has a return URL of its own.
+3. A **key** (Keys, +) with *Sign in with Apple* enabled, for the same primary App ID. Its Key ID
+   is `key_id`. Keep the `.p8` file safe: it is what lets Gatehouse act as you at Apple. To
+   replace a key, make a second one, change the configuration, then revoke the first.
+4. The **Team ID** (Membership details) is `team_id`.
+5. If Gatehouse sends email: register the domain or address it sends from, under Services,
+   *Sign in with Apple for Email Communication*, and give the domain an SPF record (or DKIM).
+   Otherwise Apple bounces mail to people who hide their address.
+
+What is different about Apple:
+
+- **The account** is the ID token's `sub`, never the address. It is the same for every app of
+  your team, and another one for another team.
+- **The address** may be a relay address (`...@privaterelay.appleid.com`), if the person chose to
+  hide theirs. It works like any other, but doesn't match access rules by domain. Claim mappers
+  can read `is_private_email`, always as a boolean.
+- **The name** comes only the first time someone signs in, and outside the signed ID token, so
+  it is used as a display name and nothing else. Later sign-ins leave it as it is.
+- **Deleting an account** (or unlinking Apple) revokes the person's tokens at Apple, as Apple
+  asks. Gatehouse keeps the refresh token for that alone, encrypted with `secret_key_file`. If
+  Apple can't be reached it is tried again for a week, by any instance, so leave the upstream
+  configured until deletions are done. The audit log has `upstream_token_revoked` and
+  `upstream_token_revoke_failed`.
+- Apple documents no `prompt` or `max_age`, so Gatehouse can't ask it for a fresh sign-in, and a
+  sign-in through it doesn't confirm an email link. It documents no PKCE either: the nonce ties
+  the code to the sign-in instead.
+- Apple's server-to-server notifications (a deleted Apple account, a relay address turned off)
+  aren't handled.
+- Apple has [rules for the button](https://developer.apple.com/design/human-interface-guidelines/sign-in-with-apple):
+  style `[data-provider="apple"]` in your [theme](theming.md).
+
+How the answer is tied to the browser is in
+[Security](security.md#sign-in-with-apple).
 
 ### SAML identity providers
 
@@ -378,6 +462,7 @@ local:
     ttl: 10m                   # default 10m, 1m to 1h
     length: 6                  # digits, 6 to 8; default 6
     second_factor: false       # also offer an emailed code as a second step; default false
+    signup: false              # someone new signs up with the code, without a password; default false
   magic_link:                  # adds a sign-in link to the same email; needs email
     enabled: false             # default false
     ttl: 15m                   # default 15m, 1m to 1h
@@ -409,6 +494,37 @@ local:
 - `email_code.second_factor` offers an emailed code as the second step next to TOTP,
   passkeys and SMS. It is weaker (see [Security](security.md#sign-in-by-email)), and it is
   never asked for on its own: an account with no other factor has no second step.
+- `email_code.signup` lets someone new sign up with the emailed code alone. See below.
+
+### Sign-up without a password
+
+With `email_code.signup`, someone new enters an address, gets a code and types it in (or
+opens the link, with `magic_link`), and has an account with a confirmed address and no
+password. The sign-up page asks for the address only, and offers a password as the
+alternative.
+
+```yaml
+local:
+  signup: open                 # or domains, with signup_domains
+  email_code: {enabled: true, signup: true}
+```
+
+- It follows `signup`: with `invite` nobody new gets an account, and with `domains` only
+  addresses at `signup_domains` do. It needs `email_code` or `magic_link` on.
+- The account is made when the code comes back, not when it is asked for, so typing in
+  someone else's address creates nothing and takes nothing from them. See
+  [Security](security.md#sign-in-by-email).
+- An address that can neither sign in nor sign up gets the same page as any other, and no
+  email.
+- An invited person who signs up this way gets the invited account, with its roles and groups.
+- The sign-up asks for no name and no [attributes](#custom-user-attributes). Those marked
+  `required_at_signup` are asked for before the person goes back to the app, like the terms and
+  a required second factor ([Required actions](accounts.md#required-actions)).
+- An address at an [organization's](organizations.md) domain is sent to the organization's
+  provider, as from the password form.
+- Where [`captcha.on`](#captcha) lists `signup` but not `email_code`, asking for a code needs
+  the `signup` captcha.
+- The tokens' `amr` is that of any emailed code, `otp email` (or `email` for the link).
 
 ## Passwords
 

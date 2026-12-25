@@ -44,6 +44,10 @@ func prefixKey(ip string, v4, v6 int) string {
 	return p.String()
 }
 
+// accountWideFactor is how many times max_failed_logins an account takes from all networks
+// together.
+const accountWideFactor = 10
+
 // attempt reserves one password guess against the account, before it is checked. The
 // limit is per account and source network (max_failed_logins), so a stranger can't lock
 // the owner out from elsewhere, plus an account-wide ceiling ten times higher against
@@ -54,7 +58,7 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 		return false
 	}
 	max := s.cfg().Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, 10*max, s.cfg().Local.Lockout.D())
+	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, accountWideFactor*max, s.cfg().Local.Lockout.D())
 	if err != nil {
 		// Refused, so a database problem can't open the door to unlimited guesses; logged,
 		// so a refusal that isn't a lock is visible.

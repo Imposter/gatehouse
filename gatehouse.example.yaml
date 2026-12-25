@@ -42,18 +42,22 @@ signing:
 # The ids "local" and "passkey" are reserved.
 upstreams:
   - id: google
-    name: Google
-    issuer: https://accounts.google.com
+    preset: google                       # or name: and issuer: of any OpenID Connect provider
     client_id: ${GOOGLE_CLIENT_ID}
     client_secret: ${GOOGLE_CLIENT_SECRET}   # or client_secret_file: secrets/google
     # scopes: [openid, email, profile]
   # Plain OAuth 2.0 providers (no ID token): a preset fills in endpoints, scopes and which
-  # user info fields hold the account ID, email and name. Presets: github, gitlab (OIDC),
+  # user info fields hold the account ID, email and name. Presets: google, apple, github, gitlab (OIDC),
   # discord, facebook, x. See docs/configuration.md for type: oauth2 without a preset.
   # - id: github
   #   preset: github
   #   client_id: ${GITHUB_CLIENT_ID}
   #   client_secret: ${GITHUB_CLIENT_SECRET}
+  # Sign in with Apple: Gatehouse signs the client secret with your key (docs/configuration.md).
+  # - id: apple
+  #   preset: apple
+  #   client_id: com.example.web          # the Services ID
+  #   apple: {team_id: DEF123GHIJ, key_id: ABC123DEFG, private_key_file: secrets/apple-signin.p8}
   # - id: example
   #   type: oauth2
   #   client_id: ${EXAMPLE_CLIENT_ID}
@@ -96,6 +100,7 @@ local:
   #   ttl: 10m                           # 1m to 1h
   #   length: 6                          # 6 to 8 digits
   #   second_factor: false               # also offer an emailed code as a second step (weaker)
+  #   signup: false                      # someone new signs up with the code, without a password
   # magic_link:                          # a sign-in link in the same email; works only in the
   #   enabled: true                      # browser that asked, otherwise the code is needed
   #   ttl: 15m

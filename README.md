@@ -43,11 +43,14 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 
 ### 🔑 Sign-in your way
 
-- **Upstream OpenID Connect** providers: Google or any issuer
+- **Google** and any other **OpenID Connect** provider
 - **OAuth 2.0 providers**: GitHub, Discord, Facebook and X presets, or any with a user info API
+- **[Sign in with Apple](docs/configuration.md#sign-in-with-apple)**: Gatehouse signs the client secrets, and
+  revokes the tokens when an account is deleted
 - **SAML 2.0 identity providers**: ADFS, Okta, Entra ID, Shibboleth
 - **Local passwords** and **passkeys**
-- **Emailed codes and sign-in links**, which only work in the browser that asked
+- **Emailed codes and sign-in links**, which only work in the browser that asked; someone new can
+  sign up with one alone, without a password
 - **Second factors**: TOTP and passkeys, with recovery codes; opt-in **SMS codes** (Twilio Verify, Twilio or your own webhook, with toll-fraud limits)
 - **LDAP and Active Directory** sign-in, with group mapping and sync
 - **SCIM 2.0** provisioning from Entra ID or Okta

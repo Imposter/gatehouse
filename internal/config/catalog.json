@@ -1133,6 +1133,11 @@
       "help": "Also offers an emailed code as the second step after a password, counting toward a second factor that policy or an ACR level requires. It is weaker than an authenticator app or a passkey: a mailbox usually resets the password too.",
       "docs": "security.md"
     },
+    "local.email_code.signup": {
+      "label": "Sign-up by email code",
+      "help": "Lets someone new sign up with an emailed code (or link) alone, without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up domains with `domains`. Needs email codes or magic links on.",
+      "docs": "configuration.md#sign-up-without-a-password"
+    },
     "local.email_code.ttl": {
       "label": "Code lifetime",
       "help": "How long an emailed code works.",
@@ -2580,6 +2585,31 @@
       "help": "External identity providers people sign in with: OpenID Connect, plain OAuth 2.0 (such as GitHub) or SAML.",
       "docs": "configuration.md#upstreams"
     },
+    "upstreams.[].apple": {
+      "label": "Sign in with Apple",
+      "help": "The settings of a type apple upstream: the key Gatehouse signs its client secrets with.",
+      "docs": "configuration.md#sign-in-with-apple"
+    },
+    "upstreams.[].apple.key_id": {
+      "label": "Key ID",
+      "help": "The 10-character ID of the private key, shown beside the key in your developer account.",
+      "example": "ABC123DEFG"
+    },
+    "upstreams.[].apple.private_key": {
+      "label": "Private key",
+      "help": "The contents of the .p8 file Apple gave you with the key, for example from `${NAME}`. Line breaks don't matter.",
+      "file": "private_key_file"
+    },
+    "upstreams.[].apple.private_key_file": {
+      "label": "Private key file",
+      "help": "The .p8 file itself, in place of private_key. Relative paths are from the config file's directory.",
+      "example": "/run/secrets/apple-signin.p8"
+    },
+    "upstreams.[].apple.team_id": {
+      "label": "Team ID",
+      "help": "The 10-character ID of your Apple developer team, from the membership details of your developer account.",
+      "example": "DEF123GHIJ"
+    },
     "upstreams.[].authorization_endpoint": {
       "label": "Authorization endpoint",
       "help": "The provider's authorization URL, where users are sent to sign in. Only for type oauth2, which needs it (or a preset).",
@@ -2623,11 +2653,11 @@
     },
     "upstreams.[].client_id": {
       "label": "Client ID",
-      "help": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml."
+      "help": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml. For type apple, the Services ID."
     },
     "upstreams.[].client_secret": {
       "label": "Client secret",
-      "help": "The client secret from the provider. Not for type saml, nor with token_endpoint_auth_method none.",
+      "help": "The client secret from the provider. Not for types saml and apple, nor with token_endpoint_auth_method none.",
       "file": "client_secret_file"
     },
     "upstreams.[].client_secret_file": {
@@ -2665,7 +2695,7 @@
     },
     "upstreams.[].preset": {
       "label": "Preset",
-      "help": "A well-known provider whose settings to fill in: github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value.",
+      "help": "A well-known provider whose settings to fill in: google, apple, github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value.",
       "docs": "configuration.md#plain-oauth-20-providers-and-presets"
     },
     "upstreams.[].saml": {
@@ -2765,7 +2795,7 @@
     },
     "upstreams.[].scopes": {
       "label": "Scopes",
-      "help": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, or the preset's scopes."
+      "help": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, name and email for type apple, or the preset's scopes."
     },
     "upstreams.[].token_endpoint": {
       "label": "Token endpoint",
@@ -2786,7 +2816,7 @@
     },
     "upstreams.[].type": {
       "label": "Provider type",
-      "help": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity provider). A preset sets it.",
+      "help": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API), saml (a SAML 2.0 identity provider) or apple (Sign in with Apple). A preset sets it.",
       "default": "oidc"
     },
     "upstreams.[].userinfo_endpoint": {

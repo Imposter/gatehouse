@@ -13,6 +13,36 @@ The Vite dev server proxies `/api`, `/theme`, `/login`, `/callback`, `/account`,
 on `http://localhost:8080`. See `ui/vite.config.ts`. `npm run typecheck` type-checks the UI. The UI build emits no inline
 scripts or styles, which keeps it compatible with the CSP.
 
+## Where the code is
+
+| Folder | What is in it |
+|---|---|
+| `cmd/gatehouse` | the command line, and starting the server |
+| `internal/config` | the config file: its fields, checks, presets and catalogue |
+| `internal/server` | the HTTP endpoints, the UI's API, the admin API and the background workers |
+| `internal/upstream` | the providers people sign in with, a package for each kind |
+| `internal/store` | the database: models, migrations and queries |
+| `ui` | the pages and the admin console |
+
+### Upstream providers
+
+`internal/upstream` says what the server needs from a provider: where to send the browser
+(`LoginURL`) and who came back (`Identify`). Two optional interfaces add what only some need: `FormPoster`
+(the answer is a cross-site POST) and `Revoker` (tokens are revoked when an account is
+deleted). The server never asks which provider it has, only which of these it implements.
+
+| Package | Provider |
+|---|---|
+| `upstream/oidc` | any OpenID Connect issuer; the ones below build on it |
+| `upstream/google` | Google: OpenID Connect without `prompt=login` and `max_age` |
+| `upstream/apple` | Sign in with Apple |
+| `upstream/oauth2` | plain OAuth 2.0 with a user info API: GitHub, Discord, Facebook, X |
+| `upstream/providers` | picks the one a configuration asks for |
+
+A provider that follows the standards needs only a preset (`upstreamPresets` in
+`internal/config/upstreams.go`, with its words in `schema.go`). One that differs gets a package and a case in
+`upstream/providers`. SAML shares none of this protocol and stays in `internal/server/saml_sp.go`.
+
 ## Configuration fields
 
 Every field of the config file has a label, a line of help and its limits, written once

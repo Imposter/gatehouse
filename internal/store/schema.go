@@ -611,6 +611,46 @@ var migrations = []*gormigrate.Migration{
 			return tx.Table("instances").Migrator().CreateTable(&instance031{})
 		},
 	},
+	{
+		// Emailed codes that sign someone new up (local.email_code.signup).
+		ID: "032_signup_codes",
+		Migrate: func(tx *gorm.DB) error {
+			type loginCode032 struct {
+				Signup bool `gorm:"column:signup;not null;default:false"`
+			}
+			m := tx.Table("login_codes").Migrator()
+			if m.HasColumn(&loginCode032{}, "Signup") {
+				return nil
+			}
+			return m.AddColumn(&loginCode032{}, "Signup")
+		},
+	},
+	{
+		// Provider tokens to revoke when an account is deleted (Sign in with Apple).
+		ID: "033_upstream_tokens",
+		Migrate: func(tx *gorm.DB) error {
+			type identity033 struct {
+				Token []byte `gorm:"column:token"`
+			}
+			type revocation033 struct {
+				ID           string `gorm:"column:id;primaryKey"`
+				Realm        string `gorm:"column:realm;not null"`
+				Upstream     string `gorm:"column:upstream;not null"`
+				Token        []byte `gorm:"column:token;not null"`
+				Attempts     int    `gorm:"column:attempts;not null;default:0"`
+				NextAt       int64  `gorm:"column:next_at;not null;index:upstream_revocations_next"`
+				ClaimedUntil int64  `gorm:"column:claimed_until;not null;default:0"`
+				Claim        string `gorm:"column:claim;not null;default:''"`
+				ExpiresAt    int64  `gorm:"column:expires_at;not null"`
+			}
+			if m := tx.Table("identities").Migrator(); !m.HasColumn(&identity033{}, "Token") {
+				if err := m.AddColumn(&identity033{}, "Token"); err != nil {
+					return err
+				}
+			}
+			return tx.Table("upstream_revocations").Migrator().CreateTable(&revocation033{})
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references

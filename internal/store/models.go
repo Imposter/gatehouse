@@ -223,6 +223,9 @@ type Identity struct {
 	// Claims are the provider's claims claim mappers use, from the latest sign-in (a JSON
 	// object, or "").
 	Claims string `gorm:"column:claims;not null;default:''" json:"-"`
+	// Token is the provider's refresh token from the latest sign-in, sealed by the server,
+	// for a provider that has to be told when the account goes (see UpstreamRevocation).
+	Token []byte `gorm:"column:token" json:"-"`
 	OwnedByUser
 }
 
@@ -487,5 +490,5 @@ var models = []any{
 	&usedJTI{}, &mailOutbox{}, &DeviceCode{}, &rpSession{}, &outboxRow{}, &CIBARequest{},
 	&Group{}, &groupMember{}, &RoleAssignment{}, &UserAttribute{},
 	&Organization{}, &OrgMember{}, &OrgInvite{}, &LoginCode{}, &webhookDelivery{}, &ConfigEntity{}, &configVersion{},
-	&directoryJob{}, &directoryDisabled{}, &SCIMUser{}, &SCIMGroup{}, &Instance{},
+	&directoryJob{}, &directoryDisabled{}, &SCIMUser{}, &SCIMGroup{}, &Instance{}, &UpstreamRevocation{},
 }

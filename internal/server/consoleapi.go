@@ -120,6 +120,8 @@ type adminUserSecurity struct {
 	// current window (0 while locked, or with no lockout configured).
 	FailedAttempts int  `json:"failed_attempts"`
 	HasPassword    bool `json:"has_password"`
+	// EmailSignIn: an emailed code signs the user in.
+	EmailSignIn bool `json:"email_sign_in"`
 	// PasswordOwner is who owns the account's password when Gatehouse doesn't:
 	// "directory_account" or "provisioned_account" (else "").
 	PasswordOwner     string `json:"password_owner,omitempty"`
@@ -128,8 +130,8 @@ type adminUserSecurity struct {
 	PhoneVerified     bool   `json:"phone_verified"`
 	RecoveryCodesLeft int    `json:"recovery_codes_left"`
 	Passkeys          int    `json:"passkeys"`
-	// SignInMethods counts the ways the user can sign in now (a password, passkeys, linked
-	// providers still configured): removing the last one is refused.
+	// SignInMethods counts the ways the user can sign in now (a password, an emailed code,
+	// passkeys, linked providers still configured): removing the last one is refused.
 	SignInMethods int `json:"sign_in_methods"`
 }
 
@@ -200,6 +202,7 @@ func (s *Server) adminGetUser(w http.ResponseWriter, r *http.Request) {
 	}
 	_, pwErr := s.store.PasswordHash(ctx, u.ID)
 	sec.HasPassword = pwErr == nil
+	sec.EmailSignIn = s.signsInByEmail(ctx, u)
 	sec.PasswordOwner = s.passwordOwner(ctx, u.ID)
 	sec.TOTP = s.hasTOTP(ctx, u.ID)
 	sec.Phone, sec.PhoneVerified = u.Phone, u.PhoneVerified

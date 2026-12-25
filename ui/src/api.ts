@@ -114,6 +114,8 @@ export interface LocalOptions {
   /** Sign-in with a code sent by email; magic_link: the email has a sign-in link too. */
   email_code?: boolean;
   magic_link?: boolean;
+  /** Someone new can sign up with that code, without a password. */
+  email_signup?: boolean;
 }
 export interface Org {
   id: string;
@@ -191,6 +193,8 @@ export interface Identity {
 }
 export interface Security {
   has_password: boolean;
+  /** An emailed code signs the user in. */
+  email_sign_in: boolean;
   totp: boolean;
   phone?: string;
   phone_verified: boolean;

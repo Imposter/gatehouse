@@ -198,7 +198,7 @@ func (s *Server) enrolmentReaches(ctx context.Context, u *store.User, amr, acr s
 		return false
 	}
 	var could []string
-	if _, err := s.store.PasswordHash(ctx, u.ID); err == nil && s.cfg().LocalEnabled() {
+	if s.signsInHere(ctx, u) {
 		could = append(could, factorTOTP)
 	}
 	if s.cfg().PasskeysEnabled() {

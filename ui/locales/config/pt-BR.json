@@ -1639,6 +1639,14 @@
     "text": "Código por e-mail como segundo fator",
     "source": "Email code as second factor"
   },
+  "field.local.email_code.signup.help": {
+    "text": "Permite que alguém novo se cadastre apenas com um código (ou link) enviado por e-mail, sem escolher uma senha. Segue a configuração de cadastro: ninguém novo com `invite`, apenas os domínios de cadastro com `domains`. Requer códigos por e-mail ou links de acesso ativados.",
+    "source": "Lets someone new sign up with an emailed code (or link) alone, without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up domains with `domains`. Needs email codes or magic links on."
+  },
+  "field.local.email_code.signup.label": {
+    "text": "Cadastro por código de e-mail",
+    "source": "Sign-up by email code"
+  },
   "field.local.email_code.ttl.help": {
     "text": "Por quanto tempo um código enviado por e-mail funciona.",
     "source": "How long an emailed code works."
@@ -3695,6 +3703,46 @@
     "text": "Pasta de temas",
     "source": "Themes folder"
   },
+  "field.upstreams.[].apple.help": {
+    "text": "As configurações de um provedor do tipo apple: a chave com que o Gatehouse assina os segredos de cliente.",
+    "source": "The settings of a type apple upstream: the key Gatehouse signs its client secrets with."
+  },
+  "field.upstreams.[].apple.key_id.help": {
+    "text": "O ID de 10 caracteres da chave privada, exibido ao lado da chave na sua conta de desenvolvedor.",
+    "source": "The 10-character ID of the private key, shown beside the key in your developer account."
+  },
+  "field.upstreams.[].apple.key_id.label": {
+    "text": "ID da chave",
+    "source": "Key ID"
+  },
+  "field.upstreams.[].apple.label": {
+    "text": "Iniciar sessão com a Apple",
+    "source": "Sign in with Apple"
+  },
+  "field.upstreams.[].apple.private_key.help": {
+    "text": "O conteúdo do arquivo .p8 que a Apple forneceu com a chave, por exemplo de `${NAME}`. As quebras de linha não importam.",
+    "source": "The contents of the .p8 file Apple gave you with the key, for example from `${NAME}`. Line breaks don't matter."
+  },
+  "field.upstreams.[].apple.private_key.label": {
+    "text": "Chave privada",
+    "source": "Private key"
+  },
+  "field.upstreams.[].apple.private_key_file.help": {
+    "text": "O próprio arquivo .p8, no lugar de private_key. Caminhos relativos partem do diretório do arquivo de configuração.",
+    "source": "The .p8 file itself, in place of private_key. Relative paths are from the config file's directory."
+  },
+  "field.upstreams.[].apple.private_key_file.label": {
+    "text": "Arquivo da chave privada",
+    "source": "Private key file"
+  },
+  "field.upstreams.[].apple.team_id.help": {
+    "text": "O ID de 10 caracteres da sua equipe de desenvolvimento da Apple, nos detalhes de associação da sua conta de desenvolvedor.",
+    "source": "The 10-character ID of your Apple developer team, from the membership details of your developer account."
+  },
+  "field.upstreams.[].apple.team_id.label": {
+    "text": "ID da equipe",
+    "source": "Team ID"
+  },
   "field.upstreams.[].authorization_endpoint.help": {
     "text": "A URL de autorização do provedor, para onde os usuários são enviados para fazer login. Só para o tipo oauth2, que a exige (ou uma predefinição).",
     "source": "The provider's authorization URL, where users are sent to sign in. Only for type oauth2, which needs it (or a preset)."
@@ -3760,16 +3808,16 @@
     "source": "Account ID field"
   },
   "field.upstreams.[].client_id.help": {
-    "text": "O ID de cliente que o Gatehouse recebeu ao ser registrado no provedor. Obrigatório, exceto para o tipo saml.",
-    "source": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml."
+    "text": "O ID de cliente que o Gatehouse recebeu ao ser registrado no provedor. Obrigatório, exceto para o tipo saml. Para o tipo apple, o Services ID.",
+    "source": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml. For type apple, the Services ID."
   },
   "field.upstreams.[].client_id.label": {
     "text": "ID do cliente",
     "source": "Client ID"
   },
   "field.upstreams.[].client_secret.help": {
-    "text": "O segredo do cliente fornecido pelo provedor. Não para o tipo saml, nem com token_endpoint_auth_method none.",
-    "source": "The client secret from the provider. Not for type saml, nor with token_endpoint_auth_method none."
+    "text": "O segredo do cliente fornecido pelo provedor. Não para os tipos saml e apple, nem com token_endpoint_auth_method none.",
+    "source": "The client secret from the provider. Not for types saml and apple, nor with token_endpoint_auth_method none."
   },
   "field.upstreams.[].client_secret.label": {
     "text": "Segredo do cliente",
@@ -3824,8 +3872,8 @@
     "source": "PKCE"
   },
   "field.upstreams.[].preset.help": {
-    "text": "Um provedor conhecido cujas configurações serão preenchidas: github, gitlab, discord, facebook ou x. O que você mesmo definir prevalece sobre o valor da predefinição.",
-    "source": "A well-known provider whose settings to fill in: github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value."
+    "text": "Um provedor conhecido cujas configurações serão preenchidas: google, apple, github, gitlab, discord, facebook ou x. O que você mesmo definir prevalece sobre o valor da predefinição.",
+    "source": "A well-known provider whose settings to fill in: google, apple, github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value."
   },
   "field.upstreams.[].preset.label": {
     "text": "Predefinição",
@@ -3968,8 +4016,8 @@
     "source": "Trust emails"
   },
   "field.upstreams.[].scopes.help": {
-    "text": "Os escopos a pedir ao provedor. Vazio: openid, email e profile para o tipo oidc, ou os escopos da predefinição.",
-    "source": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, or the preset's scopes."
+    "text": "Os escopos a pedir ao provedor. Vazio: openid, email e profile para o tipo oidc, name e email para o tipo apple, ou os escopos da predefinição.",
+    "source": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, name and email for type apple, or the preset's scopes."
   },
   "field.upstreams.[].scopes.label": {
     "text": "Escopos",
@@ -4000,8 +4048,8 @@
     "source": "Trust email"
   },
   "field.upstreams.[].type.help": {
-    "text": "Como o Gatehouse se comunica com o provedor: oidc (um emissor OpenID Connect), oauth2 (um provedor OAuth 2.0 simples com uma API de informações do usuário) ou saml (um provedor de identidade SAML 2.0). Uma predefinição o define.",
-    "source": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity provider). A preset sets it."
+    "text": "Como o Gatehouse se comunica com o provedor: oidc (um emissor OpenID Connect), oauth2 (um provedor OAuth 2.0 simples com uma API de informações do usuário), saml (um provedor de identidade SAML 2.0) ou apple (Iniciar sessão com a Apple). Uma predefinição o define.",
+    "source": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API), saml (a SAML 2.0 identity provider) or apple (Sign in with Apple). A preset sets it."
   },
   "field.upstreams.[].type.label": {
     "text": "Tipo de provedor",
@@ -4455,6 +4503,14 @@
     "text": "HTTP (protobuf)",
     "source": "HTTP (protobuf)"
   },
+  "option.upstreams.[].preset.apple.help": {
+    "text": "Iniciar sessão com a Apple, com a chave da sua conta de desenvolvedor da Apple em apple.",
+    "source": "Sign in with Apple, with the key from your Apple developer account under apple."
+  },
+  "option.upstreams.[].preset.apple.label": {
+    "text": "Apple",
+    "source": "Apple"
+  },
   "option.upstreams.[].preset.discord.help": {
     "text": "Um aplicativo do Discord.",
     "source": "A Discord application."
@@ -4487,6 +4543,14 @@
     "text": "GitLab",
     "source": "GitLab"
   },
+  "option.upstreams.[].preset.google.help": {
+    "text": "Um cliente OAuth do Google Cloud.",
+    "source": "A Google Cloud OAuth client."
+  },
+  "option.upstreams.[].preset.google.label": {
+    "text": "Google",
+    "source": "Google"
+  },
   "option.upstreams.[].preset.x.help": {
     "text": "Um app do X (Twitter) com OAuth 2.0.",
     "source": "An X (Twitter) app with OAuth 2.0."
@@ -4494,6 +4558,14 @@
   "option.upstreams.[].preset.x.label": {
     "text": "X",
     "source": "X"
+  },
+  "option.upstreams.[].type.apple.help": {
+    "text": "Contas da Apple, com a chave da sua conta de desenvolvedor da Apple em apple.",
+    "source": "Apple accounts, with the key from your Apple developer account under apple."
+  },
+  "option.upstreams.[].type.apple.label": {
+    "text": "Iniciar sessão com a Apple",
+    "source": "Sign in with Apple"
   },
   "option.upstreams.[].type.oauth2.help": {
     "text": "Um provedor OAuth 2.0 simples com uma API de informações do usuário: você informa os endpoints.",

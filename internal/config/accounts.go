@@ -14,15 +14,22 @@ import (
 func (c *Config) LocalEnabled() bool    { return c.Local.Enabled == nil || *c.Local.Enabled }
 func (c *Config) PasskeysEnabled() bool { return c.Passkeys.Enabled == nil || *c.Passkeys.Enabled }
 
-// SignupAllowed reports whether someone may create a password account for this email.
+// Who may sign up (local.signup).
+const (
+	SignupInvite  = "invite"
+	SignupDomains = "domains"
+	SignupOpen    = "open"
+)
+
+// SignupAllowed reports whether someone may create an account for this email.
 func (c *Config) SignupAllowed(email string) bool {
 	if !c.LocalEnabled() {
 		return false
 	}
 	switch c.Local.Signup {
-	case "open":
+	case SignupOpen:
 		return true
-	case "domains":
+	case SignupDomains:
 		at := strings.LastIndexByte(email, '@')
 		return at > 0 && slices.Contains(c.Local.SignupDomains, strings.ToLower(email[at+1:]))
 	}
@@ -42,10 +49,10 @@ func (c *Config) finishAccounts(baseDir string) error {
 	boolDefault(&c.Passkeys.Enabled, true)
 	boolDefault(&c.Account.AllowDelete, true)
 	boolDefault(&c.Account.AllowLink, true)
-	def(&c.Local.Signup, "invite")
+	def(&c.Local.Signup, SignupInvite)
 	switch c.Local.Signup {
-	case "invite", "open":
-	case "domains":
+	case SignupInvite, SignupOpen:
+	case SignupDomains:
 		if len(c.Local.SignupDomains) == 0 {
 			return errors.New("local.signup is domains: list local.signup_domains")
 		}

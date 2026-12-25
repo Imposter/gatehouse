@@ -244,8 +244,9 @@ See [Passwords](configuration.md#passwords).
 Emailed codes and links (`local.email_code`, `local.magic_link`) are off by default.
 
 - **No account discovery.** Asking for a code gets the same answer, after the same work,
-  for any address. An address with no account, or one not yet confirmed, gets no mail, as
-  with forgot-password.
+  for any address, and that answer, like the one to a wrong code, takes at least 300 ms, so
+  small differences behind it don't show. An address with no account, or one not yet
+  confirmed, gets no mail, as with forgot-password, unless it may sign up (below).
 - **Bound to the sign-in.** A code is stored for one sign-in interaction, which is tied to
   the browser that started it. It can't finish any other sign-in. It is kept only as an
   HMAC, works once, expires (`ttl`), and allows 5 guesses. Each guess also counts as a
@@ -259,10 +260,47 @@ Emailed codes and links (`local.email_code`, `local.magic_link`) are off by defa
   to type one in, as with any code.
 - **Other factors still apply.** An account with TOTP, a passkey or SMS must still use one
   after an emailed code or link.
+- **Signing up** (`email_code.signup`, off by default). Someone new who may sign up is sent a
+  code too. Until the code comes back, in the browser that asked, there is no account, so
+  nobody can claim or hold someone else's address by typing it in. Guesses at sign-up codes
+  count against the address: `max_failed_logins` from one network and ten times that from
+  everywhere within `lockout`, and `lockout.max_failures` when the account lockout is on
+  (counted in memory, or in Redis when configured). What others did with the address before,
+  without proving it, doesn't reach its owner: a password sign-up nobody ever used is deleted,
+  one in use (`require_verified_email: false`) stays a separate account and can't keep the
+  owner from setting a password, and the address of an account an admin disabled can't sign
+  up. Only an invitation's account becomes the owner's, since it was made for them.
 - **As a second factor** (`email_code.second_factor`) an emailed code is weaker than TOTP
   or a passkey: whoever controls the mailbox, which is also where password resets go, has
   both factors. It is only offered as an alternative when another factor is enrolled, or
   when a policy needs a second step.
+
+## Sign in with Apple
+
+Apple returns the name and email only with `response_mode=form_post`: a page at Apple posts the
+answer to `<issuer>/callback/<id>`. Gatehouse's cookies are `SameSite=Lax`, so that cross-site
+POST doesn't carry the browser cookie that ties a sign-in to the browser that started it. The
+options were:
+
+| Option | Why (not) |
+|---|---|
+| `SameSite=None` on the browser cookie | Every cross-site request to Gatehouse would carry it, for all sign-ins, to serve one provider. |
+| A second, short-lived `SameSite=None` cookie for Apple | Contained, but one more credential open to cross-site requests, of a kind browsers keep restricting. |
+| A page that posts the answer again from Gatehouse's origin | Needs a script, and puts the code into a document. |
+| **Keep the answer, act on it after a same-site GET** | Chosen. No cookie changes, and it is how SAML responses are received already. |
+
+So the POST does nothing but look up the sign-in its `state` names, keep the answer (the code
+encrypted) and redirect to `<issuer>/callback/<id>/continue` with a random token that works once,
+for five minutes. That GET is a top-level navigation, which carries `Lax` cookies. Only there,
+if the browser is the one that started the sign-in, is the code redeemed:
+
+- **Login CSRF**: someone else's answer, posted from a victim's browser or handed over as a
+  `continue` link, fails the browser check, and the victim is signed in to nothing.
+- **State** is random, stored hashed and names one sign-in; an answer without it is dropped.
+- **Code injection**: the ID token's `nonce` must be this sign-in's, and redeeming a code takes a
+  client secret signed with your key. Apple documents no PKCE, so none is sent.
+- The posted `user` field isn't signed. Only the name is read from it, as a display name; the
+  address comes from the ID token, whose signature, issuer, audience and expiry are checked.
 
 ## Step-up
 

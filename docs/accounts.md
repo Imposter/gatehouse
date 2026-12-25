@@ -11,6 +11,10 @@ passkeys.
 - **Sign-up** (`local.signup: domains` or `open`) creates a password account. When [email](configuration.md#email) is
   configured, a verification email goes out. If the address already has an account, the
   owner gets an email instead, so sign-up doesn't reveal which addresses have accounts.
+- **Sign-up without a password** (`local.email_code.signup`, off by default): someone new
+  enters an address, types in the code sent to it, and has an account with a confirmed address.
+  See [Configuration](configuration.md#sign-up-without-a-password) and
+  [below](#accounts-without-a-password).
 - **Invites.** `gatehouse users invite EMAIL [NAME]`, or
   `POST /admin/api/v1/users {"email": ..., "name": ...}`, creates the account and returns a
   one-time set-password link, which is also emailed when email is set up. Opening the link and
@@ -66,14 +70,31 @@ Put `--config` before positional arguments
 (`gatehouse users invite --config gatehouse.yaml a@example.com Alice`), or set
 `GATEHOUSE_CONFIG`.
 
+## Accounts without a password
+
+An account made with an emailed code, or by a provider, has no password. With
+`local.email_code` or `local.magic_link` on, an emailed code signs in to any account with a
+confirmed address, so:
+
+- "Confirm it's you" before a sensitive change takes a new code.
+- An authenticator app, a passkey or a phone number can be added, and is then the second step
+  after the code.
+- A password can be set on the account page at any time (it needs a recent sign-in), and
+  removed again. "Forgot password" sends a link that sets the first one.
+- The emailed code counts as a way to sign in: a password, a passkey or a linked provider
+  can be removed when it is the only other one. It doesn't count while emailed codes are off,
+  while the address isn't confirmed, or for an account that must sign in through its
+  [provisioning provider](directory.md#scim-20-provisioning). If you turn emailed codes off
+  later, accounts that have nothing else need an admin's `reset-link`.
+
 ## Multi-factor authentication
 
 - **TOTP** works with any authenticator app. Each code works once. Setting it up shows a
   QR code and issues 10 recovery codes, each usable once, which can be regenerated.
 - **Passkeys** sign in on their own, without a username (discoverable credentials), or act
   as the second factor after a password.
-- MFA applies to **password** sign-ins. If a user has TOTP or a passkey, the password is
-  followed by a second step.
+- MFA applies to **password** and **emailed code** sign-ins. If a user has TOTP or a passkey,
+  the password or code is followed by a second step.
 - **Email codes and links** (`local.email_code`, `local.magic_link`) sign in without a
   password. An account with TOTP or a passkey still takes the second step after them.
 - **Text messages** (`sms`, off by default): a phone number confirmed on the account page
@@ -100,8 +121,8 @@ things on one page (`/ui/actions`). Each is done with the account page's own con
 - They are asked for on authorization requests and device approvals. With `prompt=none`
   the app gets `interaction_required`. Setting up a factor needs a recent sign-in, so an
   older session signs in again first.
-- `mfa.required_for` only applies to accounts that can set up a factor here: ones with a
-  password, or any account when passkeys or SMS are on. Accounts that only sign in through
+- `mfa.required_for` only applies to accounts that can set up a factor here: ones that sign in
+  with a password or an emailed code, or any account when passkeys or SMS are on. Accounts that only sign in through
   a provider rely on its MFA.
 - Accepting terms stores the version and time on the user, and is audited
   (`terms_accepted`). Changing `terms.version` asks everyone again at their next sign-in.
@@ -111,7 +132,8 @@ things on one page (`/ui/actions`). Each is done with the account page's own con
 
 A provider sign-in is identified by the upstream ID and the provider's account ID (`sub`
 for OpenID Connect, the mapped `claims.sub` for a plain OAuth 2.0 provider such as GitHub's
-numeric user ID), never by email. A new provider identity makes a new account: an email
+numeric user ID), never by email. Deleting an account that signs in with Apple also revokes its
+tokens [at Apple](configuration.md#sign-in-with-apple). A new provider identity makes a new account: an email
 address shared with an existing account doesn't link them; people add a provider to their
 account from the account page. Only a verified provider email is stored (see
 [Upstreams](configuration.md#upstreams)).

@@ -20,26 +20,26 @@ type Upstream struct {
 	// Empty means the preset's name, or else the ID.
 	Name string `yaml:"name" example:"Google"`
 	// Provider type: How Gatehouse talks to the provider: oidc (an OpenID Connect issuer),
-	// oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity
-	// provider). A preset sets it.
+	// oauth2 (a plain OAuth 2.0 provider with a user info API), saml (a SAML 2.0 identity
+	// provider) or apple (Sign in with Apple). A preset sets it.
 	Type string `yaml:"type" default:"oidc"`
-	// Preset: A well-known provider whose settings to fill in: github, gitlab, discord,
-	// facebook or x. Anything you set yourself overrides the preset's value.
+	// Preset: A well-known provider whose settings to fill in: google, apple, github,
+	// gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value.
 	Preset string `yaml:"preset" docs:"configuration.md#plain-oauth-20-providers-and-presets"`
 	// Issuer URL: The OpenID Connect issuer, whose discovery document gives the endpoints.
 	// Only for type oidc, which needs it.
 	Issuer string `yaml:"issuer" example:"https://accounts.google.com"`
 	// Client ID: The client ID Gatehouse was given when it was registered at the provider.
-	// Required, except for type saml.
+	// Required, except for type saml. For type apple, the Services ID.
 	ClientID string `yaml:"client_id"`
-	// Client secret: The client secret from the provider. Not for type saml, nor with
-	// token_endpoint_auth_method none.
+	// Client secret: The client secret from the provider. Not for types saml and apple, nor
+	// with token_endpoint_auth_method none.
 	ClientSecret string `yaml:"client_secret" file:"client_secret_file"`
 	// Client secret file: A file holding the client secret, in place of client_secret.
 	// Relative paths are from the config file's directory.
 	ClientSecretFile string `yaml:"client_secret_file" example:"/run/secrets/google-client-secret"`
 	// Scopes: The scopes to ask the provider for. Empty means openid, email and profile for
-	// type oidc, or the preset's scopes.
+	// type oidc, name and email for type apple, or the preset's scopes.
 	Scopes []string `yaml:"scopes"`
 
 	// The rest is for type oauth2, which has no discovery and no ID token: Gatehouse
@@ -77,6 +77,9 @@ type Upstream struct {
 	// SAML settings: The settings of a type saml upstream, an external SAML 2.0 identity
 	// provider.
 	SAML *UpstreamSAML `yaml:"saml" docs:"configuration.md#saml-identity-providers"`
+	// Sign in with Apple: The settings of a type apple upstream: the key Gatehouse signs its
+	// client secrets with.
+	Apple *UpstreamApple `yaml:"apple" docs:"configuration.md#sign-in-with-apple"`
 }
 
 // UpstreamClaims maps user info fields to the profile, for type oauth2. Each is a field name,
@@ -106,6 +109,18 @@ const (
 	UpstreamOAuth2 = "oauth2"
 )
 
+// Presets the code treats specially, besides filling in their settings.
+const (
+	PresetDiscord = "discord"
+	PresetGoogle  = "google"
+)
+
+// googleIssuer is Google's OpenID Connect issuer.
+const googleIssuer = "https://accounts.google.com"
+
+// IsGoogle reports whether the upstream is Google, with the preset or configured by its issuer.
+func (u *Upstream) IsGoogle() bool { return u.Type == UpstreamOIDC && u.Issuer == googleIssuer }
+
 // IsOAuth2 reports whether the upstream is a plain OAuth 2.0 provider (no ID token).
 func (u *Upstream) IsOAuth2() bool { return u.Type == UpstreamOAuth2 }
 
@@ -116,6 +131,9 @@ func (u *Upstream) UsePKCE() bool { return u.PKCE == nil || *u.PKCE }
 // configuration leaves a setting empty, so any of them can be overridden (a GitHub
 // Enterprise server's endpoints, a self-hosted GitLab issuer).
 var upstreamPresets = map[string]Upstream{
+	PresetGoogle: {Name: "Google", Type: UpstreamOIDC, Issuer: googleIssuer},
+	// Sign in with Apple also needs apple: with the team's key.
+	UpstreamAppleType: {Name: appleName, Type: UpstreamAppleType},
 	// GitHub OAuth apps: the numeric user id is the subject; the email comes from
 	// /user/emails (primary and verified), not the profile's public, unverified one.
 	"github": {
@@ -131,7 +149,7 @@ var upstreamPresets = map[string]Upstream{
 	"gitlab": {Name: "GitLab", Type: UpstreamOIDC, Issuer: "https://gitlab.com"},
 	// Discord: "verified" says whether the account's email is verified. The avatar is a
 	// hash that Gatehouse turns into its CDN URL.
-	"discord": {
+	PresetDiscord: {
 		Name: "Discord", Type: UpstreamOAuth2,
 		AuthorizationEndpoint: "https://discord.com/oauth2/authorize",
 		TokenEndpoint:         "https://discord.com/api/oauth2/token",
@@ -178,7 +196,7 @@ func finishUpstream(up *Upstream, baseDir string) error {
 	if up.Preset != "" {
 		p, ok := upstreamPresets[up.Preset]
 		if !ok {
-			return fmt.Errorf("upstream %s: unknown preset %q (github, gitlab, discord, facebook, x)", up.ID, up.Preset)
+			return fmt.Errorf("upstream %s: unknown preset %q (google, apple, github, gitlab, discord, facebook, x)", up.ID, up.Preset)
 		}
 		if up.Type != "" && up.Type != p.Type {
 			return fmt.Errorf("upstream %s: preset %s is type %s", up.ID, up.Preset, p.Type)
@@ -193,7 +211,13 @@ func finishUpstream(up *Upstream, baseDir string) error {
 		}
 		up.ClientSecret = s
 	}
+	if up.Type == UpstreamAppleType {
+		def(&up.Name, appleName)
+	}
 	def(&up.Name, up.ID)
+	if up.Apple != nil && up.Type != UpstreamAppleType {
+		return fmt.Errorf("upstream %s: apple: is for type: apple", up.ID)
+	}
 	var err error
 	switch up.Type {
 	case UpstreamOIDC:
@@ -202,8 +226,10 @@ func finishUpstream(up *Upstream, baseDir string) error {
 		err = up.finishOAuth2()
 	case UpstreamSAMLType:
 		err = up.finishSAML(baseDir)
+	case UpstreamAppleType:
+		err = up.finishApple(baseDir)
 	default:
-		err = fmt.Errorf("type %q: use oidc, oauth2 or saml", up.Type)
+		err = fmt.Errorf("type %q: use oidc, oauth2, saml or apple", up.Type)
 	}
 	if err != nil {
 		return fmt.Errorf("upstream %s: %w", up.ID, err)

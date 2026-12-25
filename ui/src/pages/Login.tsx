@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Card, useUI } from "../App";
-import { api, basePath, go, type Interaction, type LoginStep } from "../api";
+import { api, basePath, go, type Interaction, type LocalOptions, type LoginStep } from "../api";
 import { passkeyGet, passkeysSupported, type PasskeyRequest } from "../passkey";
 import { Alert, Btn, Divider, errorCode, Field, Form, KeyIcon, LinkButton, Muted, Stack, TextLink } from "../ui";
-import { useCaptcha, withCaptcha, type CaptchaSettings } from "../captcha";
+import { useCaptcha, withCaptcha, type CaptchaFlow, type CaptchaSettings } from "../captcha";
 
 /** The login page: providers, password, passkey; then a second factor or "check your email". */
 export function Login({ ix, id }: { ix: Interaction; id: string }) {
@@ -15,23 +15,7 @@ export function Login({ ix, id }: { ix: Interaction; id: string }) {
   const path = `/api/v1/interactions/${encodeURIComponent(id)}`;
   const after = (s: LoginStep) => (s.redirect ? go(s.redirect) : setStep(s));
 
-  if (step.stage === "mfa") return <MFA methods={step.methods ?? []} stepUp={ix.step_up} path={path} csrf={csrf} onDone={after} />;
-  if (step.stage === "email_code")
-    return (
-      <EmailCodeEntry
-        email={email}
-        link={!!step.link}
-        path={path}
-        csrf={csrf}
-        onDone={after}
-        onBack={() => (setStep({}), setByEmail(false))}
-        resend={() => api.post<LoginStep>(`${path}/email-code`, csrf, { email })}
-      />
-    );
-  if (step.stage === "check_email")
-    return (
-      <Card title={t("check_email.title")} description={t("check_email.body")} />
-    );
+  if (step.stage) return <NextStep ix={ix} step={step} email={email} path={path} onDone={after} onBack={() => (setStep({}), setByEmail(false))} />;
 
   const local = ix.local;
   const providers = ix.providers ?? [];
@@ -56,7 +40,7 @@ export function Login({ ix, id }: { ix: Interaction; id: string }) {
       {(showPasskey || providers.length > 0) && local?.enabled && <Divider>{t("login.or")}</Divider>}
       {local?.enabled &&
         (byEmail ? (
-          <EmailCodeForm email={email} setEmail={setEmail} path={path} csrf={csrf} onDone={after} captcha={ix.captcha} />
+          <EmailCodeForm email={email} setEmail={setEmail} path={path} csrf={csrf} onDone={after} captcha={ix.captcha} local={local} />
         ) : (
           <PasswordForm path={path} csrf={csrf} onDone={after} forgot={local.forgot} directory={!!local.directory} captcha={ix.captcha} />
         ))}
@@ -72,6 +56,28 @@ export function Login({ ix, id }: { ix: Interaction; id: string }) {
       )}
     </Card>
   );
+}
+
+/** What follows the first step of signing in (or up): a second factor, the emailed code, or "check your email". */
+export function NextStep(props: { ix: Interaction; step: LoginStep; email: string; path: string; onDone: (s: LoginStep) => void; onBack: () => void }) {
+  const { ix, step, email, path, onDone } = props;
+  const { t } = useUI();
+  const csrf = ix.csrf!;
+  if (step.stage === "mfa") return <MFA methods={step.methods ?? []} stepUp={ix.step_up} path={path} csrf={csrf} onDone={onDone} />;
+  if (step.stage === "email_code")
+    return (
+      <EmailCodeEntry
+        email={email}
+        link={!!step.link}
+        signup={!!ix.local?.email_signup}
+        path={path}
+        csrf={csrf}
+        onDone={onDone}
+        onBack={props.onBack}
+        resend={() => api.post<LoginStep>(`${path}/email-code`, csrf, { email })}
+      />
+    );
+  return <Card title={t("check_email.title")} description={t("check_email.body")} />;
 }
 
 function PasswordForm(props: {
@@ -112,20 +118,26 @@ function PasswordForm(props: {
   );
 }
 
+/** The captcha that guards asking for a code: sign-up's, where only that is guarded and the code can make an account. */
+function codeCaptcha(local: LocalOptions, captcha?: CaptchaSettings): CaptchaFlow {
+  return local.email_signup && !captcha?.guarded.includes("email_code") ? "signup" : "email_code";
+}
+
 /** Asks for a sign-in code (and link) by email. */
-function EmailCodeForm(props: {
+export function EmailCodeForm(props: {
   email: string;
   setEmail: (v: string) => void;
   path: string;
   csrf: string;
   onDone: (s: LoginStep) => void;
   captcha?: CaptchaSettings;
+  local: LocalOptions;
 }) {
   const { t } = useUI();
-  const captcha = useCaptcha(props.captcha, "email_code");
+  const captcha = useCaptcha(props.captcha, codeCaptcha(props.local, props.captcha));
   return (
     <Form
-      submit={t("forgot.submit")}
+      submit={t("email_code.send")}
       onSubmit={async () =>
         props.onDone(await withCaptcha(captcha, (token) => api.post<LoginStep>(`${props.path}/email-code`, props.csrf, { email: props.email, captcha: token || undefined })))
       }
@@ -140,6 +152,8 @@ function EmailCodeForm(props: {
 function EmailCodeEntry(props: {
   email: string;
   link: boolean;
+  /** Someone new may have been sent a code too. */
+  signup: boolean;
   path: string;
   csrf: string;
   onDone: (s: LoginStep) => void;
@@ -149,14 +163,15 @@ function EmailCodeEntry(props: {
   const { t } = useUI();
   const [code, setCode] = useState("");
   const [note, setNote] = useState<string>();
+  const body = (props.signup ? "email_code.signup_body" : "email_code.body") + (props.link ? "_link" : "");
   return (
-    <Card title={t("email_code.title")} description={t(props.link ? "email_code.body_link" : "email_code.body", { email: props.email })}>
+    <Card title={t("email_code.title")} description={t(body, { email: props.email })}>
       <Alert code={note} kind="info" />
-      <Form submit={t("email_code.submit")} onSubmit={async () => props.onDone(await api.post<LoginStep>(`${props.path}/email-code/verify`, props.csrf, { code }))}>
+      <Form submit={t(props.signup ? "continue" : "email_code.submit")} onSubmit={async () => props.onDone(await api.post<LoginStep>(`${props.path}/email-code/verify`, props.csrf, { code }))}>
         <Field label={t("mfa.code")} value={code} onChange={setCode} autoComplete="one-time-code" inputMode="numeric" autoFocus />
       </Form>
       <Stack className="items-center text-sm">
-        <LinkButton onClick={() => props.resend().then(() => setNote("email_code.resent"), () => setNote(undefined))}>{t("email_code.resend")}</LinkButton>
+        <LinkButton onClick={() => props.resend().then(() => setNote(props.signup ? "email_code.signup_resent" : "email_code.resent"), () => setNote(undefined))}>{t("email_code.resend")}</LinkButton>
         <LinkButton onClick={props.onBack}>{t("email_code.back")}</LinkButton>
       </Stack>
     </Card>

@@ -1639,6 +1639,14 @@
     "text": "邮件验证码作为第二重验证",
     "source": "Email code as second factor"
   },
+  "field.local.email_code.signup.help": {
+    "text": "允许新用户仅凭邮件验证码（或链接）注册，无需设置密码。遵循注册设置：`invite` 时新用户不能注册，`domains` 时仅限注册域名。需要启用邮件验证码或登录链接。",
+    "source": "Lets someone new sign up with an emailed code (or link) alone, without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up domains with `domains`. Needs email codes or magic links on."
+  },
+  "field.local.email_code.signup.label": {
+    "text": "邮件验证码注册",
+    "source": "Sign-up by email code"
+  },
   "field.local.email_code.ttl.help": {
     "text": "邮件验证码的有效时长。",
     "source": "How long an emailed code works."
@@ -3695,6 +3703,46 @@
     "text": "主题文件夹",
     "source": "Themes folder"
   },
+  "field.upstreams.[].apple.help": {
+    "text": "apple 类型提供方的设置：Gatehouse 用来签署客户端密钥的私钥。",
+    "source": "The settings of a type apple upstream: the key Gatehouse signs its client secrets with."
+  },
+  "field.upstreams.[].apple.key_id.help": {
+    "text": "私钥的 10 位 ID，显示在开发者账户中该密钥旁边。",
+    "source": "The 10-character ID of the private key, shown beside the key in your developer account."
+  },
+  "field.upstreams.[].apple.key_id.label": {
+    "text": "密钥 ID",
+    "source": "Key ID"
+  },
+  "field.upstreams.[].apple.label": {
+    "text": "通过 Apple 登录",
+    "source": "Sign in with Apple"
+  },
+  "field.upstreams.[].apple.private_key.help": {
+    "text": "Apple 随密钥提供的 .p8 文件的内容，例如来自 `${NAME}`。换行无关紧要。",
+    "source": "The contents of the .p8 file Apple gave you with the key, for example from `${NAME}`. Line breaks don't matter."
+  },
+  "field.upstreams.[].apple.private_key.label": {
+    "text": "私钥",
+    "source": "Private key"
+  },
+  "field.upstreams.[].apple.private_key_file.help": {
+    "text": ".p8 文件本身，用于代替 private_key。相对路径以配置文件所在目录为准。",
+    "source": "The .p8 file itself, in place of private_key. Relative paths are from the config file's directory."
+  },
+  "field.upstreams.[].apple.private_key_file.label": {
+    "text": "私钥文件",
+    "source": "Private key file"
+  },
+  "field.upstreams.[].apple.team_id.help": {
+    "text": "你的 Apple 开发者团队的 10 位 ID，见开发者账户的会员资格详情。",
+    "source": "The 10-character ID of your Apple developer team, from the membership details of your developer account."
+  },
+  "field.upstreams.[].apple.team_id.label": {
+    "text": "团队 ID",
+    "source": "Team ID"
+  },
   "field.upstreams.[].authorization_endpoint.help": {
     "text": "提供方的授权 URL，用户被发送到此处登录。仅用于 oauth2 类型，该类型需要此项（或预设）。",
     "source": "The provider's authorization URL, where users are sent to sign in. Only for type oauth2, which needs it (or a preset)."
@@ -3760,16 +3808,16 @@
     "source": "Account ID field"
   },
   "field.upstreams.[].client_id.help": {
-    "text": "Gatehouse 在提供方处注册时获得的客户端 ID。必填，saml 类型除外。",
-    "source": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml."
+    "text": "Gatehouse 在提供方处注册时获得的客户端 ID。必填，saml 类型除外。apple 类型填写 Services ID。",
+    "source": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml. For type apple, the Services ID."
   },
   "field.upstreams.[].client_id.label": {
     "text": "客户端 ID",
     "source": "Client ID"
   },
   "field.upstreams.[].client_secret.help": {
-    "text": "提供方给出的客户端密钥。不适用于 saml 类型，也不适用于 token_endpoint_auth_method 为 none 的情况。",
-    "source": "The client secret from the provider. Not for type saml, nor with token_endpoint_auth_method none."
+    "text": "提供方给出的客户端密钥。不适用于 saml 和 apple 类型，也不适用于 token_endpoint_auth_method 为 none 的情况。",
+    "source": "The client secret from the provider. Not for types saml and apple, nor with token_endpoint_auth_method none."
   },
   "field.upstreams.[].client_secret.label": {
     "text": "客户端密钥",
@@ -3824,8 +3872,8 @@
     "source": "PKCE"
   },
   "field.upstreams.[].preset.help": {
-    "text": "要填入其设置的知名提供方：github、gitlab、discord、facebook 或 x。你自己设置的任何项都会覆盖预设值。",
-    "source": "A well-known provider whose settings to fill in: github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value."
+    "text": "要填入其设置的知名提供方：google、apple、github、gitlab、discord、facebook 或 x。你自己设置的任何项都会覆盖预设值。",
+    "source": "A well-known provider whose settings to fill in: google, apple, github, gitlab, discord, facebook or x. Anything you set yourself overrides the preset's value."
   },
   "field.upstreams.[].preset.label": {
     "text": "预设",
@@ -3968,8 +4016,8 @@
     "source": "Trust emails"
   },
   "field.upstreams.[].scopes.help": {
-    "text": "向提供方请求的范围。留空时，oidc 类型为 openid、email 和 profile，否则为预设的范围。",
-    "source": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, or the preset's scopes."
+    "text": "向提供方请求的范围。留空时，oidc 类型为 openid、email 和 profile，apple 类型为 name 和 email，否则为预设的范围。",
+    "source": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, name and email for type apple, or the preset's scopes."
   },
   "field.upstreams.[].scopes.label": {
     "text": "范围",
@@ -4000,8 +4048,8 @@
     "source": "Trust email"
   },
   "field.upstreams.[].type.help": {
-    "text": "Gatehouse 与提供方通信的方式：oidc（OpenID Connect 签发者）、oauth2（带用户信息 API 的普通 OAuth 2.0 提供方）或 saml（SAML 2.0 身份提供方）。预设会设置此项。",
-    "source": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity provider). A preset sets it."
+    "text": "Gatehouse 与提供方通信的方式：oidc（OpenID Connect 签发者）、oauth2（带用户信息 API 的普通 OAuth 2.0 提供方）、saml（SAML 2.0 身份提供方）或 apple（通过 Apple 登录）。预设会设置此项。",
+    "source": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API), saml (a SAML 2.0 identity provider) or apple (Sign in with Apple). A preset sets it."
   },
   "field.upstreams.[].type.label": {
     "text": "提供方类型",
@@ -4455,6 +4503,14 @@
     "text": "HTTP（protobuf）",
     "source": "HTTP (protobuf)"
   },
+  "option.upstreams.[].preset.apple.help": {
+    "text": "通过 Apple 登录，使用你的 Apple 开发者账户中的密钥，在 apple 下设置。",
+    "source": "Sign in with Apple, with the key from your Apple developer account under apple."
+  },
+  "option.upstreams.[].preset.apple.label": {
+    "text": "Apple",
+    "source": "Apple"
+  },
   "option.upstreams.[].preset.discord.help": {
     "text": "Discord 应用。",
     "source": "A Discord application."
@@ -4487,6 +4543,14 @@
     "text": "GitLab",
     "source": "GitLab"
   },
+  "option.upstreams.[].preset.google.help": {
+    "text": "Google Cloud OAuth 客户端。",
+    "source": "A Google Cloud OAuth client."
+  },
+  "option.upstreams.[].preset.google.label": {
+    "text": "Google",
+    "source": "Google"
+  },
   "option.upstreams.[].preset.x.help": {
     "text": "使用 OAuth 2.0 的 X（Twitter）应用。",
     "source": "An X (Twitter) app with OAuth 2.0."
@@ -4494,6 +4558,14 @@
   "option.upstreams.[].preset.x.label": {
     "text": "X",
     "source": "X"
+  },
+  "option.upstreams.[].type.apple.help": {
+    "text": "Apple 账户，使用你的 Apple 开发者账户中的密钥，在 apple 下设置。",
+    "source": "Apple accounts, with the key from your Apple developer account under apple."
+  },
+  "option.upstreams.[].type.apple.label": {
+    "text": "通过 Apple 登录",
+    "source": "Sign in with Apple"
   },
   "option.upstreams.[].type.oauth2.help": {
     "text": "带用户信息 API 的普通 OAuth 2.0 提供方：需要你提供各端点。",

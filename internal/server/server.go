@@ -30,6 +30,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/sms"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/telemetry"
+	"github.com/Imposter/gatehouse/internal/upstream"
 	"github.com/Imposter/gatehouse/internal/webhooks"
 )
 
@@ -90,6 +91,8 @@ type Options struct {
 	// SAMLMetadataTransport fetches SAML metadata documents (metadata_url). nil: the
 	// address-guarded transport.
 	SAMLMetadataTransport http.RoundTripper
+	// AppleURL replaces https://appleid.apple.com (for tests).
+	AppleURL string
 }
 
 type Server struct {
@@ -107,7 +110,8 @@ type Server struct {
 	themes     *themeSet
 	upHTTP     *http.Client
 	upMu       sync.Mutex
-	upstreams  map[string]*upstreamClient
+	upstreams  map[string]upstream.Provider
+	appleURL   string // replaces Apple's address (tests)
 	limits     map[string]*limiter
 	refusals   refusalLimits
 	mux        *http.ServeMux
@@ -168,7 +172,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		keys:      ks,
 		log:       opts.Logger,
 		upHTTP:    opts.UpstreamHTTPClient,
-		upstreams: map[string]*upstreamClient{},
+		upstreams: map[string]upstream.Provider{},
 		metrics:   opts.Metrics,
 
 		configFile:   opts.ConfigFile,
@@ -188,6 +192,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	if s.log == nil {
 		s.log = slog.Default()
 	}
+	s.appleURL = opts.AppleURL
 	if s.upHTTP == nil {
 		s.upHTTP = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -399,6 +404,10 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	}
 	handle("GET "+p+"/login/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamLogin)))
 	handle("GET "+p+"/callback/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamCallback)))
+	// Some providers answer with a cross-site POST, finished by the GET it redirects to
+	// (upstream_post.go).
+	handle("POST "+p+"/callback/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamPost)))
+	handle("GET "+p+"/callback/{upstream}/continue", s.limit("authorize", http.HandlerFunc(s.handleUpstreamContinue)))
 	// SAML: the identity provider (saml_idp.go) and SAML upstreams (saml_sp.go).
 	handle("GET "+p+"/saml/metadata", http.HandlerFunc(s.handleSAMLMetadata))
 	handle(p+"/saml/sso", s.limit("authorize", http.HandlerFunc(s.handleSAMLSSO)))

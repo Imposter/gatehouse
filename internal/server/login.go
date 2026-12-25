@@ -459,7 +459,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.cfg().SignupAllowed(email) {
 		code := "signup_closed"
-		if s.cfg().Local.Signup == "domains" {
+		if s.cfg().Local.Signup == config.SignupDomains {
 			code = "domain_not_allowed"
 		}
 		writeJSON(w, http.StatusForbidden, apiError{Error: code})

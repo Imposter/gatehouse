@@ -304,6 +304,9 @@ func (s *Store) RemoveOtherSignIns(ctx context.Context, userID string) error {
 		return err
 	}
 	return s.tx(ctx, func(tx *gorm.DB) error {
+		if err := queueRevocations(tx, "user_id = ?", userID); err != nil {
+			return err
+		}
 		if err := tx.Where("user_id = ?", userID).Delete(&Identity{}).Error; err != nil {
 			return err
 		}
