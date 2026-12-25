@@ -4,45 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/netip"
 	"sync"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/store"
 )
-
-// sourceKey groups client addresses the way they are allocated: an IPv4 address on its own,
-// an IPv6 address by its /64 (one host or home network can use any address in it).
-func sourceKey(ip string) string {
-	return prefixKey(ip, 32, 64)
-}
-
-// nat64 is the well-known NAT64 prefix: an IPv6-only server behind a NAT64 gateway sees
-// IPv4 clients as 64:ff9b::<IPv4 address>.
-var nat64 = netip.MustParsePrefix("64:ff9b::/96")
-
-// prefixKey is the address's network: the first v4 bits of an IPv4 address, v6 of IPv6.
-// IPv4-mapped and NAT64 addresses count as the IPv4 address they carry.
-func prefixKey(ip string, v4, v6 int) string {
-	a, err := netip.ParseAddr(ip)
-	if err != nil {
-		return ip
-	}
-	a = a.Unmap()
-	if nat64.Contains(a) {
-		b := a.As16()
-		a = netip.AddrFrom4([4]byte(b[12:]))
-	}
-	bits := v4
-	if a.Is6() {
-		bits = v6
-	}
-	if bits >= a.BitLen() {
-		return a.String()
-	}
-	p, _ := a.Prefix(bits)
-	return p.String()
-}
 
 // accountWideFactor is how many times max_failed_logins an account takes from all networks
 // together.
@@ -58,7 +25,7 @@ func (s *Server) attempt(r *http.Request, userID, email string) bool {
 		return false
 	}
 	max := s.cfg().Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, sourceKey(ipFrom(r.Context())), max, accountWideFactor*max, s.cfg().Local.Lockout.D())
+	a, err := s.store.ReserveAttempt(r.Context(), userID, store.ThrottlePassword, clientnet.Source(ipFrom(r.Context())), max, accountWideFactor*max, s.cfg().Local.Lockout.D())
 	if err != nil {
 		// Refused, so a database problem can't open the door to unlimited guesses; logged,
 		// so a refusal that isn't a lock is visible.
@@ -84,7 +51,7 @@ func (s *Server) attemptCode(r *http.Request, u *store.User) bool {
 		return false
 	}
 	max := s.cfg().Local.MaxFailedLogins
-	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, sourceKey(ipFrom(r.Context())), max, max, s.cfg().Local.Lockout.D())
+	a, err := s.store.ReserveAttempt(r.Context(), u.ID, store.ThrottleCode, clientnet.Source(ipFrom(r.Context())), max, max, s.cfg().Local.Lockout.D())
 	if err != nil {
 		s.dbWarn("second-factor attempt not reserved", err)
 		return false

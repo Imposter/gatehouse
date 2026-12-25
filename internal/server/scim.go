@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -274,7 +275,7 @@ func (s *Server) scimAuth(resource string, h http.HandlerFunc) http.HandlerFunc 
 		if cl == nil {
 			// Audited at most once a minute per network, so a flood of bad tokens can't fill the log.
 			ip := ipFrom(r.Context())
-			if s.allowNotice(r.Context(), "scim_auth:"+sourceKey(ip), time.Minute) {
+			if s.allowNotice(r.Context(), "scim_auth:"+clientnet.Source(ip), time.Minute) {
 				s.audit(r, store.AuditEvent{Event: "scim_auth_failed"})
 			}
 			rec.Header().Set("WWW-Authenticate", `Bearer realm="gatehouse-scim"`)

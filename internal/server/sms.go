@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/sms"
 	"github.com/Imposter/gatehouse/internal/store"
@@ -60,7 +61,7 @@ func (s *Server) sendSMSCode(w http.ResponseWriter, r *http.Request, key string,
 	ctx := r.Context()
 	l := cfg.Limits
 	hour := quotaWindow{
-		keys:   []string{"num:" + phone, "src:" + sourceKey(ipFrom(ctx))},
+		keys:   []string{"num:" + phone, "src:" + clientnet.Source(ipFrom(ctx))},
 		limits: []int{l.PerNumberPerHour, l.PerNetworkPerHour},
 		window: time.Hour,
 	}

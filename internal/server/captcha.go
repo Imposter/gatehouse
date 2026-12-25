@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -137,7 +138,7 @@ func captchaBinding(ix *store.Interaction) string {
 // network, and for password sign-in the email address too (whether or not it has an
 // account, so needing a captcha says nothing about which addresses do).
 func captchaKeys(r *http.Request, email string) []string {
-	keys := []string{"net:" + sourceKey(ipFrom(r.Context()))}
+	keys := []string{"net:" + clientnet.Source(ipFrom(r.Context()))}
 	if email = strings.ToLower(strings.TrimSpace(email)); email != "" {
 		keys = append(keys, "email:"+email)
 	}

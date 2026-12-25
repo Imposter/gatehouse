@@ -2,9 +2,10 @@ package server
 
 import (
 	"net/http"
-	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/Imposter/gatehouse/internal/clientnet"
 )
 
 // limiter is a per-IP token bucket: limit requests per minute, refilled continuously.
@@ -85,11 +86,11 @@ var widerGroups = []string{"login", "register", "device_guess"}
 func (s *Server) limit(name string, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := ipFrom(r.Context())
-		ok := r.Method == http.MethodOptions || s.allowRate(r.Context(), name, sourceKey(ip)) // IPv6 by /64
-		if a, err := netip.ParseAddr(ip); err == nil && a.Unmap().Is6() && !nat64.Contains(a) {
+		ok := r.Method == http.MethodOptions || s.allowRate(r.Context(), name, clientnet.Source(ip)) // IPv6 by /64
+		if clientnet.IsIPv6(ip) {
 			for _, wd := range wider {
 				if ok && r.Method != http.MethodOptions && s.limits[name+wd.name] != nil {
-					ok = s.allowRate(r.Context(), name+wd.name, prefixKey(ip, 32, wd.v6))
+					ok = s.allowRate(r.Context(), name+wd.name, clientnet.Prefix(ip, 32, wd.v6))
 				}
 			}
 		}

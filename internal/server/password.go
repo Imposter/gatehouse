@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/argon2"
+
+	"github.com/Imposter/gatehouse/internal/clientnet"
 )
 
 // Argon2id with OWASP's recommended parameters (19 MiB, 2 passes). At most four hashes run
@@ -63,7 +65,7 @@ func acquireHash(ctx context.Context) (release func(), err error) {
 		}
 		return nil, errBusy
 	}
-	src := sourceKey(ip)
+	src := clientnet.Source(ip)
 	hashMu.Lock()
 	sem := hashSources[src]
 	if sem == nil {

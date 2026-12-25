@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
 
@@ -300,19 +301,19 @@ func TestUpstreamEmailCannotCollide(t *testing.T) {
 
 // Finding 3: rate limits group IPv6 clients by /64.
 func TestSourceKeyGroupsIPv6Networks(t *testing.T) {
-	if sourceKey("2001:db8:1:2::5") != sourceKey("2001:db8:1:2:ffff::9") {
+	if clientnet.Source("2001:db8:1:2::5") != clientnet.Source("2001:db8:1:2:ffff::9") {
 		t.Error("one /64 should be one source")
 	}
-	if sourceKey("2001:db8:1:2::5") == sourceKey("2001:db8:1:3::5") {
+	if clientnet.Source("2001:db8:1:2::5") == clientnet.Source("2001:db8:1:3::5") {
 		t.Error("different /64s should differ")
 	}
-	if sourceKey("::ffff:192.0.2.7") != "192.0.2.7" || sourceKey("192.0.2.7") != "192.0.2.7" {
+	if clientnet.Source("::ffff:192.0.2.7") != "192.0.2.7" || clientnet.Source("192.0.2.7") != "192.0.2.7" {
 		t.Error("IPv4")
 	}
 	l := newLimiter(2)
 	allowed := 0
 	for i := range 100 {
-		key := sourceKey(fmt.Sprintf("2001:db8:1:2::%x", i+1))
+		key := clientnet.Source(fmt.Sprintf("2001:db8:1:2::%x", i+1))
 		if l.allow(key) {
 			allowed++
 		}

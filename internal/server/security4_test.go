@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
 )
 
@@ -271,7 +272,7 @@ func TestPruneFreshLinksAndHardLimit(t *testing.T) {
 
 // F8: clients behind NAT64 are told apart by the IPv4 address they carry.
 func TestNAT64ClientsAreSeparate(t *testing.T) {
-	a, b := sourceKey("64:ff9b::c000:201"), sourceKey("64:ff9b::cb00:7109")
+	a, b := clientnet.Source("64:ff9b::c000:201"), clientnet.Source("64:ff9b::cb00:7109")
 	if a != "192.0.2.1" || b != "203.0.113.9" {
 		t.Errorf("NAT64 keys %s, %s", a, b)
 	}

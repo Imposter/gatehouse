@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -41,7 +42,7 @@ func (s *Server) refuseSignIn(w http.ResponseWriter, r *http.Request, code, clie
 // noteRefusal records a refused sign-in request, within the limits.
 func (s *Server) noteRefusal(r *http.Request, code, clientID, reason string) {
 	ip := ipFrom(r.Context())
-	if !s.refusals.network.allow(prefixKey(ip, 24, 48)) || !s.refusals.all.allow("") {
+	if !s.refusals.network.allow(clientnet.Prefix(ip, 24, 48)) || !s.refusals.all.allow("") {
 		if s.notices.allow("refusals-not-recorded", time.Minute) {
 			s.log.Warn("refused sign-ins are arriving faster than they are recorded; some are not logged or audited", "ip", ip)
 		}

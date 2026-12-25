@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -50,7 +51,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 	// This network is now known: guesses from elsewhere can't pause the account for it.
 	f := strings.Fields(amr)
 	usedCode := slices.Contains(f, "mfa") && slices.Contains(f, "pwd") && !slices.Contains(f, "hwk") // TOTP or a recovery code
-	s.store.SignedInFrom(ctx, user.ID, sourceKey(ipFrom(ctx)), slices.Contains(f, "pwd"), usedCode)
+	s.store.SignedInFrom(ctx, user.ID, clientnet.Source(ipFrom(ctx)), slices.Contains(f, "pwd"), usedCode)
 	s.audit(r, store.AuditEvent{Event: "login", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"method": method, "amr": amr}})
 
 	switch ix.Kind {

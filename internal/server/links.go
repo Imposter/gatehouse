@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -153,7 +154,7 @@ func (s *Server) reserveMail(r *http.Request, class mailClass, to, userID string
 	keys := []string{fmt.Sprintf("%d:%s", class, strings.ToLower(to))}
 	limits := []int{mailPerHour[class]}
 	if class != mailSecurity && class != mailChange {
-		keys = append(keys, "src:"+sourceKey(ipFrom(r.Context())))
+		keys = append(keys, "src:"+clientnet.Source(ipFrom(r.Context())))
 		limits = append(limits, mailPerSourceHour)
 	}
 	if s.allowMail(r.Context(), keys, limits) {
