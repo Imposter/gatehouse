@@ -9,6 +9,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -486,7 +487,7 @@ func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kin
 // when Invite runs from the CLI), and queued says so.
 func (s *Server) Invite(ctx context.Context, email, name string) (*store.User, string, bool, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
-	if !validEmail(email) {
+	if !mail.ValidAddress(email) {
 		return nil, "", false, errors.New("invalid email address")
 	}
 	u, err := s.store.CreateLocalUser(ctx, email, name, false)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/otp"
 	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
@@ -456,7 +457,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	s.captchaFailure(r.Context(), config.CaptchaSignup, keys)
 	email := strings.ToLower(strings.TrimSpace(body.Email))
 	name := strings.TrimSpace(body.Name)
-	if !validEmail(email) || len(name) > 128 {
+	if !mail.ValidAddress(email) || len(name) > 128 {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_email"})
 		return
 	}
@@ -525,9 +526,4 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.store.LoginSucceeded(ctx, u.ID) // signed in: never pruned as unusable
 	s.loginDone(w, r, ix, u, "local", "pwd")
-}
-
-func validEmail(e string) bool {
-	at := strings.LastIndexByte(e, '@')
-	return at > 0 && at < len(e)-3 && strings.Contains(e[at:], ".") && len(e) <= 254 && !strings.ContainsAny(e, " \t\r\n<>,;\"")
 }

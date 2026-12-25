@@ -14,6 +14,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/scimfilter"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -448,10 +449,10 @@ func (s *Server) scimFieldsOf(u *scimUser) (*scimFields, error) {
 	}
 	if pick >= 0 {
 		c.Email = strings.ToLower(strings.TrimSpace(u.Emails[pick].Value))
-	} else if e := strings.ToLower(userName); validEmail(e) {
+	} else if e := strings.ToLower(userName); mail.ValidAddress(e) {
 		c.Email = e
 	}
-	if c.Email != "" && !validEmail(c.Email) {
+	if c.Email != "" && !mail.ValidAddress(c.Email) {
 		return nil, badSCIM("invalidValue", "emails: not an email address")
 	}
 	c.Name = strings.TrimSpace(u.DisplayName)

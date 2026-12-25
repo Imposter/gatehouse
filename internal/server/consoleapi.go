@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/webhooks"
 )
@@ -286,7 +287,7 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Email != nil {
 		email := strings.ToLower(strings.TrimSpace(*body.Email))
-		if !validEmail(email) {
+		if !mail.ValidAddress(email) {
 			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_email"})
 			return
 		}

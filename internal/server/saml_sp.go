@@ -27,6 +27,7 @@ import (
 	dsig "github.com/russellhaering/goxmldsig"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -292,7 +293,7 @@ func (s *Server) samlProfile(ctx context.Context, up *config.Upstream, raw []byt
 	}
 	p := &store.Profile{Upstream: up.ID, Subject: subject}
 	if c.Email != "" && c.TrustEmail {
-		if v := attrs[c.Email]; len(v) > 0 && validEmail(strings.ToLower(v[0])) {
+		if v := attrs[c.Email]; len(v) > 0 && mail.ValidAddress(strings.ToLower(v[0])) {
 			p.Email, p.EmailVerified = strings.ToLower(v[0]), true
 		}
 	}

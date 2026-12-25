@@ -13,6 +13,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/otp"
 	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
@@ -239,7 +240,7 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(body.Email))
-	if !validEmail(email) {
+	if !mail.ValidAddress(email) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_email"})
 		return
 	}

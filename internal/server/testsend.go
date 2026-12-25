@@ -9,6 +9,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/limits"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/sms"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -64,7 +65,7 @@ func (s *Server) SendTestMail(ctx context.Context, to, by string) (*SendResult, 
 		return nil, ErrNoMailer
 	}
 	to = strings.TrimSpace(to)
-	if !validEmail(to) {
+	if !mail.ValidAddress(to) {
 		return nil, ErrBadRecipient
 	}
 	if !s.allowTest(ctx, "mail") {

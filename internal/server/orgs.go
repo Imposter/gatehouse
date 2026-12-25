@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -254,7 +255,7 @@ func (s *Server) InviteToOrg(ctx context.Context, r *http.Request, idOrSlug, ema
 		return nil, err
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
-	if !validEmail(email) {
+	if !mail.ValidAddress(email) {
 		return nil, refused(http.StatusBadRequest, "invalid_email", "not an email address")
 	}
 	if roles, err = s.checkOrgRoles(role, roles); err != nil {

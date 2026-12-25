@@ -16,7 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	ldap "github.com/go-ldap/ldap/v3"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"go.opentelemetry.io/otel/trace"
 
@@ -26,6 +25,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/i18n"
 	"github.com/Imposter/gatehouse/internal/jwks"
 	"github.com/Imposter/gatehouse/internal/keys"
+	"github.com/Imposter/gatehouse/internal/ldapdir"
 	"github.com/Imposter/gatehouse/internal/limits"
 	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/metrics"
@@ -146,11 +146,9 @@ type Server struct {
 	webhookHTTP   *http.Client
 	webhookWorker deliveryWorker
 	metrics       *metrics.Metrics
-	// LDAP directories' connections (ldap.go), made on first use; ldapDial replaces how
-	// they connect (tests).
+	// LDAP directories' connections (ldap.go), made on first use.
 	ldapMu   sync.Mutex
-	ldapDirs map[string]*directory
-	ldapDial func(*directory) (*ldap.Conn, error)
+	ldapDirs map[string]*ldapdir.Directory
 	saml     *samlState
 	// The config file that entity changes are written to, and how the change is applied.
 	configFile   string
