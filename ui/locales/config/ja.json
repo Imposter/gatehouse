@@ -1639,6 +1639,14 @@
     "text": "二要素目としてのメールコード",
     "source": "Email code as second factor"
   },
+  "field.local.email_code.signup.help": {
+    "text": "新しい利用者が、パスワードを設定せずに、メールで届くコード（またはリンク）だけで登録できるようにします。サインアップの設定に従います。`invite` では新しい利用者は登録できず、`domains` では登録用ドメインのみです。メールコードまたはマジックリンクを有効にする必要があります。",
+    "source": "Lets someone new sign up with an emailed code (or link) alone, without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up domains with `domains`. Needs email codes or magic links on."
+  },
+  "field.local.email_code.signup.label": {
+    "text": "メールコードによる登録",
+    "source": "Sign-up by email code"
+  },
   "field.local.email_code.ttl.help": {
     "text": "メールで送ったコードが使える期間。",
     "source": "How long an emailed code works."

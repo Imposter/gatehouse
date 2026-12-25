@@ -313,7 +313,7 @@ as the page's last user.
   "grants": [Grant],                 // active ones (see Grants, without the added fields)
   "security": {
     "locked_until": int, "failed_attempts": int,   // wrong passwords and codes in the lockout window
-    "has_password": bool,
+    "has_password": bool, "email_sign_in": bool,
     "password_owner"?: string,       // "directory_account" or "provisioned_account"
     "totp": bool, "phone": string, "phone_verified": bool,
     "recovery_codes_left": int, "passkeys": int,
@@ -678,7 +678,7 @@ link to their setting. The `GET /admin/api/v1/features` answer:
 `toggle.on` and `toggle.off` are YAML values for the field at `toggle.path`; `options`, for
 a small enum, are the values it may take. A feature without `toggle` is changed on its
 setting. `requires` are what the server checks when the file loads (`email`, `local`,
-`sms`, `otlp`, `cimd_hosts`, `terms`, `console`), with the setting that provides each.
+`email_sign_in`, `signup`, `sms`, `otlp`, `cimd_hosts`, `terms`, `console`), with the setting that provides each.
 
 ## Impersonation
 

@@ -1985,6 +1985,19 @@
                 }
               ]
             },
+            "signup": {
+              "title": "Sign-up by email code",
+              "description": "Lets someone new sign up with an emailed code (or link) alone, without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up domains with `domains`. Needs email codes or magic links on. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#sign-up-without-a-password.",
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+                }
+              ]
+            },
             "ttl": {
               "title": "Code lifetime",
               "description": "How long an emailed code works.",
@@ -4725,6 +4738,19 @@
                   "second_factor": {
                     "title": "Email code as second factor",
                     "description": "Also offers an emailed code as the second step after a password, counting toward a second factor that policy or an ACR level requires. It is weaker than an authenticator app or a passkey: a mailbox usually resets the password too. See https://github.com/Imposter/gatehouse/blob/main/docs/security.md.",
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+                      }
+                    ]
+                  },
+                  "signup": {
+                    "title": "Sign-up by email code",
+                    "description": "Lets someone new sign up with an emailed code (or link) alone, without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up domains with `domains`. Needs email codes or magic links on. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#sign-up-without-a-password.",
                     "anyOf": [
                       {
                         "type": "boolean"

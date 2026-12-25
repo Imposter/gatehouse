@@ -25,7 +25,7 @@ type featureToggle struct {
 }
 
 // featureRequirement is something a feature needs that the validator checks: ID names it
-// ("email", "local", "sms", "sms_text", "lockout", "otlp", "cimd_hosts", "terms", "console"), Key is the setting
+// ("email", "local", "email_sign_in", "signup", "sms", "sms_text", "lockout", "otlp", "cimd_hosts", "terms", "console"), Key is the setting
 // that provides it, Met whether the realm has it now.
 type featureRequirement struct {
 	ID  string `json:"id"`
@@ -65,6 +65,9 @@ var requirements = map[string]requirement{
 	"email": {"smtp", (*config.Config).MailEnabled},
 	"local": {"local", (*config.Config).LocalEnabled},
 	"sms":   {"sms", (*config.Config).SMSEnabled},
+	// email_sign_in: emailed codes or links; signup: people may sign up by themselves.
+	"email_sign_in": {"local", (*config.Config).EmailSignIn},
+	"signup":        {"local", func(c *config.Config) bool { return c.Local.Signup != config.SignupInvite }},
 	// sms_text: a provider that sends Gatehouse's own text (Twilio Verify sends only codes).
 	"sms_text":   {"sms", func(c *config.Config) bool { return c.SMSEnabled() && c.SMS.Provider != config.SMSTwilioVerify }},
 	"lockout":    {"lockout", func(c *config.Config) bool { return c.Lockout.Enabled() }},
@@ -109,15 +112,17 @@ func anyClient(grant string) func(c *config.Config) bool {
 var features = []featureDef{
 	// Sign-in.
 	{id: "local_accounts", group: "sign_in", path: "local.enabled", toggle: true, on: (*config.Config).LocalEnabled},
-	{id: "signup", group: "sign_in", path: "local.signup", toggle: true, onValue: "open", offValue: "invite",
-		options: []string{"invite", "domains", "open"},
-		on:      func(c *config.Config) bool { return c.LocalEnabled() && c.Local.Signup != "invite" },
+	{id: "signup", group: "sign_in", path: "local.signup", toggle: true, onValue: config.SignupOpen, offValue: config.SignupInvite,
+		options: []string{config.SignupInvite, config.SignupDomains, config.SignupOpen},
+		on:      func(c *config.Config) bool { return c.LocalEnabled() && c.Local.Signup != config.SignupInvite },
 		value:   func(c *config.Config) string { return c.Local.Signup }, requires: []string{"local"}},
 	{id: "passkeys", group: "sign_in", path: "passkeys.enabled", toggle: true, on: (*config.Config).PasskeysEnabled},
 	{id: "email_code", group: "sign_in", path: "local.email_code.enabled", toggle: true,
 		on: func(c *config.Config) bool { return c.LocalEnabled() && c.Local.EmailCode.Enabled }, requires: []string{"email", "local"}},
 	{id: "magic_link", group: "sign_in", path: "local.magic_link.enabled", toggle: true,
 		on: func(c *config.Config) bool { return c.LocalEnabled() && c.Local.MagicLink.Enabled }, requires: []string{"email", "local"}},
+	{id: "email_code_signup", group: "sign_in", path: "local.email_code.signup", toggle: true,
+		on: (*config.Config).EmailSignup, requires: []string{"email", "local", "email_sign_in", "signup"}},
 	{id: "verified_email", group: "sign_in", path: "local.require_verified_email", toggle: true,
 		on: (*config.Config).RequireVerifiedEmail, requires: []string{"email"}},
 	{id: "upstreams", group: "sign_in", path: "upstreams", on: func(c *config.Config) bool { return len(c.Upstreams) > 0 }},

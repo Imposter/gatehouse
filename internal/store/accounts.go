@@ -245,7 +245,11 @@ func emailVerifiedElsewhere(tx *gorm.DB, realm, email, exceptUser string) (bool,
 
 // passwordElsewhere reports whether another account signs in with a password at this address.
 func passwordElsewhere(tx *gorm.DB, realm, email, exceptUser string) (bool, error) {
-	return exists(tx.Model(&password{}).Joins("JOIN users u ON u.id = passwords.user_id").Where("u.realm = ? AND u.email = ? AND u.id <> ?", realm, email, exceptUser))
+	return exists(otherPasswords(tx, realm, email, exceptUser))
+}
+
+func otherPasswords(tx *gorm.DB, realm, email, exceptUser string) *gorm.DB {
+	return tx.Model(&password{}).Joins("JOIN users u ON u.id = passwords.user_id").Where("u.realm = ? AND u.email = ? AND u.id <> ?", realm, email, exceptUser)
 }
 
 // CreateLocalUser creates a password account (the password is set separately, by the
@@ -296,7 +300,9 @@ func (s *Store) PasswordHash(ctx context.Context, userID string) (string, error)
 }
 
 // SetPassword sets or replaces a user's password hash.
-// ErrConflict if another account already signs in with the same email.
+// ErrConflict if another account already signs in with the same email. One that never
+// confirmed the address doesn't count against an account that has: anyone could sign up with
+// it to keep its owner from having a password. (PasswordLogin prefers the confirmed one.)
 func (s *Store) SetPassword(ctx context.Context, userID, hash string) error {
 	return s.tx(ctx, func(tx *gorm.DB) error {
 		var u User
@@ -306,7 +312,11 @@ func (s *Store) SetPassword(ctx context.Context, userID, hash string) error {
 		if u.Email == "" {
 			return ErrConflict // a password needs an email to sign in with
 		}
-		if taken, err := passwordElsewhere(tx, s.realm, u.Email, userID); err != nil || taken {
+		others := otherPasswords(tx, s.realm, u.Email, userID)
+		if u.EmailVerified {
+			others = others.Where("u.email_verified = ?", true)
+		}
+		if taken, err := exists(others); err != nil || taken {
 			if err == nil {
 				err = ErrConflict
 			}

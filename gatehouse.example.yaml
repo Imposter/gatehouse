@@ -96,6 +96,7 @@ local:
   #   ttl: 10m                           # 1m to 1h
   #   length: 6                          # 6 to 8 digits
   #   second_factor: false               # also offer an emailed code as a second step (weaker)
+  #   signup: false                      # someone new signs up with the code, without a password
   # magic_link:                          # a sign-in link in the same email; works only in the
   #   enabled: true                      # browser that asked, otherwise the code is needed
   #   ttl: 15m

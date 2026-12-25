@@ -65,7 +65,7 @@ func (s *Server) mfaRequired(ctx context.Context, u *store.User) bool {
 }
 
 // canEnrollFactor reports whether u could set up a second factor here: an authenticator app
-// (it goes with a password), a passkey, or a phone number. Accounts that sign in only with a
+// (it goes with a password or an emailed code), a passkey, or a phone number. Accounts that sign in only with a
 // provider rely on the provider's own second factor, so policy doesn't stop them.
 func (s *Server) canEnrollFactor(ctx context.Context, u *store.User) bool {
 	if s.cfg().PasskeysEnabled() || s.cfg().SMSSecondFactor() {
@@ -74,8 +74,16 @@ func (s *Server) canEnrollFactor(ctx context.Context, u *store.User) bool {
 	if s.directoryBacked(ctx, u.ID) {
 		return true // an authenticator app, with the directory's password
 	}
-	_, err := s.store.PasswordHash(ctx, u.ID)
-	return err == nil && s.cfg().LocalEnabled()
+	return s.signsInHere(ctx, u)
+}
+
+// signsInHere reports whether u can sign in with a password or an emailed code: the sign-ins
+// an authenticator app is the second step of.
+func (s *Server) signsInHere(ctx context.Context, u *store.User) bool {
+	if _, err := s.store.PasswordHash(ctx, u.ID); err == nil && s.cfg().LocalEnabled() {
+		return true
+	}
+	return s.signsInByEmail(ctx, u)
 }
 
 // missingAttributes reports whether u lacks an attribute required at sign-up (one added to

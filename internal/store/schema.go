@@ -611,6 +611,20 @@ var migrations = []*gormigrate.Migration{
 			return tx.Table("instances").Migrator().CreateTable(&instance031{})
 		},
 	},
+	{
+		// Emailed codes that sign someone new up (local.email_code.signup).
+		ID: "032_signup_codes",
+		Migrate: func(tx *gorm.DB) error {
+			type loginCode032 struct {
+				Signup bool `gorm:"column:signup;not null;default:false"`
+			}
+			m := tx.Table("login_codes").Migrator()
+			if m.HasColumn(&loginCode032{}, "Signup") {
+				return nil
+			}
+			return m.AddColumn(&loginCode032{}, "Signup")
+		},
+	},
 }
 
 // The tables migrations 016 to 019 create, as they created them (with the references

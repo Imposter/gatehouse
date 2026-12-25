@@ -226,14 +226,14 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 	// A request the mail limits refuse makes no link, so it can't replace a working one.
 	// Accounts whose password isn't Gatehouse's (a directory's, or a provisioning provider's)
 	// get no link: the answer is the same, so it doesn't tell them apart.
-	if login, err := s.store.PasswordLogin(r.Context(), body.Email); err == nil && !login.User.Disabled &&
-		s.passwordOwner(r.Context(), login.User.ID) == "" && s.reserveMail(r, mailReset, login.User.Email, login.User.ID) {
+	if u := s.resetAccount(r.Context(), body.Email); u != nil && !u.Disabled &&
+		s.passwordOwner(r.Context(), u.ID) == "" && s.reserveMail(r, mailReset, u.Email, u.ID) {
 		ttl := s.cfg().Local.ResetTTL.D()
-		tok, err := s.store.CreateEmailToken(r.Context(), login.User.ID, "reset", login.User.Email, ttl)
+		tok, err := s.store.CreateEmailToken(r.Context(), u.ID, "reset", u.Email, ttl)
 		if err == nil {
-			s.audit(r, store.AuditEvent{Event: "password_reset_requested", UserID: login.User.ID})
-			m := s.mailText(r, login.User)
-			s.deliverMail(login.User.Email, letter{
+			s.audit(r, store.AuditEvent{Event: "password_reset_requested", UserID: u.ID})
+			m := s.mailText(r, u)
+			s.deliverMail(u.Email, letter{
 				text:     m,
 				Subject:  m.T("mail.reset.subject"),
 				Intro:    m.T("mail.reset.intro"),
@@ -245,6 +245,25 @@ func (s *Server) apiForgotPassword(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, apiEmailSent{Email: true})
+}
+
+// resetAccount is the account a "forgot password" request for this address is about, or nil:
+// the one that signs in with a password there, or the one an emailed code signs in to. The
+// latter may have no password (it never had one): the reset gives it its first, which its
+// owner could set on the account page just as well. An account that has confirmed the address
+// goes before one that hasn't.
+func (s *Server) resetAccount(ctx context.Context, email string) *store.User {
+	login, err := s.store.PasswordLogin(ctx, email)
+	if err == nil && login.User.EmailVerified {
+		return login.User
+	}
+	if u, uerr := s.store.UserByVerifiedEmail(ctx, email); uerr == nil && s.signsInByEmail(ctx, u) {
+		return u
+	}
+	if err != nil {
+		return nil
+	}
+	return login.User
 }
 
 // apiEmailSent answers a password reset request: whether an email may have been sent

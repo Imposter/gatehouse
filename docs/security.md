@@ -244,8 +244,9 @@ See [Passwords](configuration.md#passwords).
 Emailed codes and links (`local.email_code`, `local.magic_link`) are off by default.
 
 - **No account discovery.** Asking for a code gets the same answer, after the same work,
-  for any address. An address with no account, or one not yet confirmed, gets no mail, as
-  with forgot-password.
+  for any address, and that answer, like the one to a wrong code, takes at least 300 ms, so
+  small differences behind it don't show. An address with no account, or one not yet
+  confirmed, gets no mail, as with forgot-password, unless it may sign up (below).
 - **Bound to the sign-in.** A code is stored for one sign-in interaction, which is tied to
   the browser that started it. It can't finish any other sign-in. It is kept only as an
   HMAC, works once, expires (`ttl`), and allows 5 guesses. Each guess also counts as a
@@ -259,6 +260,16 @@ Emailed codes and links (`local.email_code`, `local.magic_link`) are off by defa
   to type one in, as with any code.
 - **Other factors still apply.** An account with TOTP, a passkey or SMS must still use one
   after an emailed code or link.
+- **Signing up** (`email_code.signup`, off by default). Someone new who may sign up is sent a
+  code too. Until the code comes back, in the browser that asked, there is no account, so
+  nobody can claim or hold someone else's address by typing it in. Guesses at sign-up codes
+  count against the address: `max_failed_logins` from one network and ten times that from
+  everywhere within `lockout`, and `lockout.max_failures` when the account lockout is on
+  (counted in memory, or in Redis when configured). What others did with the address before,
+  without proving it, doesn't reach its owner: a password sign-up nobody ever used is deleted,
+  one in use (`require_verified_email: false`) stays a separate account and can't keep the
+  owner from setting a password, and the address of an account an admin disabled can't sign
+  up. Only an invitation's account becomes the owner's, since it was made for them.
 - **As a second factor** (`email_code.second_factor`) an emailed code is weaker than TOTP
   or a passkey: whoever controls the mailbox, which is also where password resets go, has
   both factors. It is only offered as an alternative when another factor is enrolled, or

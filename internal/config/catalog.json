@@ -1133,6 +1133,11 @@
       "help": "Also offers an emailed code as the second step after a password, counting toward a second factor that policy or an ACR level requires. It is weaker than an authenticator app or a passkey: a mailbox usually resets the password too.",
       "docs": "security.md"
     },
+    "local.email_code.signup": {
+      "label": "Sign-up by email code",
+      "help": "Lets someone new sign up with an emailed code (or link) alone, without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up domains with `domains`. Needs email codes or magic links on.",
+      "docs": "configuration.md#sign-up-without-a-password"
+    },
     "local.email_code.ttl": {
       "label": "Code lifetime",
       "help": "How long an emailed code works.",

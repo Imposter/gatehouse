@@ -1639,6 +1639,14 @@
     "text": "Código por correo como segundo factor",
     "source": "Email code as second factor"
   },
+  "field.local.email_code.signup.help": {
+    "text": "Permite que alguien nuevo se registre solo con un código (o enlace) enviado por correo, sin elegir una contraseña. Sigue el ajuste de registro: nadie nuevo con `invite`, solo los dominios de registro con `domains`. Requiere códigos por correo o enlaces de acceso activados.",
+    "source": "Lets someone new sign up with an emailed code (or link) alone, without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up domains with `domains`. Needs email codes or magic links on."
+  },
+  "field.local.email_code.signup.label": {
+    "text": "Registro con código por correo",
+    "source": "Sign-up by email code"
+  },
   "field.local.email_code.ttl.help": {
     "text": "Durante cuánto tiempo funciona un código enviado por correo.",
     "source": "How long an emailed code works."

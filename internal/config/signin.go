@@ -20,6 +20,10 @@ type EmailCode struct {
 	// password, counting toward a second factor that policy or an ACR level requires. It is
 	// weaker than an authenticator app or a passkey: a mailbox usually resets the password too.
 	SecondFactor bool `yaml:"second_factor" docs:"security.md"`
+	// Sign-up by email code: Lets someone new sign up with an emailed code (or link) alone,
+	// without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up
+	// domains with `domains`. Needs email codes or magic links on.
+	Signup bool `yaml:"signup" docs:"configuration.md#sign-up-without-a-password"`
 }
 
 // MagicLink is passwordless sign-in with a link sent by email (local.magic_link). The link
@@ -38,6 +42,12 @@ type MagicLink struct {
 // EmailSignIn reports whether people can sign in with an emailed code or link.
 func (c *Config) EmailSignIn() bool {
 	return c.LocalEnabled() && (c.Local.EmailCode.Enabled || c.Local.MagicLink.Enabled)
+}
+
+// EmailSignup reports whether people can sign up with an emailed code or link alone (with
+// addresses SignupAllowed accepts).
+func (c *Config) EmailSignup() bool {
+	return c.EmailSignIn() && c.Local.EmailCode.Signup && c.Local.Signup != SignupInvite
 }
 
 // EmailSecondFactor reports whether an emailed code may be the second step.
@@ -64,6 +74,9 @@ func (c *Config) finishEmailSignIn() error {
 	}
 	if (ec.Enabled || ml.Enabled || ec.SecondFactor) && !c.LocalEnabled() {
 		return errors.New("local.email_code and local.magic_link need local accounts (local.enabled)")
+	}
+	if ec.Signup && !ec.Enabled && !ml.Enabled {
+		return errors.New("local.email_code.signup needs local.email_code.enabled or local.magic_link.enabled")
 	}
 	return nil
 }

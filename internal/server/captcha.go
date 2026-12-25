@@ -192,42 +192,44 @@ func (s *Server) captchaFailure(ctx context.Context, flow string, keys []string)
 	if s.captcha == nil || !cp.Guards(flow) || !cp.AfterFailures() {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
-	w := cp.FailureWindow.D()
 	for _, k := range keys {
-		k = s.cfg().RealmID() + "\x00" + k // realms count apart
-		if s.shared != nil && s.shared.up() {
-			err := s.shared.countFailure(ctx, flow, k, w)
-			if err == nil {
-				continue
-			}
-			s.sharedFailed(err)
-		}
-		s.failures.add(flow+"\x00"+k, w)
+		s.countFailure(ctx, flow, k, cp.FailureWindow.D())
 	}
+}
+
+// countFailure adds one to the named count of key, over window (in Redis when it is
+// configured and answers, otherwise in this instance's memory). Realms count apart.
+func (s *Server) countFailure(ctx context.Context, name, key string, window time.Duration) {
+	key = s.cfg().RealmID() + "\x00" + key
+	if s.shared != nil && s.shared.up() {
+		err := s.shared.countFailure(context.WithoutCancel(ctx), name, key, window)
+		if err == nil {
+			return
+		}
+		s.sharedFailed(err)
+	}
+	s.failures.add(name+"\x00"+key, window)
+}
+
+// failureCount is the named count of key over window (see countFailure).
+func (s *Server) failureCount(ctx context.Context, name, key string, window time.Duration) float64 {
+	key = s.cfg().RealmID() + "\x00" + key
+	if s.shared != nil && s.shared.up() {
+		n, err := s.shared.failureCount(ctx, name, key, window)
+		if err == nil {
+			return n
+		}
+		s.sharedFailed(err)
+	}
+	return float64(s.failures.count(name+"\x00"+key, window))
 }
 
 // captchaDue reports whether any key has had the flow's failure count within the window.
 func (s *Server) captchaDue(ctx context.Context, flow string, keys []string) bool {
 	cp := &s.cfg().Captcha
-	w := cp.FailureWindow.D()
-	for _, k := range keys {
-		k = s.cfg().RealmID() + "\x00" + k
-		if s.shared != nil && s.shared.up() {
-			n, err := s.shared.failureCount(ctx, flow, k, w)
-			if err == nil {
-				if n >= float64(cp.Failures) {
-					return true
-				}
-				continue
-			}
-			s.sharedFailed(err)
-		}
-		if s.failures.count(flow+"\x00"+k, w) >= cp.Failures {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(keys, func(k string) bool {
+		return s.failureCount(ctx, flow, k, cp.FailureWindow.D()) >= float64(cp.Failures)
+	})
 }
 
 // failureCounts counts events per key in a fixed window from the first (this instance's

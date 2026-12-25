@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 
+	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -156,13 +157,14 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 			Local: apiLocal{
 				Enabled:           s.cfg().LocalEnabled() || s.cfg().DirectoryPasswords(),
 				Directory:         s.cfg().DirectoryPasswords(),
-				Signup:            s.cfg().LocalEnabled() && s.cfg().Local.Signup != "invite",
+				Signup:            s.cfg().LocalEnabled() && s.cfg().Local.Signup != config.SignupInvite,
 				SignupDomains:     s.signupDomains(),
 				Forgot:            s.cfg().LocalEnabled() && s.mailer != nil,
 				PasswordMinLength: s.cfg().Local.PasswordMinLength,
 				PasswordPolicy:    policyOf(s.cfg()),
 				EmailCode:         s.cfg().EmailSignIn() && s.mailer != nil,
 				MagicLink:         s.cfg().EmailSignIn() && s.mailer != nil && s.cfg().Local.MagicLink.Enabled,
+				EmailSignup:       s.offersEmailSignup(ix),
 			},
 			Passkeys:         s.cfg().PasskeysEnabled(),
 			Captcha:          s.captchaFor(r, ix),
@@ -259,6 +261,8 @@ type apiLocal struct {
 	// sign-in link too.
 	EmailCode bool `json:"email_code"`
 	MagicLink bool `json:"magic_link"`
+	// EmailSignup: someone new can sign up with that code, without a password.
+	EmailSignup bool `json:"email_signup"`
 }
 
 type mfaStage struct {
@@ -613,7 +617,7 @@ type apiUIConfig struct {
 }
 
 func (s *Server) signupDomains() []string {
-	if s.cfg().Local.Signup == "domains" {
+	if s.cfg().Local.Signup == config.SignupDomains {
 		return s.cfg().Local.SignupDomains
 	}
 	return nil

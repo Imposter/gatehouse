@@ -125,7 +125,7 @@ export function Password({ data, reload }: { data: Account; reload: Reload }) {
         }}
         secondary={
           sec.has_password &&
-          (sec.identities.length > 0 || sec.passkeys.length > 0) && (
+          (sec.email_sign_in || sec.identities.length > 0 || sec.passkeys.length > 0) && (
             <Btn type="button" disabled={remove.busy} onClick={() => remove.run(() => api.del("/api/v1/account/password", data.csrf))}>
               {t("account.password_remove")}
             </Btn>
@@ -191,7 +191,8 @@ export function TwoStep({ data, reload }: { data: Account; reload: Reload }) {
     if (setup && !setup.qr)
       import("qrcode").then((m) => m.default.toDataURL(setup.uri, { margin: 1, width: 192 })).then((qr) => setSetup({ ...setup, qr }), () => {});
   }, [setup]);
-  if (!sec.features.password || !sec.has_password) return null;
+  // An authenticator app is the second step after a password or an emailed code.
+  if (!(sec.features.password && sec.has_password) && !sec.email_sign_in) return null;
   return (
     <Section title={t("mfa.title")}>
       {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(undefined)} />}

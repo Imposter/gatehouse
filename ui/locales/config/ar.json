@@ -1639,6 +1639,14 @@
     "text": "رمز البريد كعامل ثانٍ",
     "source": "Email code as second factor"
   },
+  "field.local.email_code.signup.help": {
+    "text": "يتيح للمستخدم الجديد التسجيل برمز (أو رابط) يُرسل بالبريد وحده، دون اختيار كلمة مرور. يتبع إعداد التسجيل: لا أحد جديد مع `invite`، ونطاقات التسجيل فقط مع `domains`. يتطلب تفعيل رموز البريد أو روابط تسجيل الدخول.",
+    "source": "Lets someone new sign up with an emailed code (or link) alone, without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up domains with `domains`. Needs email codes or magic links on."
+  },
+  "field.local.email_code.signup.label": {
+    "text": "التسجيل برمز البريد",
+    "source": "Sign-up by email code"
+  },
   "field.local.email_code.ttl.help": {
     "text": "مدة صلاحية الرمز المرسل بالبريد.",
     "source": "How long an emailed code works."

@@ -162,6 +162,9 @@ export function UserSecurityTab({ data, reload }: Props) {
             detail={sec.password_owner ? t(`admin.people.password_owner.${sec.password_owner}`) : undefined}
             state={sec.has_password ? <Badge tone="success">{t("admin.people.set_up")}</Badge> : <Badge tone="neutral">{t("admin.people.not_set")}</Badge>}
           />
+          {sec.email_sign_in && (
+            <FactorRow title={t("admin.people.email_sign_in")} detail={data.user.email} state={<Badge tone="success">{t("admin.features.on")}</Badge>} />
+          )}
           <FactorRow
             title={t("admin.people.authenticator")}
             detail={t("admin.people.authenticator_hint")}

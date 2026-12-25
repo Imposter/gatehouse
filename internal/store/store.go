@@ -766,14 +766,10 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		// then writes, except that an invite sent at this very moment to an account being
 		// pruned may come too late; it then fails on the missing user.
 		err := s.txReadCommitted(ctx, func(db *gorm.DB) error {
-			if err := db.Where(`realm = ? AND upstream = 'local' AND email_verified = ? AND last_login_at = 0 AND created_at < ?
-			AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = users.id)
-			AND NOT EXISTS (SELECT 1 FROM sessions x WHERE x.user_id = users.id)
-			AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.user_id = users.id)
-			AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = users.id)
+			if err := neverUsed(db).Where(`realm = ? AND created_at < ?
 			AND NOT EXISTS (SELECT 1 FROM email_tokens e WHERE e.user_id = users.id AND e.expires_at > ? AND e.used_at IS NULL
 				AND (e.kind = 'invite' OR (e.created_at > ? AND users.created_at > ?)))`,
-				s.realm, false, before, t, t-3600, before-30*86400).Delete(&User{}).Error; err != nil {
+				s.realm, before, t, t-3600, before-30*86400).Delete(&User{}).Error; err != nil {
 				return err
 			}
 			// What belonged to them goes too (the email links, a password set by an invite).

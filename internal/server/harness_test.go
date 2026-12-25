@@ -609,6 +609,7 @@ type localSettings struct {
 	PasswordPolicy    passwordPolicy `json:"password_policy"`
 	EmailCode         bool           `json:"email_code"`
 	MagicLink         bool           `json:"magic_link"`
+	EmailSignup       bool           `json:"email_signup"`
 }
 
 // interaction loads the interaction the browser is at.

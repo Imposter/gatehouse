@@ -43,6 +43,8 @@ export interface UserSecurity {
   locked_until: number;
   failed_attempts: number;
   has_password: boolean;
+  /** An emailed code signs the user in. */
+  email_sign_in: boolean;
   password_owner?: "directory_account" | "provisioned_account";
   totp: boolean;
   phone: string;

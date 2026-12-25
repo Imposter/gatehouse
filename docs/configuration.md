@@ -378,6 +378,7 @@ local:
     ttl: 10m                   # default 10m, 1m to 1h
     length: 6                  # digits, 6 to 8; default 6
     second_factor: false       # also offer an emailed code as a second step; default false
+    signup: false              # someone new signs up with the code, without a password; default false
   magic_link:                  # adds a sign-in link to the same email; needs email
     enabled: false             # default false
     ttl: 15m                   # default 15m, 1m to 1h
@@ -409,6 +410,37 @@ local:
 - `email_code.second_factor` offers an emailed code as the second step next to TOTP,
   passkeys and SMS. It is weaker (see [Security](security.md#sign-in-by-email)), and it is
   never asked for on its own: an account with no other factor has no second step.
+- `email_code.signup` lets someone new sign up with the emailed code alone. See below.
+
+### Sign-up without a password
+
+With `email_code.signup`, someone new enters an address, gets a code and types it in (or
+opens the link, with `magic_link`), and has an account with a confirmed address and no
+password. The sign-up page asks for the address only, and offers a password as the
+alternative.
+
+```yaml
+local:
+  signup: open                 # or domains, with signup_domains
+  email_code: {enabled: true, signup: true}
+```
+
+- It follows `signup`: with `invite` nobody new gets an account, and with `domains` only
+  addresses at `signup_domains` do. It needs `email_code` or `magic_link` on.
+- The account is made when the code comes back, not when it is asked for, so typing in
+  someone else's address creates nothing and takes nothing from them. See
+  [Security](security.md#sign-in-by-email).
+- An address that can neither sign in nor sign up gets the same page as any other, and no
+  email.
+- An invited person who signs up this way gets the invited account, with its roles and groups.
+- The sign-up asks for no name and no [attributes](#custom-user-attributes). Those marked
+  `required_at_signup` are asked for before the person goes back to the app, like the terms and
+  a required second factor ([Required actions](accounts.md#required-actions)).
+- An address at an [organization's](organizations.md) domain is sent to the organization's
+  provider, as from the password form.
+- Where [`captcha.on`](#captcha) lists `signup` but not `email_code`, asking for a code needs
+  the `signup` captcha.
+- The tokens' `amr` is that of any emailed code, `otp email` (or `email` for the link).
 
 ## Passwords
 

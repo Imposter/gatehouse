@@ -1639,6 +1639,14 @@
     "text": "邮件验证码作为第二重验证",
     "source": "Email code as second factor"
   },
+  "field.local.email_code.signup.help": {
+    "text": "允许新用户仅凭邮件验证码（或链接）注册，无需设置密码。遵循注册设置：`invite` 时新用户不能注册，`domains` 时仅限注册域名。需要启用邮件验证码或登录链接。",
+    "source": "Lets someone new sign up with an emailed code (or link) alone, without choosing a password. Follows sign-up: nobody new with `invite`, only the sign-up domains with `domains`. Needs email codes or magic links on."
+  },
+  "field.local.email_code.signup.label": {
+    "text": "邮件验证码注册",
+    "source": "Sign-up by email code"
+  },
   "field.local.email_code.ttl.help": {
     "text": "邮件验证码的有效时长。",
     "source": "How long an emailed code works."

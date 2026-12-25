@@ -97,7 +97,9 @@ type apiIdentity struct {
 
 // apiSecurity is the account page's security section.
 type apiSecurity struct {
-	HasPassword       bool             `json:"has_password"`
+	HasPassword bool `json:"has_password"`
+	// EmailSignIn: an emailed code signs the user in.
+	EmailSignIn       bool             `json:"email_sign_in"`
 	TOTP              bool             `json:"totp"`
 	Phone             string           `json:"phone,omitempty"`
 	PhoneVerified     bool             `json:"phone_verified"`
@@ -159,6 +161,7 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 	}
 	return apiSecurity{
 		HasPassword:       pwErr == nil,
+		EmailSignIn:       s.signsInByEmail(ctx, user),
 		TOTP:              totpErr == nil,
 		Phone:             user.Phone,
 		PhoneVerified:     user.PhoneVerified,
@@ -753,8 +756,8 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 // usableSignIns counts the ways a user can sign in with the current configuration (a
-// password only while local accounts are on, passkeys only while passkeys are on, and
-// providers that are still configured).
+// password only while local accounts are on, passkeys only while passkeys are on, providers
+// that are still configured, and an emailed code where one signs them in).
 func (s *Server) usableSignIns(r *http.Request, userID string) (int, error) {
 	ctx := r.Context()
 	n := 0
@@ -776,6 +779,9 @@ func (s *Server) usableSignIns(r *http.Request, userID string) (int, error) {
 		if pk, err := s.store.Passkeys(ctx, userID); err == nil {
 			n += len(pk)
 		}
+	}
+	if u, err := s.store.User(ctx, userID); err == nil && s.signsInByEmail(ctx, u) {
+		n++
 	}
 	return n, nil
 }
