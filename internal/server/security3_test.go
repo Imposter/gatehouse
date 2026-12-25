@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/otp"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -148,8 +149,13 @@ func TestProviderAccountKeepsVerifiedAddress(t *testing.T) {
 func TestBusyAnswersDoNotCount(t *testing.T) {
 	e := newEnv(t, accountsYAML, proxyYAML)
 	e.from("198.51.100.7").signup("user@example.com")
-	for range cap(hashSlots) {
-		hashSlots <- struct{}{}
+	var held []func()
+	for range password.Slots {
+		release, err := password.Acquire(e.ctx(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, release)
 	}
 	var wg sync.WaitGroup
 	var busy atomic.Int64
@@ -165,8 +171,8 @@ func TestBusyAnswersDoNotCount(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	for range cap(hashSlots) {
-		<-hashSlots
+	for _, release := range held {
+		release()
 	}
 	if busy.Load() != 5 {
 		t.Fatalf("%d busy answers", busy.Load())

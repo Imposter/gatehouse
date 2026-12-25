@@ -1,6 +1,6 @@
 //go:build race
 
-package server
+package password
 
 import "time"
 

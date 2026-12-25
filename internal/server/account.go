@@ -14,6 +14,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/otp"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -113,7 +114,7 @@ type apiSecurity struct {
 	AMR               []string         `json:"amr"`
 	Features          accountFeatures  `json:"features"`
 	PasswordMinLength int              `json:"password_min_length"`
-	PasswordPolicy    passwordPolicy   `json:"password_policy"`
+	PasswordPolicy    password.Policy  `json:"password_policy"`
 }
 
 // accountFeatures are the account page's optional parts that this deployment offers.
@@ -183,7 +184,7 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 			SMS:      s.cfg().SMSSecondFactor(),
 		},
 		PasswordMinLength: s.cfg().Local.PasswordMinLength,
-		PasswordPolicy:    policyOf(s.cfg()),
+		PasswordPolicy:    password.PolicyOf(s.cfg()),
 	}
 }
 
@@ -304,7 +305,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	hash, err := s.store.PasswordHash(ctx, user.ID)
 	switch {
 	case err == nil:
-		release, err := acquireHash(ctx) // before the guess is counted
+		release, err := password.Acquire(ctx, ipFrom(ctx)) // before the guess is counted
 		if err != nil {
 			writeBusy(w)
 			return
@@ -314,7 +315,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
 			return
 		}
-		ok := checkPasswordHeld(hash, body.Current)
+		ok := password.Matches(hash, body.Current)
 		release()
 		if !ok {
 			s.wrongPassword(r, user)
@@ -335,11 +336,11 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	if code := s.checkNewPassword(ctx, body.New, passwordOwner{Email: user.Email, Name: user.Name}); code != "" {
+	if code := s.checkNewPassword(ctx, body.New, password.Owner{Email: user.Email, Name: user.Name}); code != "" {
 		refusePassword(w, code)
 		return
 	}
-	newHash, err := hashPassword(ctx, body.New)
+	newHash, err := password.Hash(ctx, ipFrom(ctx), body.New)
 	if err != nil {
 		writeBusy(w)
 		return

@@ -27,6 +27,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/metrics"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/secretbox"
 	"github.com/Imposter/gatehouse/internal/sms"
 	"github.com/Imposter/gatehouse/internal/store"
@@ -131,9 +132,8 @@ type Server struct {
 	// worker's wake-up.
 	bcConfigured, bcOther *http.Client
 	deliveries            deliveryWorker
-	// The breach check's API and client (passwords.breach_check).
-	pwnedURL  string
-	pwnedHTTP *http.Client
+	// passwords checks new passwords (passwords in the config).
+	passwords password.Checker
 	captcha   *captchaVerifier // nil without captcha
 	failures  failureCounts    // for captcha after_failures mode, without Redis
 	// The realm's offered languages, for matching (i18n.go).
@@ -198,9 +198,9 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		s.upHTTP = &http.Client{Timeout: 10 * time.Second}
 	}
 	s.upHTTP = telemetry.Client(s.upHTTP, tp, "upstream")
-	s.pwnedURL, s.pwnedHTTP = opts.BreachCheckURL, telemetry.Client(&http.Client{}, tp, "breach_check")
-	if s.pwnedURL == "" {
-		s.pwnedURL = defaultPwnedURL
+	s.passwords = password.Checker{BreachURL: opts.BreachCheckURL, HTTP: telemetry.Client(&http.Client{}, tp, "breach_check")}
+	if s.passwords.BreachURL == "" {
+		s.passwords.BreachURL = password.DefaultBreachURL
 	}
 	if cfg.Captcha.Enabled() {
 		s.captcha = newCaptchaVerifier(&cfg.Captcha, opts.CaptchaVerifyURL)

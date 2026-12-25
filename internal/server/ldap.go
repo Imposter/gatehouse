@@ -591,7 +591,7 @@ func (s *Server) applyDirectory(ctx context.Context, d *directory, userID string
 	return nil
 }
 
-// passwordOwner says who owns the user's password when it isn't Gatehouse: the error code
+// password.Owner says who owns the user's password when it isn't Gatehouse: the error code
 // "directory_account" (an LDAP directory checks it) or "provisioned_account" (SCIM
 // provisioned the account and scim.local_passwords is off: the provider decides how it
 // signs in). "" when the account may have a Gatehouse password.

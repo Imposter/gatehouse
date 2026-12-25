@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/password"
 )
 
 // Fake SCIM bearer tokens (sha256 hashes in the config below).
@@ -625,7 +626,7 @@ func TestSCIMLocalPasswords(t *testing.T) {
 
 	// A password the account got before (scim.local_passwords was on): no reset link by
 	// email (with the answer a link would get), and no sign-in with it.
-	hash, err := hashPassword(e.ctx(), "an old long password")
+	hash, err := password.Hash(e.ctx(), ipFrom(e.ctx()), "an old long password")
 	if err != nil {
 		t.Fatal(err)
 	}

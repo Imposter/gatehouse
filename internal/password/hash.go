@@ -1,4 +1,5 @@
-package server
+// Package password hashes passwords, and decides which new ones are good enough.
+package password
 
 import (
 	"context"
@@ -7,7 +8,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
@@ -18,7 +18,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/clientnet"
 )
 
-// Argon2id with OWASP's recommended parameters (19 MiB, 2 passes). At most four hashes run
+// Argon2id with OWASP's recommended parameters (19 MiB, 2 passes). At most Slots hashes run
 // at once, so a burst of logins can't exhaust memory.
 const (
 	argonMemory  = 19 * 1024
@@ -27,12 +27,15 @@ const (
 	argonKeyLen  = 32
 )
 
-var hashSlots = make(chan struct{}, 4)
+// Slots is how many hashes run at once.
+const Slots = 4
 
-// errBusy means every hash slot stayed taken for hashWait, or the client went away.
-var errBusy = errors.New("busy")
+var hashSlots = make(chan struct{}, Slots)
 
-var hashWait = 3 * time.Second // (longer in race-detector test builds, see race_test.go)
+// ErrBusy means every hash slot stayed taken for hashWait, or the client went away.
+var ErrBusy = errors.New("busy")
+
+var hashWait = 3 * time.Second // (longer in race-detector builds, see race.go)
 
 // One network can hold at most hashPerSource of the slots, waiting or hashing, so it can't
 // crowd everyone else out. Loopback (and an unknown address) is exempt: there it's a local
@@ -49,13 +52,12 @@ var (
 	hashSources = map[string]*sourceSem{}
 )
 
-// acquireHash takes a hash slot. Only the hash itself holds one (the request has been read
+// Acquire takes a hash slot for the client at ip. Only the hash itself holds one (the request has been read
 // by then), so slow clients can't hold slots; a waiter gives up after hashWait or when its
 // request ends.
-func acquireHash(ctx context.Context) (release func(), err error) {
+func Acquire(ctx context.Context, ip string) (release func(), err error) {
 	t := time.NewTimer(hashWait)
 	defer t.Stop()
-	ip := ipFrom(ctx)
 	if a, err := netip.ParseAddr(ip); err != nil || a.Unmap().IsLoopback() {
 		select {
 		case hashSlots <- struct{}{}:
@@ -63,7 +65,7 @@ func acquireHash(ctx context.Context) (release func(), err error) {
 		case <-ctx.Done():
 		case <-t.C:
 		}
-		return nil, errBusy
+		return nil, ErrBusy
 	}
 	src := clientnet.Source(ip)
 	hashMu.Lock()
@@ -88,10 +90,10 @@ func acquireHash(ctx context.Context) (release func(), err error) {
 	case sem.ch <- struct{}{}:
 	case <-ctx.Done():
 		done(false)
-		return nil, errBusy
+		return nil, ErrBusy
 	case <-t.C:
 		done(false)
-		return nil, errBusy
+		return nil, ErrBusy
 	}
 	select {
 	case hashSlots <- struct{}{}:
@@ -100,11 +102,12 @@ func acquireHash(ctx context.Context) (release func(), err error) {
 	case <-t.C:
 	}
 	done(true)
-	return nil, errBusy
+	return nil, ErrBusy
 }
 
-func hashPassword(ctx context.Context, pw string) (string, error) {
-	release, err := acquireHash(ctx)
+// Hash hashes a password for the client at ip. ErrBusy when no hash slot came free.
+func Hash(ctx context.Context, ip, pw string) (string, error) {
+	release, err := Acquire(ctx, ip)
 	if err != nil {
 		return "", err
 	}
@@ -116,24 +119,14 @@ func hashPassword(ctx context.Context, pw string) (string, error) {
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
 }
 
-// dummyHash is checked against when an account doesn't exist, so a wrong email takes as
+// DummyHash is checked against when an account doesn't exist, so a wrong email takes as
 // long as a wrong password.
-var dummyHash, _ = hashPassword(context.Background(), "gatehouse-timing-equaliser")
+var DummyHash, _ = Hash(context.Background(), "", "gatehouse-timing-equaliser")
 
-// checkPassword reports whether pw matches; errBusy when no hash slot came free.
-func checkPassword(ctx context.Context, encoded, pw string) (bool, error) {
-	release, err := acquireHash(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer release()
-	return checkPasswordHeld(encoded, pw), nil
-}
-
-// checkPasswordHeld is checkPassword for a caller that already holds a hash slot. Handlers
-// that count a guess take the slot first, so being turned away for lack of one never counts
+// Matches reports whether pw is the password, for a caller that holds a hash slot
+// (Acquire). Handlers that count a guess take the slot first, so being turned away for lack of one never counts
 // as a wrong password.
-func checkPasswordHeld(encoded, pw string) bool {
+func Matches(encoded, pw string) bool {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		return false
@@ -150,10 +143,4 @@ func checkPasswordHeld(encoded, pw string) bool {
 	}
 	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1
-}
-
-// writeBusy answers a request that found no hash slot.
-func writeBusy(w http.ResponseWriter) {
-	w.Header().Set("Retry-After", "5")
-	writeJSON(w, http.StatusTooManyRequests, apiError{Error: "rate_limited"})
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/otp"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -199,7 +200,7 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	// nothing, and is given back right after the hash. A paused account answers exactly
 	// like a wrong password (and costs the same), so the answer doesn't reveal which
 	// addresses have accounts.
-	release, err := acquireHash(ctx)
+	release, err := password.Acquire(ctx, ipFrom(ctx))
 	if err != nil {
 		writeBusy(w)
 		return
@@ -211,12 +212,12 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case err != nil:
-		checkPasswordHeld(dummyHash, body.Password)
+		password.Matches(password.DummyHash, body.Password)
 		reason = "no_account"
 	case !s.attempt(r, login.User.ID, login.User.Email):
-		checkPasswordHeld(dummyHash, body.Password)
+		password.Matches(password.DummyHash, body.Password)
 		reason = "locked"
-	case !checkPasswordHeld(login.Hash, body.Password):
+	case !password.Matches(login.Hash, body.Password):
 		reason = "password"
 	}
 	release()
@@ -467,12 +468,12 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: code})
 		return
 	}
-	if code := s.checkNewPassword(r.Context(), body.Password, passwordOwner{Email: email, Name: name}); code != "" {
+	if code := s.checkNewPassword(r.Context(), body.Password, password.Owner{Email: email, Name: name}); code != "" {
 		refusePassword(w, code)
 		return
 	}
 	ctx := r.Context()
-	hash, err := hashPassword(ctx, body.Password) // before the uniqueness check: same cost either way
+	hash, err := password.Hash(ctx, ipFrom(ctx), body.Password) // before the uniqueness check: same cost either way
 	if err != nil {
 		writeBusy(w)
 		return

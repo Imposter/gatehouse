@@ -11,6 +11,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -276,13 +277,13 @@ type apiEmailSent struct {
 // apiLinkInfo is what a link from an email is for. Account and Name, when set, are present
 // even if empty.
 type apiLinkInfo struct {
-	Kind              string         `json:"kind"`
-	Email             string         `json:"email"`
-	PasswordMinLength int            `json:"password_min_length"`
-	PasswordPolicy    passwordPolicy `json:"password_policy"`
-	Confirm           string         `json:"confirm,omitempty"` // session, password or login: what confirming takes
-	Account           *string        `json:"account,omitempty"`
-	Name              *string        `json:"name,omitempty"`
+	Kind              string          `json:"kind"`
+	Email             string          `json:"email"`
+	PasswordMinLength int             `json:"password_min_length"`
+	PasswordPolicy    password.Policy `json:"password_policy"`
+	Confirm           string          `json:"confirm,omitempty"` // session, password or login: what confirming takes
+	Account           *string         `json:"account,omitempty"`
+	Name              *string         `json:"name,omitempty"`
 }
 
 // apiInspectLink says what a link is for, without using it.
@@ -301,7 +302,7 @@ func (s *Server) apiInspectLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg().Local.PasswordMinLength, PasswordPolicy: policyOf(s.cfg())}
+	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg().Local.PasswordMinLength, PasswordPolicy: password.PolicyOf(s.cfg())}
 	if t.Kind == "verify" || t.Kind == "email_change" {
 		// What confirming takes: the signed-in session of the account that asked, or its
 		// password; otherwise the user signs in first.
@@ -343,7 +344,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	who := passwordOwner{Email: peek.Email, Name: strings.TrimSpace(body.Name)}
+	who := password.Owner{Email: peek.Email, Name: strings.TrimSpace(body.Name)}
 	if u, err := s.store.User(ctx, peek.UserID); err == nil && who.Name == "" {
 		who.Name = u.Name
 	}
@@ -351,7 +352,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		refusePassword(w, code)
 		return
 	}
-	hash, err := hashPassword(ctx, body.Password) // before the link is spent
+	hash, err := password.Hash(ctx, ipFrom(ctx), body.Password) // before the link is spent
 	if err != nil {
 		writeBusy(w)
 		return
@@ -524,12 +525,12 @@ func confirmKey(tokenHash string) string { return "confirm:" + tokenHash }
 
 // confirmedBy checks that the request comes from the account userID: its session, or its
 // password (guesses count against the same limits as sign-in).
-func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kind, tokenHash, password string) bool {
+func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kind, tokenHash, typed string) bool {
 	switch s.confirmMode(r, userID, kind, tokenHash) {
 	case "session":
 		return true
 	case "password":
-		if password == "" {
+		if typed == "" {
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "password_required"})
 			return false
 		}
@@ -539,13 +540,13 @@ func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kin
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return false
 		}
-		release, err := acquireHash(r.Context()) // before the guess is counted
+		release, err := password.Acquire(r.Context(), ipFrom(r.Context())) // before the guess is counted
 		if err != nil {
 			writeBusy(w)
 			return false
 		}
 		allowed := s.attempt(r, userID, "")
-		ok := allowed && checkPasswordHeld(hash, password)
+		ok := allowed && password.Matches(hash, typed)
 		release()
 		if !ok {
 			if allowed {
