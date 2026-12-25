@@ -13,6 +13,9 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
+	"github.com/Imposter/gatehouse/internal/otp"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -112,7 +115,7 @@ type apiSecurity struct {
 	AMR               []string         `json:"amr"`
 	Features          accountFeatures  `json:"features"`
 	PasswordMinLength int              `json:"password_min_length"`
-	PasswordPolicy    passwordPolicy   `json:"password_policy"`
+	PasswordPolicy    password.Policy  `json:"password_policy"`
 }
 
 // accountFeatures are the account page's optional parts that this deployment offers.
@@ -182,7 +185,7 @@ func (s *Server) accountSecurity(r *http.Request, sess *store.Session, user *sto
 			SMS:      s.cfg().SMSSecondFactor(),
 		},
 		PasswordMinLength: s.cfg().Local.PasswordMinLength,
-		PasswordPolicy:    policyOf(s.cfg()),
+		PasswordPolicy:    password.PolicyOf(s.cfg()),
 	}
 }
 
@@ -237,7 +240,7 @@ func (s *Server) apiChangeEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(body.Email))
-	if !validEmail(email) {
+	if !mail.ValidAddress(email) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_email"})
 		return
 	}
@@ -303,7 +306,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 	hash, err := s.store.PasswordHash(ctx, user.ID)
 	switch {
 	case err == nil:
-		release, err := acquireHash(ctx) // before the guess is counted
+		release, err := password.Acquire(ctx, ipFrom(ctx)) // before the guess is counted
 		if err != nil {
 			writeBusy(w)
 			return
@@ -313,7 +316,7 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
 			return
 		}
-		ok := checkPasswordHeld(hash, body.Current)
+		ok := password.Matches(hash, body.Current)
 		release()
 		if !ok {
 			s.wrongPassword(r, user)
@@ -334,11 +337,11 @@ func (s *Server) apiChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
-	if code := s.checkNewPassword(ctx, body.New, passwordOwner{Email: user.Email, Name: user.Name}); code != "" {
+	if code := s.checkNewPassword(ctx, body.New, password.Owner{Email: user.Email, Name: user.Name}); code != "" {
 		refusePassword(w, code)
 		return
 	}
-	newHash, err := hashPassword(ctx, body.New)
+	newHash, err := password.Hash(ctx, ipFrom(ctx), body.New)
 	if err != nil {
 		writeBusy(w)
 		return
@@ -388,8 +391,8 @@ func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.confirmedForNewSignIn(w, user) {
 		return
 	}
-	secret := newTOTPSecret()
-	if err := s.store.PutChallenge(r.Context(), "totp:"+sess.IDHash, user.ID, "totp_setup", s.box.seal(secret, "totp-setup:"+user.ID), 10*time.Minute); err != nil {
+	secret := otp.NewSecret()
+	if err := s.store.PutChallenge(r.Context(), "totp:"+sess.IDHash, user.ID, "totp_setup", s.box.Seal(secret, "totp-setup:"+user.ID), 10*time.Minute); err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
@@ -400,7 +403,7 @@ func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Secret string `json:"secret"`
 		URI    string `json:"uri"`
-	}{b32.EncodeToString(secret), s.totpURI(secret, account)})
+	}{otp.Encode(secret), otp.URI(secret, s.cfg().Passkeys.RPName, account)})
 }
 
 func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
@@ -420,19 +423,19 @@ func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
-	secret, err := s.box.open(sealed, "totp-setup:"+user.ID)
+	secret, err := s.box.Open(sealed, "totp-setup:"+user.ID)
 	if err != nil {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
-	step := totpMatch(secret, body.Code, time.Now())
+	step := otp.Match(secret, body.Code, time.Now())
 	if step == 0 {
 		// Let them try again with the same secret.
 		s.store.PutChallenge(ctx, "totp:"+sess.IDHash, user.ID, "totp_setup", sealed, 10*time.Minute)
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_code"})
 		return
 	}
-	if err := s.store.SetTOTP(ctx, user.ID, s.box.seal(secret, "totp:"+user.ID), step); err != nil {
+	if err := s.store.SetTOTP(ctx, user.ID, s.box.Seal(secret, "totp:"+user.ID), step); err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
@@ -447,10 +450,10 @@ func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) newRecoveryCodes(r *http.Request, userID string) []string {
-	codes := newRecoveryCodes()
+	codes := otp.NewRecoveryCodes()
 	hashes := make([]string, len(codes))
 	for i, c := range codes {
-		hashes[i] = store.Hash(normRecoveryCode(c))
+		hashes[i] = store.Hash(otp.NormalizeRecoveryCode(c))
 	}
 	if err := s.store.ReplaceRecoveryCodes(r.Context(), userID, hashes); err != nil {
 		return nil

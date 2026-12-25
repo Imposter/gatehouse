@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/limits"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -93,14 +94,14 @@ func runtimeOf(ents []*store.ConfigEntity) (config.Runtime, []*config.RuntimeErr
 func (s *Server) themeProblems(rt *config.Runtime) []*config.RuntimeError {
 	var bad []*config.RuntimeError
 	rt.Clients = slices.DeleteFunc(rt.Clients, func(c *config.Client) bool {
-		if c.Theme != "" && !s.themes.has(c.Theme) {
+		if c.Theme != "" && !s.themes.Has(c.Theme) {
 			bad = append(bad, &config.RuntimeError{Kind: config.KindClient, Name: c.ID, Err: fmt.Errorf("theme %s is not defined", c.Theme)})
 			return true
 		}
 		return false
 	})
 	rt.Resources = slices.DeleteFunc(rt.Resources, func(r *config.Resource) bool {
-		if r.Theme != "" && !s.themes.has(r.Theme) {
+		if r.Theme != "" && !s.themes.Has(r.Theme) {
 			bad = append(bad, &config.RuntimeError{Kind: config.KindResource, Name: r.URL, Err: fmt.Errorf("theme %s is not defined", r.Theme)})
 			return true
 		}
@@ -152,7 +153,7 @@ func (s *Server) reloadRuntime(ctx context.Context, force bool) error {
 
 // configChannel is the Redis channel a change is announced on.
 func (s *Server) configChannel() string {
-	return s.shared.prefix + "config:" + s.Realm()
+	return s.shared.Prefix() + "config:" + s.Realm()
 }
 
 // announceConfig tells the other instances (through Redis, when configured) to reload.
@@ -160,9 +161,9 @@ func (s *Server) announceConfig(ctx context.Context) {
 	if s.shared == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, sharedOpTimeout)
+	ctx, cancel := context.WithTimeout(ctx, limits.RedisTimeout)
 	defer cancel()
-	if err := s.shared.rdb.Publish(ctx, s.configChannel(), "changed").Err(); err != nil {
+	if err := s.shared.Client().Publish(ctx, s.configChannel(), "changed").Err(); err != nil {
 		s.sharedFailed(err) // the other instances' polling notices the change within seconds
 	}
 }
@@ -182,7 +183,7 @@ func (s *Server) RunConfigSync(ctx context.Context) {
 		ch := make(chan struct{}, 1)
 		heard = ch
 		go func() {
-			sub := s.shared.rdb.Subscribe(ctx, s.configChannel())
+			sub := s.shared.Client().Subscribe(ctx, s.configChannel())
 			defer sub.Close()
 			for {
 				if _, err := sub.ReceiveMessage(ctx); err != nil {
@@ -192,7 +193,7 @@ func (s *Server) RunConfigSync(ctx context.Context) {
 					select { // Redis is away: the polling goes on meanwhile
 					case <-ctx.Done():
 						return
-					case <-time.After(sharedPause):
+					case <-time.After(limits.RedisPause):
 					}
 					continue
 				}

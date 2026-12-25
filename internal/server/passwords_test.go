@@ -3,6 +3,8 @@ package server
 import (
 	"strings"
 	"testing"
+
+	"github.com/Imposter/gatehouse/internal/password"
 )
 
 func TestPasswordPolicy(t *testing.T) {
@@ -10,22 +12,22 @@ func TestPasswordPolicy(t *testing.T) {
 	e := newEnv(t, accountsYAML+`
 passwords: {min_length: 12, max_length: 64, deny_words: [Acme]}
 `)
-	owner := passwordOwner{Email: "rosalind.franklin@example.com", Name: "Rosalind Franklin"}
+	owner := password.Owner{Email: "rosalind.franklin@example.com", Name: "Rosalind Franklin"}
 	for _, c := range []struct {
 		pw, want string
 	}{
-		{"short pw", pwTooShort},
-		{strings.Repeat("x", 30) + strings.Repeat("y", 35), pwTooShort}, // 65 > max_length
-		{"zzzzzzzzzzzzzzzz", pwCommon},
-		{"baseball2024!", pwCommon},  // a common password, decorated
-		{"PASSWORD123456", pwCommon}, // compared lowercased
-		{"rosalind.franklin@example.com", pwContext},
-		{"rosalindfranklin1", pwContext},
-		{"franklin-example", pwContext},
-		{"acme-gatehouse!", pwContext},
-		{"localhost-rosalind", pwContext},    // the issuer's host name
-		{"ｒｏｓａｌｉｎｄfranklin", pwContext},      // full-width letters normalise to the same word
-		{"rosalind loves the mountains", ""}, // a context word in a longer password is fine
+		{"short pw", password.TooShort},
+		{strings.Repeat("x", 30) + strings.Repeat("y", 35), password.TooShort}, // 65 > max_length
+		{"zzzzzzzzzzzzzzzz", password.Common},
+		{"baseball2024!", password.Common},  // a common password, decorated
+		{"PASSWORD123456", password.Common}, // compared lowercased
+		{"rosalind.franklin@example.com", password.Context},
+		{"rosalindfranklin1", password.Context},
+		{"franklin-example", password.Context},
+		{"acme-gatehouse!", password.Context},
+		{"localhost-rosalind", password.Context}, // the issuer's host name
+		{"ｒｏｓａｌｉｎｄfranklin", password.Context},   // full-width letters normalise to the same word
+		{"rosalind loves the mountains", ""},     // a context word in a longer password is fine
 		{strongPW, ""},
 		{strings.Repeat("ab", 32), ""}, // 64 characters
 	} {
@@ -37,7 +39,7 @@ passwords: {min_length: 12, max_length: 64, deny_words: [Acme]}
 	// Through the API: sign-up, change and reset answer with the reason.
 	b := e.browser()
 	id, csrf := b.loginPage(webReq())
-	if st, out := b.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "pat@example.com", "password": "football12345"}); st != 400 || out.Error != pwCommon {
+	if st, out := b.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "pat@example.com", "password": "football12345"}); st != 400 || out.Error != password.Common {
 		t.Errorf("common password at sign-up: %d %v", st, out)
 	}
 	var ix interactionView
@@ -47,7 +49,7 @@ passwords: {min_length: 12, max_length: 64, deny_words: [Acme]}
 	}
 	b.signup("pat@example.com")
 	csrf = account(t, b).CSRF
-	if st, out := b.call("POST", "/api/v1/account/password", csrf, map[string]any{"current": strongPW, "new": "pat@example.com"}); st != 400 || out.Error != pwContext {
+	if st, out := b.call("POST", "/api/v1/account/password", csrf, map[string]any{"current": strongPW, "new": "pat@example.com"}); st != 400 || out.Error != password.Context {
 		t.Errorf("email as the new password: %d %v", st, out)
 	}
 	if p := account(t, b).Security.PasswordPolicy; p.MinLength != 12 {
@@ -58,10 +60,10 @@ passwords: {min_length: 12, max_length: 64, deny_words: [Acme]}
 func TestPasswordClasses(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, accountsYAML+"passwords: {require_classes: 3}\n")
-	if got := e.gh.checkNewPassword(e.ctx(), strongPW, passwordOwner{}); got != pwClasses {
+	if got := e.gh.checkNewPassword(e.ctx(), strongPW, password.Owner{}); got != password.TooFewClasses {
 		t.Errorf("one class: %q", got)
 	}
-	if got := e.gh.checkNewPassword(e.ctx(), "Correct horse battery 9", passwordOwner{}); got != "" {
+	if got := e.gh.checkNewPassword(e.ctx(), "Correct horse battery 9", password.Owner{}); got != "" {
 		t.Errorf("four classes: %q", got)
 	}
 }
@@ -73,7 +75,7 @@ func TestBreachedPasswords(t *testing.T) {
 	e.pwned.add("breached only once here", 1)
 	b := e.browser()
 	id, csrf := b.loginPage(webReq())
-	if st, out := b.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "kim@example.com", "password": "a breached passphrase"}); st != 400 || out.Error != pwBreached {
+	if st, out := b.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "kim@example.com", "password": "a breached passphrase"}); st != 400 || out.Error != password.Breached {
 		t.Errorf("breached password at sign-up: %d %v", st, out)
 	}
 	e.pwned.mu.Lock()
@@ -83,7 +85,7 @@ func TestBreachedPasswords(t *testing.T) {
 		}
 	}
 	e.pwned.mu.Unlock()
-	if got := e.gh.checkNewPassword(e.ctx(), "breached only once here", passwordOwner{}); got != "" {
+	if got := e.gh.checkNewPassword(e.ctx(), "breached only once here", password.Owner{}); got != "" {
 		t.Errorf("below min_count: %q", got)
 	}
 	b.signup("kim@example.com")
@@ -92,7 +94,7 @@ func TestBreachedPasswords(t *testing.T) {
 	other := e.browser()
 	other.send("/api/v1/password/forgot", map[string]any{"email": "kim@example.com"})
 	tok := linkToken(t, e.mail.waitFor(t, "kim@example.com", "Reset your password").Body)
-	if st, out := other.send("/api/v1/password/reset", map[string]any{"token": tok, "password": "a breached passphrase"}); st != 400 || out.Error != pwBreached {
+	if st, out := other.send("/api/v1/password/reset", map[string]any{"token": tok, "password": "a breached passphrase"}); st != 400 || out.Error != password.Breached {
 		t.Errorf("breached password at reset: %d %v", st, out)
 	}
 	// fail_open (the default): the API being down doesn't stop a reset.
@@ -103,12 +105,12 @@ func TestBreachedPasswords(t *testing.T) {
 
 	closed := newEnv(t, accountsYAML+"passwords: {breach_check: {enabled: true, fail_open: false}}\n")
 	closed.pwned.setDown(true)
-	if got := closed.gh.checkNewPassword(closed.ctx(), strongPW, passwordOwner{}); got != pwUnavailable {
+	if got := closed.gh.checkNewPassword(closed.ctx(), strongPW, password.Owner{}); got != password.BreachCheckUnavailable {
 		t.Errorf("API down, fail closed: %q", got)
 	}
 	nb := closed.browser()
 	id, csrf = nb.loginPage(webReq())
-	if st, out := nb.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "kim@example.com", "password": strongPW}); st != 503 || out.Error != pwUnavailable {
+	if st, out := nb.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "kim@example.com", "password": strongPW}); st != 503 || out.Error != password.BreachCheckUnavailable {
 		t.Errorf("sign-up with the API down, fail closed: %d %v", st, out)
 	}
 }

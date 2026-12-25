@@ -16,20 +16,25 @@ import (
 	"sync/atomic"
 	"time"
 
-	ldap "github.com/go-ldap/ldap/v3"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/Imposter/gatehouse/internal/captcha"
 	"github.com/Imposter/gatehouse/internal/cimd"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/i18n"
 	"github.com/Imposter/gatehouse/internal/jwks"
 	"github.com/Imposter/gatehouse/internal/keys"
+	"github.com/Imposter/gatehouse/internal/ldapdir"
+	"github.com/Imposter/gatehouse/internal/limits"
 	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/metrics"
+	"github.com/Imposter/gatehouse/internal/password"
+	"github.com/Imposter/gatehouse/internal/secretbox"
 	"github.com/Imposter/gatehouse/internal/sms"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/telemetry"
+	"github.com/Imposter/gatehouse/internal/theme"
 	"github.com/Imposter/gatehouse/internal/upstream"
 	"github.com/Imposter/gatehouse/internal/webhooks"
 )
@@ -107,34 +112,33 @@ type Server struct {
 	jwks       *jwks.Fetcher
 	log        *slog.Logger
 	ui         fs.FS
-	themes     *themeSet
+	themes     *theme.Set
 	upHTTP     *http.Client
 	upMu       sync.Mutex
 	upstreams  map[string]upstream.Provider
 	appleURL   string // replaces Apple's address (tests)
-	limits     map[string]*limiter
+	limits     map[string]*limits.Limiter
 	refusals   refusalLimits
 	mux        *http.ServeMux
 	mailer     mail.Sender
-	mailQuota  *mailQuota
-	smsQuota   *smsQuota
+	mailQuota  *limits.Quota
+	smsQuota   *limits.HourAndDay
 	sms        sms.Provider
 	mailWorker mailWorker
-	notices    onceEvery
+	notices    limits.Once
 	// texting is the text-message notices being sent in the background (Close waits).
 	texting  sync.WaitGroup
-	shared   *shared // Redis, when configured (one client for every realm)
-	box      *secretBox
+	shared   *limits.Redis // Redis, when configured (one client for every realm)
+	box      *secretbox.Box
 	webauthn *webauthn.WebAuthn
 	// Back-channel notifications (logout tokens, CIBA pings): their HTTP clients, and the
 	// worker's wake-up.
 	bcConfigured, bcOther *http.Client
 	deliveries            deliveryWorker
-	// The breach check's API and client (passwords.breach_check).
-	pwnedURL  string
-	pwnedHTTP *http.Client
-	captcha   *captchaVerifier // nil without captcha
-	failures  failureCounts    // for captcha after_failures mode, without Redis
+	// passwords checks new passwords (passwords in the config).
+	passwords password.Checker
+	captcha   *captcha.Verifier // nil without captcha
+	failures  limits.Counts     // for captcha after_failures mode, without Redis
 	// The realm's offered languages, for matching (i18n.go).
 	matcher     *i18n.Matcher
 	matcherOnce sync.Once
@@ -142,11 +146,9 @@ type Server struct {
 	webhookHTTP   *http.Client
 	webhookWorker deliveryWorker
 	metrics       *metrics.Metrics
-	// LDAP directories' connections (ldap.go), made on first use; ldapDial replaces how
-	// they connect (tests).
+	// LDAP directories' connections (ldap.go), made on first use.
 	ldapMu   sync.Mutex
-	ldapDirs map[string]*directory
-	ldapDial func(*directory) (*ldap.Conn, error)
+	ldapDirs map[string]*ldapdir.Directory
 	saml     *samlState
 	// The config file that entity changes are written to, and how the change is applied.
 	configFile   string
@@ -197,13 +199,13 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		s.upHTTP = &http.Client{Timeout: 10 * time.Second}
 	}
 	s.upHTTP = telemetry.Client(s.upHTTP, tp, "upstream")
-	s.pwnedURL, s.pwnedHTTP = opts.BreachCheckURL, telemetry.Client(&http.Client{}, tp, "breach_check")
-	if s.pwnedURL == "" {
-		s.pwnedURL = defaultPwnedURL
+	s.passwords = password.Checker{BreachURL: opts.BreachCheckURL, HTTP: telemetry.Client(&http.Client{}, tp, "breach_check")}
+	if s.passwords.BreachURL == "" {
+		s.passwords.BreachURL = password.DefaultBreachURL
 	}
 	if cfg.Captcha.Enabled() {
-		s.captcha = newCaptchaVerifier(&cfg.Captcha, opts.CaptchaVerifyURL)
-		s.captcha.http = telemetry.Client(s.captcha.http, tp, "captcha")
+		s.captcha = captcha.New(&cfg.Captcha, opts.CaptchaVerifyURL)
+		s.captcha.HTTP = telemetry.Client(s.captcha.HTTP, tp, "captcha")
 	}
 	cimdRT, jwksRT, bcRT := opts.CIMDTransport, opts.JWKSTransport, opts.BackchannelTransport
 	if tp != nil {
@@ -226,28 +228,28 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	if cfg.UI.Dir != "" {
 		s.ui = osDirFS(cfg.UI.Dir)
 	}
-	themes, err := loadThemes(cfg.UI.ThemesDir)
+	themes, err := theme.Load(cfg.UI.ThemesDir)
 	if err != nil {
 		return nil, err
 	}
 	s.themes = themes
 	for _, name := range []string{cfg.UI.Theme, cfg.CIMD.Theme} {
-		if name != "" && !themes.has(name) {
+		if name != "" && !themes.Has(name) {
 			return nil, errors.New("theme " + name + " is not defined")
 		}
 	}
 	for _, c := range cfg.Clients {
-		if c.Theme != "" && !themes.has(c.Theme) {
+		if c.Theme != "" && !themes.Has(c.Theme) {
 			return nil, errors.New("client " + c.ID + ": theme " + c.Theme + " is not defined")
 		}
 	}
 	for _, rs := range cfg.Resources {
-		if rs.Theme != "" && !themes.has(rs.Theme) {
+		if rs.Theme != "" && !themes.Has(rs.Theme) {
 			return nil, errors.New("resource " + rs.URL + ": theme " + rs.Theme + " is not defined")
 		}
 	}
 	for _, sp := range cfg.SAMLServiceProviders {
-		if sp.Theme != "" && !themes.has(sp.Theme) {
+		if sp.Theme != "" && !themes.Has(sp.Theme) {
 			return nil, errors.New("saml service provider " + sp.EntityID + ": theme " + sp.Theme + " is not defined")
 		}
 	}
@@ -258,8 +260,8 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	if err := s.initSAML(cfg, telemetry.Transport(samlRT, tp, "saml_metadata")); err != nil {
 		return nil, err
 	}
-	s.mailQuota = &mailQuota{}
-	s.smsQuota = newSMSQuota()
+	s.mailQuota = &limits.Quota{}
+	s.smsQuota = limits.NewHourAndDay()
 	if cfg.SMSEnabled() {
 		client := telemetry.Client(&http.Client{Timeout: cfg.SMS.Timeout.D() + time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -282,7 +284,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		}}, tp, "twilio_email")
 		s.mailer = mail.NewTwilioEmail(&cfg.TwilioEmail, opts.TwilioEmailBaseURL, client)
 	}
-	if s.box, err = loadSecretBox(cfg.SecretKeyFile); err != nil {
+	if s.box, err = secretbox.Load(cfg.SecretKeyFile); err != nil {
 		return nil, err
 	}
 	if cfg.PasskeysEnabled() {
@@ -291,28 +293,28 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		}
 	}
 	s.refusals = newRefusalLimits()
-	s.limits = map[string]*limiter{
-		"authorize": newLimiter(cfg.RateLimits.Authorize),
-		"token":     newLimiter(cfg.RateLimits.Token),
-		"api":       newLimiter(cfg.RateLimits.API),
-		"register":  newLimiter(cfg.RateLimits.Register),
-		"login":     newLimiter(cfg.RateLimits.Login),
-		"scim":      newLimiter(cfg.RateLimits.SCIM),
+	s.limits = map[string]*limits.Limiter{
+		"authorize": limits.NewLimiter(cfg.RateLimits.Authorize),
+		"token":     limits.NewLimiter(cfg.RateLimits.Token),
+		"api":       limits.NewLimiter(cfg.RateLimits.API),
+		"register":  limits.NewLimiter(cfg.RateLimits.Register),
+		"login":     limits.NewLimiter(cfg.RateLimits.Login),
+		"scim":      limits.NewLimiter(cfg.RateLimits.SCIM),
 		// Wrong device user codes (counted only when wrong; see apiDeviceCode).
-		"device_guess": newLimiter(deviceGuessesPerMinute),
+		"device_guess": limits.NewLimiter(deviceGuessesPerMinute),
 	}
 	for _, name := range widerGroups {
 		l := s.limits[name]
 		for _, wd := range wider {
-			s.limits[name+wd.name] = newLimiter(int(l.perMinute) * wd.factor)
+			s.limits[name+wd.name] = limits.NewLimiter(int(l.PerMinute) * wd.factor)
 		}
 	}
 	if cfg.Redis.Enabled() {
-		if s.shared, err = newShared(&cfg.Redis, s.box.subkey("redis-keys"), tp); err != nil {
+		if s.shared, err = limits.NewRedis(&cfg.Redis, s.box.Subkey("redis-keys"), tp); err != nil {
 			return nil, err
 		}
 		// Not fatal: until Redis answers, each instance counts on its own.
-		if err := s.shared.ping(context.Background()); err != nil {
+		if err := s.shared.Ping(context.Background()); err != nil {
 			s.log.Warn("redis not reachable at start; limits are per instance until it is", "err", err)
 		}
 	}
@@ -333,7 +335,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 func (s *Server) Close() error {
 	s.texting.Wait()
 	if s.shared != nil {
-		return s.shared.close()
+		return s.shared.Close()
 	}
 	return nil
 }

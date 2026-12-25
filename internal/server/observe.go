@@ -243,7 +243,7 @@ func (s *Server) Ready(ctx context.Context) (readiness, bool) {
 	}
 	if s.shared != nil {
 		out.Checks.Redis = "ok"
-		if err := s.shared.ping(ctx); err != nil {
+		if err := s.shared.Ping(ctx); err != nil {
 			fail(&out.Checks.Redis, "unreachable")
 		}
 	}

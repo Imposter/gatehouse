@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/limits"
 	"github.com/Imposter/gatehouse/internal/sms"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -59,15 +61,15 @@ func (s *Server) sendSMSCode(w http.ResponseWriter, r *http.Request, key string,
 	}
 	ctx := r.Context()
 	l := cfg.Limits
-	hour := quotaWindow{
-		keys:   []string{"num:" + phone, "src:" + sourceKey(ipFrom(ctx))},
-		limits: []int{l.PerNumberPerHour, l.PerNetworkPerHour},
-		window: time.Hour,
+	hour := limits.Window{
+		Keys:   []string{"num:" + phone, "src:" + clientnet.Source(ipFrom(ctx))},
+		Limits: []int{l.PerNumberPerHour, l.PerNetworkPerHour},
+		Window: time.Hour,
 	}
-	day := quotaWindow{
-		keys:   []string{"num:" + phone, "acct:" + s.cfg().RealmID() + ":" + u.ID, "realm:" + s.cfg().RealmID()},
-		limits: []int{l.PerNumberPerDay, l.PerAccountPerDay, l.DailyCap},
-		window: 24 * time.Hour,
+	day := limits.Window{
+		Keys:   []string{"num:" + phone, "acct:" + s.cfg().RealmID() + ":" + u.ID, "realm:" + s.cfg().RealmID()},
+		Limits: []int{l.PerNumberPerDay, l.PerAccountPerDay, l.DailyCap},
+		Window: 24 * time.Hour,
 	}
 	if !s.allowSMS(ctx, hour, day) {
 		s.log.Warn("text message dropped: limit reached", "purpose", purpose)
@@ -115,11 +117,11 @@ func (s *Server) textNotice(r *http.Request, u *store.User, purpose, text string
 	cfg := &s.cfg().SMS
 	ctx := context.WithoutCancel(r.Context())
 	l := cfg.Limits
-	hour := quotaWindow{keys: []string{"num:" + u.Phone}, limits: []int{l.PerNumberPerHour}, window: time.Hour}
-	day := quotaWindow{
-		keys:   []string{"num:" + u.Phone, "acct:" + s.cfg().RealmID() + ":" + u.ID, "realm:" + s.cfg().RealmID()},
-		limits: []int{l.PerNumberPerDay, l.PerAccountPerDay, l.DailyCap},
-		window: 24 * time.Hour,
+	hour := limits.Window{Keys: []string{"num:" + u.Phone}, Limits: []int{l.PerNumberPerHour}, Window: time.Hour}
+	day := limits.Window{
+		Keys:   []string{"num:" + u.Phone, "acct:" + s.cfg().RealmID() + ":" + u.ID, "realm:" + s.cfg().RealmID()},
+		Limits: []int{l.PerNumberPerDay, l.PerAccountPerDay, l.DailyCap},
+		Window: 24 * time.Hour,
 	}
 	detail := map[string]any{"purpose": purpose, "to": maskPhone(u.Phone)}
 	locale := s.mailText(r, u).cat.Tag

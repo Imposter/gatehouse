@@ -1,4 +1,5 @@
-package server
+// Package scimfilter parses and evaluates SCIM filters.
+package scimfilter
 
 import (
 	"encoding/json"
@@ -9,48 +10,49 @@ import (
 
 // SCIM filters (RFC 7644 §3.4.2.2): attribute comparisons (eq ne co sw ew gt ge lt le pr),
 // and, or, not, parentheses and value paths (emails[type eq "work"]), parsed into a tree
-// and evaluated against a resource through scimAttrs (the values a resource has at a path).
+// and evaluated against a resource through Attributes (the values a resource has at a path).
 // Nothing in a filter ever reaches the database: resources are matched in memory.
 
-type scimFilter struct {
+type Filter struct {
 	op          string // and, or, not, or a comparison: eq, ne, co, sw, ew, gt, ge, lt, le, pr
-	left, right *scimFilter
+	left, right *Filter
 	attr        string // the attribute path, lowercase ("emails.value", "name.givenname")
-	value       scimValue
-	sub         *scimFilter // a value path's filter (emails[...])
+	value       literal
+	sub         *Filter // a value path's filter (emails[...])
 }
 
-// scimValue is a comparison value: a string, a boolean or null (numbers are compared as
+// literal is a comparison value: a string, a boolean or null (numbers are compared as
 // their text).
-type scimValue struct {
+type literal struct {
 	str    string
 	isBool bool
 	b      bool
 	null   bool
 }
 
-// scimElement is one value of a multi-valued attribute (an email, a member), for value
+// Element is one value of a multi-valued attribute (an email, a member), for value
 // paths: its sub-attributes. Exact: its value compares case-exactly (an ID).
-type scimElement struct {
+type Element struct {
 	Value, Type, Display string
 	Primary, Exact       bool
 }
 
-// scimAttrs is what a resource exposes to filters: an attribute path's values, the elements
+// Attributes is what a resource exposes to filters: an attribute path's values, the elements
 // of a multi-valued attribute, and whether a path compares case-exactly.
-type scimAttrs interface {
-	values(path string) []string
-	elements(attr string) []scimElement
-	caseExact(path string) bool
+type Attributes interface {
+	Values(path string) []string
+	Elements(attr string) []Element
+	CaseExact(path string) bool
 }
 
-var errBadFilter = errors.New("invalid filter")
+var errInvalid = errors.New("invalid filter")
 
 const maxFilterLen = 2048
 
-func parseSCIMFilter(s string) (*scimFilter, error) {
+// Parse reads a filter.
+func Parse(s string) (*Filter, error) {
 	if len(s) > maxFilterLen {
-		return nil, errBadFilter
+		return nil, errInvalid
 	}
 	p := &filterParser{toks: nil}
 	if err := p.lex(s); err != nil {
@@ -61,7 +63,7 @@ func parseSCIMFilter(s string) (*scimFilter, error) {
 		return nil, err
 	}
 	if p.pos != len(p.toks) {
-		return nil, errBadFilter
+		return nil, errInvalid
 	}
 	return f, nil
 }
@@ -94,11 +96,11 @@ func (p *filterParser) lex(s string) error {
 				}
 			}
 			if j >= len(s) {
-				return errBadFilter
+				return errInvalid
 			}
 			var v string
 			if err := json.Unmarshal([]byte(s[i:j+1]), &v); err != nil {
-				return errBadFilter
+				return errInvalid
 			}
 			p.toks = append(p.toks, filterTok{kind: "string", text: v})
 			i = j + 1
@@ -110,7 +112,7 @@ func (p *filterParser) lex(s string) error {
 			w := s[i:j]
 			for _, r := range w {
 				if !(unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(".:_-$+", r)) {
-					return errBadFilter
+					return errInvalid
 				}
 			}
 			p.toks = append(p.toks, filterTok{kind: "word", text: w})
@@ -140,12 +142,12 @@ func (p *filterParser) expect(kind string) error {
 		p.pos++
 		return nil
 	}
-	return errBadFilter
+	return errInvalid
 }
 
 const maxFilterDepth = 16
 
-func (p *filterParser) or(depth int) (*scimFilter, error) {
+func (p *filterParser) or(depth int) (*Filter, error) {
 	l, err := p.and(depth)
 	if err != nil {
 		return nil, err
@@ -155,12 +157,12 @@ func (p *filterParser) or(depth int) (*scimFilter, error) {
 		if err != nil {
 			return nil, err
 		}
-		l = &scimFilter{op: "or", left: l, right: r}
+		l = &Filter{op: "or", left: l, right: r}
 	}
 	return l, nil
 }
 
-func (p *filterParser) and(depth int) (*scimFilter, error) {
+func (p *filterParser) and(depth int) (*Filter, error) {
 	l, err := p.not(depth)
 	if err != nil {
 		return nil, err
@@ -170,14 +172,14 @@ func (p *filterParser) and(depth int) (*scimFilter, error) {
 		if err != nil {
 			return nil, err
 		}
-		l = &scimFilter{op: "and", left: l, right: r}
+		l = &Filter{op: "and", left: l, right: r}
 	}
 	return l, nil
 }
 
-func (p *filterParser) not(depth int) (*scimFilter, error) {
+func (p *filterParser) not(depth int) (*Filter, error) {
 	if depth > maxFilterDepth {
-		return nil, errBadFilter
+		return nil, errInvalid
 	}
 	if p.keyword("not") {
 		if err := p.expect("("); err != nil {
@@ -190,7 +192,7 @@ func (p *filterParser) not(depth int) (*scimFilter, error) {
 		if err := p.expect(")"); err != nil {
 			return nil, err
 		}
-		return &scimFilter{op: "not", left: f}, nil
+		return &Filter{op: "not", left: f}, nil
 	}
 	if t := p.peek(); t != nil && t.kind == "(" {
 		p.pos++
@@ -205,10 +207,10 @@ func (p *filterParser) not(depth int) (*scimFilter, error) {
 
 var filterOps = []string{"eq", "ne", "co", "sw", "ew", "gt", "ge", "lt", "le"}
 
-func (p *filterParser) comparison(depth int) (*scimFilter, error) {
+func (p *filterParser) comparison(depth int) (*Filter, error) {
 	t := p.peek()
 	if t == nil || t.kind != "word" {
-		return nil, errBadFilter
+		return nil, errInvalid
 	}
 	p.pos++
 	attr := strings.ToLower(t.text)
@@ -222,14 +224,14 @@ func (p *filterParser) comparison(depth int) (*scimFilter, error) {
 		if err := p.expect("]"); err != nil {
 			return nil, err
 		}
-		return &scimFilter{op: "path", attr: attr, sub: sub}, nil
+		return &Filter{op: "path", attr: attr, sub: sub}, nil
 	}
 	if p.keyword("pr") {
-		return &scimFilter{op: "pr", attr: attr}, nil
+		return &Filter{op: "pr", attr: attr}, nil
 	}
 	op := p.peek()
 	if op == nil || op.kind != "word" {
-		return nil, errBadFilter
+		return nil, errInvalid
 	}
 	opName := strings.ToLower(op.text)
 	known := false
@@ -237,15 +239,15 @@ func (p *filterParser) comparison(depth int) (*scimFilter, error) {
 		known = known || o == opName
 	}
 	if !known {
-		return nil, errBadFilter
+		return nil, errInvalid
 	}
 	p.pos++
 	v := p.peek()
 	if v == nil {
-		return nil, errBadFilter
+		return nil, errInvalid
 	}
 	p.pos++
-	var val scimValue
+	var val literal
 	switch {
 	case v.kind == "string":
 		val.str = v.text
@@ -257,36 +259,36 @@ func (p *filterParser) comparison(depth int) (*scimFilter, error) {
 	case v.kind == "word" && strings.Trim(v.text, "0123456789.-+eE") == "":
 		val.str = v.text
 	default:
-		return nil, errBadFilter
+		return nil, errInvalid
 	}
-	return &scimFilter{op: opName, attr: attr, value: val}, nil
+	return &Filter{op: opName, attr: attr, value: val}, nil
 }
 
 // match evaluates the filter against a resource.
-func (f *scimFilter) match(a scimAttrs) bool {
+func (f *Filter) Match(a Attributes) bool {
 	switch f.op {
 	case "and":
-		return f.left.match(a) && f.right.match(a)
+		return f.left.Match(a) && f.right.Match(a)
 	case "or":
-		return f.left.match(a) || f.right.match(a)
+		return f.left.Match(a) || f.right.Match(a)
 	case "not":
-		return !f.left.match(a)
+		return !f.left.Match(a)
 	case "path":
-		for _, el := range a.elements(f.attr) {
-			if f.sub.match(elementAttrs{el}) {
+		for _, el := range a.Elements(f.attr) {
+			if f.sub.Match(elementAttributes{el}) {
 				return true
 			}
 		}
 		return false
 	}
-	vals := a.values(f.attr)
+	vals := a.Values(f.attr)
 	if f.op == "pr" {
 		return len(vals) > 0
 	}
 	if f.value.null {
 		return (f.op == "eq") == (len(vals) == 0)
 	}
-	exact := a.caseExact(f.attr)
+	exact := a.CaseExact(f.attr)
 	want := f.value.str
 	if !exact {
 		want = strings.ToLower(want)
@@ -326,10 +328,10 @@ func compare(op, v, want string) bool {
 	return false
 }
 
-// elementAttrs exposes one element of a multi-valued attribute to a value path's filter.
-type elementAttrs struct{ el scimElement }
+// elementAttributes exposes one element of a multi-valued attribute to a value path's filter.
+type elementAttributes struct{ el Element }
 
-func (e elementAttrs) values(path string) []string {
+func (e elementAttributes) Values(path string) []string {
 	v := ""
 	switch path {
 	case "value":
@@ -349,5 +351,17 @@ func (e elementAttrs) values(path string) []string {
 	}
 	return []string{v}
 }
-func (e elementAttrs) elements(string) []scimElement { return nil }
-func (e elementAttrs) caseExact(path string) bool    { return path == "value" && e.el.Exact }
+func (e elementAttributes) Elements(string) []Element  { return nil }
+func (e elementAttributes) CaseExact(path string) bool { return path == "value" && e.el.Exact }
+
+// Present is the filter that matches whatever has the attribute (attr pr).
+func Present(attr string) *Filter { return &Filter{op: "pr", attr: attr} }
+
+// Equals returns the text a filter that only says "attr eq text" compares with.
+func (f *Filter) Equals(attr string) (string, bool) {
+	return f.value.str, f.op == "eq" && f.attr == attr
+}
+
+// MatchElement reports whether one value of a multi-valued attribute matches: what a value
+// path (emails[type eq "work"]) selects.
+func (f *Filter) MatchElement(el Element) bool { return f.Match(elementAttributes{el}) }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Imposter/gatehouse/internal/otp"
 )
 
 // Regression tests for the second security review (of 85f4942): each is the review's
@@ -77,8 +79,8 @@ func TestCodeGuessesLimitedAcrossNetworks(t *testing.T) {
 	b.signup("mfa@example.com")
 	csrf := account(t, b).CSRF
 	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
-	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	secret, _ := otp.Decode(as[totpSetup](setup).Secret)
+	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": otp.Code(secret, time.Now().Unix()/30)}); st != 200 {
 		t.Fatal("confirm")
 	}
 	atk := e.from("192.0.2.1")
@@ -106,9 +108,9 @@ func TestWideAllocationCannotBlockEveryone(t *testing.T) {
 	e := newEnv(t, accountsYAML, proxyYAML)
 	e.from("198.51.100.7").signup("user@example.com")
 	// The defaults (the test harness turns rate limits off).
-	e.gh.limits["login"].perMinute = 20
-	e.gh.limits["login/56"].perMinute = 80
-	e.gh.limits["login/48"].perMinute = 320
+	e.gh.limits["login"].PerMinute = 20
+	e.gh.limits["login/56"].PerMinute = 80
+	e.gh.limits["login/48"].PerMinute = 320
 	limited := 0
 	for n := range 50 {
 		c := &http.Client{Transport: xff{fmt.Sprintf("2001:db8:0:%x::1", n), http.DefaultTransport}}
@@ -219,8 +221,8 @@ func TestSecondFactorNeedsConfirmedAddress(t *testing.T) {
 		t.Fatal("verify")
 	}
 	_, setup := b.call("POST", "/api/v1/account/totp", acsrf, nil)
-	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
-	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", acsrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	secret, _ := otp.Decode(as[totpSetup](setup).Secret)
+	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", acsrf, map[string]any{"code": otp.Code(secret, time.Now().Unix()/30)}); st != 200 {
 		t.Fatal("confirm")
 	}
 	// A reset (now of a confirmed account) keeps the second factor.

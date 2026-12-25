@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Imposter/gatehouse/internal/captcha"
 	"github.com/Imposter/gatehouse/internal/config"
 )
 
@@ -61,9 +62,9 @@ func TestCaptchaTurnstile(t *testing.T) {
 	for name, tok := range map[string]string{
 		"another action":      e.captcha.issue("signup", cp.CData),
 		"another interaction": e.captcha.issue(config.CaptchaPasswordLogin, strings.Repeat("0", 32)),
-		"another site":        e.captcha.issue(config.CaptchaPasswordLogin, cp.CData, func(a *siteverifyResponse) { a.Hostname = "evil.example" }),
-		"unsuccessful":        e.captcha.issue(config.CaptchaPasswordLogin, cp.CData, func(a *siteverifyResponse) { a.Success = false }),
-		"solved long ago":     e.captcha.issue(config.CaptchaPasswordLogin, cp.CData, func(a *siteverifyResponse) { a.ChallengeTS = "2020-01-01T00:00:00Z" }),
+		"another site":        e.captcha.issue(config.CaptchaPasswordLogin, cp.CData, func(a *captcha.Response) { a.Hostname = "evil.example" }),
+		"unsuccessful":        e.captcha.issue(config.CaptchaPasswordLogin, cp.CData, func(a *captcha.Response) { a.Success = false }),
+		"solved long ago":     e.captcha.issue(config.CaptchaPasswordLogin, cp.CData, func(a *captcha.Response) { a.ChallengeTS = "2020-01-01T00:00:00Z" }),
 		"unknown token":       "made-up",
 	} {
 		if st, out := login(tok); st != 403 || out.Error != captchaFailed {
@@ -149,8 +150,8 @@ func TestCaptchaRecaptchaV3(t *testing.T) {
 			t.Errorf("CSP lacks %q: %s", want, csp)
 		}
 	}
-	score := func(v float64) func(*siteverifyResponse) {
-		return func(a *siteverifyResponse) { a.Score = &v }
+	score := func(v float64) func(*captcha.Response) {
+		return func(a *captcha.Response) { a.Score = &v }
 	}
 	forgot := func(tok string) (int, reply) {
 		return e.browser().send("/api/v1/password/forgot", map[string]any{"email": "x@example.com", "captcha": tok})

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
@@ -164,7 +165,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, _ := json.Marshal(meta)
 	// Counted and inserted together; clients never used are pruned after a day.
-	if err := s.store.CreateDCRClientCapped(r.Context(), &store.DCRClient{ClientID: id, SecretHash: secretHash, Metadata: raw}, s.cfg().DCR.MaxClients, sourceKey(ipFrom(r.Context())), prefixKey(ipFrom(r.Context()), 32, 48)); err != nil {
+	if err := s.store.CreateDCRClientCapped(r.Context(), &store.DCRClient{ClientID: id, SecretHash: secretHash, Metadata: raw}, s.cfg().DCR.MaxClients, clientnet.Source(ipFrom(r.Context())), clientnet.Prefix(ipFrom(r.Context()), 32, 48)); err != nil {
 		if errors.Is(err, store.ErrFull) {
 			bad("invalid_client_metadata", "client registration limit reached")
 			return

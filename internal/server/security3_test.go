@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/otp"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -62,8 +64,8 @@ func TestKnownNetworksDoNotAddCodeGuesses(t *testing.T) {
 	b.signup("mfa@example.com")
 	csrf := account(t, b).CSRF
 	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
-	b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)})
+	secret, _ := otp.Decode(as[totpSetup](setup).Secret)
+	b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": otp.Code(secret, time.Now().Unix()/30)})
 	for i := range 3 { // networks the user (or someone with the password) signed in from
 		e.gh.store.SignedInFrom(context.Background(), userID(t, e, "mfa@example.com"), fmt.Sprintf("192.0.2.%d", i+1), false, false)
 	}
@@ -147,8 +149,13 @@ func TestProviderAccountKeepsVerifiedAddress(t *testing.T) {
 func TestBusyAnswersDoNotCount(t *testing.T) {
 	e := newEnv(t, accountsYAML, proxyYAML)
 	e.from("198.51.100.7").signup("user@example.com")
-	for range cap(hashSlots) {
-		hashSlots <- struct{}{}
+	var held []func()
+	for range password.Slots {
+		release, err := password.Acquire(e.ctx(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, release)
 	}
 	var wg sync.WaitGroup
 	var busy atomic.Int64
@@ -164,8 +171,8 @@ func TestBusyAnswersDoNotCount(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	for range cap(hashSlots) {
-		<-hashSlots
+	for _, release := range held {
+		release()
 	}
 	if busy.Load() != 5 {
 		t.Fatalf("%d busy answers", busy.Load())
@@ -196,7 +203,7 @@ func TestIPv4NeighboursNotShared(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, accountsYAML, proxyYAML)
 	e.from("198.51.100.7").signup("user@example.com")
-	e.gh.limits["login"].perMinute = 20
+	e.gh.limits["login"].PerMinute = 20
 	for n := range 4 {
 		for h := range 4 {
 			c := &http.Client{Transport: xff{fmt.Sprintf("100.64.%d.%d", n, h+1), http.DefaultTransport}}
@@ -222,8 +229,8 @@ func TestRightCodesDoNotLock(t *testing.T) {
 	b.signup("tia@example.com")
 	csrf := account(t, b).CSRF
 	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
-	_, out := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)})
+	secret, _ := otp.Decode(as[totpSetup](setup).Secret)
+	_, out := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": otp.Code(secret, time.Now().Unix()/30)})
 	codes := *as[apiRecoveryCodes](out).RecoveryCodes
 	mfa := func(ip, code string) int {
 		c := e.from(ip)

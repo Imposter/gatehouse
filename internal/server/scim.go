@@ -12,7 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
+	"github.com/Imposter/gatehouse/internal/scimfilter"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -274,7 +277,7 @@ func (s *Server) scimAuth(resource string, h http.HandlerFunc) http.HandlerFunc 
 		if cl == nil {
 			// Audited at most once a minute per network, so a flood of bad tokens can't fill the log.
 			ip := ipFrom(r.Context())
-			if s.allowNotice(r.Context(), "scim_auth:"+sourceKey(ip), time.Minute) {
+			if s.allowNotice(r.Context(), "scim_auth:"+clientnet.Source(ip), time.Minute) {
 				s.audit(r, store.AuditEvent{Event: "scim_auth_failed"})
 			}
 			rec.Header().Set("WWW-Authenticate", `Bearer realm="gatehouse-scim"`)
@@ -446,10 +449,10 @@ func (s *Server) scimFieldsOf(u *scimUser) (*scimFields, error) {
 	}
 	if pick >= 0 {
 		c.Email = strings.ToLower(strings.TrimSpace(u.Emails[pick].Value))
-	} else if e := strings.ToLower(userName); validEmail(e) {
+	} else if e := strings.ToLower(userName); mail.ValidAddress(e) {
 		c.Email = e
 	}
-	if c.Email != "" && !validEmail(c.Email) {
+	if c.Email != "" && !mail.ValidAddress(c.Email) {
 		return nil, badSCIM("invalidValue", "emails: not an email address")
 	}
 	c.Name = strings.TrimSpace(u.DisplayName)
@@ -501,7 +504,7 @@ func (s *Server) scimListUsers(w http.ResponseWriter, r *http.Request) {
 			s.scimFail(w, err)
 			return
 		}
-		if filter == nil || filter.match(userAttrs{u}) {
+		if filter == nil || filter.Match(userAttrs{u}) {
 			matched = append(matched, u)
 		}
 	}
@@ -518,12 +521,12 @@ func page[T any](all []T, start, count int) scimList[T] {
 	return out
 }
 
-func scimListParams(r *http.Request, maxResults int) (*scimFilter, int, int, error) {
+func scimListParams(r *http.Request, maxResults int) (*scimfilter.Filter, int, int, error) {
 	q := r.URL.Query()
-	var f *scimFilter
+	var f *scimfilter.Filter
 	if raw := q.Get("filter"); raw != "" {
 		var err error
-		if f, err = parseSCIMFilter(raw); err != nil {
+		if f, err = scimfilter.Parse(raw); err != nil {
 			return nil, 0, 0, badSCIM("invalidFilter", "the filter is not one Gatehouse understands")
 		}
 	}
@@ -747,7 +750,7 @@ func (s *Server) scimDeleteUser(w http.ResponseWriter, r *http.Request) {
 // sub-attribute (emails[type eq "work"].value).
 type scimPath struct {
 	attr   string // normalized (normSCIMPath)
-	filter *scimFilter
+	filter *scimfilter.Filter
 	sub    string
 }
 
@@ -773,7 +776,7 @@ func parseSCIMPath(raw string) (*scimPath, error) {
 		if j < i {
 			return nil, badSCIM("invalidPath", "unbalanced brackets in the path")
 		}
-		f, err := parseSCIMFilter(raw[i+1 : j])
+		f, err := scimfilter.Parse(raw[i+1 : j])
 		if err != nil {
 			return nil, badSCIM("invalidPath", "the path's filter is not one Gatehouse understands")
 		}
@@ -924,7 +927,7 @@ func patchUserPath(u *scimUser, kind, rawPath string, value json.RawMessage) err
 	case "emails":
 		return patchEmails(u, kind, p, value, rawPath)
 	case "emails.value":
-		return patchEmails(u, kind, &scimPath{attr: "emails", filter: &scimFilter{op: "pr", attr: "value"}, sub: "value"}, value, rawPath)
+		return patchEmails(u, kind, &scimPath{attr: "emails", filter: scimfilter.Present("value"), sub: "value"}, value, rawPath)
 	case "groups":
 		return badSCIM("mutability", "a user's groups are changed through the groups")
 	}
@@ -961,7 +964,7 @@ func patchEmails(u *scimUser, kind string, p *scimPath, value json.RawMessage, r
 		return nil
 	}
 	matches := func(e scimEmail) bool {
-		return p.filter.match(elementAttrs{scimElement{Value: e.Value, Type: e.Type, Primary: bool(e.Primary)}})
+		return p.filter.MatchElement(scimfilter.Element{Value: e.Value, Type: e.Type, Primary: bool(e.Primary)})
 	}
 	if kind == "remove" {
 		u.Emails = slices.DeleteFunc(u.Emails, matches)
@@ -980,8 +983,8 @@ func patchEmails(u *scimUser, kind string, p *scimPath, value json.RawMessage, r
 	if !found {
 		// emails[type eq "work"].value on a user without one adds it, of that type.
 		e := scimEmail{}
-		if p.filter.op == "eq" && p.filter.attr == "type" {
-			e.Type = p.filter.value.str
+		if typ, ok := p.filter.Equals("type"); ok {
+			e.Type = typ
 		}
 		if err := setEmailPart(&e, p.sub, value, rawPath); err != nil {
 			return err
@@ -1020,7 +1023,7 @@ func setEmailPart(e *scimEmail, sub string, value json.RawMessage, rawPath strin
 // userAttrs exposes a User resource to filters.
 type userAttrs struct{ u *scimUser }
 
-func (a userAttrs) values(path string) []string {
+func (a userAttrs) Values(path string) []string {
 	u := a.u
 	one := func(v string) []string {
 		if v == "" {
@@ -1081,22 +1084,22 @@ func (a userAttrs) values(path string) []string {
 	return nil
 }
 
-func (a userAttrs) elements(attr string) []scimElement {
-	var out []scimElement
+func (a userAttrs) Elements(attr string) []scimfilter.Element {
+	var out []scimfilter.Element
 	switch normSCIMPath(attr) {
 	case "emails":
 		for _, e := range a.u.Emails {
-			out = append(out, scimElement{Value: e.Value, Type: e.Type, Primary: bool(e.Primary)})
+			out = append(out, scimfilter.Element{Value: e.Value, Type: e.Type, Primary: bool(e.Primary)})
 		}
 	case "groups":
 		for _, g := range a.u.Groups {
-			out = append(out, scimElement{Value: g.Value, Display: g.Display, Exact: true})
+			out = append(out, scimfilter.Element{Value: g.Value, Display: g.Display, Exact: true})
 		}
 	}
 	return out
 }
 
-func (a userAttrs) caseExact(path string) bool {
+func (a userAttrs) CaseExact(path string) bool {
 	switch normSCIMPath(path) {
 	case "id", "externalid", "groups", "groups.value":
 		return true
@@ -1157,7 +1160,7 @@ func (s *Server) scimListGroups(w http.ResponseWriter, r *http.Request) {
 			s.scimFail(w, err)
 			return
 		}
-		if filter == nil || filter.match(groupAttrs{g}) {
+		if filter == nil || filter.Match(groupAttrs{g}) {
 			if excludesMembers(r) {
 				g.Members = nil
 			}
@@ -1390,7 +1393,7 @@ func (s *Server) scimPatchGroup(w http.ResponseWriter, r *http.Request) {
 			case kind == "remove" && path.filter != nil:
 				// members[value eq "..."]: the members the filter matches.
 				members = slices.DeleteFunc(members, func(id string) bool {
-					return path.filter.match(elementAttrs{scimElement{Value: id, Exact: true}})
+					return path.filter.MatchElement(scimfilter.Element{Value: id, Exact: true})
 				})
 			case kind == "remove" && len(ids) > 0:
 				// Entra ID: path "members" with the members to remove as the value.
@@ -1484,7 +1487,7 @@ func (s *Server) scimDeleteGroup(w http.ResponseWriter, r *http.Request) {
 // groupAttrs exposes a Group resource to filters.
 type groupAttrs struct{ g *scimGroup }
 
-func (a groupAttrs) values(path string) []string {
+func (a groupAttrs) Values(path string) []string {
 	g := a.g
 	switch normSCIMPath(path) {
 	case "id":
@@ -1505,18 +1508,18 @@ func (a groupAttrs) values(path string) []string {
 	return nil
 }
 
-func (a groupAttrs) elements(attr string) []scimElement {
+func (a groupAttrs) Elements(attr string) []scimfilter.Element {
 	if normSCIMPath(attr) != "members" {
 		return nil
 	}
-	var out []scimElement
+	var out []scimfilter.Element
 	for _, m := range a.g.Members {
-		out = append(out, scimElement{Value: m.Value, Display: m.Display, Type: m.Type, Exact: true})
+		out = append(out, scimfilter.Element{Value: m.Value, Display: m.Display, Type: m.Type, Exact: true})
 	}
 	return out
 }
 
-func (a groupAttrs) caseExact(path string) bool {
+func (a groupAttrs) CaseExact(path string) bool {
 	switch normSCIMPath(path) {
 	case "id", "externalid", "members", "members.value":
 		return true

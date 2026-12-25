@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Imposter/gatehouse/internal/otp"
 )
 
 const emailCodeYAML = `
@@ -31,8 +33,8 @@ func (b *browser) enableTOTP() []byte {
 	b.e.t.Helper()
 	csrf := account(b.e.t, b).CSRF
 	_, out := b.call("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(as[totpSetup](out).Secret)
-	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	secret, _ := otp.Decode(as[totpSetup](out).Secret)
+	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": otp.Code(secret, time.Now().Unix()/30)}); st != 200 {
 		b.e.t.Fatal("totp confirm")
 	}
 	return secret
@@ -206,7 +208,7 @@ smtp: {host: mail.test, from: "Gatehouse <gatehouse@example.com>"}
 	if st != 200 || out.Stage != "mfa" || !slices.Contains(methods, "totp") || slices.Contains(methods, "email") {
 		t.Fatalf("after the code: %d %v", st, out)
 	}
-	st, out = nb.call("POST", "/api/v1/interactions/"+id+"/mfa", csrf, map[string]any{"method": "totp", "code": totpCode(secret, time.Now().Unix()/30+1)})
+	st, out = nb.call("POST", "/api/v1/interactions/"+id+"/mfa", csrf, map[string]any{"method": "totp", "code": otp.Code(secret, time.Now().Unix()/30+1)})
 	if st != 200 {
 		t.Fatalf("totp: %d %v", st, out)
 	}

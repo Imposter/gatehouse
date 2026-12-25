@@ -20,9 +20,28 @@ scripts or styles, which keeps it compatible with the CSP.
 | `cmd/gatehouse` | the command line, and starting the server |
 | `internal/config` | the config file: its fields, checks, presets and catalogue |
 | `internal/server` | the HTTP endpoints, the UI's API, the admin API and the background workers |
-| `internal/upstream` | the providers people sign in with, a package for each kind |
 | `internal/store` | the database: models, migrations and queries |
+| `internal/upstream` | the providers people sign in with, a package for each kind |
+| `internal/ldapdir` | reading people from LDAP and Active Directory, and checking their passwords there |
+| `internal/password` | hashing passwords, and the rules for new ones |
+| `internal/otp` | authenticator app codes and recovery codes |
+| `internal/captcha` | checking captchas with their provider |
+| `internal/limits` | rate limits and quotas, in memory and in Redis |
+| `internal/clientnet` | which network a client address belongs to, for the limits |
+| `internal/secretbox` | encrypting what the database keeps |
+| `internal/scimfilter` | SCIM filters |
+| `internal/theme` | loading themes |
+| `internal/mail`, `internal/sms`, `internal/webhooks` | sending messages |
+| `internal/i18n` | languages and message catalogs |
+| `internal/keys`, `internal/jwks`, `internal/dpop`, `internal/cimd` | signing keys, clients' keys, DPoP proofs, client metadata documents |
+| `internal/metrics`, `internal/telemetry` | metrics and tracing |
+| `verifier` | the package resource servers check tokens with |
 | `ui` | the pages and the admin console |
+
+The endpoints stay together in `internal/server`: they are methods of one `Server`, which holds
+the configuration, the store and the keys, and they call each other. What doesn't need a request
+or the `Server` belongs in a package of its own, with its tests, and the server only calls it. None of these
+packages imports `internal/server`.
 
 ### Upstream providers
 
@@ -129,7 +148,7 @@ docker run -d --rm --name gh-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=gatehou
 GATEHOUSE_TEST_POSTGRES='postgres://postgres:test@127.0.0.1:55432/gatehouse_test?sslmode=disable' go test ./internal/store/... ./internal/server/...
 ```
 
-The Redis counters (`internal/server/shared.go`) use only single Redis commands (no
+The Redis counters (`internal/limits`) use only single Redis commands (no
 scripts), and are tested against miniredis.
 
 - **Mail** goes through the `mail_outbox` table (`internal/store/outbox.go`,

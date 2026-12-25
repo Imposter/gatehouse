@@ -9,6 +9,7 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -161,7 +162,7 @@ func (s *Server) apiInteraction(w http.ResponseWriter, r *http.Request) {
 				SignupDomains:     s.signupDomains(),
 				Forgot:            s.cfg().LocalEnabled() && s.mailer != nil,
 				PasswordMinLength: s.cfg().Local.PasswordMinLength,
-				PasswordPolicy:    policyOf(s.cfg()),
+				PasswordPolicy:    password.PolicyOf(s.cfg()),
 				EmailCode:         s.cfg().EmailSignIn() && s.mailer != nil,
 				MagicLink:         s.cfg().EmailSignIn() && s.mailer != nil && s.cfg().Local.MagicLink.Enabled,
 				EmailSignup:       s.offersEmailSignup(ix),
@@ -256,7 +257,7 @@ type apiLocal struct {
 	Forgot            bool     `json:"forgot"`
 	PasswordMinLength int      `json:"password_min_length"`
 	// PasswordPolicy is what a new password must meet, for the hints at sign-up.
-	PasswordPolicy passwordPolicy `json:"password_policy"`
+	PasswordPolicy password.Policy `json:"password_policy"`
 	// EmailCode offers sign-in with a code sent by email; MagicLink says the email has a
 	// sign-in link too.
 	EmailCode bool `json:"email_code"`

@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -102,7 +104,7 @@ func (s *Server) apiEmailCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(body.Email))
-	if !validEmail(email) {
+	if !mail.ValidAddress(email) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_email"})
 		return
 	}
@@ -289,7 +291,7 @@ func (s *Server) signupGuess(r *http.Request, email string) bool {
 		return s.failureCount(ctx, counter, key, window) <= float64(max)
 	}
 	l, lo := &s.cfg().Local, &s.cfg().Lockout
-	ok := guess(countSignupCode, email+"\x00"+sourceKey(ipFrom(ctx)), l.MaxFailedLogins, l.Lockout.D())
+	ok := guess(countSignupCode, email+"\x00"+clientnet.Source(ipFrom(ctx)), l.MaxFailedLogins, l.Lockout.D())
 	ok = guess(countSignupCode, email, accountWideFactor*l.MaxFailedLogins, l.Lockout.D()) && ok
 	if lo.Enabled() {
 		ok = guess(countSignupLockout, email, lo.MaxFailures, max(lo.Window.D(), lo.Duration.D())) && ok

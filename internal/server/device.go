@@ -3,10 +3,10 @@ package server
 import (
 	"errors"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -120,10 +120,10 @@ type rateKey struct{ name, key string }
 // network and, for IPv6, the wider allocations around it. They are shared through Redis
 // when it is configured, like the request rate limits.
 func (s *Server) deviceGuessLimits(ip string) []rateKey {
-	out := []rateKey{{"device_guess", sourceKey(ip)}}
-	if a, err := netip.ParseAddr(ip); err == nil && a.Unmap().Is6() && !nat64.Contains(a) {
+	out := []rateKey{{"device_guess", clientnet.Source(ip)}}
+	if clientnet.IsIPv6(ip) {
 		for _, wd := range wider {
-			out = append(out, rateKey{"device_guess" + wd.name, prefixKey(ip, 32, wd.v6)})
+			out = append(out, rateKey{"device_guess" + wd.name, clientnet.Prefix(ip, 32, wd.v6)})
 		}
 	}
 	return out

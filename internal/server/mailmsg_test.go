@@ -13,15 +13,17 @@ import (
 
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/mail"
+	"github.com/Imposter/gatehouse/internal/secretbox"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
+	"github.com/Imposter/gatehouse/internal/theme"
 )
 
 func composer(tokens map[string]string) *Server {
-	th := &theme{file: themeFile{Tokens: tokens}}
+	th := &theme.Theme{ID: theme.DefaultName, File: theme.File{Tokens: tokens}}
 	cfg := &config.Config{Issuer: "https://id.example.com"}
 	cfg.Passkeys.RPName = `Acme <b>"ID"</b>`
 	cfg.UI.Theme = "default"
-	return withConfig(&Server{themes: &themeSet{themes: map[string]*theme{"default": th}}}, cfg)
+	return withConfig(&Server{themes: theme.NewSet(th)}, cfg)
 }
 
 func TestLetterEscapes(t *testing.T) {
@@ -143,7 +145,7 @@ func mailTestServer(t *testing.T, mailer mail.Sender) *Server {
 	s.store = storetest.Open(t)
 	s.mailer = mailer
 	s.log = slog.New(slog.DiscardHandler)
-	box, err := loadSecretBox(filepath.Join(t.TempDir(), "secret.key"))
+	box, err := secretbox.Load(filepath.Join(t.TempDir(), "secret.key"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +240,7 @@ func TestMailSealed(t *testing.T) {
 	if len(body) == 0 || strings.Contains(string(body), "SECRET-TOKEN") || strings.Contains(string(body), "a@example.com") {
 		t.Fatalf("queued in the clear: %q", body)
 	}
-	other, _ := loadSecretBox(filepath.Join(t.TempDir(), "other.key"))
+	other, _ := secretbox.Load(filepath.Join(t.TempDir(), "other.key"))
 	s.box = other
 	s.sendMailRound(ctx)
 	if n, _ := s.store.PendingMail(ctx); n != 0 || len(m.sent) != 0 {

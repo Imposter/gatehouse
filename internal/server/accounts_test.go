@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Imposter/gatehouse/internal/otp"
 )
 
 const accountsYAML = `
@@ -315,12 +317,12 @@ func TestTOTPAndRecoveryCodes(t *testing.T) {
 	if st != 200 || !strings.HasPrefix(setup.URI, "otpauth://totp/") {
 		t.Fatalf("setup %d %v", st, out)
 	}
-	secret, _ := b32.DecodeString(setup.Secret)
+	secret, _ := otp.Decode(setup.Secret)
 	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": "000000"}); st != 401 {
 		t.Errorf("wrong code confirmed: %d", st)
 	}
 	now := time.Now()
-	st, out = b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, now.Unix()/30)})
+	st, out = b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": otp.Code(secret, now.Unix()/30)})
 	var codes []string
 	if rc := as[apiRecoveryCodes](out).RecoveryCodes; rc != nil {
 		codes = *rc
@@ -342,10 +344,10 @@ func TestTOTPAndRecoveryCodes(t *testing.T) {
 		t.Fatalf("expected mfa, got %v", out)
 	}
 	// The code used to confirm enrolment can't be replayed.
-	if st, _ := b2.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": totpCode(secret, now.Unix()/30)}); st != 401 {
+	if st, _ := b2.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": otp.Code(secret, now.Unix()/30)}); st != 401 {
 		t.Errorf("TOTP code replayed: %d", st)
 	}
-	st, out = b2.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": totpCode(secret, now.Unix()/30+1)})
+	st, out = b2.call("POST", "/api/v1/interactions/"+id+"/mfa", icsrf, map[string]any{"method": "totp", "code": otp.Code(secret, now.Unix()/30+1)})
 	if st != 200 {
 		t.Fatalf("totp %d %v", st, out)
 	}

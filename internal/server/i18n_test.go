@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/theme"
 	"github.com/Imposter/gatehouse/ui"
 )
 
@@ -396,7 +397,7 @@ func TestThemeLocaleStrings(t *testing.T) {
 		t.Errorf("locale strings: %v", th.Locales)
 	}
 	// Email uses the realm theme's overrides, the language's own over the plain ones.
-	o := e.gh.themeOverrides(e.gh.themeByName("child"), "de")
+	o := e.gh.themes.Get("child").Overrides("de")
 	if got := e.gh.mailText(nil, nil).cat.T("mail.footer_link", o); got != "Link zum Kopieren:" {
 		t.Errorf("mail override: %q", got)
 	}
@@ -422,7 +423,7 @@ func TestThemeLocaleStringsRejected(t *testing.T) {
 		dir := t.TempDir()
 		os.MkdirAll(filepath.Join(dir, "bad"), 0o755)
 		os.WriteFile(filepath.Join(dir, "bad", "theme.json"), []byte(body), 0o644)
-		if _, err := loadThemes(dir); err == nil {
+		if _, err := theme.Load(dir); err == nil {
 			t.Errorf("%s: loaded", name)
 		}
 	}

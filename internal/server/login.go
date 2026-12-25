@@ -10,7 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
+	"github.com/Imposter/gatehouse/internal/otp"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -50,7 +54,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 	// This network is now known: guesses from elsewhere can't pause the account for it.
 	f := strings.Fields(amr)
 	usedCode := slices.Contains(f, "mfa") && slices.Contains(f, "pwd") && !slices.Contains(f, "hwk") // TOTP or a recovery code
-	s.store.SignedInFrom(ctx, user.ID, sourceKey(ipFrom(ctx)), slices.Contains(f, "pwd"), usedCode)
+	s.store.SignedInFrom(ctx, user.ID, clientnet.Source(ipFrom(ctx)), slices.Contains(f, "pwd"), usedCode)
 	s.audit(r, store.AuditEvent{Event: "login", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"method": method, "amr": amr}})
 
 	switch ix.Kind {
@@ -197,7 +201,7 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	// nothing, and is given back right after the hash. A paused account answers exactly
 	// like a wrong password (and costs the same), so the answer doesn't reveal which
 	// addresses have accounts.
-	release, err := acquireHash(ctx)
+	release, err := password.Acquire(ctx, ipFrom(ctx))
 	if err != nil {
 		writeBusy(w)
 		return
@@ -209,12 +213,12 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case err != nil:
-		checkPasswordHeld(dummyHash, body.Password)
+		password.Matches(password.DummyHash, body.Password)
 		reason = "no_account"
 	case !s.attempt(r, login.User.ID, login.User.Email):
-		checkPasswordHeld(dummyHash, body.Password)
+		password.Matches(password.DummyHash, body.Password)
 		reason = "locked"
-	case !checkPasswordHeld(login.Hash, body.Password):
+	case !password.Matches(login.Hash, body.Password):
 		reason = "password"
 	}
 	release()
@@ -296,7 +300,7 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 		case factorTOTP:
 			ok = s.checkTOTP(ctx, u.ID, body.Code)
 		case factorRecovery:
-			if ok, _ = s.store.UseRecoveryCode(ctx, u.ID, store.Hash(normRecoveryCode(body.Code))); ok {
+			if ok, _ = s.store.UseRecoveryCode(ctx, u.ID, store.Hash(otp.NormalizeRecoveryCode(body.Code))); ok {
 				s.audit(r, store.AuditEvent{Event: "recovery_code_used", UserID: u.ID})
 			}
 		case factorEmail, factorSMS:
@@ -339,11 +343,11 @@ func (s *Server) checkTOTP(ctx context.Context, userID, code string) bool {
 	if err != nil {
 		return false
 	}
-	secret, err := s.box.open(sealed, "totp:"+userID)
+	secret, err := s.box.Open(sealed, "totp:"+userID)
 	if err != nil {
 		return false
 	}
-	step := totpMatch(secret, code, time.Now())
+	step := otp.Match(secret, code, time.Now())
 	if step == 0 {
 		return false
 	}
@@ -453,7 +457,7 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	s.captchaFailure(r.Context(), config.CaptchaSignup, keys)
 	email := strings.ToLower(strings.TrimSpace(body.Email))
 	name := strings.TrimSpace(body.Name)
-	if !validEmail(email) || len(name) > 128 {
+	if !mail.ValidAddress(email) || len(name) > 128 {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_email"})
 		return
 	}
@@ -465,12 +469,12 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: code})
 		return
 	}
-	if code := s.checkNewPassword(r.Context(), body.Password, passwordOwner{Email: email, Name: name}); code != "" {
+	if code := s.checkNewPassword(r.Context(), body.Password, password.Owner{Email: email, Name: name}); code != "" {
 		refusePassword(w, code)
 		return
 	}
 	ctx := r.Context()
-	hash, err := hashPassword(ctx, body.Password) // before the uniqueness check: same cost either way
+	hash, err := password.Hash(ctx, ipFrom(ctx), body.Password) // before the uniqueness check: same cost either way
 	if err != nil {
 		writeBusy(w)
 		return
@@ -522,9 +526,4 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.store.LoginSucceeded(ctx, u.ID) // signed in: never pruned as unusable
 	s.loginDone(w, r, ix, u, "local", "pwd")
-}
-
-func validEmail(e string) bool {
-	at := strings.LastIndexByte(e, '@')
-	return at > 0 && at < len(e)-3 && strings.Contains(e[at:], ".") && len(e) <= 254 && !strings.ContainsAny(e, " \t\r\n<>,;\"")
 }

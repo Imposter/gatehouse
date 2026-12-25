@@ -33,6 +33,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/metrics"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
 	"github.com/Imposter/gatehouse/internal/telemetry"
@@ -607,16 +608,16 @@ type interactionView struct {
 }
 
 type localSettings struct {
-	Enabled           bool           `json:"enabled"`
-	Directory         bool           `json:"directory"`
-	Signup            bool           `json:"signup"`
-	SignupDomains     []string       `json:"signup_domains"`
-	Forgot            bool           `json:"forgot"`
-	PasswordMinLength int            `json:"password_min_length"`
-	PasswordPolicy    passwordPolicy `json:"password_policy"`
-	EmailCode         bool           `json:"email_code"`
-	MagicLink         bool           `json:"magic_link"`
-	EmailSignup       bool           `json:"email_signup"`
+	Enabled           bool            `json:"enabled"`
+	Directory         bool            `json:"directory"`
+	Signup            bool            `json:"signup"`
+	SignupDomains     []string        `json:"signup_domains"`
+	Forgot            bool            `json:"forgot"`
+	PasswordMinLength int             `json:"password_min_length"`
+	PasswordPolicy    password.Policy `json:"password_policy"`
+	EmailCode         bool            `json:"email_code"`
+	MagicLink         bool            `json:"magic_link"`
+	EmailSignup       bool            `json:"email_signup"`
 }
 
 // interaction loads the interaction the browser is at.

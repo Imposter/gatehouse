@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
-	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/mail"
+	"github.com/Imposter/gatehouse/internal/password"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -45,87 +46,6 @@ var mailPerHour = map[mailClass]int{mailReset: 10, mailRequested: 10, mailSecuri
 
 const mailPerSourceHour = 20
 
-// mailQuota counts messages per key over a sliding hour (or window, when set).
-type mailQuota struct {
-	mu     sync.Mutex
-	sent   map[string][]time.Time
-	window time.Duration
-}
-
-func (q *mailQuota) span() time.Duration {
-	if q.window == 0 {
-		return time.Hour
-	}
-	return q.window
-}
-
-// forget takes back the last message allow recorded for keys.
-func (q *mailQuota) forget(keys []string) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	for _, k := range keys {
-		if v := q.sent[k]; len(v) > 0 {
-			q.sent[k] = v[:len(v)-1]
-		}
-	}
-}
-
-// smsQuota limits text messages per hour and per day; a message refused by one limit
-// counts against none.
-type smsQuota struct {
-	hour, day *mailQuota
-}
-
-func newSMSQuota() *smsQuota {
-	return &smsQuota{hour: &mailQuota{}, day: &mailQuota{window: 24 * time.Hour}}
-}
-
-func (q *smsQuota) allow(hour, day quotaWindow) bool {
-	if !q.hour.allow(hour.keys, hour.limits) {
-		return false
-	}
-	if !q.day.allow(day.keys, day.limits) {
-		q.hour.forget(hour.keys)
-		return false
-	}
-	return true
-}
-
-// allow records one message against every key, if each is under its limit: a message
-// refused by one limit counts against none, so only mail actually sent is counted.
-func (q *mailQuota) allow(keys []string, limits []int) bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	now := time.Now()
-	if q.sent == nil {
-		q.sent = map[string][]time.Time{}
-	}
-	if len(q.sent) > 10000 { // forget idle keys
-		for k, v := range q.sent {
-			if len(v) == 0 || now.Sub(v[len(v)-1]) > q.span() {
-				delete(q.sent, k)
-			}
-		}
-	}
-	ok := true
-	for i, k := range keys {
-		recent := q.sent[k][:0]
-		for _, t := range q.sent[k] {
-			if now.Sub(t) < q.span() {
-				recent = append(recent, t)
-			}
-		}
-		q.sent[k] = recent
-		ok = ok && len(recent) < limits[i]
-	}
-	if ok {
-		for _, k := range keys {
-			q.sent[k] = append(q.sent[k], now)
-		}
-	}
-	return ok
-}
-
 func (s *Server) link(page, token string) string {
 	return s.cfg().URL("/ui/" + page + "#token=" + token)
 }
@@ -153,7 +73,7 @@ func (s *Server) reserveMail(r *http.Request, class mailClass, to, userID string
 	keys := []string{fmt.Sprintf("%d:%s", class, strings.ToLower(to))}
 	limits := []int{mailPerHour[class]}
 	if class != mailSecurity && class != mailChange {
-		keys = append(keys, "src:"+sourceKey(ipFrom(r.Context())))
+		keys = append(keys, "src:"+clientnet.Source(ipFrom(r.Context())))
 		limits = append(limits, mailPerSourceHour)
 	}
 	if s.allowMail(r.Context(), keys, limits) {
@@ -275,13 +195,13 @@ type apiEmailSent struct {
 // apiLinkInfo is what a link from an email is for. Account and Name, when set, are present
 // even if empty.
 type apiLinkInfo struct {
-	Kind              string         `json:"kind"`
-	Email             string         `json:"email"`
-	PasswordMinLength int            `json:"password_min_length"`
-	PasswordPolicy    passwordPolicy `json:"password_policy"`
-	Confirm           string         `json:"confirm,omitempty"` // session, password or login: what confirming takes
-	Account           *string        `json:"account,omitempty"`
-	Name              *string        `json:"name,omitempty"`
+	Kind              string          `json:"kind"`
+	Email             string          `json:"email"`
+	PasswordMinLength int             `json:"password_min_length"`
+	PasswordPolicy    password.Policy `json:"password_policy"`
+	Confirm           string          `json:"confirm,omitempty"` // session, password or login: what confirming takes
+	Account           *string         `json:"account,omitempty"`
+	Name              *string         `json:"name,omitempty"`
 }
 
 // apiInspectLink says what a link is for, without using it.
@@ -300,7 +220,7 @@ func (s *Server) apiInspectLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg().Local.PasswordMinLength, PasswordPolicy: policyOf(s.cfg())}
+	out := apiLinkInfo{Kind: t.Kind, Email: t.Email, PasswordMinLength: s.cfg().Local.PasswordMinLength, PasswordPolicy: password.PolicyOf(s.cfg())}
 	if t.Kind == "verify" || t.Kind == "email_change" {
 		// What confirming takes: the signed-in session of the account that asked, or its
 		// password; otherwise the user signs in first.
@@ -342,7 +262,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "expired"})
 		return
 	}
-	who := passwordOwner{Email: peek.Email, Name: strings.TrimSpace(body.Name)}
+	who := password.Owner{Email: peek.Email, Name: strings.TrimSpace(body.Name)}
 	if u, err := s.store.User(ctx, peek.UserID); err == nil && who.Name == "" {
 		who.Name = u.Name
 	}
@@ -350,7 +270,7 @@ func (s *Server) apiSetPassword(w http.ResponseWriter, r *http.Request) {
 		refusePassword(w, code)
 		return
 	}
-	hash, err := hashPassword(ctx, body.Password) // before the link is spent
+	hash, err := password.Hash(ctx, ipFrom(ctx), body.Password) // before the link is spent
 	if err != nil {
 		writeBusy(w)
 		return
@@ -523,12 +443,12 @@ func confirmKey(tokenHash string) string { return "confirm:" + tokenHash }
 
 // confirmedBy checks that the request comes from the account userID: its session, or its
 // password (guesses count against the same limits as sign-in).
-func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kind, tokenHash, password string) bool {
+func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kind, tokenHash, typed string) bool {
 	switch s.confirmMode(r, userID, kind, tokenHash) {
 	case "session":
 		return true
 	case "password":
-		if password == "" {
+		if typed == "" {
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "password_required"})
 			return false
 		}
@@ -538,13 +458,13 @@ func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kin
 			writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
 			return false
 		}
-		release, err := acquireHash(r.Context()) // before the guess is counted
+		release, err := password.Acquire(r.Context(), ipFrom(r.Context())) // before the guess is counted
 		if err != nil {
 			writeBusy(w)
 			return false
 		}
 		allowed := s.attempt(r, userID, "")
-		ok := allowed && checkPasswordHeld(hash, password)
+		ok := allowed && password.Matches(hash, typed)
 		release()
 		if !ok {
 			if allowed {
@@ -567,7 +487,7 @@ func (s *Server) confirmedBy(w http.ResponseWriter, r *http.Request, userID, kin
 // when Invite runs from the CLI), and queued says so.
 func (s *Server) Invite(ctx context.Context, email, name string) (*store.User, string, bool, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
-	if !validEmail(email) {
+	if !mail.ValidAddress(email) {
 		return nil, "", false, errors.New("invalid email address")
 	}
 	u, err := s.store.CreateLocalUser(ctx, email, name, false)

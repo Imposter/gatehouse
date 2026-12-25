@@ -118,7 +118,7 @@ func newDigits(n int) string {
 // codeHash is the stored form of a code: an HMAC under a key derived from secret.key, bound
 // to what the code is for, so a database copy doesn't give six-digit codes away.
 func (s *Server) codeHash(key, code string) string {
-	m := hmac.New(sha256.New, s.box.subkey("login-codes"))
+	m := hmac.New(sha256.New, s.box.Subkey("login-codes"))
 	m.Write([]byte(key + "\x00" + code))
 	return hex.EncodeToString(m.Sum(nil))
 }

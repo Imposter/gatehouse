@@ -60,7 +60,7 @@ func (s *Server) checkDPoP(r *http.Request, path, accessToken string) (*dpop.Pro
 func (s *Server) dpopNonce() string {
 	var t [8]byte
 	binary.BigEndian.PutUint64(t[:], uint64(time.Now().Unix()))
-	return base64.RawURLEncoding.EncodeToString(s.box.seal(t[:], s.dpopNonceContext()))
+	return base64.RawURLEncoding.EncodeToString(s.box.Seal(t[:], s.dpopNonceContext()))
 }
 
 func (s *Server) dpopNonceContext() string { return "dpop-nonce\x00" + s.cfg().Issuer }
@@ -73,7 +73,7 @@ func (s *Server) dpopNonceValid(n string) bool {
 	if err != nil {
 		return false
 	}
-	plain, err := s.box.open(raw, s.dpopNonceContext())
+	plain, err := s.box.Open(raw, s.dpopNonceContext())
 	if err != nil || len(plain) != 8 {
 		return false
 	}

@@ -79,7 +79,7 @@ func (s *Server) revokeUpstreamToken(ctx context.Context, x *store.UpstreamRevoc
 		giveUp("expired")
 		return
 	}
-	token, err := s.box.open(x.Token, upstreamTokenContext(x.Upstream))
+	token, err := s.box.Open(x.Token, upstreamTokenContext(x.Upstream))
 	if err != nil {
 		giveUp("the kept token can't be opened (another secret_key_file?)")
 		return

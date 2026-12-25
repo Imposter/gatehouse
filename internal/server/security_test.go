@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
+	"github.com/Imposter/gatehouse/internal/limits"
+	"github.com/Imposter/gatehouse/internal/otp"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
 
@@ -163,8 +166,8 @@ func TestSecondFactorGuessesAreLimited(t *testing.T) {
 	b.signup("mfa@example.com")
 	csrf := account(t, b).CSRF
 	_, setup := b.call("POST", "/api/v1/account/totp", csrf, nil)
-	secret, _ := b32.DecodeString(as[totpSetup](setup).Secret)
-	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": totpCode(secret, time.Now().Unix()/30)}); st != 200 {
+	secret, _ := otp.Decode(as[totpSetup](setup).Secret)
+	if st, _ := b.call("POST", "/api/v1/account/totp/confirm", csrf, map[string]any{"code": otp.Code(secret, time.Now().Unix()/30)}); st != 200 {
 		t.Fatal("confirm")
 	}
 	atk := e.browser()
@@ -300,20 +303,20 @@ func TestUpstreamEmailCannotCollide(t *testing.T) {
 
 // Finding 3: rate limits group IPv6 clients by /64.
 func TestSourceKeyGroupsIPv6Networks(t *testing.T) {
-	if sourceKey("2001:db8:1:2::5") != sourceKey("2001:db8:1:2:ffff::9") {
+	if clientnet.Source("2001:db8:1:2::5") != clientnet.Source("2001:db8:1:2:ffff::9") {
 		t.Error("one /64 should be one source")
 	}
-	if sourceKey("2001:db8:1:2::5") == sourceKey("2001:db8:1:3::5") {
+	if clientnet.Source("2001:db8:1:2::5") == clientnet.Source("2001:db8:1:3::5") {
 		t.Error("different /64s should differ")
 	}
-	if sourceKey("::ffff:192.0.2.7") != "192.0.2.7" || sourceKey("192.0.2.7") != "192.0.2.7" {
+	if clientnet.Source("::ffff:192.0.2.7") != "192.0.2.7" || clientnet.Source("192.0.2.7") != "192.0.2.7" {
 		t.Error("IPv4")
 	}
-	l := newLimiter(2)
+	l := limits.NewLimiter(2)
 	allowed := 0
 	for i := range 100 {
-		key := sourceKey(fmt.Sprintf("2001:db8:1:2::%x", i+1))
-		if l.allow(key) {
+		key := clientnet.Source(fmt.Sprintf("2001:db8:1:2::%x", i+1))
+		if l.Allow(key) {
 			allowed++
 		}
 	}

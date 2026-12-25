@@ -295,8 +295,9 @@ docker build -t gatehouse .         # the image
 | Path | |
 |---|---|
 | `cmd/gatehouse` | The CLI and server entry point |
-| `internal/server` | HTTP handlers: OAuth, OIDC, sign-in, accounts, admin API, themes |
+| `internal/server` | HTTP handlers: OAuth, OIDC, sign-in, accounts, admin API |
 | `internal/store` | The GORM models, migrations and queries, for SQLite and PostgreSQL |
+| `internal/upstream`, `internal/ldapdir` | The providers and directories people sign in with |
 | `internal/cimd` | Client ID Metadata Document fetching |
 | `internal/jwks` | Fetching the keys clients publish at a `jwks_uri` |
 | `verifier` | The Go package for resource servers |

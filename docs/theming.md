@@ -23,7 +23,7 @@ names:
 
 - **tokens** become CSS custom properties, `--gh-<name>`, in `<issuer>/theme/<name>/theme.css`.
   **dark_tokens** override them under `prefers-color-scheme: dark`. The built-in
-  [`default` theme](../internal/server/themes/default/theme.json) lists every token the UI uses
+  [`default` theme](../internal/theme/themes/default/theme.json) lists every token the UI uses
   (`color-primary`, `color-bg`, `radius`, `card-width`, `logo-height`, `font-family`, ...).
   Text and headings use Inter (`font-family`, `font-heading`), bundled with the UI and
   served from Gatehouse itself (the CSP allows fonts from `'self'` only), with `system-ui`

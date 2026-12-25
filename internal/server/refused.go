@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/Imposter/gatehouse/internal/clientnet"
+	"github.com/Imposter/gatehouse/internal/limits"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -25,11 +27,11 @@ const (
 )
 
 type refusalLimits struct {
-	network, all *limiter
+	network, all *limits.Limiter
 }
 
 func newRefusalLimits() refusalLimits {
-	return refusalLimits{network: newLimiter(refusalsPerNetwork), all: newLimiter(refusalsInAll)}
+	return refusalLimits{network: limits.NewLimiter(refusalsPerNetwork), all: limits.NewLimiter(refusalsInAll)}
 }
 
 // refuseSignIn shows the error page with code, after recording why.
@@ -41,8 +43,8 @@ func (s *Server) refuseSignIn(w http.ResponseWriter, r *http.Request, code, clie
 // noteRefusal records a refused sign-in request, within the limits.
 func (s *Server) noteRefusal(r *http.Request, code, clientID, reason string) {
 	ip := ipFrom(r.Context())
-	if !s.refusals.network.allow(prefixKey(ip, 24, 48)) || !s.refusals.all.allow("") {
-		if s.notices.allow("refusals-not-recorded", time.Minute) {
+	if !s.refusals.network.Allow(clientnet.Prefix(ip, 24, 48)) || !s.refusals.all.Allow("") {
+		if s.notices.Allow("refusals-not-recorded", time.Minute) {
 			s.log.Warn("refused sign-ins are arriving faster than they are recorded; some are not logged or audited", "ip", ip)
 		}
 		return

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/limits"
+	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/sms"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -63,7 +65,7 @@ func (s *Server) SendTestMail(ctx context.Context, to, by string) (*SendResult, 
 		return nil, ErrNoMailer
 	}
 	to = strings.TrimSpace(to)
-	if !validEmail(to) {
+	if !mail.ValidAddress(to) {
 		return nil, ErrBadRecipient
 	}
 	if !s.allowTest(ctx, "mail") {
@@ -103,8 +105,8 @@ func (s *Server) SendTestSMS(ctx context.Context, phone, by string) (*SendResult
 	}
 	// A test counts towards the number's and the realm's limits as a code would.
 	l := cfg.Limits
-	hour := quotaWindow{keys: []string{"num:" + phone}, limits: []int{l.PerNumberPerHour}, window: time.Hour}
-	day := quotaWindow{keys: []string{"num:" + phone, "realm:" + s.cfg().RealmID()}, limits: []int{l.PerNumberPerDay, l.DailyCap}, window: 24 * time.Hour}
+	hour := limits.Window{Keys: []string{"num:" + phone}, Limits: []int{l.PerNumberPerHour}, Window: time.Hour}
+	day := limits.Window{Keys: []string{"num:" + phone, "realm:" + s.cfg().RealmID()}, Limits: []int{l.PerNumberPerDay, l.DailyCap}, Window: 24 * time.Hour}
 	if !s.allowSMS(ctx, hour, day) {
 		return nil, ErrTestLimit
 	}
@@ -133,7 +135,7 @@ func testDetail(by string, res *SendResult, to string) map[string]any {
 // allowTest counts one test message of kind for the realm, within testsPerHour and testsPerDay.
 func (s *Server) allowTest(ctx context.Context, kind string) bool {
 	k := []string{"test:" + kind + ":" + s.cfg().RealmID()}
-	return s.allowSMS(ctx, quotaWindow{keys: k, limits: []int{testsPerHour}, window: time.Hour}, quotaWindow{keys: k, limits: []int{testsPerDay}, window: 24 * time.Hour})
+	return s.allowSMS(ctx, limits.Window{Keys: k, Limits: []int{testsPerHour}, Window: time.Hour}, limits.Window{Keys: k, Limits: []int{testsPerDay}, Window: 24 * time.Hour})
 }
 
 // ---- admin API -----------------------------------------------------------------------------
