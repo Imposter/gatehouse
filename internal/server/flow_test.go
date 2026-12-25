@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
+	"github.com/Imposter/gatehouse/internal/limits"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/verifier"
 )
@@ -603,16 +604,16 @@ func TestThemes(t *testing.T) {
 func TestRateLimit(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, "")
-	l := newLimiter(3)
+	l := limits.NewLimiter(3)
 	for i := range 3 {
-		if !l.allow("1.2.3.4") {
+		if !l.Allow("1.2.3.4") {
 			t.Fatalf("request %d refused", i)
 		}
 	}
-	if l.allow("1.2.3.4") {
+	if l.Allow("1.2.3.4") {
 		t.Error("4th request allowed")
 	}
-	if !l.allow("5.6.7.8") {
+	if !l.Allow("5.6.7.8") {
 		t.Error("limit leaked across IPs")
 	}
 	_ = e
@@ -704,7 +705,7 @@ func (rs *resourceServer) call(token string) int {
 func TestRateLimitHTTP(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, "")
-	e.gh.limits["token"].perMinute = 2
+	e.gh.limits["token"].PerMinute = 2
 	var last int
 	for range 3 {
 		last, _ = e.requestToken(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}, "client_id": {"spa"}}, "", "")

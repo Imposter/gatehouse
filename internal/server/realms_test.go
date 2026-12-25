@@ -282,7 +282,7 @@ func TestRealmsShareLimits(t *testing.T) {
 		t.Fatal("the realms keep limits of their own")
 	}
 	l := acme.limits["login"]
-	for l.allow("203.0.113.9") {
+	for l.Allow("203.0.113.9") {
 	}
 	req := httptest.NewRequest("POST", envs["default"].issuer+"/api/v1/password/forgot", strings.NewReader("{}"))
 	req.RemoteAddr = "203.0.113.9:1234"

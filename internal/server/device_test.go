@@ -9,6 +9,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 
 	"github.com/Imposter/gatehouse/internal/config"
+	"github.com/Imposter/gatehouse/internal/limits"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -401,7 +402,7 @@ func TestDeviceUserCodeGuessingShared(t *testing.T) {
 		}
 	}
 	// Another instance: its own count is empty, Redis's isn't.
-	e.gh.limits["device_guess"] = newLimiter(deviceGuessesPerMinute)
+	e.gh.limits["device_guess"] = limits.NewLimiter(deviceGuessesPerMinute)
 	if st, out := b.send("/api/v1/device", userCodeBody{d.UserCode}); st != 429 || out.Error != "rate_limited" {
 		t.Errorf("after the guesses, on another instance: %d %v", st, out)
 	}

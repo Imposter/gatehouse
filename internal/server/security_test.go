@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/clientnet"
+	"github.com/Imposter/gatehouse/internal/limits"
 	"github.com/Imposter/gatehouse/internal/otp"
 	"github.com/Imposter/gatehouse/internal/store/storetest"
 )
@@ -311,11 +312,11 @@ func TestSourceKeyGroupsIPv6Networks(t *testing.T) {
 	if clientnet.Source("::ffff:192.0.2.7") != "192.0.2.7" || clientnet.Source("192.0.2.7") != "192.0.2.7" {
 		t.Error("IPv4")
 	}
-	l := newLimiter(2)
+	l := limits.NewLimiter(2)
 	allowed := 0
 	for i := range 100 {
 		key := clientnet.Source(fmt.Sprintf("2001:db8:1:2::%x", i+1))
-		if l.allow(key) {
+		if l.Allow(key) {
 			allowed++
 		}
 	}

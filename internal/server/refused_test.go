@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Imposter/gatehouse/internal/limits"
 	"github.com/Imposter/gatehouse/internal/store"
 )
 
@@ -139,7 +140,7 @@ func TestRefusedSignInsLimited(t *testing.T) {
 
 	// The limit across networks, with a small one to test.
 	e2 := newEnv(t)
-	e2.gh.refusals = refusalLimits{network: newLimiter(1000), all: newLimiter(3)}
+	e2.gh.refusals = refusalLimits{network: limits.NewLimiter(1000), all: limits.NewLimiter(3)}
 	for i := range 6 {
 		e2.browser().follow(e2.authorizeURL(&authReq{clientID: "x" + string(rune('a'+i)), redirect: webRedirect}))
 	}

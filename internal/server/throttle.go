@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"sync"
-	"time"
 
 	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/store"
@@ -198,33 +196,6 @@ func (s *Server) countTowardLockout(r *http.Request, u *store.User) bool {
 		l2.Action, l2.Link, l2.Note = m.T("mail.locked_out.action"), link, m.T("mail.locked_out.note")
 	}
 	s.sendMail(r, mailSecurity, u.Email, l2)
-	return true
-}
-
-// onceEvery lets an event through at most once per period per key (in memory).
-type onceEvery struct {
-	mu   sync.Mutex
-	last map[string]time.Time
-}
-
-func (o *onceEvery) allow(key string, period time.Duration) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	now := time.Now()
-	if o.last == nil {
-		o.last = map[string]time.Time{}
-	}
-	if len(o.last) > 10000 {
-		for k, t := range o.last {
-			if now.Sub(t) > 24*time.Hour {
-				delete(o.last, k)
-			}
-		}
-	}
-	if t, ok := o.last[key]; ok && now.Sub(t) < period {
-		return false
-	}
-	o.last[key] = now
 	return true
 }
 

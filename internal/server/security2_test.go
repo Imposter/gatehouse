@@ -108,9 +108,9 @@ func TestWideAllocationCannotBlockEveryone(t *testing.T) {
 	e := newEnv(t, accountsYAML, proxyYAML)
 	e.from("198.51.100.7").signup("user@example.com")
 	// The defaults (the test harness turns rate limits off).
-	e.gh.limits["login"].perMinute = 20
-	e.gh.limits["login/56"].perMinute = 80
-	e.gh.limits["login/48"].perMinute = 320
+	e.gh.limits["login"].PerMinute = 20
+	e.gh.limits["login/56"].PerMinute = 80
+	e.gh.limits["login/48"].PerMinute = 320
 	limited := 0
 	for n := range 50 {
 		c := &http.Client{Transport: xff{fmt.Sprintf("2001:db8:0:%x::1", n), http.DefaultTransport}}

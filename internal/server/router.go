@@ -45,7 +45,7 @@ func NewRouter(realms ...*Server) (r *Router, err error) {
 	for _, s := range realms[1:] {
 		s.limits, s.mailQuota, s.smsQuota = realms[0].limits, realms[0].mailQuota, realms[0].smsQuota
 		if s.shared != nil {
-			s.shared.close()
+			s.shared.Close()
 		}
 		s.shared = realms[0].shared
 	}

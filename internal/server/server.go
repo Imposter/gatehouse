@@ -26,6 +26,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/i18n"
 	"github.com/Imposter/gatehouse/internal/jwks"
 	"github.com/Imposter/gatehouse/internal/keys"
+	"github.com/Imposter/gatehouse/internal/limits"
 	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/metrics"
 	"github.com/Imposter/gatehouse/internal/password"
@@ -116,18 +117,18 @@ type Server struct {
 	upMu       sync.Mutex
 	upstreams  map[string]upstream.Provider
 	appleURL   string // replaces Apple's address (tests)
-	limits     map[string]*limiter
+	limits     map[string]*limits.Limiter
 	refusals   refusalLimits
 	mux        *http.ServeMux
 	mailer     mail.Sender
-	mailQuota  *mailQuota
-	smsQuota   *smsQuota
+	mailQuota  *limits.Quota
+	smsQuota   *limits.HourAndDay
 	sms        sms.Provider
 	mailWorker mailWorker
-	notices    onceEvery
+	notices    limits.Once
 	// texting is the text-message notices being sent in the background (Close waits).
 	texting  sync.WaitGroup
-	shared   *shared // Redis, when configured (one client for every realm)
+	shared   *limits.Redis // Redis, when configured (one client for every realm)
 	box      *secretbox.Box
 	webauthn *webauthn.WebAuthn
 	// Back-channel notifications (logout tokens, CIBA pings): their HTTP clients, and the
@@ -137,7 +138,7 @@ type Server struct {
 	// passwords checks new passwords (passwords in the config).
 	passwords password.Checker
 	captcha   *captcha.Verifier // nil without captcha
-	failures  failureCounts     // for captcha after_failures mode, without Redis
+	failures  limits.Counts     // for captcha after_failures mode, without Redis
 	// The realm's offered languages, for matching (i18n.go).
 	matcher     *i18n.Matcher
 	matcherOnce sync.Once
@@ -261,8 +262,8 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	if err := s.initSAML(cfg, telemetry.Transport(samlRT, tp, "saml_metadata")); err != nil {
 		return nil, err
 	}
-	s.mailQuota = &mailQuota{}
-	s.smsQuota = newSMSQuota()
+	s.mailQuota = &limits.Quota{}
+	s.smsQuota = limits.NewHourAndDay()
 	if cfg.SMSEnabled() {
 		client := telemetry.Client(&http.Client{Timeout: cfg.SMS.Timeout.D() + time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -294,28 +295,28 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		}
 	}
 	s.refusals = newRefusalLimits()
-	s.limits = map[string]*limiter{
-		"authorize": newLimiter(cfg.RateLimits.Authorize),
-		"token":     newLimiter(cfg.RateLimits.Token),
-		"api":       newLimiter(cfg.RateLimits.API),
-		"register":  newLimiter(cfg.RateLimits.Register),
-		"login":     newLimiter(cfg.RateLimits.Login),
-		"scim":      newLimiter(cfg.RateLimits.SCIM),
+	s.limits = map[string]*limits.Limiter{
+		"authorize": limits.NewLimiter(cfg.RateLimits.Authorize),
+		"token":     limits.NewLimiter(cfg.RateLimits.Token),
+		"api":       limits.NewLimiter(cfg.RateLimits.API),
+		"register":  limits.NewLimiter(cfg.RateLimits.Register),
+		"login":     limits.NewLimiter(cfg.RateLimits.Login),
+		"scim":      limits.NewLimiter(cfg.RateLimits.SCIM),
 		// Wrong device user codes (counted only when wrong; see apiDeviceCode).
-		"device_guess": newLimiter(deviceGuessesPerMinute),
+		"device_guess": limits.NewLimiter(deviceGuessesPerMinute),
 	}
 	for _, name := range widerGroups {
 		l := s.limits[name]
 		for _, wd := range wider {
-			s.limits[name+wd.name] = newLimiter(int(l.perMinute) * wd.factor)
+			s.limits[name+wd.name] = limits.NewLimiter(int(l.PerMinute) * wd.factor)
 		}
 	}
 	if cfg.Redis.Enabled() {
-		if s.shared, err = newShared(&cfg.Redis, s.box.Subkey("redis-keys"), tp); err != nil {
+		if s.shared, err = limits.NewRedis(&cfg.Redis, s.box.Subkey("redis-keys"), tp); err != nil {
 			return nil, err
 		}
 		// Not fatal: until Redis answers, each instance counts on its own.
-		if err := s.shared.ping(context.Background()); err != nil {
+		if err := s.shared.Ping(context.Background()); err != nil {
 			s.log.Warn("redis not reachable at start; limits are per instance until it is", "err", err)
 		}
 	}
@@ -336,7 +337,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 func (s *Server) Close() error {
 	s.texting.Wait()
 	if s.shared != nil {
-		return s.shared.close()
+		return s.shared.Close()
 	}
 	return nil
 }

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Imposter/gatehouse/internal/captcha"
@@ -111,27 +110,27 @@ func (s *Server) captchaFailure(ctx context.Context, flow string, keys []string)
 // configured and answers, otherwise in this instance's memory). Realms count apart.
 func (s *Server) countFailure(ctx context.Context, name, key string, window time.Duration) {
 	key = s.cfg().RealmID() + "\x00" + key
-	if s.shared != nil && s.shared.up() {
-		err := s.shared.countFailure(context.WithoutCancel(ctx), name, key, window)
+	if s.shared != nil && s.shared.Up() {
+		err := s.shared.CountFailure(context.WithoutCancel(ctx), name, key, window)
 		if err == nil {
 			return
 		}
 		s.sharedFailed(err)
 	}
-	s.failures.add(name+"\x00"+key, window)
+	s.failures.Add(name+"\x00"+key, window)
 }
 
 // failureCount is the named count of key over window (see countFailure).
 func (s *Server) failureCount(ctx context.Context, name, key string, window time.Duration) float64 {
 	key = s.cfg().RealmID() + "\x00" + key
-	if s.shared != nil && s.shared.up() {
-		n, err := s.shared.failureCount(ctx, name, key, window)
+	if s.shared != nil && s.shared.Up() {
+		n, err := s.shared.FailureCount(ctx, name, key, window)
 		if err == nil {
 			return n
 		}
 		s.sharedFailed(err)
 	}
-	return float64(s.failures.count(name+"\x00"+key, window))
+	return float64(s.failures.Count(name+"\x00"+key, window))
 }
 
 // captchaDue reports whether any key has had the flow's failure count within the window.
@@ -140,52 +139,6 @@ func (s *Server) captchaDue(ctx context.Context, flow string, keys []string) boo
 	return slices.ContainsFunc(keys, func(k string) bool {
 		return s.failureCount(ctx, flow, k, cp.FailureWindow.D()) >= float64(cp.Failures)
 	})
-}
-
-// failureCounts counts events per key in a fixed window from the first (this instance's
-// count; Redis's when configured).
-type failureCounts struct {
-	mu        sync.Mutex
-	m         map[string]*failureWindow
-	lastSweep time.Time
-}
-
-type failureWindow struct {
-	start time.Time
-	n     int
-}
-
-func (f *failureCounts) add(key string, window time.Duration) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := time.Now()
-	if f.m == nil {
-		f.m = map[string]*failureWindow{}
-	}
-	if now.Sub(f.lastSweep) > time.Minute {
-		for k, c := range f.m {
-			if now.Sub(c.start) > 24*time.Hour {
-				delete(f.m, k)
-			}
-		}
-		f.lastSweep = now
-	}
-	c := f.m[key]
-	if c == nil || now.Sub(c.start) > window {
-		c = &failureWindow{start: now}
-		f.m[key] = c
-	}
-	c.n++
-}
-
-func (f *failureCounts) count(key string, window time.Duration) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	c := f.m[key]
-	if c == nil || time.Since(c.start) > window {
-		return 0
-	}
-	return c.n
 }
 
 // ---- what the UI is told ---------------------------------------------------------------------

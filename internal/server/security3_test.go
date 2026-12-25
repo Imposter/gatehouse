@@ -203,7 +203,7 @@ func TestIPv4NeighboursNotShared(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, accountsYAML, proxyYAML)
 	e.from("198.51.100.7").signup("user@example.com")
-	e.gh.limits["login"].perMinute = 20
+	e.gh.limits["login"].PerMinute = 20
 	for n := range 4 {
 		for h := range 4 {
 			c := &http.Client{Transport: xff{fmt.Sprintf("100.64.%d.%d", n, h+1), http.DefaultTransport}}
