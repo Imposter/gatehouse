@@ -3,8 +3,6 @@ package ldapdir
 import (
 	"strings"
 	"testing"
-
-	"github.com/Imposter/gatehouse/internal/store"
 )
 
 func TestStableID(t *testing.T) {
@@ -22,5 +20,4 @@ func TestStableID(t *testing.T) {
 	if _, err := cleanUsername(strings.Repeat("a", 300)); err == nil {
 		t.Error("long username accepted")
 	}
-	_ = store.ErrNotFound
 }

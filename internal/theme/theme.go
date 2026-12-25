@@ -24,7 +24,8 @@ const DefaultName = "default"
 //go:embed themes
 var builtinThemes embed.FS
 
-// File is a theme.json. A theme is a folder with theme.json, an optional logo and an optional extra stylesheet:
+// File is a theme.json. A theme is a folder with one, an optional logo and an optional extra
+// stylesheet:
 //
 //	{
 //	  "name": "Cairn",
