@@ -3,7 +3,7 @@
 # Build the UI, then a static Go binary, then a tiny image that holds only the binary and
 # CA certificates. The UI and the binary are built on the build machine's own platform and
 # the binary is cross-compiled for each target, so no target is built under emulation.
-FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS ui
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS ui
 WORKDIR /src/ui
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
