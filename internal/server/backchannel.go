@@ -140,6 +140,8 @@ func (s *Server) RunDeliveries(ctx context.Context) {
 	wg.Go(func() { s.RunConfigSync(ctx) })
 	// (And the directory syncs, which one instance at a time runs.)
 	wg.Go(func() { s.RunDirectorySync(ctx) })
+	// (And the provider tokens of deleted accounts, which are revoked at the provider.)
+	wg.Go(func() { s.runRevocations(ctx) })
 	defer wg.Wait()
 	s.runBackchannel(ctx)
 }

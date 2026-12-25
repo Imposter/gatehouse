@@ -202,7 +202,7 @@ func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, "login_failed")
 		return
 	}
-	s.samlContinueLater(w, r, challengeSAMLACS, "/saml/acs/"+up.ID+"/continue", samlSignedIn{Interaction: ix.IDHash, Profile: profile, Fresh: fresh})
+	s.continueLater(w, r, challengeSAMLACS, "/saml/acs/"+up.ID+"/continue", samlSignedIn{Interaction: ix.IDHash, Profile: profile, Fresh: fresh})
 }
 
 func (s *Server) samlRejected(r *http.Request, up *config.Upstream, reason string, err error) {
@@ -351,7 +351,7 @@ func samlAttrValues(a *saml.Assertion) map[string][]string {
 func (s *Server) handleSAMLACSContinue(w http.ResponseWriter, r *http.Request) {
 	up := s.cfg().Upstream(r.PathValue("upstream"))
 	var in samlSignedIn
-	if up == nil || !up.IsSAML() || !s.takeSAMLState(r, challengeSAMLACS, &in) || in.Profile == nil || in.Profile.Upstream != up.ID {
+	if up == nil || !up.IsSAML() || !s.takeContinued(r, challengeSAMLACS, &in) || in.Profile == nil || in.Profile.Upstream != up.ID {
 		s.errorPage(w, r, "expired")
 		return
 	}

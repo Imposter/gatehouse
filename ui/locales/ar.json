@@ -1875,6 +1875,8 @@
   "admin.ops.event.saml_assertion_issued": "صدر تأكيد SAML",
   "admin.ops.event.saml_request_rejected": "رُفض طلب SAML",
   "admin.ops.event.saml_response_rejected": "رُفضت استجابة SAML",
+  "admin.ops.event.upstream_token_revoked": "أُبطل رمز المزوّد",
+  "admin.ops.event.upstream_token_revoke_failed": "تعذّر إبطال رمز المزوّد",
   "admin.ops.event.scim_auth_failed": "فشلت مصادقة SCIM",
   "admin.ops.event.second_factor_locked": "قُفل العامل الثاني",
   "admin.ops.event.session_revoked": "انتهت الجلسة",

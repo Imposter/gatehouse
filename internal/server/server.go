@@ -90,6 +90,8 @@ type Options struct {
 	// SAMLMetadataTransport fetches SAML metadata documents (metadata_url). nil: the
 	// address-guarded transport.
 	SAMLMetadataTransport http.RoundTripper
+	// AppleURL replaces https://appleid.apple.com (for tests).
+	AppleURL string
 }
 
 type Server struct {
@@ -108,6 +110,7 @@ type Server struct {
 	upHTTP     *http.Client
 	upMu       sync.Mutex
 	upstreams  map[string]*upstreamClient
+	appleURL   string // where Sign in with Apple's endpoints are, and its issuer
 	limits     map[string]*limiter
 	refusals   refusalLimits
 	mux        *http.ServeMux
@@ -187,6 +190,9 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 	s.webhookHTTP = telemetry.Client(newWebhookClient(opts.WebhookTransport), tp, "webhook")
 	if s.log == nil {
 		s.log = slog.Default()
+	}
+	if s.appleURL = opts.AppleURL; s.appleURL == "" {
+		s.appleURL = appleIssuer
 	}
 	if s.upHTTP == nil {
 		s.upHTTP = &http.Client{Timeout: 10 * time.Second}
@@ -399,6 +405,9 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	}
 	handle("GET "+p+"/login/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamLogin)))
 	handle("GET "+p+"/callback/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleUpstreamCallback)))
+	// Apple answers with a cross-site POST, finished by the GET it redirects to (apple.go).
+	handle("POST "+p+"/callback/{upstream}", s.limit("authorize", http.HandlerFunc(s.handleAppleCallback)))
+	handle("GET "+p+"/callback/{upstream}/continue", s.limit("authorize", http.HandlerFunc(s.handleAppleContinue)))
 	// SAML: the identity provider (saml_idp.go) and SAML upstreams (saml_sp.go).
 	handle("GET "+p+"/saml/metadata", http.HandlerFunc(s.handleSAMLMetadata))
 	handle(p+"/saml/sso", s.limit("authorize", http.HandlerFunc(s.handleSAMLSSO)))

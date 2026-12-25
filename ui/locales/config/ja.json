@@ -3703,6 +3703,46 @@
     "text": "テーマフォルダー",
     "source": "Themes folder"
   },
+  "field.upstreams.[].apple.help": {
+    "text": "apple タイプのプロバイダーの設定です。Gatehouse がクライアントシークレットに署名する鍵を指定します。",
+    "source": "The settings of a type apple upstream: the key Gatehouse signs its client secrets with."
+  },
+  "field.upstreams.[].apple.key_id.help": {
+    "text": "秘密鍵の10文字のIDです。デベロッパアカウントで鍵の横に表示されます。",
+    "source": "The 10-character ID of the private key, shown beside the key in your developer account."
+  },
+  "field.upstreams.[].apple.key_id.label": {
+    "text": "キーID",
+    "source": "Key ID"
+  },
+  "field.upstreams.[].apple.label": {
+    "text": "Appleでサインイン",
+    "source": "Sign in with Apple"
+  },
+  "field.upstreams.[].apple.private_key.help": {
+    "text": "Apple から鍵とともに受け取った .p8 ファイルの内容です（`${NAME}` などから指定）。改行の有無は問いません。",
+    "source": "The contents of the .p8 file Apple gave you with the key, for example from `${NAME}`. Line breaks don't matter."
+  },
+  "field.upstreams.[].apple.private_key.label": {
+    "text": "秘密鍵",
+    "source": "Private key"
+  },
+  "field.upstreams.[].apple.private_key_file.help": {
+    "text": ".p8 ファイルそのものです（private_key の代わり）。相対パスは設定ファイルのディレクトリからのパスです。",
+    "source": "The .p8 file itself, in place of private_key. Relative paths are from the config file's directory."
+  },
+  "field.upstreams.[].apple.private_key_file.label": {
+    "text": "秘密鍵ファイル",
+    "source": "Private key file"
+  },
+  "field.upstreams.[].apple.team_id.help": {
+    "text": "Apple デベロッパチームの10文字のIDです。デベロッパアカウントのメンバーシップの詳細にあります。",
+    "source": "The 10-character ID of your Apple developer team, from the membership details of your developer account."
+  },
+  "field.upstreams.[].apple.team_id.label": {
+    "text": "チームID",
+    "source": "Team ID"
+  },
   "field.upstreams.[].authorization_endpoint.help": {
     "text": "プロバイダーの認可 URL。ユーザーはサインインのためにここへ送られます。type が oauth2 の場合のみで、その場合は必要です（またはプリセット）。",
     "source": "The provider's authorization URL, where users are sent to sign in. Only for type oauth2, which needs it (or a preset)."
@@ -3768,16 +3808,16 @@
     "source": "Account ID field"
   },
   "field.upstreams.[].client_id.help": {
-    "text": "プロバイダーに登録したときに Gatehouse に発行されたクライアント ID。type が saml の場合を除き必須です。",
-    "source": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml."
+    "text": "プロバイダーに登録したときに Gatehouse に発行されたクライアント ID。type が saml の場合を除き必須です。type が apple の場合は Services ID です。",
+    "source": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml. For type apple, the Services ID."
   },
   "field.upstreams.[].client_id.label": {
     "text": "クライアント ID",
     "source": "Client ID"
   },
   "field.upstreams.[].client_secret.help": {
-    "text": "プロバイダーから発行されたクライアントシークレット。type が saml の場合や、token_endpoint_auth_method が none の場合は使えません。",
-    "source": "The client secret from the provider. Not for type saml, nor with token_endpoint_auth_method none."
+    "text": "プロバイダーから発行されたクライアントシークレット。type が saml または apple の場合や、token_endpoint_auth_method が none の場合は使えません。",
+    "source": "The client secret from the provider. Not for types saml and apple, nor with token_endpoint_auth_method none."
   },
   "field.upstreams.[].client_secret.label": {
     "text": "クライアントシークレット",
@@ -3976,8 +4016,8 @@
     "source": "Trust emails"
   },
   "field.upstreams.[].scopes.help": {
-    "text": "プロバイダーに要求するスコープ。空欄の場合、type が oidc では openid、email、profile、それ以外ではプリセットのスコープです。",
-    "source": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, or the preset's scopes."
+    "text": "プロバイダーに要求するスコープ。空欄の場合、type が oidc では openid、email、profile、apple では name と email、それ以外ではプリセットのスコープです。",
+    "source": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, name and email for type apple, or the preset's scopes."
   },
   "field.upstreams.[].scopes.label": {
     "text": "スコープ",
@@ -4008,8 +4048,8 @@
     "source": "Trust email"
   },
   "field.upstreams.[].type.help": {
-    "text": "Gatehouse とプロバイダーの通信方式: oidc（OpenID Connect の発行者）、oauth2（ユーザー情報 API を持つ通常の OAuth 2.0 プロバイダー）、saml（SAML 2.0 ID プロバイダー）。プリセットで設定されます。",
-    "source": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity provider). A preset sets it."
+    "text": "Gatehouse とプロバイダーの通信方式: oidc（OpenID Connect の発行者）、oauth2（ユーザー情報 API を持つ通常の OAuth 2.0 プロバイダー）、saml（SAML 2.0 ID プロバイダー）、apple（Appleでサインイン）。プリセットで設定されます。",
+    "source": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API), saml (a SAML 2.0 identity provider) or apple (Sign in with Apple). A preset sets it."
   },
   "field.upstreams.[].type.label": {
     "text": "プロバイダーの種類",
@@ -4502,6 +4542,14 @@
   "option.upstreams.[].preset.x.label": {
     "text": "X",
     "source": "X"
+  },
+  "option.upstreams.[].type.apple.help": {
+    "text": "Apple アカウント。Apple デベロッパアカウントの鍵を apple に設定します。",
+    "source": "Apple accounts, with the key from your Apple developer account under apple."
+  },
+  "option.upstreams.[].type.apple.label": {
+    "text": "Appleでサインイン",
+    "source": "Sign in with Apple"
   },
   "option.upstreams.[].type.oauth2.help": {
     "text": "ユーザー情報 API を持つ通常の OAuth 2.0 プロバイダー。エンドポイントは自分で指定します。",

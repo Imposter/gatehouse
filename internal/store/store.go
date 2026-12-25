@@ -794,6 +794,8 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		{&usedJTI{}, "expires_at < ?", []any{t - 60}},
 		// Mail no worker sent in time (the mail server was down, or smtp was removed).
 		{&mailOutbox{}, "expires_at < ? AND claimed_until <= ?", []any{t, t}},
+		// Provider tokens no worker revoked in time (it gives them up itself when it runs).
+		{&UpstreamRevocation{}, "expires_at < ? AND claimed_until <= ?", []any{t - 86400, t}},
 		{&DeviceCode{}, "expires_at < ?", []any{t - 86400}}, // kept a day, like codes, to spot a replay
 		{&CIBARequest{}, "expires_at < ?", []any{t - 86400}},
 		{&OrgInvite{}, "expires_at < ?", []any{t}},

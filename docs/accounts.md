@@ -132,7 +132,8 @@ things on one page (`/ui/actions`). Each is done with the account page's own con
 
 A provider sign-in is identified by the upstream ID and the provider's account ID (`sub`
 for OpenID Connect, the mapped `claims.sub` for a plain OAuth 2.0 provider such as GitHub's
-numeric user ID), never by email. A new provider identity makes a new account: an email
+numeric user ID), never by email. Deleting an account that signs in with Apple also revokes its
+tokens [at Apple](configuration.md#sign-in-with-apple). A new provider identity makes a new account: an email
 address shared with an existing account doesn't link them; people add a provider to their
 account from the account page. Only a verified provider email is stored (see
 [Upstreams](configuration.md#upstreams)).

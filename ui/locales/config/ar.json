@@ -3703,6 +3703,46 @@
     "text": "مجلد السمات",
     "source": "Themes folder"
   },
+  "field.upstreams.[].apple.help": {
+    "text": "إعدادات مزوّد من نوع apple: المفتاح الذي يوقّع به Gatehouse أسرار العميل.",
+    "source": "The settings of a type apple upstream: the key Gatehouse signs its client secrets with."
+  },
+  "field.upstreams.[].apple.key_id.help": {
+    "text": "معرّف المفتاح الخاص المكوّن من 10 أحرف، ويظهر بجانب المفتاح في حساب المطوّر.",
+    "source": "The 10-character ID of the private key, shown beside the key in your developer account."
+  },
+  "field.upstreams.[].apple.key_id.label": {
+    "text": "معرّف المفتاح",
+    "source": "Key ID"
+  },
+  "field.upstreams.[].apple.label": {
+    "text": "تسجيل الدخول باستخدام Apple",
+    "source": "Sign in with Apple"
+  },
+  "field.upstreams.[].apple.private_key.help": {
+    "text": "محتوى ملف ‎.p8 الذي أعطتك إياه Apple مع المفتاح، من `${NAME}` مثلًا. لا تهم فواصل الأسطر.",
+    "source": "The contents of the .p8 file Apple gave you with the key, for example from `${NAME}`. Line breaks don't matter."
+  },
+  "field.upstreams.[].apple.private_key.label": {
+    "text": "المفتاح الخاص",
+    "source": "Private key"
+  },
+  "field.upstreams.[].apple.private_key_file.help": {
+    "text": "ملف ‎.p8 نفسه بدلًا من private_key. المسارات النسبية تبدأ من مجلد ملف الإعدادات.",
+    "source": "The .p8 file itself, in place of private_key. Relative paths are from the config file's directory."
+  },
+  "field.upstreams.[].apple.private_key_file.label": {
+    "text": "ملف المفتاح الخاص",
+    "source": "Private key file"
+  },
+  "field.upstreams.[].apple.team_id.help": {
+    "text": "معرّف فريق مطوّري Apple المكوّن من 10 أحرف، من تفاصيل العضوية في حساب المطوّر.",
+    "source": "The 10-character ID of your Apple developer team, from the membership details of your developer account."
+  },
+  "field.upstreams.[].apple.team_id.label": {
+    "text": "معرّف الفريق",
+    "source": "Team ID"
+  },
   "field.upstreams.[].authorization_endpoint.help": {
     "text": "عنوان التفويض لدى المزوّد، الذي يُرسل إليه المستخدمون لتسجيل الدخول. للنوع oauth2 فقط، الذي يحتاج إليه (أو إلى إعداد مسبق).",
     "source": "The provider's authorization URL, where users are sent to sign in. Only for type oauth2, which needs it (or a preset)."
@@ -3768,16 +3808,16 @@
     "source": "Account ID field"
   },
   "field.upstreams.[].client_id.help": {
-    "text": "معرّف العميل الذي حصل عليه Gatehouse عند تسجيله لدى المزوّد. مطلوب، إلا للنوع saml.",
-    "source": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml."
+    "text": "معرّف العميل الذي حصل عليه Gatehouse عند تسجيله لدى المزوّد. مطلوب، إلا للنوع saml. للنوع apple، هو Services ID.",
+    "source": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml. For type apple, the Services ID."
   },
   "field.upstreams.[].client_id.label": {
     "text": "معرّف العميل",
     "source": "Client ID"
   },
   "field.upstreams.[].client_secret.help": {
-    "text": "سر العميل من المزوّد. ليس للنوع saml، ولا مع token_endpoint_auth_method بقيمة none.",
-    "source": "The client secret from the provider. Not for type saml, nor with token_endpoint_auth_method none."
+    "text": "سر العميل من المزوّد. ليس للنوعين saml وapple، ولا مع token_endpoint_auth_method بقيمة none.",
+    "source": "The client secret from the provider. Not for types saml and apple, nor with token_endpoint_auth_method none."
   },
   "field.upstreams.[].client_secret.label": {
     "text": "سر العميل",
@@ -3976,8 +4016,8 @@
     "source": "Trust emails"
   },
   "field.upstreams.[].scopes.help": {
-    "text": "النطاقات المطلوبة من المزوّد. الفراغ يعني openid وemail وprofile للنوع oidc، أو نطاقات الإعداد المسبق.",
-    "source": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, or the preset's scopes."
+    "text": "النطاقات المطلوبة من المزوّد. الفراغ يعني openid وemail وprofile للنوع oidc، وname وemail للنوع apple، أو نطاقات الإعداد المسبق.",
+    "source": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, name and email for type apple, or the preset's scopes."
   },
   "field.upstreams.[].scopes.label": {
     "text": "النطاقات",
@@ -4008,8 +4048,8 @@
     "source": "Trust email"
   },
   "field.upstreams.[].type.help": {
-    "text": "كيف يتواصل Gatehouse مع المزوّد: oidc (مُصدِر OpenID Connect) أو oauth2 (مزوّد OAuth 2.0 عادي مع واجهة API لمعلومات المستخدم) أو saml (مزوّد هوية SAML 2.0). يضبطه الإعداد المسبق.",
-    "source": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity provider). A preset sets it."
+    "text": "كيف يتواصل Gatehouse مع المزوّد: oidc (مُصدِر OpenID Connect) أو oauth2 (مزوّد OAuth 2.0 عادي مع واجهة API لمعلومات المستخدم) أو saml (مزوّد هوية SAML 2.0) أو apple (تسجيل الدخول باستخدام Apple). يضبطه الإعداد المسبق.",
+    "source": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API), saml (a SAML 2.0 identity provider) or apple (Sign in with Apple). A preset sets it."
   },
   "field.upstreams.[].type.label": {
     "text": "نوع المزوّد",
@@ -4502,6 +4542,14 @@
   "option.upstreams.[].preset.x.label": {
     "text": "X",
     "source": "X"
+  },
+  "option.upstreams.[].type.apple.help": {
+    "text": "حسابات Apple، بالمفتاح من حساب مطوّر Apple لديك ضمن apple.",
+    "source": "Apple accounts, with the key from your Apple developer account under apple."
+  },
+  "option.upstreams.[].type.apple.label": {
+    "text": "تسجيل الدخول باستخدام Apple",
+    "source": "Sign in with Apple"
   },
   "option.upstreams.[].type.oauth2.help": {
     "text": "مزوّد OAuth 2.0 عادي مع واجهة API لمعلومات المستخدم: تحدد أنت نقاط النهاية.",

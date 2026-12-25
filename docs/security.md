@@ -275,6 +275,33 @@ Emailed codes and links (`local.email_code`, `local.magic_link`) are off by defa
   both factors. It is only offered as an alternative when another factor is enrolled, or
   when a policy needs a second step.
 
+## Sign in with Apple
+
+Apple returns the name and email only with `response_mode=form_post`: a page at Apple posts the
+answer to `<issuer>/callback/<id>`. Gatehouse's cookies are `SameSite=Lax`, so that cross-site
+POST doesn't carry the browser cookie that ties a sign-in to the browser that started it. The
+options were:
+
+| Option | Why (not) |
+|---|---|
+| `SameSite=None` on the browser cookie | Every cross-site request to Gatehouse would carry it, for all sign-ins, to serve one provider. |
+| A second, short-lived `SameSite=None` cookie for Apple | Contained, but one more credential open to cross-site requests, of a kind browsers keep restricting. |
+| A page that posts the answer again from Gatehouse's origin | Needs a script, and puts the code into a document. |
+| **Keep the answer, act on it after a same-site GET** | Chosen. No cookie changes, and it is how SAML responses are received already. |
+
+So the POST does nothing but look up the sign-in its `state` names, keep the answer (the code
+encrypted) and redirect to `<issuer>/callback/<id>/continue` with a random token that works once,
+for five minutes. That GET is a top-level navigation, which carries `Lax` cookies. Only there,
+if the browser is the one that started the sign-in, is the code redeemed:
+
+- **Login CSRF**: someone else's answer, posted from a victim's browser or handed over as a
+  `continue` link, fails the browser check, and the victim is signed in to nothing.
+- **State** is random, stored hashed and names one sign-in; an answer without it is dropped.
+- **Code injection**: the ID token's `nonce` must be this sign-in's, and redeeming a code takes a
+  client secret signed with your key. Apple documents no PKCE, so none is sent.
+- The posted `user` field isn't signed. Only the name is read from it, as a display name; the
+  address comes from the ID token, whose signature, issuer, audience and expiry are checked.
+
 ## Step-up
 
 [ACR levels](configuration.md#acr-levels-and-step-up) let apps and APIs require a second

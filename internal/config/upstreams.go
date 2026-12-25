@@ -20,8 +20,8 @@ type Upstream struct {
 	// Empty means the preset's name, or else the ID.
 	Name string `yaml:"name" example:"Google"`
 	// Provider type: How Gatehouse talks to the provider: oidc (an OpenID Connect issuer),
-	// oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity
-	// provider). A preset sets it.
+	// oauth2 (a plain OAuth 2.0 provider with a user info API), saml (a SAML 2.0 identity
+	// provider) or apple (Sign in with Apple). A preset sets it.
 	Type string `yaml:"type" default:"oidc"`
 	// Preset: A well-known provider whose settings to fill in: github, gitlab, discord,
 	// facebook or x. Anything you set yourself overrides the preset's value.
@@ -30,16 +30,16 @@ type Upstream struct {
 	// Only for type oidc, which needs it.
 	Issuer string `yaml:"issuer" example:"https://accounts.google.com"`
 	// Client ID: The client ID Gatehouse was given when it was registered at the provider.
-	// Required, except for type saml.
+	// Required, except for type saml. For type apple, the Services ID.
 	ClientID string `yaml:"client_id"`
-	// Client secret: The client secret from the provider. Not for type saml, nor with
-	// token_endpoint_auth_method none.
+	// Client secret: The client secret from the provider. Not for types saml and apple, nor
+	// with token_endpoint_auth_method none.
 	ClientSecret string `yaml:"client_secret" file:"client_secret_file"`
 	// Client secret file: A file holding the client secret, in place of client_secret.
 	// Relative paths are from the config file's directory.
 	ClientSecretFile string `yaml:"client_secret_file" example:"/run/secrets/google-client-secret"`
 	// Scopes: The scopes to ask the provider for. Empty means openid, email and profile for
-	// type oidc, or the preset's scopes.
+	// type oidc, name and email for type apple, or the preset's scopes.
 	Scopes []string `yaml:"scopes"`
 
 	// The rest is for type oauth2, which has no discovery and no ID token: Gatehouse
@@ -77,6 +77,9 @@ type Upstream struct {
 	// SAML settings: The settings of a type saml upstream, an external SAML 2.0 identity
 	// provider.
 	SAML *UpstreamSAML `yaml:"saml" docs:"configuration.md#saml-identity-providers"`
+	// Sign in with Apple: The settings of a type apple upstream: the key Gatehouse signs its
+	// client secrets with.
+	Apple *UpstreamApple `yaml:"apple" docs:"configuration.md#sign-in-with-apple"`
 }
 
 // UpstreamClaims maps user info fields to the profile, for type oauth2. Each is a field name,
@@ -193,7 +196,13 @@ func finishUpstream(up *Upstream, baseDir string) error {
 		}
 		up.ClientSecret = s
 	}
+	if up.Type == UpstreamAppleType {
+		def(&up.Name, "Apple")
+	}
 	def(&up.Name, up.ID)
+	if up.Apple != nil && up.Type != UpstreamAppleType {
+		return fmt.Errorf("upstream %s: apple: is for type: apple", up.ID)
+	}
 	var err error
 	switch up.Type {
 	case UpstreamOIDC:
@@ -202,8 +211,10 @@ func finishUpstream(up *Upstream, baseDir string) error {
 		err = up.finishOAuth2()
 	case UpstreamSAMLType:
 		err = up.finishSAML(baseDir)
+	case UpstreamAppleType:
+		err = up.finishApple(baseDir)
 	default:
-		err = fmt.Errorf("type %q: use oidc, oauth2 or saml", up.Type)
+		err = fmt.Errorf("type %q: use oidc, oauth2, saml or apple", up.Type)
 	}
 	if err != nil {
 		return fmt.Errorf("upstream %s: %w", up.ID, err)

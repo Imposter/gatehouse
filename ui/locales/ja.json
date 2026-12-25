@@ -1690,6 +1690,8 @@
   "admin.ops.event.saml_assertion_issued": "SAML アサーション発行",
   "admin.ops.event.saml_request_rejected": "SAML 要求を拒否",
   "admin.ops.event.saml_response_rejected": "SAML 応答を拒否",
+  "admin.ops.event.upstream_token_revoked": "プロバイダーのトークンを失効",
+  "admin.ops.event.upstream_token_revoke_failed": "プロバイダーのトークンを失効できず",
   "admin.ops.event.scim_auth_failed": "SCIM 認証失敗",
   "admin.ops.event.second_factor_locked": "2 段階目をロック",
   "admin.ops.event.session_revoked": "セッション終了",

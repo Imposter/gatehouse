@@ -235,6 +235,8 @@ type env struct {
 	sms *fakeSMS
 	// sendgrid is the fake SendGrid API; it hands mail to mail.
 	sendgrid *fakeSendGrid
+	// apple is the fake Sign in with Apple, when the YAML has {apple_key} (see appleYAML).
+	apple *fakeApple
 	// metrics are the server's (every test env records them, as a server with metrics on),
 	// read by prom (the Prometheus exposition).
 	metrics *metrics.Metrics
@@ -257,6 +259,10 @@ func newEnv(t *testing.T, extraYAML ...string) *env {
 	e := &env{t: t, idp: newFakeIdP(t), cimd: defaultCIMD(), jwks: &cimdDocs{hits: map[string]int{}, docs: map[string]string{}}, webCSec: "web-secret-value", hooks: newHookServer(t), pwned: newFakePwned(t), captcha: newFakeCaptcha(t), sms: newFakeSMS(t)}
 	for i, x := range extraYAML {
 		extraYAML[i] = strings.ReplaceAll(strings.ReplaceAll(x, "{hooks}", e.hooks.srv.URL), "{sms}", e.sms.srv.URL)
+		if strings.Contains(x, "{apple_key}") {
+			e.apple = newFakeApple(t)
+			extraYAML[i] = strings.ReplaceAll(extraYAML[i], "{apple_key}", e.apple.p8())
+		}
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -366,6 +372,7 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	e.mail = &fakeMailer{}
 	e.sendgrid = newFakeSendGrid(t, e.mail)
 	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", SMSBaseURL: e.sms.srv.URL, SendGridBaseURL: e.sendgrid.srv.URL, TwilioEmailBaseURL: newFakeTwilioEmail(t, e.mail).URL, UI: ui, Logger: slog.New(slog.DiscardHandler)}
+	opts.AppleURL = e.apple.url()
 	reader, prom, err := telemetry.PrometheusReader()
 	if err != nil {
 		t.Fatal(err)

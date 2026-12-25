@@ -1727,6 +1727,8 @@
   "admin.ops.event.saml_assertion_issued": "Assertion SAML émise",
   "admin.ops.event.saml_request_rejected": "Requête SAML rejetée",
   "admin.ops.event.saml_response_rejected": "Réponse SAML rejetée",
+  "admin.ops.event.upstream_token_revoked": "Jeton du fournisseur révoqué",
+  "admin.ops.event.upstream_token_revoke_failed": "Jeton du fournisseur non révoqué",
   "admin.ops.event.scim_auth_failed": "Échec d’authentification SCIM",
   "admin.ops.event.second_factor_locked": "Second facteur verrouillé",
   "admin.ops.event.session_revoked": "Session terminée",

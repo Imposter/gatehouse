@@ -92,6 +92,7 @@ var options = map[string][]Option{
 		{UpstreamOIDC, "OpenID Connect", "Any OpenID Connect provider: the issuer's discovery document gives the endpoints."},
 		{UpstreamOAuth2, "OAuth 2.0", "A plain OAuth 2.0 provider with a user info API: you give the endpoints."},
 		{UpstreamSAMLType, "SAML 2.0", "A SAML 2.0 identity provider, set up under saml."},
+		{UpstreamAppleType, "Sign in with Apple", "Apple accounts, with the key from your Apple developer account under apple."},
 	},
 	"upstreams.[].preset": {
 		{"github", "GitHub", "A GitHub OAuth app."},

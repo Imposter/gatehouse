@@ -313,12 +313,12 @@ func (s *Server) handleSAMLSSO(w http.ResponseWriter, r *http.Request) {
 		s.startSAML(w, r, &pending)
 		return
 	}
-	s.samlContinueLater(w, r, challengeSAMLSSO, "/saml/sso/continue", pending)
+	s.continueLater(w, r, challengeSAMLSSO, "/saml/sso/continue", pending)
 }
 
-// samlContinueLater keeps v under a random token and sends the browser on to a same-site
+// continueLater keeps v under a random token and sends the browser on to a same-site
 // GET (path?s=token), which has its cookies.
-func (s *Server) samlContinueLater(w http.ResponseWriter, r *http.Request, kind, path string, v any) {
+func (s *Server) continueLater(w http.ResponseWriter, r *http.Request, kind, path string, v any) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		s.errorPage(w, r, "server_error")
@@ -333,8 +333,8 @@ func (s *Server) samlContinueLater(w http.ResponseWriter, r *http.Request, kind,
 	http.Redirect(w, r, s.cfg().URL(path+"?"+url.Values{"s": {token}}.Encode()), http.StatusSeeOther)
 }
 
-// takeSAMLState takes what samlContinueLater kept (once).
-func (s *Server) takeSAMLState(r *http.Request, kind string, v any) bool {
+// takeContinued takes what continueLater kept (once).
+func (s *Server) takeContinued(r *http.Request, kind string, v any) bool {
 	token := r.URL.Query().Get("s")
 	if token == "" || len(token) > 128 {
 		return false
@@ -345,7 +345,7 @@ func (s *Server) takeSAMLState(r *http.Request, kind string, v any) bool {
 
 func (s *Server) handleSAMLSSOContinue(w http.ResponseWriter, r *http.Request) {
 	var pending samlPending
-	if !s.cfg().SAMLIdPEnabled() || !s.takeSAMLState(r, challengeSAMLSSO, &pending) || pending.Params.SAML == nil {
+	if !s.cfg().SAMLIdPEnabled() || !s.takeContinued(r, challengeSAMLSSO, &pending) || pending.Params.SAML == nil {
 		s.errorPage(w, r, "expired")
 		return
 	}

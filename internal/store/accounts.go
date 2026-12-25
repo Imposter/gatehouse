@@ -24,6 +24,12 @@ type Profile struct {
 	// Claims are the provider's claims the configuration keeps (see KeepClaims), a JSON
 	// object or "": they replace the identity's at each sign-in.
 	Claims string
+	// Token is the provider's refresh token, sealed, where it must be revoked when the
+	// account is deleted (Identity.Token). Empty keeps the one there is.
+	Token []byte `json:"-"`
+	// NameOnce: the provider gives the name at the first sign-in only, so none means
+	// unchanged.
+	NameOnce bool
 }
 
 // LoginIdentity records a sign-in through an upstream provider and returns the user it
@@ -94,7 +100,7 @@ func (s *Store) loginIdentity(tx *gorm.DB, p *Profile, serializable bool, userID
 		if err := tx.Create(u).Error; err != nil {
 			return err
 		}
-		return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: *userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, Claims: p.Claims, CreatedAt: t, LastLoginAt: t}).Error
+		return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: *userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, Claims: p.Claims, Token: p.Token, CreatedAt: t, LastLoginAt: t}).Error
 	case err != nil:
 		return err
 	}
@@ -131,17 +137,24 @@ func (s *Store) loginIdentity(tx *gorm.DB, p *Profile, serializable bool, userID
 	if id.Claims != p.Claims {
 		idUpdate["claims"] = p.Claims
 	}
+	if len(p.Token) > 0 {
+		idUpdate["token"] = p.Token
+	}
 	if err := tx.Model(&Identity{}).Where("id = ?", id.ID).Updates(idUpdate).Error; err != nil {
 		return err
 	}
 	if err := tx.Model(&User{}).Where("id = ?", *userID).Update("last_login_at", t).Error; err != nil {
 		return err
 	}
-	if !follows || u.Email == email && u.EmailVerified == verified && u.Name == p.Name && u.Picture == p.Picture {
+	name := p.Name
+	if name == "" && p.NameOnce {
+		name = u.Name
+	}
+	if !follows || u.Email == email && u.EmailVerified == verified && u.Name == name && u.Picture == p.Picture {
 		return nil // the profile doesn't follow this provider, or nothing changed
 	}
 	return tx.Model(&User{}).Where("id = ? AND profile_locked = ?", *userID, false).
-		Updates(map[string]any{"email": email, "email_verified": verified, "name": p.Name, "picture": p.Picture}).Error
+		Updates(map[string]any{"email": email, "email_verified": verified, "name": name, "picture": p.Picture}).Error
 }
 
 // LinkIdentity adds an upstream sign-in to an existing user. ErrConflict if that provider
@@ -152,7 +165,10 @@ func (s *Store) LinkIdentity(ctx context.Context, userID string, p *Profile) err
 		err := tx.Take(&id, "realm = ? AND upstream = ? AND upstream_sub = ?", s.realm, p.Upstream, p.Subject).Error
 		if err == nil {
 			if id.UserID == userID {
-				return nil
+				if len(p.Token) == 0 {
+					return nil
+				}
+				return tx.Model(&Identity{}).Where("id = ?", id.ID).Update("token", p.Token).Error
 			}
 			return ErrConflict
 		}
@@ -166,7 +182,7 @@ func (s *Store) LinkIdentity(ctx context.Context, userID string, p *Profile) err
 			return err
 		}
 		t := now()
-		return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, Claims: p.Claims, CreatedAt: t, LastLoginAt: t}).Error
+		return tx.Omit(clause.Associations).Create(&Identity{ID: NewID(), Realm: s.realm, UserID: userID, Upstream: p.Upstream, UpstreamSub: p.Subject, Email: p.Email, Claims: p.Claims, Token: p.Token, CreatedAt: t, LastLoginAt: t}).Error
 	})
 }
 
@@ -195,6 +211,9 @@ func (s *Store) UnlinkIdentity(ctx context.Context, userID, idID string) (bool, 
 			return err
 		}
 		found = true
+		if err := queueRevocations(tx, "id = ?", idID); err != nil {
+			return err
+		}
 		if err := tx.Where("id = ?", idID).Delete(&Identity{}).Error; err != nil {
 			return err
 		}
@@ -401,6 +420,9 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 
 // deleteUserRows deletes every row that belongs to userID, except the users row itself.
 func deleteUserRows(tx *gorm.DB, userID string) error {
+	if err := queueRevocations(tx, "user_id = ?", userID); err != nil {
+		return err
+	}
 	if err := tx.Where("grant_id IN (?)", tx.Model(&Grant{}).Select("id").Where("user_id = ?", userID)).Delete(&refreshToken{}).Error; err != nil {
 		return err
 	}

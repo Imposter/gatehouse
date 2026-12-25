@@ -54,6 +54,11 @@ upstreams:
   #   preset: github
   #   client_id: ${GITHUB_CLIENT_ID}
   #   client_secret: ${GITHUB_CLIENT_SECRET}
+  # Sign in with Apple: Gatehouse signs the client secret with your key (docs/configuration.md).
+  # - id: apple
+  #   type: apple
+  #   client_id: com.example.web          # the Services ID
+  #   apple: {team_id: DEF123GHIJ, key_id: ABC123DEFG, private_key_file: secrets/apple-signin.p8}
   # - id: example
   #   type: oauth2
   #   client_id: ${EXAMPLE_CLIENT_ID}

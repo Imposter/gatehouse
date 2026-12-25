@@ -6994,6 +6994,43 @@
             "items": {
               "type": "object",
               "properties": {
+                "apple": {
+                  "title": "Sign in with Apple",
+                  "description": "The settings of a type apple upstream: the key Gatehouse signs its client secrets with. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#sign-in-with-apple.",
+                  "type": "object",
+                  "properties": {
+                    "key_id": {
+                      "title": "Key ID",
+                      "description": "The 10-character ID of the private key, shown beside the key in your developer account.",
+                      "type": "string",
+                      "examples": [
+                        "ABC123DEFG"
+                      ]
+                    },
+                    "private_key": {
+                      "title": "Private key",
+                      "description": "The contents of the .p8 file Apple gave you with the key, for example from `${NAME}`. Line breaks don't matter.",
+                      "type": "string"
+                    },
+                    "private_key_file": {
+                      "title": "Private key file",
+                      "description": "The .p8 file itself, in place of private_key. Relative paths are from the config file's directory.",
+                      "type": "string",
+                      "examples": [
+                        "/run/secrets/apple-signin.p8"
+                      ]
+                    },
+                    "team_id": {
+                      "title": "Team ID",
+                      "description": "The 10-character ID of your Apple developer team, from the membership details of your developer account.",
+                      "type": "string",
+                      "examples": [
+                        "DEF123GHIJ"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
                 "authorization_endpoint": {
                   "title": "Authorization endpoint",
                   "description": "The provider's authorization URL, where users are sent to sign in. Only for type oauth2, which needs it (or a preset).",
@@ -7060,12 +7097,12 @@
                 },
                 "client_id": {
                   "title": "Client ID",
-                  "description": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml.",
+                  "description": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml. For type apple, the Services ID.",
                   "type": "string"
                 },
                 "client_secret": {
                   "title": "Client secret",
-                  "description": "The client secret from the provider. Not for type saml, nor with token_endpoint_auth_method none.",
+                  "description": "The client secret from the provider. Not for types saml and apple, nor with token_endpoint_auth_method none.",
                   "type": "string"
                 },
                 "client_secret_file": {
@@ -7295,7 +7332,7 @@
                 },
                 "scopes": {
                   "title": "Scopes",
-                  "description": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, or the preset's scopes.",
+                  "description": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, name and email for type apple, or the preset's scopes.",
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -7330,7 +7367,7 @@
                 },
                 "type": {
                   "title": "Provider type",
-                  "description": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity provider). A preset sets it.",
+                  "description": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API), saml (a SAML 2.0 identity provider) or apple (Sign in with Apple). A preset sets it.",
                   "default": "oidc",
                   "anyOf": [
                     {
@@ -7338,7 +7375,8 @@
                       "enum": [
                         "oidc",
                         "oauth2",
-                        "saml"
+                        "saml",
+                        "apple"
                       ]
                     },
                     {
@@ -9283,6 +9321,43 @@
       "items": {
         "type": "object",
         "properties": {
+          "apple": {
+            "title": "Sign in with Apple",
+            "description": "The settings of a type apple upstream: the key Gatehouse signs its client secrets with. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#sign-in-with-apple.",
+            "type": "object",
+            "properties": {
+              "key_id": {
+                "title": "Key ID",
+                "description": "The 10-character ID of the private key, shown beside the key in your developer account.",
+                "type": "string",
+                "examples": [
+                  "ABC123DEFG"
+                ]
+              },
+              "private_key": {
+                "title": "Private key",
+                "description": "The contents of the .p8 file Apple gave you with the key, for example from `${NAME}`. Line breaks don't matter.",
+                "type": "string"
+              },
+              "private_key_file": {
+                "title": "Private key file",
+                "description": "The .p8 file itself, in place of private_key. Relative paths are from the config file's directory.",
+                "type": "string",
+                "examples": [
+                  "/run/secrets/apple-signin.p8"
+                ]
+              },
+              "team_id": {
+                "title": "Team ID",
+                "description": "The 10-character ID of your Apple developer team, from the membership details of your developer account.",
+                "type": "string",
+                "examples": [
+                  "DEF123GHIJ"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
           "authorization_endpoint": {
             "title": "Authorization endpoint",
             "description": "The provider's authorization URL, where users are sent to sign in. Only for type oauth2, which needs it (or a preset).",
@@ -9349,12 +9424,12 @@
           },
           "client_id": {
             "title": "Client ID",
-            "description": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml.",
+            "description": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml. For type apple, the Services ID.",
             "type": "string"
           },
           "client_secret": {
             "title": "Client secret",
-            "description": "The client secret from the provider. Not for type saml, nor with token_endpoint_auth_method none.",
+            "description": "The client secret from the provider. Not for types saml and apple, nor with token_endpoint_auth_method none.",
             "type": "string"
           },
           "client_secret_file": {
@@ -9584,7 +9659,7 @@
           },
           "scopes": {
             "title": "Scopes",
-            "description": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, or the preset's scopes.",
+            "description": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, name and email for type apple, or the preset's scopes.",
             "type": "array",
             "items": {
               "type": "string"
@@ -9619,7 +9694,7 @@
           },
           "type": {
             "title": "Provider type",
-            "description": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity provider). A preset sets it.",
+            "description": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API), saml (a SAML 2.0 identity provider) or apple (Sign in with Apple). A preset sets it.",
             "default": "oidc",
             "anyOf": [
               {
@@ -9627,7 +9702,8 @@
                 "enum": [
                   "oidc",
                   "oauth2",
-                  "saml"
+                  "saml",
+                  "apple"
                 ]
               },
               {

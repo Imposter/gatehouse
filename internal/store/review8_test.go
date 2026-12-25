@@ -66,7 +66,7 @@ func r8Dump(t *testing.T, db *gorm.DB) map[string][]string {
 // tablesAddedAfter009 are the tables migrations after 009 create.
 var tablesAddedAfter009 = []string{"jtis", "mail_outbox", "device_codes", "rp_sessions", "backchannel_outbox", "ciba_requests",
 	"user_groups", "group_members", "user_roles", "user_attributes", "organizations", "org_members", "org_invites", "login_codes", "webhook_deliveries", "config_entities", "config_versions",
-	"directory_jobs", "directory_disabled", "scim_users", "scim_groups", "instances"}
+	"directory_jobs", "directory_disabled", "scim_users", "scim_groups", "instances", "upstream_revocations"}
 
 // r8OldStore opens a database with the 04582cb schema (no references to users) without
 
@@ -105,6 +105,14 @@ func r8OldStore(t *testing.T) (database string, users []*User) {
 		if err := old.db.Exec(q).Error; err != nil {
 			t.Fatal(err)
 		}
+	}
+	// And migration 033's column.
+	blob := "BLOB"
+	if old.kind == Postgres {
+		blob = "BYTEA"
+	}
+	if err := old.db.Exec(`ALTER TABLE identities ADD COLUMN token ` + blob).Error; err != nil {
+		t.Fatal(err)
 	}
 	// And migrations 023 and 024's user columns.
 	for _, col := range []string{`phone TEXT NOT NULL DEFAULT ''`, `phone_verified BOOLEAN NOT NULL DEFAULT false`,

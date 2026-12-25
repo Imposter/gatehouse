@@ -35,6 +35,11 @@ func (s *Server) upstream(ctx context.Context, id string) (*upstreamClient, erro
 	if uc == nil || uc.IsSAML() {
 		return nil, errors.New("unknown OAuth upstream")
 	}
+	if uc.IsApple() {
+		u := s.appleUpstream(uc)
+		s.upstreams[id] = u
+		return u, nil
+	}
 	if uc.IsOAuth2() {
 		u := s.oauth2Upstream(uc)
 		s.upstreams[id] = u
@@ -86,6 +91,11 @@ func (s *Server) handleUpstreamLogin(w http.ResponseWriter, r *http.Request) {
 	state, nonce, verifier := store.NewSecret(), store.NewSecret(), oauth2.GenerateVerifier()
 	if err := s.store.SetInteractionUpstream(r.Context(), ix.IDHash, up.cfg.ID, state, nonce, verifier); err != nil {
 		s.refuseSignIn(w, r, "server_error", ix.Params.ClientID, "recording the upstream sign-in failed")
+		return
+	}
+	if up.cfg.IsApple() {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, appleLoginURL(up, state, nonce), http.StatusSeeOther)
 		return
 	}
 	var opts []oauth2.AuthCodeOption
@@ -150,18 +160,35 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 		s.refuseSignIn(w, r, "expired", "", "the upstream's answer matches no sign-in in progress (expired, finished, or an unknown state)")
 		return
 	}
+	if uc := s.cfg().Upstream(ix.UpstreamID); uc != nil && uc.IsApple() {
+		s.refuseSignIn(w, r, "login_failed", ix.Params.ClientID, "upstream "+uc.ID+" answers with a POST, not a GET")
+		return
+	}
+	s.upstreamAnswered(w, r, ix, upstreamAnswer{code: q.Get("code"), err: q.Get("error")})
+}
+
+// upstreamAnswer is what an OAuth upstream sent the browser back with.
+type upstreamAnswer struct {
+	code, err string
+	// name is the display name, where it comes beside the answer (Apple).
+	name string
+}
+
+// upstreamAnswered finishes a sign-in with an upstream's answer, in the browser that started
+// it.
+func (s *Server) upstreamAnswered(w http.ResponseWriter, r *http.Request, ix *store.Interaction, answer upstreamAnswer) {
 	if ix.BrowserHash != store.Hash(s.cookieValue(r, cookieBrowser)) {
 		s.refuseSignIn(w, r, "wrong_browser", ix.Params.ClientID, "the upstream sign-in was started in another browser")
 		return
 	}
 	cl, _ := s.interactionClient(r.Context(), ix.Params.ClientID)
-	if q.Get("error") != "" {
+	if answer.err != "" {
 		s.store.CompleteInteraction(r.Context(), ix.IDHash)
 		if ix.Kind == "authorize" && cl != nil {
 			s.authError(w, r, &ix.Params, "access_denied", "sign-in was cancelled")
 			return
 		}
-		s.refuseSignIn(w, r, "login_cancelled", ix.Params.ClientID, "upstream "+ix.UpstreamID+" answered error="+truncate(q.Get("error"), 64))
+		s.refuseSignIn(w, r, "login_cancelled", ix.Params.ClientID, "upstream "+ix.UpstreamID+" answered error="+truncate(answer.err, 64))
 		return
 	}
 	up, err := s.upstream(r.Context(), ix.UpstreamID)
@@ -171,10 +198,17 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx := oidc.ClientContext(r.Context(), up.http)
 	var exchange []oauth2.AuthCodeOption
-	if up.cfg.UsePKCE() {
+	oauth := *up.oauth
+	if up.cfg.IsApple() {
+		if oauth.ClientSecret, err = s.appleClientSecret(up.cfg); err != nil {
+			s.log.Error("signing Apple's client secret", "upstream", up.cfg.ID, "err", err)
+			s.refuseSignIn(w, r, "server_error", ix.Params.ClientID, "signing the client secret for upstream "+up.cfg.ID+" failed")
+			return
+		}
+	} else if up.cfg.UsePKCE() {
 		exchange = append(exchange, oauth2.VerifierOption(ix.UpstreamVerifier))
 	}
-	tok, err := up.oauth.Exchange(ctx, q.Get("code"), exchange...)
+	tok, err := oauth.Exchange(ctx, answer.code, exchange...)
 	if err != nil {
 		s.log.Warn("upstream code exchange failed", "upstream", up.cfg.ID, "err", err)
 		s.refuseSignIn(w, r, "login_failed", ix.Params.ClientID, "the code exchange with upstream "+up.cfg.ID+" failed")
@@ -196,6 +230,13 @@ func (s *Server) handleUpstreamCallback(w http.ResponseWriter, r *http.Request) 
 		}
 	} else if profile = s.oidcProfile(ctx, w, r, up, tok, ix); profile == nil {
 		return
+	}
+	if up.cfg.IsApple() {
+		profile.Name, profile.NameOnce = answer.name, true
+		if tok.RefreshToken != "" {
+			// Kept only to revoke it when the account is deleted.
+			profile.Token = s.box.seal([]byte(tok.RefreshToken), upstreamTokenContext(up.cfg.ID))
+		}
 	}
 	s.upstreamSignedIn(w, r, ix, cl, up.cfg.ID, profile)
 }
@@ -271,6 +312,9 @@ func (s *Server) oidcProfile(ctx context.Context, w http.ResponseWriter, r *http
 	if keep := s.cfg().KeptUpstreamClaims(); len(keep) > 0 {
 		var raw json.RawMessage
 		if idt.Claims(&raw) == nil {
+			if up.cfg.IsApple() {
+				raw = appleClaims(raw)
+			}
 			p.Claims = store.KeepClaims(raw, keep)
 		}
 	}

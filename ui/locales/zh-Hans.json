@@ -1690,6 +1690,8 @@
   "admin.ops.event.saml_assertion_issued": "已签发 SAML 断言",
   "admin.ops.event.saml_request_rejected": "SAML 请求被拒绝",
   "admin.ops.event.saml_response_rejected": "SAML 响应被拒绝",
+  "admin.ops.event.upstream_token_revoked": "已撤销提供方令牌",
+  "admin.ops.event.upstream_token_revoke_failed": "提供方令牌撤销失败",
   "admin.ops.event.scim_auth_failed": "SCIM 认证失败",
   "admin.ops.event.second_factor_locked": "第二因素已锁定",
   "admin.ops.event.session_revoked": "会话已结束",

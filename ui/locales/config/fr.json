@@ -3703,6 +3703,46 @@
     "text": "Dossier des thèmes",
     "source": "Themes folder"
   },
+  "field.upstreams.[].apple.help": {
+    "text": "Les réglages d'un fournisseur de type apple : la clé avec laquelle Gatehouse signe ses secrets client.",
+    "source": "The settings of a type apple upstream: the key Gatehouse signs its client secrets with."
+  },
+  "field.upstreams.[].apple.key_id.help": {
+    "text": "L'identifiant à 10 caractères de la clé privée, affiché à côté de la clé dans votre compte développeur.",
+    "source": "The 10-character ID of the private key, shown beside the key in your developer account."
+  },
+  "field.upstreams.[].apple.key_id.label": {
+    "text": "ID de la clé",
+    "source": "Key ID"
+  },
+  "field.upstreams.[].apple.label": {
+    "text": "Connexion avec Apple",
+    "source": "Sign in with Apple"
+  },
+  "field.upstreams.[].apple.private_key.help": {
+    "text": "Le contenu du fichier .p8 fourni par Apple avec la clé, par exemple depuis `${NAME}`. Les sauts de ligne n'ont pas d'importance.",
+    "source": "The contents of the .p8 file Apple gave you with the key, for example from `${NAME}`. Line breaks don't matter."
+  },
+  "field.upstreams.[].apple.private_key.label": {
+    "text": "Clé privée",
+    "source": "Private key"
+  },
+  "field.upstreams.[].apple.private_key_file.help": {
+    "text": "Le fichier .p8 lui-même, à la place de private_key. Les chemins relatifs partent du répertoire du fichier de configuration.",
+    "source": "The .p8 file itself, in place of private_key. Relative paths are from the config file's directory."
+  },
+  "field.upstreams.[].apple.private_key_file.label": {
+    "text": "Fichier de la clé privée",
+    "source": "Private key file"
+  },
+  "field.upstreams.[].apple.team_id.help": {
+    "text": "L'identifiant à 10 caractères de votre équipe de développement Apple, dans les détails d'adhésion de votre compte développeur.",
+    "source": "The 10-character ID of your Apple developer team, from the membership details of your developer account."
+  },
+  "field.upstreams.[].apple.team_id.label": {
+    "text": "ID d'équipe",
+    "source": "Team ID"
+  },
   "field.upstreams.[].authorization_endpoint.help": {
     "text": "L'URL d'autorisation du fournisseur, vers laquelle les utilisateurs sont envoyés pour se connecter. Seulement pour le type oauth2, qui en a besoin (ou d'un préréglage).",
     "source": "The provider's authorization URL, where users are sent to sign in. Only for type oauth2, which needs it (or a preset)."
@@ -3768,16 +3808,16 @@
     "source": "Account ID field"
   },
   "field.upstreams.[].client_id.help": {
-    "text": "L'ID client attribué à Gatehouse lors de son enregistrement chez le fournisseur. Obligatoire, sauf pour le type saml.",
-    "source": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml."
+    "text": "L'ID client attribué à Gatehouse lors de son enregistrement chez le fournisseur. Obligatoire, sauf pour le type saml. Pour le type apple, le Services ID.",
+    "source": "The client ID Gatehouse was given when it was registered at the provider. Required, except for type saml. For type apple, the Services ID."
   },
   "field.upstreams.[].client_id.label": {
     "text": "ID client",
     "source": "Client ID"
   },
   "field.upstreams.[].client_secret.help": {
-    "text": "Le secret client fourni par le fournisseur. Pas pour le type saml, ni avec token_endpoint_auth_method none.",
-    "source": "The client secret from the provider. Not for type saml, nor with token_endpoint_auth_method none."
+    "text": "Le secret client fourni par le fournisseur. Pas pour les types saml et apple, ni avec token_endpoint_auth_method none.",
+    "source": "The client secret from the provider. Not for types saml and apple, nor with token_endpoint_auth_method none."
   },
   "field.upstreams.[].client_secret.label": {
     "text": "Secret client",
@@ -3976,8 +4016,8 @@
     "source": "Trust emails"
   },
   "field.upstreams.[].scopes.help": {
-    "text": "Les scopes à demander au fournisseur. Vide : openid, email et profile pour le type oidc, ou les scopes du préréglage.",
-    "source": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, or the preset's scopes."
+    "text": "Les scopes à demander au fournisseur. Vide : openid, email et profile pour le type oidc, name et email pour le type apple, ou les scopes du préréglage.",
+    "source": "The scopes to ask the provider for. Empty means openid, email and profile for type oidc, name and email for type apple, or the preset's scopes."
   },
   "field.upstreams.[].scopes.label": {
     "text": "Scopes",
@@ -4008,8 +4048,8 @@
     "source": "Trust email"
   },
   "field.upstreams.[].type.help": {
-    "text": "Comment Gatehouse communique avec le fournisseur : oidc (un émetteur OpenID Connect), oauth2 (un simple fournisseur OAuth 2.0 avec une API user info) ou saml (un fournisseur d'identité SAML 2.0). Un préréglage le définit.",
-    "source": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API) or saml (a SAML 2.0 identity provider). A preset sets it."
+    "text": "Comment Gatehouse communique avec le fournisseur : oidc (un émetteur OpenID Connect), oauth2 (un simple fournisseur OAuth 2.0 avec une API user info), saml (un fournisseur d'identité SAML 2.0) ou apple (Connexion avec Apple). Un préréglage le définit.",
+    "source": "How Gatehouse talks to the provider: oidc (an OpenID Connect issuer), oauth2 (a plain OAuth 2.0 provider with a user info API), saml (a SAML 2.0 identity provider) or apple (Sign in with Apple). A preset sets it."
   },
   "field.upstreams.[].type.label": {
     "text": "Type de fournisseur",
@@ -4502,6 +4542,14 @@
   "option.upstreams.[].preset.x.label": {
     "text": "X",
     "source": "X"
+  },
+  "option.upstreams.[].type.apple.help": {
+    "text": "Les comptes Apple, avec la clé de votre compte développeur Apple sous apple.",
+    "source": "Apple accounts, with the key from your Apple developer account under apple."
+  },
+  "option.upstreams.[].type.apple.label": {
+    "text": "Connexion avec Apple",
+    "source": "Sign in with Apple"
   },
   "option.upstreams.[].type.oauth2.help": {
     "text": "Un simple fournisseur OAuth 2.0 avec une API user info : vous indiquez les points de terminaison.",
