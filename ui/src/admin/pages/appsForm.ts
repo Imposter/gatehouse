@@ -79,7 +79,7 @@ export function applyKind(s: ClientSpec, kind: ClientKind): ClientSpec {
     case "web":
       return { ...s, grant_types: [GRANT.code, GRANT.refresh], token_endpoint_auth_method: "client_secret_basic" };
     case "public":
-      return { ...s, grant_types: [GRANT.code, GRANT.refresh], token_endpoint_auth_method: "none", tls_client_certificate_bound_access_tokens: undefined };
+      return { ...s, grant_types: [GRANT.code, GRANT.refresh], token_endpoint_auth_method: "none", tls_client_certificate_bound_access_tokens: undefined, pkce: undefined };
     case "service":
       return {
         ...s,
@@ -89,6 +89,7 @@ export function applyKind(s: ClientSpec, kind: ClientKind): ClientSpec {
         post_logout_redirect_uris: undefined,
         first_party: undefined,
         require_pushed_authorization_requests: undefined,
+        pkce: undefined,
         backchannel_logout_uri: undefined,
         backchannel_logout_session_required: undefined,
       };
@@ -100,6 +101,7 @@ export function applyKind(s: ClientSpec, kind: ClientKind): ClientSpec {
         redirect_uris: undefined,
         post_logout_redirect_uris: undefined,
         require_pushed_authorization_requests: undefined,
+        pkce: undefined,
         backchannel_logout_uri: undefined,
         backchannel_logout_session_required: undefined,
       };
@@ -265,6 +267,11 @@ export function clientProblems(s: ClientSpec, opts: { create?: boolean; hasSecre
 
   // Security.
   if (s.require_pushed_authorization_requests && !g(GRANT.code)) out.require_pushed_authorization_requests = p("needs_code");
+  if (s.pkce && s.pkce !== "required" && s.pkce !== "optional") out.pkce = p("pkce_value");
+  else if (s.pkce === "optional") {
+    if (!confidential) out.pkce = p("needs_confidential");
+    else if (!g(GRANT.code)) out.pkce = p("needs_code");
+  }
   if (s.require_signed_request_object) {
     if (!hasKeys(s)) out.require_signed_request_object = p("needs_keys");
     else if (!g(GRANT.code) && !g(GRANT.ciba)) out.require_signed_request_object = p("needs_code_ciba");
@@ -468,7 +475,7 @@ export const CLIENT_SECTIONS: Record<string, string[]> = {
   general: ["client_id", "name", "theme", "first_party"],
   signin: ["redirect_uris", "post_logout_redirect_uris"],
   tokens: ["grant_types", "token_endpoint_auth_method", "jwks_uri", "tls_identity", "scopes", "resources"],
-  security: ["require_pushed_authorization_requests", "require_signed_request_object", "dpop_bound_access_tokens", "tls_client_certificate_bound_access_tokens", "signing_alg", "require_acr"],
+  security: ["require_pushed_authorization_requests", "pkce", "require_signed_request_object", "dpop_bound_access_tokens", "tls_client_certificate_bound_access_tokens", "signing_alg", "require_acr"],
   logout: ["backchannel_logout_uri", "backchannel_logout_session_required"],
   access: ["access"],
   advanced: ["groups_claim", "organization", "backchannel_token_delivery_mode", "backchannel_client_notification_endpoint", "token_exchange"],

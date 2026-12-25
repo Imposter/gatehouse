@@ -7,7 +7,10 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
 ## Authorization requests
 
 - Only the authorization code flow, and PKCE with `S256` is required for every client,
-  confidential ones too. `plain` is refused.
+  confidential ones too, unless a confidential client is set to `pkce: optional` for an app
+  that can't send a challenge ([PKCE](configuration.md#pkce)). Public clients can't be.
+  `plain` is refused, and a challenge that is sent is always checked. A `code_verifier` for
+  a code issued without a challenge is refused (RFC 9700 §2.1.1).
 - Redirect URIs must match exactly. The one exception is a loopback `http` URI
   (`localhost`, `127.0.0.1`, `[::1]`), which matches on any port (RFC 8252 §7.3).
 - Every authorization response carries `iss` (RFC 9207), and `state` when the client sent

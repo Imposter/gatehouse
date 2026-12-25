@@ -261,6 +261,13 @@ type Client struct {
 	// organizations; `optional`, only when the request names one or asks for the
 	// organization scope. Empty means no organization sign-in.
 	Organization string `yaml:"organization" json:"organization,omitempty" needs:"organizations" docs:"configuration.md#organizations"`
+	// PKCE: Whether the app's authorization requests must carry a PKCE (S256) challenge:
+	// required or optional. Only a confidential app may make it optional, and a challenge it
+	// sends is still checked.
+	//
+	// optional is refused for public clients: without a secret or keys, PKCE is all that
+	// binds the code to the app that asked for it.
+	PKCE string `yaml:"pkce" json:"pkce,omitempty" default:"required" advanced:"true" docs:"configuration.md#pkce"`
 
 	secretDigest []byte
 	authMethod   string

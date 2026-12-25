@@ -119,6 +119,10 @@ var options = map[string][]Option{
 		{SMSTwilio, "Twilio Messaging", "Gatehouse makes and checks the code; Twilio delivers it."},
 		{SMSWebhook, "Webhook", "A signed POST to your own service, which sends the message."},
 	},
+	"clients.[].pkce": {
+		{PKCERequired, "Required", "Every authorization request carries a PKCE (S256) challenge."},
+		{PKCEOptional, "Optional", "For a confidential app that can't send a challenge. One it does send is still checked."},
+	},
 	"telemetry.otlp.protocol": {
 		{OTLPHTTP, "HTTP (protobuf)", "OTLP over HTTP, usually port 4318."},
 		{OTLPGRPC, "gRPC", "OTLP over gRPC, usually port 4317."},

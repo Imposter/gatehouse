@@ -871,6 +871,14 @@
     "text": "Organisationsanmeldung",
     "source": "Organization sign-in"
   },
+  "field.clients.[].pkce.help": {
+    "text": "Ob die Autorisierungsanfragen der App eine PKCE-Challenge (S256) enthalten müssen: required oder optional. Nur eine vertrauliche App darf sie optional machen, und eine Challenge, die sie sendet, wird trotzdem geprüft.",
+    "source": "Whether the app's authorization requests must carry a PKCE (S256) challenge: required or optional. Only a confidential app may make it optional, and a challenge it sends is still checked."
+  },
+  "field.clients.[].pkce.label": {
+    "text": "PKCE",
+    "source": "PKCE"
+  },
   "field.clients.[].post_logout_redirect_uris.help": {
     "text": "Wohin die App Personen nach der Abmeldung unter `/logout` schicken darf, exakt verglichen. Es gelten dieselben Regeln wie für Weiterleitungs-URIs.",
     "source": "Where the app may send people after they sign out at `/logout`, matched exactly. The same rules as redirect URIs."
@@ -4238,6 +4246,22 @@
   "option.captcha.provider.turnstile.label": {
     "text": "Cloudflare Turnstile",
     "source": "Cloudflare Turnstile"
+  },
+  "option.clients.[].pkce.optional.help": {
+    "text": "Für eine vertrauliche App, die keine Challenge senden kann. Eine Challenge, die sie doch sendet, wird trotzdem geprüft.",
+    "source": "For a confidential app that can't send a challenge. One it does send is still checked."
+  },
+  "option.clients.[].pkce.optional.label": {
+    "text": "Optional",
+    "source": "Optional"
+  },
+  "option.clients.[].pkce.required.help": {
+    "text": "Jede Autorisierungsanfrage enthält eine PKCE-Challenge (S256).",
+    "source": "Every authorization request carries a PKCE (S256) challenge."
+  },
+  "option.clients.[].pkce.required.label": {
+    "text": "Erforderlich",
+    "source": "Required"
   },
   "option.local.signup.domains.help": {
     "text": "Jeder mit einer bestätigten Adresse unter einer der Registrierungsdomains kann ein Konto anlegen. Benötigt E-Mail.",

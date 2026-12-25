@@ -21,7 +21,8 @@ A server-side web app uses Gatehouse as a normal OpenID Connect provider.
 2. Point the app's OIDC library at the issuer. It reads
    `<issuer>/.well-known/openid-configuration` and uses the authorization code flow with
    PKCE (S256, required) and the scopes `openid email profile`, plus `roles` if it wants
-   roles in the ID token.
+   roles in the ID token. An app whose OIDC sign-in can't send PKCE (Gitea, Portainer)
+   needs `pkce: optional` on its client: see [PKCE](configuration.md#pkce).
 3. The ID token's `aud` is the `client_id`, and `sub` is the Gatehouse user ID. The ID token
    carries `email` and `email_verified` with the `email` scope, `name` and `picture` with
    `profile`, and `roles` (and the client's own roles in `resource_access`) with `roles`.

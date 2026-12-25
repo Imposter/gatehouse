@@ -871,6 +871,14 @@
     "text": "تسجيل الدخول عبر المؤسسة",
     "source": "Organization sign-in"
   },
+  "field.clients.[].pkce.help": {
+    "text": "هل يجب أن تحمل طلبات التفويض من التطبيق تحدي PKCE ‏(S256)‏: required أو optional. لا يمكن جعله اختياريًا إلا لتطبيق سري، ويظل أي تحدٍّ يرسله خاضعًا للتحقق.",
+    "source": "Whether the app's authorization requests must carry a PKCE (S256) challenge: required or optional. Only a confidential app may make it optional, and a challenge it sends is still checked."
+  },
+  "field.clients.[].pkce.label": {
+    "text": "PKCE",
+    "source": "PKCE"
+  },
   "field.clients.[].post_logout_redirect_uris.help": {
     "text": "الأماكن التي يمكن للتطبيق إرسال المستخدمين إليها بعد تسجيل خروجهم عبر `/logout`، مع مطابقة تامة. القواعد نفسها المطبقة على عناوين إعادة التوجيه.",
     "source": "Where the app may send people after they sign out at `/logout`, matched exactly. The same rules as redirect URIs."
@@ -4238,6 +4246,22 @@
   "option.captcha.provider.turnstile.label": {
     "text": "Cloudflare Turnstile",
     "source": "Cloudflare Turnstile"
+  },
+  "option.clients.[].pkce.optional.help": {
+    "text": "لتطبيق سري لا يستطيع إرسال تحدٍّ. إذا أرسل تحديًا فسيظل خاضعًا للتحقق.",
+    "source": "For a confidential app that can't send a challenge. One it does send is still checked."
+  },
+  "option.clients.[].pkce.optional.label": {
+    "text": "اختياري",
+    "source": "Optional"
+  },
+  "option.clients.[].pkce.required.help": {
+    "text": "يحمل كل طلب تفويض تحدي PKCE ‏(S256).",
+    "source": "Every authorization request carries a PKCE (S256) challenge."
+  },
+  "option.clients.[].pkce.required.label": {
+    "text": "مطلوب",
+    "source": "Required"
   },
   "option.local.signup.domains.help": {
     "text": "يمكن لأي شخص لديه عنوان موثّق في أحد نطاقات التسجيل إنشاء حساب. يحتاج إلى البريد.",
