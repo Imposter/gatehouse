@@ -340,7 +340,7 @@ func (s *Server) checkTOTP(ctx context.Context, userID, code string) bool {
 	if err != nil {
 		return false
 	}
-	secret, err := s.box.open(sealed, "totp:"+userID)
+	secret, err := s.box.Open(sealed, "totp:"+userID)
 	if err != nil {
 		return false
 	}

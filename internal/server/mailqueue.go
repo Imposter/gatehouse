@@ -92,7 +92,7 @@ func (s *Server) queueMail(ctx context.Context, to string, l letter) error {
 	if valid <= 0 {
 		valid = mailValidFor
 	}
-	if err := s.store.EnqueueMail(ctx, to, s.box.seal(raw, mailSealContext(to)), valid); err != nil {
+	if err := s.store.EnqueueMail(ctx, to, s.box.Seal(raw, mailSealContext(to)), valid); err != nil {
 		return err
 	}
 	s.mailWorker.poke()
@@ -151,7 +151,7 @@ func (s *Server) sendQueued(ctx context.Context, m *store.OutboxMail) {
 		giveUp("expired", nil)
 		return
 	}
-	raw, err := s.box.open(m.Body, mailSealContext(m.Recipient))
+	raw, err := s.box.Open(m.Body, mailSealContext(m.Recipient))
 	var env envelope
 	if err == nil {
 		err = json.Unmarshal(raw, &env)

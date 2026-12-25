@@ -212,7 +212,7 @@ func (s *Server) handleBackchannelAuthorize(w http.ResponseWriter, r *http.Reque
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 			return
 		}
-		row.Notify = s.box.seal(raw, pingSealContext(cl.ID))
+		row.Notify = s.box.Seal(raw, pingSealContext(cl.ID))
 	}
 	if err := s.store.CreateCIBA(ctx, id, row, ttl); err != nil {
 		s.log.Error("create CIBA request", "err", err)

@@ -76,7 +76,7 @@ func (s *Server) handleUpstreamPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.continueLater(w, r, challengeUpstreamPost, "/callback/"+id+"/continue",
-		postedAnswer{Interaction: ix.IDHash, Answer: s.box.seal(answer, postedAnswerContext(ix.IDHash))})
+		postedAnswer{Interaction: ix.IDHash, Answer: s.box.Seal(answer, postedAnswerContext(ix.IDHash))})
 }
 
 // handleUpstreamContinue finishes the sign-in in the browser that started it.
@@ -93,7 +93,7 @@ func (s *Server) handleUpstreamContinue(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var answer upstream.Answer
-	raw, err := s.box.open(in.Answer, postedAnswerContext(ix.IDHash))
+	raw, err := s.box.Open(in.Answer, postedAnswerContext(ix.IDHash))
 	if err == nil {
 		err = json.Unmarshal(raw, &answer)
 	}

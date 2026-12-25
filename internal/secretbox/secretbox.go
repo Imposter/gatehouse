@@ -1,4 +1,6 @@
-package server
+// Package secretbox encrypts what the database keeps but must not show: TOTP seeds, queued
+// mail, provider tokens.
+package secretbox
 
 import (
 	"crypto/aes"
@@ -13,14 +15,15 @@ import (
 	"strings"
 )
 
-// secretBox encrypts small secrets at rest (TOTP seeds) with AES-256-GCM. The key lives
+// Box encrypts small secrets at rest with AES-256-GCM. The key lives
 // in secret_key_file, generated on first start; losing it means users re-enrol TOTP.
-type secretBox struct {
+type Box struct {
 	aead cipher.AEAD
 	key  []byte
 }
 
-func loadSecretBox(path string) (*secretBox, error) {
+// Load reads the key file, making it if there is none.
+func Load(path string) (*Box, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		key := make([]byte, 32)
@@ -49,25 +52,26 @@ func loadSecretBox(path string) (*secretBox, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &secretBox{aead: aead, key: key}, nil
+	return &Box{aead: aead, key: key}, nil
 }
 
-// subkey derives a key for another purpose from the secret key, so the secret key itself
+// Subkey derives a key for another purpose from the secret key, so the secret key itself
 // is only ever used to encrypt.
-func (b *secretBox) subkey(purpose string) []byte {
+func (b *Box) Subkey(purpose string) []byte {
 	m := hmac.New(sha256.New, b.key)
 	m.Write([]byte("gatehouse/" + purpose))
 	return m.Sum(nil)
 }
 
-// seal binds the ciphertext to context (the user ID), so rows can't be swapped.
-func (b *secretBox) seal(plain []byte, context string) []byte {
+// Seal binds the ciphertext to context (the user ID, say), so rows can't be swapped.
+func (b *Box) Seal(plain []byte, context string) []byte {
 	nonce := make([]byte, b.aead.NonceSize())
 	rand.Read(nonce)
 	return b.aead.Seal(nonce, nonce, plain, []byte(context))
 }
 
-func (b *secretBox) open(sealed []byte, context string) ([]byte, error) {
+// Open is the reverse of Seal, for the same context.
+func (b *Box) Open(sealed []byte, context string) ([]byte, error) {
 	n := b.aead.NonceSize()
 	if len(sealed) < n {
 		return nil, errors.New("short ciphertext")

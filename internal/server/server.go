@@ -27,6 +27,7 @@ import (
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/mail"
 	"github.com/Imposter/gatehouse/internal/metrics"
+	"github.com/Imposter/gatehouse/internal/secretbox"
 	"github.com/Imposter/gatehouse/internal/sms"
 	"github.com/Imposter/gatehouse/internal/store"
 	"github.com/Imposter/gatehouse/internal/telemetry"
@@ -124,7 +125,7 @@ type Server struct {
 	// texting is the text-message notices being sent in the background (Close waits).
 	texting  sync.WaitGroup
 	shared   *shared // Redis, when configured (one client for every realm)
-	box      *secretBox
+	box      *secretbox.Box
 	webauthn *webauthn.WebAuthn
 	// Back-channel notifications (logout tokens, CIBA pings): their HTTP clients, and the
 	// worker's wake-up.
@@ -282,7 +283,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		}}, tp, "twilio_email")
 		s.mailer = mail.NewTwilioEmail(&cfg.TwilioEmail, opts.TwilioEmailBaseURL, client)
 	}
-	if s.box, err = loadSecretBox(cfg.SecretKeyFile); err != nil {
+	if s.box, err = secretbox.Load(cfg.SecretKeyFile); err != nil {
 		return nil, err
 	}
 	if cfg.PasskeysEnabled() {
@@ -308,7 +309,7 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 		}
 	}
 	if cfg.Redis.Enabled() {
-		if s.shared, err = newShared(&cfg.Redis, s.box.subkey("redis-keys"), tp); err != nil {
+		if s.shared, err = newShared(&cfg.Redis, s.box.Subkey("redis-keys"), tp); err != nil {
 			return nil, err
 		}
 		// Not fatal: until Redis answers, each instance counts on its own.

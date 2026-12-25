@@ -322,7 +322,7 @@ func (s *Server) logoutRequest(ctx context.Context, cl *client, d *store.Deliver
 // pingRequest builds a CIBA ping (CIBA Core §10.2): the auth_req_id, with the client's
 // notification token as a bearer token.
 func (s *Server) pingRequest(ctx context.Context, cl *client, d *store.Delivery) (*http.Request, error) {
-	raw, err := s.box.open(d.Body, pingSealContext(cl.ID))
+	raw, err := s.box.Open(d.Body, pingSealContext(cl.ID))
 	if err != nil {
 		return nil, errors.Join(err, errors.New("cannot open the queued ping (is secret_key_file the same on every instance?)"))
 	}

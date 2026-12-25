@@ -545,7 +545,7 @@ func (s *Server) samlNameID(sp *config.SAMLServiceProvider, userID, email string
 		}
 		return &saml.NameID{Format: string(saml.EmailAddressNameIDFormat), Value: email}, nil
 	}
-	m := hmac.New(sha256.New, s.box.subkey("saml-nameid"))
+	m := hmac.New(sha256.New, s.box.Subkey("saml-nameid"))
 	m.Write([]byte(s.Realm() + "\x00" + sp.EntityID + "\x00" + userID))
 	return &saml.NameID{Format: string(saml.PersistentNameIDFormat), NameQualifier: idp, SPNameQualifier: sp.EntityID,
 		Value: base64.RawURLEncoding.EncodeToString(m.Sum(nil))}, nil

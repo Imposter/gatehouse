@@ -389,7 +389,7 @@ func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := newTOTPSecret()
-	if err := s.store.PutChallenge(r.Context(), "totp:"+sess.IDHash, user.ID, "totp_setup", s.box.seal(secret, "totp-setup:"+user.ID), 10*time.Minute); err != nil {
+	if err := s.store.PutChallenge(r.Context(), "totp:"+sess.IDHash, user.ID, "totp_setup", s.box.Seal(secret, "totp-setup:"+user.ID), 10*time.Minute); err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}
@@ -420,7 +420,7 @@ func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
 	}
-	secret, err := s.box.open(sealed, "totp-setup:"+user.ID)
+	secret, err := s.box.Open(sealed, "totp-setup:"+user.ID)
 	if err != nil {
 		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
 		return
@@ -432,7 +432,7 @@ func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_code"})
 		return
 	}
-	if err := s.store.SetTOTP(ctx, user.ID, s.box.seal(secret, "totp:"+user.ID), step); err != nil {
+	if err := s.store.SetTOTP(ctx, user.ID, s.box.Seal(secret, "totp:"+user.ID), step); err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
 		return
 	}

@@ -172,7 +172,7 @@ func (s *Server) upstreamProfile(upstreamID string, p upstream.Provider, id *ups
 		out.Claims = store.KeepClaims(id.Claims, keep)
 	}
 	if _, revokes := p.(upstream.Revoker); revokes && id.RefreshToken != "" {
-		out.Token = s.box.seal([]byte(id.RefreshToken), upstreamTokenContext(upstreamID))
+		out.Token = s.box.Seal([]byte(id.RefreshToken), upstreamTokenContext(upstreamID))
 	}
 	return out
 }
