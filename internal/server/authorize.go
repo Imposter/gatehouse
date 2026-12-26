@@ -30,6 +30,7 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 	}
 	assertionAlgs := keys.AssertionAlgorithms()
 	doc := providerMetadata{
+		AuthorizationChallengeEndpoint:         s.challengeEndpoint(),
 		Issuer:                                 s.cfg().Issuer,
 		AuthorizationEndpoint:                  s.cfg().URL("/authorize"),
 		TokenEndpoint:                          s.cfg().URL("/token"),
@@ -85,10 +86,12 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 // providerMetadata is the discovery document: OpenID Provider Metadata (OpenID Connect
 // Discovery 1.0 §3) and OAuth Authorization Server Metadata (RFC 8414), with the
 // extensions of RFC 8628 (device), RFC 8705 (mTLS), RFC 9207 (iss), CIMD, back-channel
-// logout and CIBA.
+// logout, CIBA and OAuth 2.0 for First-Party Applications (a draft).
 type providerMetadata struct {
-	Issuer                                 string   `json:"issuer"`
-	AuthorizationEndpoint                  string   `json:"authorization_endpoint"`
+	Issuer                string `json:"issuer"`
+	AuthorizationEndpoint string `json:"authorization_endpoint"`
+	// Present only when a client may use it (in_app_sign_in).
+	AuthorizationChallengeEndpoint         string   `json:"authorization_challenge_endpoint,omitempty"`
 	TokenEndpoint                          string   `json:"token_endpoint"`
 	UserinfoEndpoint                       string   `json:"userinfo_endpoint"`
 	JWKSURI                                string   `json:"jwks_uri"`
@@ -315,6 +318,13 @@ func (s *Server) validateAuthRequest(cl *client, form url.Values) (*store.AuthPa
 	if !ok {
 		return nil, &authReqError{code: "invalid_redirect_uri", desc: "redirect_uri is not one the client registered: " + uriForLog(requested), page: true}
 	}
+	return s.authRequestParams(cl, form, redirectURI)
+}
+
+// authRequestParams is validateAuthRequest after the redirect URI, which is taken as
+// checked ("" when the response isn't a redirect: in-app sign-in, inapp.go).
+func (s *Server) authRequestParams(cl *client, form url.Values, redirectURI string) (*store.AuthParams, *authReqError) {
+	get := func(k string) (string, bool) { return single(form, k) }
 	state, _ := get("state")
 	p := &store.AuthParams{ClientID: cl.ID, RedirectURI: redirectURI, State: state}
 	fail := func(code, desc string) (*store.AuthParams, *authReqError) {
@@ -535,14 +545,23 @@ func (s *Server) codeRedirect(r *http.Request, ix *store.Interaction, cl *client
 	if !done {
 		return "", store.ErrNotFound
 	}
+	code, err := s.newCode(r, p, cl, u, sess)
+	if err != nil {
+		return s.clientRedirectURL(p, authErrorParams("server_error", "")), nil
+	}
+	return s.clientRedirectURL(p, url.Values{"code": {code}}), nil
+}
+
+// newCode makes an authorization code for a finished authorization request.
+func (s *Server) newCode(r *http.Request, p *store.AuthParams, cl *client, u *store.User, sess *store.Session) (string, error) {
 	code, err := s.store.CreateCode(r.Context(), &store.AuthCode{
 		ClientID: cl.ID, UserID: u.ID, SessionHash: sess.IDHash, RedirectURI: p.RedirectURI,
 		CodeChallenge: p.CodeChallenge, Scopes: p.Scopes, Resource: p.Resource, Nonce: p.Nonce, AuthTime: sess.AuthTime, AMR: sess.AMR,
 		DPoPJKT: p.DPoPJKT, OrgID: p.OrgID,
 	}, s.cfg().Tokens.CodeTTL.D())
 	if err != nil {
-		return s.clientRedirectURL(p, authErrorParams("server_error", "")), nil
+		return "", err
 	}
 	s.audit(r, store.AuditEvent{Event: "code_issued", ClientID: cl.ID, UserID: u.ID, Resource: p.Resource})
-	return s.clientRedirectURL(p, url.Values{"code": {code}}), nil
+	return code, nil
 }

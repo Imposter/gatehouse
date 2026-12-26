@@ -1078,6 +1078,19 @@
             "description": "Lets the app ask for the groups scope, which puts the user's groups in its tokens: names (every group, inherited ones too) or paths (/parent/child). Empty: no groups scope. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#groups.",
             "type": "string"
           },
+          "in_app_sign_in": {
+            "title": "In-app sign-in",
+            "description": "Lets the app sign people in on its own screens, without a browser: it collects their password and codes itself. Only for your own native apps; needs first party. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#turning-it-on.",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+              }
+            ]
+          },
           "jwks": {
             "title": "Public keys",
             "description": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#client-authentication."
@@ -1102,6 +1115,14 @@
             "title": "Organization sign-in",
             "description": "`required` makes every sign-in for one of the user's organizations; `optional`, only when the request names one or asks for the organization scope. Empty means no organization sign-in. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#organizations.",
             "type": "string"
+          },
+          "passkey_origins": {
+            "title": "Passkey origins",
+            "description": "Where the app's own passkey answers come from: `https://` and the passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's hash for Android. Empty means no passkeys in in-app sign-in. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#passkeys.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "pkce": {
             "title": "PKCE",
@@ -3878,6 +3899,19 @@
                   "description": "Lets the app ask for the groups scope, which puts the user's groups in its tokens: names (every group, inherited ones too) or paths (/parent/child). Empty: no groups scope. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#groups.",
                   "type": "string"
                 },
+                "in_app_sign_in": {
+                  "title": "In-app sign-in",
+                  "description": "Lets the app sign people in on its own screens, without a browser: it collects their password and codes itself. Only for your own native apps; needs first party. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#turning-it-on.",
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+                    }
+                  ]
+                },
                 "jwks": {
                   "title": "Public keys",
                   "description": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#client-authentication."
@@ -3902,6 +3936,14 @@
                   "title": "Organization sign-in",
                   "description": "`required` makes every sign-in for one of the user's organizations; `optional`, only when the request names one or asks for the organization scope. Empty means no organization sign-in. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#organizations.",
                   "type": "string"
+                },
+                "passkey_origins": {
+                  "title": "Passkey origins",
+                  "description": "Where the app's own passkey answers come from: `https://` and the passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's hash for Android. Empty means no passkeys in in-app sign-in. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#passkeys.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "pkce": {
                   "title": "PKCE",

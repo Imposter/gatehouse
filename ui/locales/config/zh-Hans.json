@@ -839,6 +839,14 @@
     "text": "群组声明",
     "source": "Groups claim"
   },
+  "field.clients.[].in_app_sign_in.help": {
+    "text": "允许应用在自己的界面上让用户登录，不使用浏览器：由应用自行收集密码和验证码。仅用于你自己的原生应用；需要设为第一方。",
+    "source": "Lets the app sign people in on its own screens, without a browser: it collects their password and codes itself. Only for your own native apps; needs first party."
+  },
+  "field.clients.[].in_app_sign_in.label": {
+    "text": "应用内登录",
+    "source": "In-app sign-in"
+  },
   "field.clients.[].jwks.help": {
     "text": "以内联方式提供的应用公钥，格式为 JWK Set（JSON 或 YAML），用于 private_key_jwt 和 self_signed_tls_client_auth。请设置此项或 JWKS URL。",
     "source": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL."
@@ -870,6 +878,14 @@
   "field.clients.[].organization.label": {
     "text": "组织登录",
     "source": "Organization sign-in"
+  },
+  "field.clients.[].passkey_origins.help": {
+    "text": "应用自身的通行密钥响应来自何处：Apple 平台为 `https://` 加通行密钥 RP ID，Android 为 `android:apk-key-hash:` 加签名证书的哈希。留空表示应用内登录不提供通行密钥。",
+    "source": "Where the app's own passkey answers come from: `https://` and the passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's hash for Android. Empty means no passkeys in in-app sign-in."
+  },
+  "field.clients.[].passkey_origins.label": {
+    "text": "通行密钥来源",
+    "source": "Passkey origins"
   },
   "field.clients.[].pkce.help": {
     "text": "应用的授权请求是否必须携带 PKCE（S256）质询：required 或 optional。只有机密应用可以设为可选，且它发送的质询仍会被校验。",

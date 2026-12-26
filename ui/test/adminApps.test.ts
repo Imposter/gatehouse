@@ -24,6 +24,18 @@ import {
   roleProblems,
 } from "../src/admin/pages/appsForm.ts";
 
+test("in-app sign-in follows the server's rules", () => {
+  const app = { client_id: "app", redirect_uris: ["com.example.app:/cb"], first_party: true, in_app_sign_in: true, access: { any_user: true } };
+  const k = (o: object) => keys(clientProblems({ ...app, ...o }));
+  assert.deepEqual(k({ passkey_origins: ["https://example.com", "android:apk-key-hash:" + "A".repeat(43)] }), {});
+  assert.equal(k({ first_party: false }).in_app_sign_in, "in_app_first_party");
+  assert.equal(k({ backchannel_logout_uri: "https://a.example/out", backchannel_logout_session_required: true }).in_app_sign_in, "in_app_logout_session");
+  assert.equal(k({ in_app_sign_in: false, passkey_origins: ["https://example.com"] }).in_app_sign_in, "needs_in_app");
+  assert.equal(k({ passkey_origins: ["https://example.com/", "android:apk-key-hash:AA:BB"] })["passkey_origins.1"], "passkey_origin");
+  assert.equal(applyKind(app, "service").in_app_sign_in, undefined);
+  assert.equal(applyKind(app, "device").in_app_sign_in, undefined);
+});
+
 const keys = (o: Record<string, { key: string }>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.key]));
 
 test("redirect URIs follow the server's rule", () => {

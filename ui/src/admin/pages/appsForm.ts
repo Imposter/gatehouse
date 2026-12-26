@@ -88,6 +88,8 @@ export function applyKind(s: ClientSpec, kind: ClientKind): ClientSpec {
         redirect_uris: undefined,
         post_logout_redirect_uris: undefined,
         first_party: undefined,
+        in_app_sign_in: undefined,
+        passkey_origins: undefined,
         require_pushed_authorization_requests: undefined,
         pkce: undefined,
         backchannel_logout_uri: undefined,
@@ -100,6 +102,8 @@ export function applyKind(s: ClientSpec, kind: ClientKind): ClientSpec {
         token_endpoint_auth_method: "none",
         redirect_uris: undefined,
         post_logout_redirect_uris: undefined,
+        in_app_sign_in: undefined,
+        passkey_origins: undefined,
         require_pushed_authorization_requests: undefined,
         pkce: undefined,
         backchannel_logout_uri: undefined,
@@ -264,6 +268,17 @@ export function clientProblems(s: ClientSpec, opts: { create?: boolean; hasSecre
     out.redirect_uris = p("redirect_needs_code");
   }
   if (s.first_party && !g(GRANT.code) && !g(GRANT.device)) out.first_party = p("first_party");
+
+  if (s.in_app_sign_in) {
+    if (!g(GRANT.code)) out.in_app_sign_in = p("needs_code");
+    else if (!s.first_party) out.in_app_sign_in = p("in_app_first_party");
+    else if (s.require_signed_request_object) out.in_app_sign_in = p("in_app_signed");
+    else if (s.backchannel_logout_session_required) out.in_app_sign_in = p("in_app_logout_session");
+    // The server also checks that an https origin is the passkey domain's.
+    (s.passkey_origins ?? []).forEach((o, i) => {
+      if (!/^(https:\/\/[a-z0-9.-]+|android:apk-key-hash:[A-Za-z0-9_-]{43})$/.test(o.trim())) out[`passkey_origins.${i}`] = p("passkey_origin");
+    });
+  } else if (s.passkey_origins?.length) out.in_app_sign_in = p("needs_in_app");
 
   // Security.
   if (s.require_pushed_authorization_requests && !g(GRANT.code)) out.require_pushed_authorization_requests = p("needs_code");
@@ -472,7 +487,7 @@ export function parseSpec<T extends object>(text: string): { spec?: T; error?: s
 
 /** The client editor's sections and the fields in each (for SectionNav counts and summaries). */
 export const CLIENT_SECTIONS: Record<string, string[]> = {
-  general: ["client_id", "name", "theme", "first_party"],
+  general: ["client_id", "name", "theme", "first_party", "in_app_sign_in", "passkey_origins"],
   signin: ["redirect_uris", "post_logout_redirect_uris"],
   tokens: ["grant_types", "token_endpoint_auth_method", "jwks_uri", "tls_identity", "scopes", "resources"],
   security: ["require_pushed_authorization_requests", "pkce", "require_signed_request_object", "dpop_bound_access_tokens", "tls_client_certificate_bound_access_tokens", "signing_alg", "require_acr"],

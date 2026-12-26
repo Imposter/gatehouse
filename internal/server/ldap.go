@@ -78,9 +78,9 @@ func (s *Server) customAttributes(d *ldapdir.Directory, e *ldapdir.Entry) Attrib
 // ---- sign-in -------------------------------------------------------------------------------
 
 // directoryLogin tries the password form's username and password against each directory,
-// in order. It reports whether a directory had the entry (and so answered the request);
-// when none does, the caller goes on with local accounts.
-func (s *Server) directoryLogin(w http.ResponseWriter, r *http.Request, ix *store.Interaction, username, password string, keys []string) bool {
+// in order. It reports whether a directory had the entry (and so decides the step); when
+// none does, the caller goes on with local accounts.
+func (s *Server) directoryLogin(r *http.Request, ix *store.Interaction, username, password string, keys []string) (signInStep, bool) {
 	ctx := r.Context()
 	cfg := s.cfg()
 	for _, lc := range cfg.LDAP {
@@ -98,21 +98,19 @@ func (s *Server) directoryLogin(w http.ResponseWriter, r *http.Request, ix *stor
 			continue
 		}
 		s.metrics.Directory(s.Realm(), lc.ID, "search", "found")
-		s.directoryPassword(w, r, ix, d, entry, password, keys)
-		return true
+		return s.directoryPassword(r, ix, d, entry, password, keys), true
 	}
-	return false
+	return signInStep{}, false
 }
 
 // directoryPassword checks the password of a directory entry and signs its user in.
-func (s *Server) directoryPassword(w http.ResponseWriter, r *http.Request, ix *store.Interaction, d *ldapdir.Directory, entry *ldapdir.Entry, password string, keys []string) {
+func (s *Server) directoryPassword(r *http.Request, ix *store.Interaction, d *ldapdir.Directory, entry *ldapdir.Entry, password string, keys []string) signInStep {
 	ctx := r.Context()
 	existing, err := s.store.IdentityUser(ctx, d.Config.ID, entry.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return
+		return stepFailed()
 	}
-	fail := func(reason string) {
+	fail := func(reason string) signInStep {
 		ev := store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, Detail: map[string]any{"method": d.Config.ID, "reason": reason}}
 		if existing != nil {
 			ev.UserID = existing.ID
@@ -122,56 +120,44 @@ func (s *Server) directoryPassword(w http.ResponseWriter, r *http.Request, ix *s
 		}
 		s.audit(r, ev)
 		s.captchaFailure(ctx, config.CaptchaPasswordLogin, keys)
-		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
+		return refuseStep(http.StatusUnauthorized, "invalid_credentials")
 	}
 	// The guess is reserved against the account before the bind, as for a local password.
 	// (Before the first sign-in there is no account to count against: the directory's own
 	// lockout policy, the login rate limit and the captcha are what hold guesses back.)
 	if existing != nil && !s.attempt(r, existing.ID, existing.Email) {
-		fail("locked")
-		return
+		return fail("locked")
 	}
 	ok, err := d.Authenticate(ctx, entry, password)
 	if err != nil {
 		s.metrics.Directory(s.Realm(), d.Config.ID, "bind", "error")
 		s.log.Warn("directory bind failed", "directory", d.Config.ID, "err", err)
-		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "temporarily_unavailable"})
-		return
+		return refuseStep(http.StatusServiceUnavailable, "temporarily_unavailable")
 	}
 	if !ok {
 		s.metrics.Directory(s.Realm(), d.Config.ID, "bind", "failure")
-		fail("password")
-		return
+		return fail("password")
 	}
 	s.metrics.Directory(s.Realm(), d.Config.ID, "bind", "success")
 	if entry.Disabled {
-		fail("directory_disabled")
-		return
+		return fail("directory_disabled")
 	}
 	u, err := s.directoryAccount(ctx, d, entry, ix.Params.ClientID)
 	if err != nil {
 		s.log.Error("recording a directory sign-in", "directory", d.Config.ID, "err", err)
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return
+		return stepFailed()
 	}
 	if u.Disabled {
-		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
-		return
+		return refuseStep(http.StatusForbidden, "access_denied")
 	}
 	if err := s.store.SetInteractionDirectory(ctx, ix.IDHash, d.Config.ID); err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return
+		return stepFailed()
 	}
 	if methods, enrolled := s.secondFactors(ctx, u); enrolled {
-		if err := s.store.SetInteractionPending(ctx, ix.IDHash, u.ID, "pwd"); err != nil {
-			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-			return
-		}
-		writeJSON(w, http.StatusOK, apiLoginStep{Stage: "mfa", Methods: methods})
-		return
+		return s.secondStep(r, ix, u, "pwd", methods)
 	}
 	s.store.LoginSucceeded(ctx, u.ID)
-	s.loginDone(w, r, ix, u, d.Config.ID, "pwd")
+	return stepDone(u, d.Config.ID, "pwd")
 }
 
 // directoryAccount records a directory sign-in: the user linked to the entry (created at

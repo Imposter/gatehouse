@@ -63,6 +63,7 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 - **OAuth 2.1** and **OpenID Connect**, with discovery, dynamic registration and client metadata documents
 - **APIs**: resource indicators (RFC 8707), protected resource metadata (RFC 9728), **introspection** (RFC 7662)
 - **Services**: **client credentials**, **`private_key_jwt`**, **mTLS** client auth and bound tokens (RFC 8705), **token exchange** (RFC 8693)
+- **Your own native apps**: opt-in **[in-app sign-in](docs/in-app-sign-in.md)** without a browser (OAuth 2.0 for First-Party Applications, an IETF draft)
 - **TVs and CLIs**: **device authorization** (RFC 8628)
 - **Call centers and tills**: **CIBA** (poll and ping), approved on the account page
 - **Hardening**: **PAR** (RFC 9126), signed request objects (RFC 9101), **JARM**, **DPoP** (RFC 9449)
@@ -272,6 +273,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 | [Theming](docs/theming.md) | `theme.json`, tokens, strings, logos, CSP rules, replacing the UI |
 | [Localization](docs/localization.md) | Languages, how a page's is chosen, emails, per-language theme text, adding a language |
 | [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, introspection, protected resource metadata |
+| [In-app sign-in](docs/in-app-sign-in.md) | Signing people in on your own native app's screens, without a browser: setup, protocol, passkeys and trade-offs |
 | [Web apps](docs/web-apps.md) | Connecting an app with any OpenID Connect library, client authentication, services, logout, revocation |
 | [Administration](docs/admin.md) | The CLI, the admin API and the admin console: users, groups, roles, attributes, organizations, webhooks, runtime clients and resources, impersonation |
 | [Observability](docs/observability.md) | Webhooks (events, signatures, retries, verifying them), metrics (Prometheus, OTLP), tracing and what it never records, health and readiness |

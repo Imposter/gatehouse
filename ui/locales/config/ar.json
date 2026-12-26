@@ -839,6 +839,14 @@
     "text": "مطالبة المجموعات",
     "source": "Groups claim"
   },
+  "field.clients.[].in_app_sign_in.help": {
+    "text": "يتيح للتطبيق تسجيل دخول الأشخاص على شاشاته الخاصة دون متصفح: يطلب بنفسه كلمة المرور والرموز. لتطبيقاتك الأصلية فقط؛ ويتطلب أن يكون التطبيق خاصًا بالجهة.",
+    "source": "Lets the app sign people in on its own screens, without a browser: it collects their password and codes itself. Only for your own native apps; needs first party."
+  },
+  "field.clients.[].in_app_sign_in.label": {
+    "text": "تسجيل الدخول داخل التطبيق",
+    "source": "In-app sign-in"
+  },
   "field.clients.[].jwks.help": {
     "text": "المفاتيح العامة للتطبيق مضمّنة، بصيغة JWK Set (JSON أو YAML)، لـ private_key_jwt وself_signed_tls_client_auth. اضبط هذا أو عنوان JWKS.",
     "source": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL."
@@ -870,6 +878,14 @@
   "field.clients.[].organization.label": {
     "text": "تسجيل الدخول عبر المؤسسة",
     "source": "Organization sign-in"
+  },
+  "field.clients.[].passkey_origins.help": {
+    "text": "المصدر الذي تأتي منه استجابات مفاتيح المرور الخاصة بالتطبيق: `https://` مع معرّف RP لمفاتيح المرور لمنصات Apple، و`android:apk-key-hash:` مع بصمة شهادة التوقيع لنظام Android. فارغ يعني عدم توفر مفاتيح المرور في تسجيل الدخول داخل التطبيق.",
+    "source": "Where the app's own passkey answers come from: `https://` and the passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's hash for Android. Empty means no passkeys in in-app sign-in."
+  },
+  "field.clients.[].passkey_origins.label": {
+    "text": "مصادر مفاتيح المرور",
+    "source": "Passkey origins"
   },
   "field.clients.[].pkce.help": {
     "text": "هل يجب أن تحمل طلبات التفويض من التطبيق تحدي PKCE ‏(S256)‏: required أو optional. لا يمكن جعله اختياريًا إلا لتطبيق سري، ويظل أي تحدٍّ يرسله خاضعًا للتحقق.",

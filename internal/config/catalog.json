@@ -565,6 +565,11 @@
       "help": "Lets the app ask for the groups scope, which puts the user's groups in its tokens: names (every group, inherited ones too) or paths (/parent/child). Empty: no groups scope.",
       "docs": "configuration.md#groups"
     },
+    "clients.[].in_app_sign_in": {
+      "label": "In-app sign-in",
+      "help": "Lets the app sign people in on its own screens, without a browser: it collects their password and codes itself. Only for your own native apps; needs first party.",
+      "docs": "in-app-sign-in.md#turning-it-on"
+    },
     "clients.[].jwks": {
       "label": "Public keys",
       "help": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL.",
@@ -589,6 +594,12 @@
       "help": "`required` makes every sign-in for one of the user's organizations; `optional`, only when the request names one or asks for the organization scope. Empty means no organization sign-in.",
       "needs": "organizations",
       "docs": "configuration.md#organizations"
+    },
+    "clients.[].passkey_origins": {
+      "label": "Passkey origins",
+      "help": "Where the app's own passkey answers come from: `https://` and the passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's hash for Android. Empty means no passkeys in in-app sign-in.",
+      "advanced": true,
+      "docs": "in-app-sign-in.md#passkeys"
     },
     "clients.[].pkce": {
       "label": "PKCE",

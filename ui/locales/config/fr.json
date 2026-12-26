@@ -839,6 +839,14 @@
     "text": "Claim des groupes",
     "source": "Groups claim"
   },
+  "field.clients.[].in_app_sign_in.help": {
+    "text": "Permet à l'application de connecter les personnes sur ses propres écrans, sans navigateur : elle demande elle-même le mot de passe et les codes. Seulement pour vos propres applications natives ; nécessite une application interne.",
+    "source": "Lets the app sign people in on its own screens, without a browser: it collects their password and codes itself. Only for your own native apps; needs first party."
+  },
+  "field.clients.[].in_app_sign_in.label": {
+    "text": "Connexion dans l'application",
+    "source": "In-app sign-in"
+  },
   "field.clients.[].jwks.help": {
     "text": "Les clés publiques de l'application en ligne, sous forme de JWK Set (JSON ou YAML), pour private_key_jwt et self_signed_tls_client_auth. Définissez ceci ou l'URL JWKS.",
     "source": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL."
@@ -870,6 +878,14 @@
   "field.clients.[].organization.label": {
     "text": "Connexion par organisation",
     "source": "Organization sign-in"
+  },
+  "field.clients.[].passkey_origins.help": {
+    "text": "D'où viennent les réponses de clé d'accès de l'application elle-même : `https://` et le RP ID des clés d'accès pour les plateformes Apple, `android:apk-key-hash:` et l'empreinte du certificat de signature pour Android. Vide signifie pas de clés d'accès pour la connexion dans l'application.",
+    "source": "Where the app's own passkey answers come from: `https://` and the passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's hash for Android. Empty means no passkeys in in-app sign-in."
+  },
+  "field.clients.[].passkey_origins.label": {
+    "text": "Origines des clés d'accès",
+    "source": "Passkey origins"
   },
   "field.clients.[].pkce.help": {
     "text": "Indique si les demandes d'autorisation de l'application doivent comporter un défi PKCE (S256) : required ou optional. Seule une application confidentielle peut le rendre facultatif, et un défi qu'elle envoie est toujours vérifié.",

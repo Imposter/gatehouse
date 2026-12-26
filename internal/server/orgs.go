@@ -377,6 +377,53 @@ func (s *Server) chooseOrg(ctx context.Context, cl *client, p *store.AuthParams,
 	return "", true, ""
 }
 
+// orgDecision is what the organization side of a sign-in comes to. The zero value: no
+// organization, go on.
+type orgDecision struct {
+	orgID    string // the organization it is for
+	pick     bool   // the user must choose one
+	denied   string // why the user can't sign in
+	provider string // the organization's upstream, which the user must sign in through first
+	failed   bool   // a database error
+}
+
+// decideOrg settles the organization of a sign-in of u through signedInWith (a session's
+// upstream), and checks that the user signed in the way the organization requires.
+func (s *Server) decideOrg(ctx context.Context, cl *client, p *store.AuthParams, u *store.User, signedInWith string) orgDecision {
+	d := orgDecision{orgID: p.OrgID}
+	if d.orgID == "" {
+		orgID, pick, denied := s.chooseOrg(ctx, cl, p, u)
+		switch {
+		case denied == "server_error":
+			return orgDecision{failed: true}
+		case denied != "":
+			return orgDecision{denied: denied}
+		case pick:
+			return orgDecision{pick: true}
+		case orgID == "":
+			return orgDecision{}
+		}
+		d.orgID = orgID
+	}
+	o, err := s.store.Org(ctx, d.orgID)
+	if err != nil || o.ID != d.orgID {
+		return orgDecision{denied: "the organization no longer exists"}
+	}
+	if _, err := s.store.OrgMembership(ctx, o.ID, u.ID); err != nil {
+		return orgDecision{denied: "this account is not a member of that organization"}
+	}
+	// The organization's members sign in through its provider: anyone else signs in again.
+	if o.Upstream != "" && signedInWith != o.Upstream && s.cfg().Upstream(o.Upstream) != nil {
+		d.provider = o.Upstream
+	}
+	return d
+}
+
+// orgDenied records a sign-in refused for its organization.
+func (s *Server) orgDenied(r *http.Request, cl *client, u *store.User) {
+	s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: cl.ID, UserID: u.ID, Detail: map[string]any{"reason": "organization"}})
+}
+
 // proceedOrg runs in proceed: it settles the organization of the sign-in and checks that
 // the user signed in the way the organization requires. It returns false when it has
 // answered the request (an error, the organization picker, or a sign-in at the
@@ -384,51 +431,30 @@ func (s *Server) chooseOrg(ctx context.Context, cl *client, p *store.AuthParams,
 func (s *Server) proceedOrg(w http.ResponseWriter, r *http.Request, interactionID string, ix *store.Interaction, cl *client, u *store.User, sess *store.Session) bool {
 	p := &ix.Params
 	ctx := r.Context()
-	deny := func(desc string) bool {
-		s.store.CompleteInteraction(ctx, ix.IDHash)
-		s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: cl.ID, UserID: u.ID, Detail: map[string]any{"reason": "organization"}})
-		s.authError(w, r, p, "access_denied", desc)
+	d := s.decideOrg(ctx, cl, p, u, sess.Upstream)
+	switch {
+	case d.failed:
+		s.authError(w, r, p, "server_error", "")
 		return false
-	}
-	if p.OrgID == "" {
-		orgID, pick, denied := s.chooseOrg(ctx, cl, p, u)
-		switch {
-		case denied == "server_error":
-			s.authError(w, r, p, "server_error", "")
+	case d.denied != "":
+		s.store.CompleteInteraction(ctx, ix.IDHash)
+		s.orgDenied(r, cl, u)
+		s.authError(w, r, p, "access_denied", d.denied)
+		return false
+	case d.pick:
+		if hasPrompt(p, "none") {
+			s.store.CompleteInteraction(ctx, ix.IDHash)
+			s.authError(w, r, p, "account_selection_required", "choose an organization")
 			return false
-		case denied != "":
-			return deny(denied)
-		case pick:
-			if hasPrompt(p, "none") {
-				s.store.CompleteInteraction(ctx, ix.IDHash)
-				s.authError(w, r, p, "account_selection_required", "choose an organization")
-				return false
-			}
-			p.PickOrg = true
-			if err := s.store.SetInteractionParams(ctx, ix.IDHash, *p); err != nil {
-				s.authError(w, r, p, "server_error", "")
-				return false
-			}
-			http.Redirect(w, r, s.uiURL("organization", url.Values{"i": {interactionID}}), http.StatusSeeOther)
-			return false
-		case orgID == "":
-			return true // no organization
 		}
-		p.OrgID = orgID
+		p.PickOrg = true
 		if err := s.store.SetInteractionParams(ctx, ix.IDHash, *p); err != nil {
 			s.authError(w, r, p, "server_error", "")
 			return false
 		}
-	}
-	o, err := s.store.Org(ctx, p.OrgID)
-	if err != nil || o.ID != p.OrgID {
-		return deny("the organization no longer exists")
-	}
-	if _, err := s.store.OrgMembership(ctx, o.ID, u.ID); err != nil {
-		return deny("this account is not a member of that organization")
-	}
-	// The organization's members sign in through its provider: anyone else signs in again.
-	if o.Upstream != "" && sess.Upstream != o.Upstream && s.cfg().Upstream(o.Upstream) != nil {
+		http.Redirect(w, r, s.uiURL("organization", url.Values{"i": {interactionID}}), http.StatusSeeOther)
+		return false
+	case d.provider != "":
 		if hasPrompt(p, "none") {
 			s.store.CompleteInteraction(ctx, ix.IDHash)
 			s.authError(w, r, p, "login_required", "")
@@ -442,8 +468,15 @@ func (s *Server) proceedOrg(w http.ResponseWriter, r *http.Request, interactionI
 			return false
 		}
 		s.store.CompleteInteraction(ctx, ix.IDHash)
-		http.Redirect(w, r, s.cfg().URL("/login/"+o.Upstream+"?"+url.Values{"interaction": {nid}}.Encode()), http.StatusSeeOther)
+		http.Redirect(w, r, s.providerURL(d.provider, nid), http.StatusSeeOther)
 		return false
+	}
+	if p.OrgID != d.orgID {
+		p.OrgID = d.orgID
+		if err := s.store.SetInteractionParams(ctx, ix.IDHash, *p); err != nil {
+			s.authError(w, r, p, "server_error", "")
+			return false
+		}
 	}
 	return true
 }
@@ -487,9 +520,9 @@ func (s *Server) apiChooseOrg(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.cfg().URL("/resume?" + url.Values{"interaction": {r.PathValue("id")}}.Encode())})
 }
 
-// homeRealm is where a sign-in with this email address goes instead of a password: the
-// provider of the organization its domain belongs to, if that organization has one.
-func (s *Server) homeRealm(ctx context.Context, email, interactionID string) string {
+// homeRealm is the provider a sign-in with this email address uses instead of a password:
+// that of the organization its domain belongs to, if that organization has one.
+func (s *Server) homeRealm(ctx context.Context, email string) string {
 	if !s.cfg().Organizations.Enabled {
 		return ""
 	}
@@ -502,7 +535,7 @@ func (s *Server) homeRealm(ctx context.Context, email, interactionID string) str
 	if err != nil || o.Upstream == "" || s.cfg().Upstream(o.Upstream) == nil {
 		return ""
 	}
-	return s.cfg().URL("/login/" + o.Upstream + "?" + url.Values{"interaction": {interactionID}}.Encode())
+	return o.Upstream
 }
 
 // ---- the account page --------------------------------------------------------------------

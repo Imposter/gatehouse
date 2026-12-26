@@ -174,6 +174,17 @@ type Client struct {
 	// First party: Skips the consent page (and, with the device grant, the approval page
 	// after the code is entered). Consent is still shown for loopback redirect URIs.
 	FirstParty bool `yaml:"first_party" json:"first_party,omitempty" docs:"configuration.md#clients"`
+	// In-app sign-in: Lets the app sign people in on its own screens, without a browser: it
+	// collects their password and codes itself. Only for your own native apps; needs first
+	// party.
+	//
+	// The authorization challenge endpoint (draft-ietf-oauth-first-party-apps), with PKCE and
+	// DPoP always required. Separate from first_party, which only skips consent.
+	InAppSignIn bool `yaml:"in_app_sign_in" json:"in_app_sign_in,omitempty" docs:"in-app-sign-in.md#turning-it-on"`
+	// Passkey origins: Where the app's own passkey answers come from: `https://` and the
+	// passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's
+	// hash for Android. Empty means no passkeys in in-app sign-in.
+	PasskeyOrigins []string `yaml:"passkey_origins" json:"passkey_origins,omitempty" advanced:"true" docs:"in-app-sign-in.md#passkeys"`
 	// Theme: The theme for this app's sign-in pages, by name. Empty means the resource's
 	// theme, then `ui.theme`.
 	Theme string `yaml:"theme" json:"theme,omitempty" example:"notes" docs:"theming.md#choosing-a-theme"`
@@ -1188,6 +1199,9 @@ func (c *Config) finishClient(cl *Client, baseDir string) error {
 	// first_party skips the consent page, and for the device grant the approval page.
 	if cl.FirstParty && !cl.AllowsGrant(GrantAuthCode) && !cl.AllowsGrant(GrantDeviceCode) {
 		return fmt.Errorf("client %s: first_party is for clients with the authorization_code or device grant", cl.ID)
+	}
+	if err := c.finishInApp(cl); err != nil {
+		return fmt.Errorf("client %s: %w", cl.ID, err)
 	}
 	for _, ru := range append(slices.Clone(cl.RedirectURIs), cl.PostLogoutRedirectURIs...) {
 		if err := ValidateRedirectURI(ru); err != nil {

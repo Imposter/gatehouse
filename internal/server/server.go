@@ -395,6 +395,8 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	handle(p+"/token", cors(s.limit("token", http.HandlerFunc(s.handleToken))))
 	handle(p+"/revoke", cors(s.limit("token", http.HandlerFunc(s.handleRevoke))))
 	handle(p+"/par", cors(s.limit("token", http.HandlerFunc(s.handlePAR))))
+	// Not cors: in-app sign-in is for native apps, never for pages (inapp.go).
+	handle(p+"/authorize-challenge", s.limit("login", http.HandlerFunc(s.handleAuthorizeChallenge)))
 	handle(p+"/introspect", s.limit("token", http.HandlerFunc(s.handleIntrospect)))
 	handle(p+"/device_authorization", cors(s.limit("token", http.HandlerFunc(s.handleDeviceAuthorization))))
 	handle("GET "+p+"/device", s.limit("authorize", http.HandlerFunc(s.handleDevicePage)))
