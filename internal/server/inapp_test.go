@@ -823,6 +823,57 @@ func TestInAppContinuesInBrowser(t *testing.T) {
 	a.tokens(st, out)
 }
 
+// A browser signed in as someone else doesn't answer for the person at the app.
+func TestInAppBrowserAsksWho(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, inAppClients(""), accountsYAML+"mfa: {required_for: {emails: [mia@example.com]}}\n")
+	b := e.browser()
+	b.signup("bob@example.com")
+	mb := e.browser()
+	id, csrf := mb.loginPage(webReq())
+	mb.call("POST", "/api/v1/interactions/"+id+"/signup", csrf, map[string]any{"email": "mia@example.com", "name": "Mia", "password": strongPW})
+	link := linkToken(t, e.mail.waitFor(t, "mia@example.com", "Confirm your email").Body)
+	mb.send("/api/v1/email/verify", map[string]any{"token": link, "password": strongPW})
+
+	a := e.app()
+	a.start("redirect_uri", appRedirect)
+	st, out := a.password("mia@example.com", strongPW)
+	a.browserNeeded(st, out, "required_actions")
+	if u := b.follow(e.issuer + "/authorize?" + fields("client_id", "app", "request_uri", out.RequestURI).Encode()); u.Path != "/ui/login" {
+		t.Errorf("the browser's session answered: %s", u)
+	}
+}
+
+// An app with a secret is still an app: its refresh tokens are its key's.
+func TestInAppConfidentialClient(t *testing.T) {
+	t.Parallel()
+	const secret = "app-secret-for-tests"
+	e := newEnv(t, inAppClients("    secret_hash: "+config.HashSecret(secret)+"\n"), accountsYAML)
+	e.browser().signup("eve@example.com")
+	a := e.app()
+	st, out := a.start()
+	a.fails(st, out, 401, "invalid_client")
+	st, out = a.start("client_secret", secret)
+	a.wants(st, out, stepSignIn, "")
+	st, out = a.password("eve@example.com", strongPW)
+	a.fails(st, out, 401, "invalid_client") // authenticated on every request
+	st, out = a.next("client_id", "app", "client_secret", secret, "auth_method", "password", "username", "eve@example.com", "password", strongPW)
+	if st != 200 {
+		t.Fatalf("sign-in: %d %v", st, out.raw)
+	}
+	st, tok := a.redeem(out.Code, "client_secret", secret)
+	if st != 200 || tok.TokenType != "DPoP" {
+		t.Fatalf("token: %d %+v", st, tok)
+	}
+	refresh := fields("grant_type", "refresh_token", "client_id", "app", "client_secret", secret, "refresh_token", tok.RefreshToken)
+	if st, r := e.requestToken(refresh, "", ""); st != 400 || r.Error != "invalid_grant" {
+		t.Errorf("refresh without a proof: %d %+v", st, r)
+	}
+	if st, r, _ := e.call("POST", "/token", refresh, "", "", dpopHdr(a.key.proof(t, "POST", e.issuer+"/token", nil))); st != 200 || r.TokenType != "DPoP" {
+		t.Errorf("refresh with the key: %d %+v", st, r)
+	}
+}
+
 func TestInAppPolicy(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, inAppClients("    resources: ["+resourceURL+"]\n"), accountsYAML+"mfa: {required_for: {emails: [mia@example.com]}}\n")

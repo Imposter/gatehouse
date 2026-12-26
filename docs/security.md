@@ -107,7 +107,8 @@ configured first-party clients.
   requests), the code and the tokens are bound to that key. PKCE is required too.
 - An `auth_session` can't be used in a browser, nor a browser's sign-in as one. The browser
   fallback carries only the authorization request, never who signed in.
-- Passkey answers are taken only from the origins listed for the client.
+- Passkey answers are taken only from the origins listed for the client. Apple's origin for an app
+  is also that of web pages at the RP ID's host.
 - Requests a browser sends are refused, and there is no CORS.
 - It can't tell a copy of the app from the app, and it teaches people to type passwords into apps:
   [What is and isn't protected](in-app-sign-in.md#what-is-and-isnt-protected).

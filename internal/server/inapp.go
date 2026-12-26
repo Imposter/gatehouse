@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -457,7 +458,9 @@ func (c *challenge) end() {
 
 // toBrowser sends the app to the browser flow, for reason. u is the user, once their first
 // step was right. The browser signs them in from the start: a link that carried a half-done
-// sign-in could be sent to someone else.
+// sign-in could be sent to someone else. It asks for that sign-in even if it has a session,
+// which may be another person's than the one at the app; only where nobody has said who they
+// are yet does its session do.
 func (c *challenge) toBrowser(u *store.User, reason string) {
 	s := c.s
 	c.end()
@@ -467,6 +470,9 @@ func (c *challenge) toBrowser(u *store.User, reason string) {
 	out := challengeError{Error: errRedirectToWeb, Description: "continue the sign-in in the browser", Reason: reason}
 	if p := c.ix.Params; p.RedirectURI != "" {
 		p.StepUp, p.OrgID, p.PickOrg = nil, "", false
+		if named := u != nil || reason == "captcha" || reason == "provider"; named && !hasPrompt(&p, "login") {
+			p.Prompt = strings.TrimSpace(p.Prompt + " login")
+		}
 		pushed, err := s.putPushed(c.r.Context(), &p)
 		if err != nil {
 			s.log.Error("store pushed request", "err", err)

@@ -491,7 +491,8 @@ local:
   asked for it; opened anywhere else (another device, a mail scanner, someone the email
   was forwarded to) it signs nobody in and says to type the code instead. `amr` is `email`.
   See [Security](security.md#sign-in-by-email).
-- `email_code.second_factor` offers an emailed code as the second step next to TOTP,
+- `email_code.second_factor` (never after signing in by email, which proves the same mailbox)
+  offers an emailed code as the second step next to TOTP,
   passkeys and SMS. It is weaker (see [Security](security.md#sign-in-by-email)), and it is
   never asked for on its own: an account with no other factor has no second step.
 - `email_code.signup` lets someone new sign up with the emailed code alone. See below.

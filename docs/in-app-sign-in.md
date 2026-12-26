@@ -156,7 +156,8 @@ Open the system browser (`ASWebAuthenticationSession`, a Custom Tab), never a we
 Redeem it with the same `code_verifier` and key. Without a `redirect_uri` in the first request
 there is no `request_uri`: start a normal authorization request instead.
 
-The person signs in again there. Gatehouse doesn't hand a half-finished sign-in to the browser,
+The person signs in again there, even if the browser has a session (it may be someone else's);
+only with `consent`, or `no_method` before any step, does an existing session do. Gatehouse doesn't hand a half-finished sign-in to the browser,
 because a link that carries one could be sent to somebody else.
 
 `reason` is `captcha`, `provider` (the address or organization signs in with one),
@@ -180,8 +181,10 @@ both know the app is yours:
    - Android: `android:apk-key-hash:` and the unpadded base64url SHA-256 of the signing
      certificate.
 
-Answers from other origins, your sign-in page included, are refused here, and the app's are
-refused on the sign-in page. Without `passkey_origins`, the app isn't offered passkeys. An
+Answers from other origins are refused. An Android origin is the app's alone, and is refused on
+the sign-in page. The Apple one isn't: an app's answer looks the same as that of a web page at
+`https://<rp id>`, so listing it also trusts the pages there (with the default RP ID, that is the
+sign-in page itself). Without `passkey_origins`, the app isn't offered passkeys. An
 account whose only second step is a passkey then goes to the browser.
 
 ## Sessions and signing out

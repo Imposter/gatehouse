@@ -428,8 +428,10 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 // refreshBinding is the DPoP key a new grant's refresh tokens are bound to: a public
 // client's proof key. A confidential client's refresh tokens are already bound to it by
 // client authentication, so they are not bound to a key (RFC 9449 §5), and it may change keys.
+// One that signs people in on its own screens is an app on their devices, where a secret is
+// none: its refresh tokens are bound all the same.
 func refreshBinding(cl *client, bind *cnf) string {
-	if cl.public {
+	if cl.public || cl.InApp {
 		return bind.dpopJKT()
 	}
 	return ""
