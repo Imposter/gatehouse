@@ -3223,9 +3223,41 @@
     "text": "账户 SID",
     "source": "Account SID"
   },
+  "field.sms.twilio.api_key_secret.help": {
+    "text": "API 密钥的 Secret。请设置此项或 api_key_secret_file。",
+    "source": "The API key's secret. Set it or api_key_secret_file."
+  },
+  "field.sms.twilio.api_key_secret.label": {
+    "text": "API 密钥 Secret",
+    "source": "API key secret"
+  },
+  "field.sms.twilio.api_key_secret_file.help": {
+    "text": "存放 API 密钥 Secret 的文件，用于替代 api_key_secret。",
+    "source": "A file holding the API key secret, instead of api_key_secret."
+  },
+  "field.sms.twilio.api_key_secret_file.label": {
+    "text": "API 密钥 Secret 文件",
+    "source": "API key secret file"
+  },
+  "field.sms.twilio.api_key_sid.help": {
+    "text": "用于替代 Auth Token 登录的 Twilio API 密钥 (SK...)。推荐：受限密钥只能发送消息，撤销它不会影响账户和其他任何应用。请与 api_key_secret 一起设置，或设置 auth_token。",
+    "source": "A Twilio API key (SK...) to sign in with instead of the auth token. Recommended: a restricted key can only send messages, and revoking it leaves the account and every other app untouched. Set it with api_key_secret, or set auth_token."
+  },
+  "field.sms.twilio.api_key_sid.label": {
+    "text": "API 密钥 SID",
+    "source": "API key SID"
+  },
+  "field.sms.twilio.api_key_sid_file.help": {
+    "text": "存放 API 密钥 SID 的文件，用于替代 api_key_sid。",
+    "source": "A file holding the API key SID, instead of api_key_sid."
+  },
+  "field.sms.twilio.api_key_sid_file.label": {
+    "text": "API 密钥 SID 文件",
+    "source": "API key SID file"
+  },
   "field.sms.twilio.auth_token.help": {
-    "text": "Twilio 账户的 Auth Token。请设置此项或 auth_token_file。",
-    "source": "The Twilio account's auth token. Set it or auth_token_file."
+    "text": "Twilio 账户的 Auth Token，可在账户上执行任何操作。建议改用 api_key_sid 和 api_key_secret。请设置此项或 auth_token_file。",
+    "source": "The Twilio account's auth token, which can do anything on the account. Prefer api_key_sid and api_key_secret. Set it or auth_token_file."
   },
   "field.sms.twilio.auth_token.label": {
     "text": "Auth Token",
@@ -3654,6 +3686,14 @@
   "field.twilio_email.api_key_sid.label": {
     "text": "Twilio API 密钥 SID",
     "source": "Twilio API key SID"
+  },
+  "field.twilio_email.api_key_sid_file.help": {
+    "text": "存放 API 密钥 SID 的文件，用于替代 api_key_sid。相对路径以配置文件所在文件夹为基准。",
+    "source": "A file holding the API key SID, instead of api_key_sid. Relative paths are from the config file's folder."
+  },
+  "field.twilio_email.api_key_sid_file.label": {
+    "text": "Twilio API 密钥 SID 文件",
+    "source": "Twilio API key SID file"
   },
   "field.twilio_email.from.help": {
     "text": "邮件的发件地址，附带显示名称，须位于在 Twilio Console 中验证过的域名下。仅限纯 ASCII。",

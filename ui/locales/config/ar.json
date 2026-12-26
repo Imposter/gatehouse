@@ -3223,9 +3223,41 @@
     "text": "SID الحساب",
     "source": "Account SID"
   },
+  "field.sms.twilio.api_key_secret.help": {
+    "text": "سر مفتاح API. اضبطه أو اضبط api_key_secret_file.",
+    "source": "The API key's secret. Set it or api_key_secret_file."
+  },
+  "field.sms.twilio.api_key_secret.label": {
+    "text": "سر مفتاح API",
+    "source": "API key secret"
+  },
+  "field.sms.twilio.api_key_secret_file.help": {
+    "text": "ملف يحوي سر مفتاح API، بدلًا من api_key_secret.",
+    "source": "A file holding the API key secret, instead of api_key_secret."
+  },
+  "field.sms.twilio.api_key_secret_file.label": {
+    "text": "ملف سر مفتاح API",
+    "source": "API key secret file"
+  },
+  "field.sms.twilio.api_key_sid.help": {
+    "text": "مفتاح API لـ Twilio (SK...) لتسجيل الدخول بدلًا من رمز المصادقة. يُنصح به: المفتاح المقيَّد لا يستطيع إلا إرسال الرسائل، وإلغاؤه لا يمس الحساب ولا أي تطبيق آخر. اضبطه مع api_key_secret، أو اضبط auth_token.",
+    "source": "A Twilio API key (SK...) to sign in with instead of the auth token. Recommended: a restricted key can only send messages, and revoking it leaves the account and every other app untouched. Set it with api_key_secret, or set auth_token."
+  },
+  "field.sms.twilio.api_key_sid.label": {
+    "text": "SID مفتاح API",
+    "source": "API key SID"
+  },
+  "field.sms.twilio.api_key_sid_file.help": {
+    "text": "ملف يحوي SID مفتاح API، بدلًا من api_key_sid.",
+    "source": "A file holding the API key SID, instead of api_key_sid."
+  },
+  "field.sms.twilio.api_key_sid_file.label": {
+    "text": "ملف SID مفتاح API",
+    "source": "API key SID file"
+  },
   "field.sms.twilio.auth_token.help": {
-    "text": "رمز المصادقة لحساب Twilio. اضبطه أو اضبط auth_token_file.",
-    "source": "The Twilio account's auth token. Set it or auth_token_file."
+    "text": "رمز المصادقة لحساب Twilio، وهو يستطيع فعل أي شيء في الحساب. يُفضَّل api_key_sid وapi_key_secret. اضبطه أو اضبط auth_token_file.",
+    "source": "The Twilio account's auth token, which can do anything on the account. Prefer api_key_sid and api_key_secret. Set it or auth_token_file."
   },
   "field.sms.twilio.auth_token.label": {
     "text": "رمز المصادقة",
@@ -3654,6 +3686,14 @@
   "field.twilio_email.api_key_sid.label": {
     "text": "SID مفتاح API لـ Twilio",
     "source": "Twilio API key SID"
+  },
+  "field.twilio_email.api_key_sid_file.help": {
+    "text": "ملف يحوي SID مفتاح API، بدلًا من api_key_sid. المسارات النسبية تبدأ من مجلد ملف الإعداد.",
+    "source": "A file holding the API key SID, instead of api_key_sid. Relative paths are from the config file's folder."
+  },
+  "field.twilio_email.api_key_sid_file.label": {
+    "text": "ملف SID مفتاح API لـ Twilio",
+    "source": "Twilio API key SID file"
   },
   "field.twilio_email.from.help": {
     "text": "العنوان الذي تأتي منه الرسائل، مع اسم معروض، في نطاق موثّق في Twilio Console. محارف ASCII عادية فقط.",
