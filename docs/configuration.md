@@ -791,7 +791,9 @@ sms:
     daily_cap: 500             # the realm's messages per day, all numbers; default 500
   twilio:
     account_sid: AC0123...     # twilio and twilio_verify
-    auth_token_file: /run/secrets/twilio # or auth_token: ${TWILIO_AUTH_TOKEN}
+    api_key_sid: SK0123...     # recommended: an API key, not the account's auth token
+    api_key_secret_file: /run/secrets/twilio-sms # or api_key_secret: ${TWILIO_SMS_API_SECRET}
+    # auth_token_file: /run/secrets/twilio # the auth token instead of a key (not both)
     from: "+14155550199"       # twilio: from or messaging_service_sid
     # messaging_service_sid: MG0123...
     # verify_service_sid: VA0123...   # twilio_verify
@@ -808,6 +810,11 @@ sms:
   `Gatehouse-Signature: t=<unix time>,v1=<hex>` header, where `v1` is HMAC-SHA256 of
   `<t>.<body>` under the secret. Check the signature and reject old `t` values. Any 2xx
   answer is success. The URL must be https (http only to localhost).
+- Sign in to Twilio with an API key (`api_key_sid` and `api_key_secret`) rather than the
+  account's auth token, which can do anything on the account. A restricted key with only
+  the Messaging (and, for `twilio_verify`, Verify) permissions keeps a leak to sending texts,
+  and revoking it touches no other app. `account_sid` is still needed: it is part of the
+  request URL. Set a key or `auth_token`, not both.
 - Every limit applies before a message is sent, and a message refused by one counts against
   none. With [Redis](#redis) they are shared by every instance, otherwise per instance.
 - People add a number on the account page (a recent sign-in is needed). It is saved once
@@ -866,7 +873,9 @@ twilio_email:
 ```
 
 Mail goes out through the Twilio Email API (`POST https://comms.twilio.com/v1/Emails`),
-signed with HTTP Basic auth, as plain text and HTML. The `from` domain must be verified in the
+signed with HTTP Basic auth, as plain text and HTML. Use an API key made for Gatehouse rather than the
+account SID and auth token: a restricted key needs only the `twilio/comms/emails/create`
+permission, which is all a leak could then do. The `from` domain must be verified in the
 Twilio Console. The server needs outbound HTTPS to `comms.twilio.com`.
 
 - Twilio renders every subject and body as a Liquid template, and that can't be turned off.

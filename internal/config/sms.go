@@ -75,7 +75,16 @@ type SMSLimits struct {
 type Twilio struct {
 	// Account SID: The Twilio account's SID, which starts with AC.
 	AccountSID string `yaml:"account_sid"`
-	// Auth token: The Twilio account's auth token. Set it or auth_token_file.
+	// API key SID: A Twilio API key (SK...) to sign in with instead of the auth token.
+	// Recommended: a restricted key can only send messages, and revoking it leaves the
+	// account and every other app untouched. Set it with api_key_secret, or set auth_token.
+	APIKeySID string `yaml:"api_key_sid"`
+	// API key secret: The API key's secret. Set it or api_key_secret_file.
+	APIKeySecret string `yaml:"api_key_secret" file:"api_key_secret_file"`
+	// API key secret file: A file holding the API key secret, instead of api_key_secret.
+	APIKeySecretFile string `yaml:"api_key_secret_file" example:"/run/secrets/twilio-sms-secret"`
+	// Auth token: The Twilio account's auth token, which can do anything on the account.
+	// Prefer api_key_sid and api_key_secret. Set it or auth_token_file.
 	AuthToken string `yaml:"auth_token" file:"auth_token_file"`
 	// Auth token file: A file holding the Twilio auth token, instead of auth_token.
 	AuthTokenFile string `yaml:"auth_token_file" example:"/run/secrets/twilio"`
@@ -188,8 +197,32 @@ func (c *Config) finishSMS(baseDir string) error {
 			}
 			t.AuthToken = s
 		}
-		if !twilioSIDRe.MatchString(t.AccountSID) || t.AuthToken == "" {
-			return errors.New("sms.twilio needs account_sid (AC...) and auth_token (or auth_token_file)")
+		if t.APIKeySecret != "" && t.APIKeySecretFile != "" {
+			return errors.New("sms.twilio: set api_key_secret or api_key_secret_file, not both")
+		}
+		if t.APIKeySecretFile != "" {
+			s, err := readSecretFile(baseDir, t.APIKeySecretFile)
+			if err != nil {
+				return fmt.Errorf("sms.twilio.api_key_secret_file: %w", err)
+			}
+			t.APIKeySecret = s
+		}
+		if !twilioSIDRe.MatchString(t.AccountSID) || !strings.HasPrefix(t.AccountSID, "AC") {
+			return errors.New("sms.twilio.account_sid must be the account SID (AC...)")
+		}
+		apiKey := t.APIKeySID != "" || t.APIKeySecret != ""
+		switch {
+		case apiKey && t.AuthToken != "":
+			return errors.New("sms.twilio: set api_key_sid and api_key_secret, or auth_token, not both")
+		case apiKey:
+			if !twilioSIDRe.MatchString(t.APIKeySID) || !strings.HasPrefix(t.APIKeySID, "SK") {
+				return errors.New("sms.twilio.api_key_sid must be an API key SID (SK...)")
+			}
+			if t.APIKeySecret == "" || strings.ContainsAny(t.APIKeySecret, " \r\n") {
+				return errors.New("sms.twilio.api_key_secret is empty or not a single token")
+			}
+		case t.AuthToken == "":
+			return errors.New("sms.twilio needs api_key_sid and api_key_secret (or api_key_secret_file), or auth_token (or auth_token_file)")
 		}
 		if m.Provider == SMSTwilioVerify {
 			if !twilioSIDRe.MatchString(t.VerifyServiceSID) {

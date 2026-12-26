@@ -6617,9 +6617,27 @@
                     "description": "The Twilio account's SID, which starts with AC.",
                     "type": "string"
                   },
+                  "api_key_secret": {
+                    "title": "API key secret",
+                    "description": "The API key's secret. Set it or api_key_secret_file.",
+                    "type": "string"
+                  },
+                  "api_key_secret_file": {
+                    "title": "API key secret file",
+                    "description": "A file holding the API key secret, instead of api_key_secret.",
+                    "type": "string",
+                    "examples": [
+                      "/run/secrets/twilio-sms-secret"
+                    ]
+                  },
+                  "api_key_sid": {
+                    "title": "API key SID",
+                    "description": "A Twilio API key (SK...) to sign in with instead of the auth token. Recommended: a restricted key can only send messages, and revoking it leaves the account and every other app untouched. Set it with api_key_secret, or set auth_token.",
+                    "type": "string"
+                  },
                   "auth_token": {
                     "title": "Auth token",
-                    "description": "The Twilio account's auth token. Set it or auth_token_file.",
+                    "description": "The Twilio account's auth token, which can do anything on the account. Prefer api_key_sid and api_key_secret. Set it or auth_token_file.",
                     "type": "string"
                   },
                   "auth_token_file": {
@@ -8753,9 +8771,27 @@
               "description": "The Twilio account's SID, which starts with AC.",
               "type": "string"
             },
+            "api_key_secret": {
+              "title": "API key secret",
+              "description": "The API key's secret. Set it or api_key_secret_file.",
+              "type": "string"
+            },
+            "api_key_secret_file": {
+              "title": "API key secret file",
+              "description": "A file holding the API key secret, instead of api_key_secret.",
+              "type": "string",
+              "examples": [
+                "/run/secrets/twilio-sms-secret"
+              ]
+            },
+            "api_key_sid": {
+              "title": "API key SID",
+              "description": "A Twilio API key (SK...) to sign in with instead of the auth token. Recommended: a restricted key can only send messages, and revoking it leaves the account and every other app untouched. Set it with api_key_secret, or set auth_token.",
+              "type": "string"
+            },
             "auth_token": {
               "title": "Auth token",
-              "description": "The Twilio account's auth token. Set it or auth_token_file.",
+              "description": "The Twilio account's auth token, which can do anything on the account. Prefer api_key_sid and api_key_secret. Set it or auth_token_file.",
               "type": "string"
             },
             "auth_token_file": {
