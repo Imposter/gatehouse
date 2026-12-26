@@ -329,6 +329,8 @@ clients:
     #   - {claim: department, attribute: department}
     #   - {claim: hd, upstream_claim: hd, upstream: google, tokens: [id_token]}
     # organization: required     # every sign-in is for one of the user's organizations (or optional)
+    # in_app_sign_in: true       # your own native app signs people in on its own screens, without
+    #                            # a browser: read docs/in-app-sign-in.md first
     # pkce: optional             # default required; optional only for a confidential app that can't send PKCE
     # grant_types: [authorization_code, refresh_token]   # the default; add client_credentials for a service
     # Instead of a secret, sign client assertions (private_key_jwt) with keys published here:

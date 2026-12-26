@@ -56,25 +56,37 @@ func captchaKeys(r *http.Request, email string) []string {
 // checkCaptcha answers false (and the request) when the flow needs a captcha and token
 // isn't a good one. keys are the flow's failure keys, for after_failures mode.
 func (s *Server) checkCaptcha(w http.ResponseWriter, r *http.Request, flow, token, binding string, keys []string) bool {
+	if st := s.captchaStep(r, flow, token, binding, keys); st != nil {
+		st.writeRefusal(w)
+		return false
+	}
+	return true
+}
+
+// captchaStep is the refusal when the flow needs a captcha and token isn't a good one, or
+// nil when the request may go on.
+func (s *Server) captchaStep(r *http.Request, flow, token, binding string, keys []string) *signInStep {
+	refuse := func(status int, code string) *signInStep {
+		st := refuseStep(status, code)
+		return &st
+	}
 	cp := &s.cfg().Captcha
 	if s.captcha == nil || !cp.Guards(flow) {
-		return true
+		return nil
 	}
 	ctx := r.Context()
 	if cp.AfterFailures() && !s.captchaDue(ctx, flow, keys) {
-		return true
+		return nil
 	}
 	if token == "" || len(token) > maxCaptchaToken {
 		s.metrics.Captcha(s.Realm(), flow, "missing")
-		writeJSON(w, http.StatusForbidden, apiError{Error: captchaRequired})
-		return false
+		return refuse(http.StatusForbidden, captchaRequired)
 	}
 	ok, reason, err := s.captcha.Verify(ctx, token, flow, binding)
 	if err != nil {
 		s.log.Warn("captcha not verified: the provider is unavailable", "flow", flow, "err", err)
 		s.metrics.Captcha(s.Realm(), flow, "unavailable")
-		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: captchaUnavailable})
-		return false
+		return refuse(http.StatusServiceUnavailable, captchaUnavailable)
 	}
 	// Each token works once, here too: the providers refuse a second siteverify, and this
 	// stops one being replayed against another instance before the provider has seen it.
@@ -85,11 +97,10 @@ func (s *Server) checkCaptcha(w http.ResponseWriter, r *http.Request, flow, toke
 		s.metrics.Captcha(s.Realm(), flow, "failed")
 		s.log.Info("captcha refused", "flow", flow, "reason", reason)
 		s.audit(r, store.AuditEvent{Event: "captcha_failed", Detail: map[string]any{"flow": flow}})
-		writeJSON(w, http.StatusForbidden, apiError{Error: captchaFailed})
-		return false
+		return refuse(http.StatusForbidden, captchaFailed)
 	}
 	s.metrics.Captcha(s.Realm(), flow, "passed")
-	return true
+	return nil
 }
 
 // ---- failures, for after_failures mode -----------------------------------------------------

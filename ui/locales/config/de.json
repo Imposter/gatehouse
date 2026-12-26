@@ -839,6 +839,14 @@
     "text": "Gruppen-Claim",
     "source": "Groups claim"
   },
+  "field.clients.[].in_app_sign_in.help": {
+    "text": "Lässt die App Personen auf eigenen Bildschirmen anmelden, ohne Browser: Sie fragt Passwort und Codes selbst ab. Nur für eigene native Apps; setzt „Eigene App“ voraus.",
+    "source": "Lets the app sign people in on its own screens, without a browser: it collects their password and codes itself. Only for your own native apps; needs first party."
+  },
+  "field.clients.[].in_app_sign_in.label": {
+    "text": "Anmeldung in der App",
+    "source": "In-app sign-in"
+  },
   "field.clients.[].jwks.help": {
     "text": "Die öffentlichen Schlüssel der App direkt hinterlegt, als JWK Set (JSON oder YAML), für private_key_jwt und self_signed_tls_client_auth. Setzen Sie dies oder die JWKS-URL.",
     "source": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL."
@@ -870,6 +878,14 @@
   "field.clients.[].organization.label": {
     "text": "Organisationsanmeldung",
     "source": "Organization sign-in"
+  },
+  "field.clients.[].passkey_origins.help": {
+    "text": "Woher die eigenen Passkey-Antworten der App kommen: `https://` und die Passkey-RP-ID für Apple-Plattformen, `android:apk-key-hash:` und der Hash des Signaturzertifikats für Android. Leer bedeutet keine Passkeys bei der Anmeldung in der App.",
+    "source": "Where the app's own passkey answers come from: `https://` and the passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's hash for Android. Empty means no passkeys in in-app sign-in."
+  },
+  "field.clients.[].passkey_origins.label": {
+    "text": "Passkey-Ursprünge",
+    "source": "Passkey origins"
   },
   "field.clients.[].pkce.help": {
     "text": "Ob die Autorisierungsanfragen der App eine PKCE-Challenge (S256) enthalten müssen: required oder optional. Nur eine vertrauliche App darf sie optional machen, und eine Challenge, die sie sendet, wird trotzdem geprüft.",

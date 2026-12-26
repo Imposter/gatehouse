@@ -112,19 +112,28 @@ func (s *Server) handlePAR(w http.ResponseWriter, r *http.Request) {
 		p.DPoPJKT = proof.JKT
 		s.setDPoPNonce(w)
 	}
-	data, err := json.Marshal(p)
+	out, err := s.putPushed(r.Context(), p)
 	if err != nil {
-		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
-		return
-	}
-	key := store.NewSecret()
-	ttl := s.cfg().PAR.RequestURITTL.D()
-	if err := s.store.PutChallenge(r.Context(), key, "", challengePAR, data, ttl); err != nil {
 		s.log.Error("store pushed request", "err", err)
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
-	writeJSON(w, http.StatusCreated, parResponse{RequestURI: parURNPrefix + key, ExpiresIn: int64(ttl.Seconds())})
+	writeJSON(w, http.StatusCreated, out)
+}
+
+// putPushed keeps a validated authorization request for /authorize, and returns the
+// request_uri that stands for it.
+func (s *Server) putPushed(ctx context.Context, p *store.AuthParams) (parResponse, error) {
+	data, err := json.Marshal(p)
+	if err != nil {
+		return parResponse{}, err
+	}
+	key := store.NewSecret()
+	ttl := s.cfg().PAR.RequestURITTL.D()
+	if err := s.store.PutChallenge(ctx, key, "", challengePAR, data, ttl); err != nil {
+		return parResponse{}, err
+	}
+	return parResponse{RequestURI: parURNPrefix + key, ExpiresIn: int64(ttl.Seconds())}, nil
 }
 
 // takePushed uses up a pushed request for client cl: it works once, before it expires, and

@@ -208,6 +208,14 @@ smtp: {host: mail.test, from: "Gatehouse <gatehouse@example.com>"}
 	if st != 200 || out.Stage != "mfa" || !slices.Contains(methods, "totp") || slices.Contains(methods, "email") {
 		t.Fatalf("after the code: %d %v", st, out)
 	}
+	// The mailbox was the first step, so it can't be the second too, whatever a caller of the
+	// API asks for: the page isn't told of it, and it isn't sent.
+	if st, out := nb.call("POST", "/api/v1/interactions/"+id+"/mfa/send", csrf, map[string]any{"method": "email"}); st != 400 {
+		t.Errorf("second emailed code after an emailed code: %d %v", st, out)
+	}
+	if _, ix := nb.interaction(id); slices.Contains(ix.Methods, "email") {
+		t.Errorf("methods after a reload: %v", ix.Methods)
+	}
 	st, out = nb.call("POST", "/api/v1/interactions/"+id+"/mfa", csrf, map[string]any{"method": "totp", "code": otp.Code(secret, time.Now().Unix()/30+1)})
 	if st != 200 {
 		t.Fatalf("totp: %d %v", st, out)

@@ -281,6 +281,28 @@ function Editor({
           onChange={(v) => set({ first_party: v })}
           disabled={disabled}
         />
+        {(g(GRANT.code) || problems.in_app_sign_in) && (
+          <Toggle
+            label={t("admin.apps.client.in_app")}
+            description={text(problems.in_app_sign_in) ?? t("admin.apps.client.in_app_d")}
+            checked={!!draft.in_app_sign_in}
+            onChange={(v) => set({ in_app_sign_in: v, passkey_origins: v ? draft.passkey_origins : undefined })}
+            disabled={disabled}
+          />
+        )}
+        {draft.in_app_sign_in && (
+          <ListField
+            label={t("admin.apps.client.passkey_origins")}
+            values={draft.passkey_origins ?? []}
+            onChange={(v) => set({ passkey_origins: v })}
+            addLabel={t("admin.apps.client.add_origin")}
+            placeholder="android:apk-key-hash:"
+            hint={t("admin.apps.client.passkey_origins_hint")}
+            errors={rowErrors(problems, "passkey_origins", draft.passkey_origins?.length ?? 0, text)}
+            mono
+            disabled={disabled}
+          />
+        )}
       </Panel>
 
       <Panel id="cl-signin" title={t("admin.apps.sec.signin")}>

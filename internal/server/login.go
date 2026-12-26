@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
+
 	"github.com/Imposter/gatehouse/internal/clientnet"
 	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/mail"
@@ -51,11 +53,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		s.deliveries.poke()
 	}
 	s.setCookie(w, cookieSession, sid, s.cfg().Tokens.SessionMax.D())
-	// This network is now known: guesses from elsewhere can't pause the account for it.
-	f := strings.Fields(amr)
-	usedCode := slices.Contains(f, "mfa") && slices.Contains(f, "pwd") && !slices.Contains(f, "hwk") // TOTP or a recovery code
-	s.store.SignedInFrom(ctx, user.ID, clientnet.Source(ipFrom(ctx)), slices.Contains(f, "pwd"), usedCode)
-	s.audit(r, store.AuditEvent{Event: "login", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: map[string]any{"method": method, "amr": amr}})
+	s.recordLogin(r, ix, user, method, amr)
 
 	switch ix.Kind {
 	case "authorize", "device", "saml":
@@ -92,6 +90,19 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, ixID string
 		}
 		return s.uiURL("account", nil), nil
 	}
+}
+
+// recordLogin records that user signed in, once the sign-in has a session.
+func (s *Server) recordLogin(r *http.Request, ix *store.Interaction, user *store.User, method, amr string) {
+	// This network is now known: guesses from elsewhere can't pause the account for it.
+	f := strings.Fields(amr)
+	usedCode := slices.Contains(f, "mfa") && slices.Contains(f, "pwd") && !slices.Contains(f, "hwk") // TOTP or a recovery code
+	s.store.SignedInFrom(r.Context(), user.ID, clientnet.Source(ipFrom(r.Context())), slices.Contains(f, "pwd"), usedCode)
+	detail := map[string]any{"method": method, "amr": amr}
+	if ix.Kind == kindInApp {
+		detail["in_app"] = true
+	}
+	s.audit(r, store.AuditEvent{Event: "login", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: detail})
 }
 
 // handleResume continues an authorization request once the user has signed in.
@@ -181,21 +192,27 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
+	s.writeStep(w, r, ix, s.passwordStep(r, ix, body.Email, body.Password, body.Captcha))
+}
+
+// passwordStep checks a password: a directory's, or a local account's.
+func (s *Server) passwordStep(r *http.Request, ix *store.Interaction, email, pw, captchaToken string) signInStep {
 	ctx := r.Context()
 	// An address at an organization's domain signs in through the organization's provider
 	// (home realm discovery): the browser is sent there, and no password is checked.
-	if to := s.homeRealm(ctx, body.Email, r.PathValue("id")); to != "" {
-		writeJSON(w, http.StatusOK, apiRedirect{Redirect: to})
-		return
+	if provider := s.homeRealm(ctx, email); provider != "" {
+		return signInStep{provider: provider}
 	}
-	keys := captchaKeys(r, body.Email)
-	if !s.checkCaptcha(w, r, config.CaptchaPasswordLogin, body.Captcha, captchaBinding(ix), keys) {
-		return
+	keys := captchaKeys(r, email)
+	if st := s.captchaStep(r, config.CaptchaPasswordLogin, captchaToken, captchaBinding(ix), keys); st != nil {
+		return *st
 	}
 	// A directory (ldap) that has an entry for the username answers for it: its password
 	// is the directory's, and a local account doesn't shadow it.
-	if s.cfg().DirectoryPasswords() && s.directoryLogin(w, r, ix, body.Email, body.Password, keys) {
-		return
+	if s.cfg().DirectoryPasswords() {
+		if st, ok := s.directoryLogin(r, ix, email, pw, keys); ok {
+			return st
+		}
 	}
 	// The hash slot comes first, so a request turned away for lack of one has counted
 	// nothing, and is given back right after the hash. A paused account answers exactly
@@ -203,22 +220,21 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	// addresses have accounts.
 	release, err := password.Acquire(ctx, ipFrom(ctx))
 	if err != nil {
-		writeBusy(w)
-		return
+		return signInStep{status: http.StatusTooManyRequests, err: "rate_limited", busy: true}
 	}
 	reason := ""
-	login, err := s.store.PasswordLogin(ctx, body.Email)
+	login, err := s.store.PasswordLogin(ctx, email)
 	if !s.cfg().LocalEnabled() {
 		login, err = nil, store.ErrNotFound // only the directories sign in with a password
 	}
 	switch {
 	case err != nil:
-		password.Matches(password.DummyHash, body.Password)
+		password.Matches(password.DummyHash, pw)
 		reason = "no_account"
 	case !s.attempt(r, login.User.ID, login.User.Email):
-		password.Matches(password.DummyHash, body.Password)
+		password.Matches(password.DummyHash, pw)
 		reason = "locked"
-	case !password.Matches(login.Hash, body.Password):
+	case !password.Matches(login.Hash, pw):
 		reason = "password"
 	}
 	release()
@@ -232,38 +248,29 @@ func (s *Server) apiPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		s.audit(r, ev)
 		s.captchaFailure(ctx, config.CaptchaPasswordLogin, keys)
-		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_credentials"})
-		return
+		return refuseStep(http.StatusUnauthorized, "invalid_credentials")
 	}
 	u := login.User
 	if u.Disabled {
-		writeJSON(w, http.StatusForbidden, apiError{Error: "access_denied"})
-		return
+		return refuseStep(http.StatusForbidden, "access_denied")
 	}
 	if s.scimManaged(ctx, u.ID) {
 		// A password set before scim.local_passwords was turned off: the provider signs the
 		// account in now. (Said only to someone who knows the password.)
 		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, UserID: u.ID, Detail: map[string]any{"method": "local", "reason": "provisioned_account"}})
-		writeJSON(w, http.StatusForbidden, apiError{Error: "provisioned_account"})
-		return
+		return refuseStep(http.StatusForbidden, "provisioned_account")
 	}
 	if s.cfg().RequireVerifiedEmail() && !u.EmailVerified {
 		s.sendVerification(r, u, u.Email)
-		writeJSON(w, http.StatusOK, apiLoginStep{Stage: "check_email", Reason: "unverified"})
-		return
+		return signInStep{next: apiLoginStep{Stage: "check_email", Reason: "unverified"}}
 	}
 	if methods, enrolled := s.secondFactors(ctx, u); enrolled {
 		// The guess counters stay until the second factor is right too, so knowing the
 		// password doesn't buy unlimited code guesses.
-		if err := s.store.SetInteractionPending(ctx, ix.IDHash, u.ID, "pwd"); err != nil {
-			writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-			return
-		}
-		writeJSON(w, http.StatusOK, apiLoginStep{Stage: "mfa", Methods: methods})
-		return
+		return s.secondStep(r, ix, u, "pwd", methods)
 	}
 	s.store.LoginSucceeded(ctx, u.ID)
-	s.loginDone(w, r, ix, u, "local", "pwd")
+	return stepDone(u, "local", "pwd")
 }
 
 // apiMFA checks the second factor after a password: a TOTP code or a recovery code.
@@ -283,38 +290,40 @@ func (s *Server) apiMFA(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
+	s.writeStep(w, r, ix, s.codeStep(r, ix, body.Method, body.Code))
+}
+
+// codeStep checks the code of a second step: an authenticator app's, a recovery code, or
+// one sent by email or text message.
+func (s *Server) codeStep(r *http.Request, ix *store.Interaction, method, code string) signInStep {
 	ctx := r.Context()
-	u, err := s.store.User(ctx, ix.PendingUserID)
+	u, err := s.pendingUser(r, ix)
 	if err != nil {
-		writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
-		return
+		return stepExpired()
 	}
 	if !s.attemptCode(r, u) {
-		writeJSON(w, http.StatusTooManyRequests, apiError{Error: "locked"})
-		return
+		return refuseStep(http.StatusTooManyRequests, "locked")
 	}
-	methods := s.offeredFactors(ctx, ix, u)
-	ok = false
-	if slices.Contains(methods, body.Method) {
-		switch body.Method {
+	ok := false
+	if slices.Contains(s.offeredFactors(ctx, ix, u), method) {
+		switch method {
 		case factorTOTP:
-			ok = s.checkTOTP(ctx, u.ID, body.Code)
+			ok = s.checkTOTP(ctx, u.ID, code)
 		case factorRecovery:
-			if ok, _ = s.store.UseRecoveryCode(ctx, u.ID, store.Hash(otp.NormalizeRecoveryCode(body.Code))); ok {
+			if ok, _ = s.store.UseRecoveryCode(ctx, u.ID, store.Hash(otp.NormalizeRecoveryCode(code))); ok {
 				s.audit(r, store.AuditEvent{Event: "recovery_code_used", UserID: u.ID})
 			}
 		case factorEmail, factorSMS:
-			ok = s.checkSentCode(r, ix, u, body.Method, body.Code)
+			ok = s.checkSentCode(r, ix, u, method, code)
 		}
 	}
 	if !ok {
-		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": body.Method, "reason": "second_factor"}})
+		s.audit(r, store.AuditEvent{Event: "login_failed", UserID: u.ID, Detail: map[string]any{"method": method, "reason": "second_factor"}})
 		s.failed(r, u, store.ThrottleCode)
-		writeJSON(w, http.StatusUnauthorized, apiError{Error: "invalid_code"})
-		return
+		return refuseStep(http.StatusUnauthorized, "invalid_code")
 	}
 	s.store.LoginSucceeded(ctx, u.ID)
-	s.loginDone(w, r, ix, u, s.pendingMethod(ix), joinAMR(ix.PendingAMR, factorAMR(body.Method)))
+	return stepDone(u, s.pendingMethod(ix), joinAMR(ix.PendingAMR, factorAMR(method)))
 }
 
 // pendingMethod is the session's sign-in method for an interaction waiting for its second
@@ -366,21 +375,25 @@ func (s *Server) apiPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.writeStep(w, r, ix, s.passkeyBeginStep(r, ix, s.webauthn))
+}
+
+// passkeyBeginStep starts a passkey sign-in, or the second step with one of the pending
+// user's: next is the options for the authenticator. wa says which origins may answer.
+func (s *Server) passkeyBeginStep(r *http.Request, ix *store.Interaction, wa *webauthn.WebAuthn) signInStep {
 	var user *store.User
 	if ix.PendingUserID != "" {
-		u, err := s.store.User(r.Context(), ix.PendingUserID)
+		u, err := s.pendingUser(r, ix)
 		if err != nil {
-			writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
-			return
+			return stepExpired()
 		}
 		user = u
 	}
-	opts, err := s.passkeyLoginOptions(r.Context(), "ix:"+ix.IDHash, user)
+	opts, err := s.passkeyLoginOptions(r.Context(), wa, "ix:"+ix.IDHash, user)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "no_passkey"})
-		return
+		return refuseStep(http.StatusBadRequest, "no_passkey")
 	}
-	writeJSON(w, http.StatusOK, opts)
+	return signInStep{next: opts}
 }
 
 func (s *Server) apiPasskeyFinish(w http.ResponseWriter, r *http.Request) {
@@ -397,28 +410,31 @@ func (s *Server) apiPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid_request"})
 		return
 	}
+	s.writeStep(w, r, ix, s.passkeyFinishStep(r, ix, s.webauthn, body))
+}
+
+// passkeyFinishStep checks a passkey's answer (the credential as JSON) to passkeyBeginStep's
+// options.
+func (s *Server) passkeyFinishStep(r *http.Request, ix *store.Interaction, wa *webauthn.WebAuthn, credential []byte) signInStep {
 	ctx := r.Context()
 	var pending *store.User
 	if ix.PendingUserID != "" {
-		if pending, err = s.store.User(ctx, ix.PendingUserID); err != nil {
-			writeJSON(w, http.StatusConflict, apiError{Error: "expired"})
-			return
+		var err error
+		if pending, err = s.pendingUser(r, ix); err != nil {
+			return stepExpired()
 		}
 	}
-	u, err := s.finishPasskeyLogin(ctx, "ix:"+ix.IDHash, pending, body)
+	u, err := s.finishPasskeyLogin(ctx, wa, "ix:"+ix.IDHash, pending, credential)
 	if err != nil {
 		s.log.Info("passkey sign-in refused", "err", err)
 		s.audit(r, store.AuditEvent{Event: "login_failed", ClientID: ix.Params.ClientID, Detail: map[string]any{"method": "passkey"}})
-		writeJSON(w, http.StatusUnauthorized, apiError{Error: "passkey_failed"})
-		return
-	}
-	if pending != nil {
-		s.store.LoginSucceeded(ctx, u.ID)
-		s.loginDone(w, r, ix, u, s.pendingMethod(ix), joinAMR(ix.PendingAMR, factorAMR(factorPasskey)))
-		return
+		return refuseStep(http.StatusUnauthorized, "passkey_failed")
 	}
 	s.store.LoginSucceeded(ctx, u.ID)
-	s.loginDone(w, r, ix, u, "passkey", "hwk user mfa")
+	if pending != nil {
+		return stepDone(u, s.pendingMethod(ix), joinAMR(ix.PendingAMR, factorAMR(factorPasskey)))
+	}
+	return stepDone(u, "passkey", "hwk user mfa")
 }
 
 // ---- sign-up ------------------------------------------------------------------------------
@@ -439,8 +455,8 @@ func (s *Server) apiSignup(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	if to := s.homeRealm(r.Context(), body.Email, r.PathValue("id")); to != "" {
-		writeJSON(w, http.StatusOK, apiRedirect{Redirect: to})
+	if provider := s.homeRealm(r.Context(), body.Email); provider != "" {
+		writeJSON(w, http.StatusOK, apiRedirect{Redirect: s.providerURL(provider, r.PathValue("id"))})
 		return
 	}
 	attrs, aerr := s.signupAttributes(body.Attributes)

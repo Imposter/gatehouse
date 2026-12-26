@@ -118,9 +118,8 @@ func (s *Server) acrTarget(ctx context.Context, p *store.AuthParams, cl *client,
 
 // stepUpFactors are the second factors of u that take a sign-in with amr to level acr.
 func (s *Server) stepUpFactors(ctx context.Context, u *store.User, amr, acr string) []string {
-	methods, _ := s.secondFactors(ctx, u)
 	var out []string
-	for _, m := range methods {
+	for _, m := range s.factorsAfter(ctx, u, amr) {
 		if s.cfg().ACRReached(acr, joinAMR(amr, factorAMR(m))) {
 			out = append(out, m)
 		}
@@ -134,8 +133,54 @@ func (s *Server) offeredFactors(ctx context.Context, ix *store.Interaction, u *s
 	if su := ix.Params.StepUp; su != nil {
 		return s.stepUpFactors(ctx, u, ix.PendingAMR, su.ACR)
 	}
+	return s.factorsAfter(ctx, u, ix.PendingAMR)
+}
+
+// factorsAfter are the second steps u can take after a sign-in with amr. A mailbox that was
+// the first step (an emailed code or link) proves nothing more as the second.
+func (s *Server) factorsAfter(ctx context.Context, u *store.User, amr string) []string {
 	methods, _ := s.secondFactors(ctx, u)
+	if slices.Contains(strings.Fields(amr), "email") {
+		methods = without(methods, factorEmail)
+	}
 	return methods
+}
+
+// acrVerdict is what a sign-in's level asks of it.
+type acrVerdict int
+
+const (
+	acrMet    acrVerdict = iota // go on (what is missing, if anything, was voluntary, or is asked for by proceedActions)
+	acrStepUp                   // one of the factors must be taken first
+	acrUnmet                    // the level is required and out of reach
+)
+
+// decideACR says whether a sign-in of u with amr reaches the level the request p, its client
+// and its resource ask for (target), and with which second steps it could.
+func (s *Server) decideACR(ctx context.Context, p *store.AuthParams, cl *client, u *store.User, amr string) (v acrVerdict, target string, factors []string) {
+	target, essential := s.acrTarget(ctx, p, cl, u, amr)
+	if target == "" {
+		return acrMet, "", nil
+	}
+	if factors = s.stepUpFactors(ctx, u, amr, target); len(factors) > 0 {
+		return acrStepUp, target, factors
+	}
+	// Where a factor u could set up would reach it, proceedActions asks for one first
+	// (acrEnrolment).
+	if essential && !s.enrolmentReaches(ctx, u, amr, target) {
+		return acrUnmet, target, nil
+	}
+	return acrMet, target, nil
+}
+
+// acrDenied records a sign-in that can't reach the level it must.
+func (s *Server) acrDenied(r *http.Request, cl *client, u *store.User, target string) {
+	s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: cl.ID, UserID: u.ID, Detail: map[string]any{"reason": "acr", "acr": target}})
+}
+
+// steppedUp records a sign-in sent to a second step for a level.
+func (s *Server) steppedUp(r *http.Request, cl *client, u *store.User, target string) {
+	s.audit(r, store.AuditEvent{Event: "step_up", ClientID: cl.ID, UserID: u.ID, Detail: map[string]any{"acr": target}})
 }
 
 // proceedACR steps the session up when the request asks for a level it hasn't reached, and
@@ -143,29 +188,19 @@ func (s *Server) offeredFactors(ctx context.Context, ix *store.Interaction, u *s
 func (s *Server) proceedACR(w http.ResponseWriter, r *http.Request, ix *store.Interaction, cl *client, u *store.User, sess *store.Session) bool {
 	ctx := r.Context()
 	p := &ix.Params
-	target, essential := s.acrTarget(ctx, p, cl, u, sess.AMR)
-	if target == "" {
+	verdict, target, _ := s.decideACR(ctx, p, cl, u, sess.AMR)
+	switch verdict {
+	case acrMet:
 		return true
-	}
-	fail := func() bool {
+	case acrUnmet:
 		s.store.CompleteInteraction(ctx, ix.IDHash)
-		s.audit(r, store.AuditEvent{Event: "login_denied", ClientID: cl.ID, UserID: u.ID, Detail: map[string]any{"reason": "acr", "acr": target}})
+		s.acrDenied(r, cl, u, target)
 		if ix.Kind == "authorize" {
 			s.authError(w, r, p, "unmet_authentication_requirements", "the sign-in can't reach acr "+target)
 		} else {
 			s.errorPage(w, r, "access_denied")
 		}
 		return false
-	}
-	factors := s.stepUpFactors(ctx, u, sess.AMR, target)
-	if len(factors) == 0 {
-		if essential && s.enrolmentReaches(ctx, u, sess.AMR, target) {
-			return true // proceedActions asks for a second factor first (acrEnrolment)
-		}
-		if essential {
-			return fail()
-		}
-		return true
 	}
 	if ix.Kind == "authorize" && hasPrompt(p, "none") {
 		s.store.CompleteInteraction(ctx, ix.IDHash)
@@ -186,7 +221,7 @@ func (s *Server) proceedACR(w http.ResponseWriter, r *http.Request, ix *store.In
 		return false
 	}
 	s.store.CompleteInteraction(ctx, ix.IDHash)
-	s.audit(r, store.AuditEvent{Event: "step_up", ClientID: cl.ID, UserID: u.ID, Detail: map[string]any{"acr": target}})
+	s.steppedUp(r, cl, u, target)
 	http.Redirect(w, r, s.uiURL("login", url.Values{"i": {nid}}), http.StatusSeeOther)
 	return false
 }

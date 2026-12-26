@@ -59,6 +59,10 @@ export interface ClientSpec {
   resources?: string[];
   access?: AccessRule;
   first_party?: boolean;
+  /** The app signs people in on its own screens (its own native apps only). */
+  in_app_sign_in?: boolean;
+  /** Where the app's passkey answers come from, with in_app_sign_in. */
+  passkey_origins?: string[];
   theme?: string;
   signing_alg?: string;
   grant_types?: string[];

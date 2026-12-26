@@ -95,6 +95,23 @@ How Gatehouse handles requests, tokens and the browser, and how it protects sign
   binding message before approving, and per client approving can require a second factor or
   a recent sign-in.
 
+## In-app sign-in
+
+[In-app sign-in](in-app-sign-in.md) (`in_app_sign_in`) is off by default, per client, and only for
+configured first-party clients.
+
+- Each step runs the same code as the sign-in page's, so its limits, lockout, captcha policy,
+  second factors, ACR levels, required actions, access rules, organizations and audit events are
+  the page's. What the app can't show (a captcha, terms) sends it to the browser.
+- Every request needs a DPoP proof. The `auth_session` (256 random bits, stored hashed, at most 40
+  requests), the code and the tokens are bound to that key. PKCE is required too.
+- An `auth_session` can't be used in a browser, nor a browser's sign-in as one. The browser
+  fallback carries only the authorization request, never who signed in.
+- Passkey answers are taken only from the origins listed for the client.
+- Requests a browser sends are refused, and there is no CORS.
+- It can't tell a copy of the app from the app, and it teaches people to type passwords into apps:
+  [What is and isn't protected](in-app-sign-in.md#what-is-and-isnt-protected).
+
 ## Browser
 
 - Consent is required unless the client is first party. The consent page, like every

@@ -839,6 +839,14 @@
     "text": "グループのクレーム",
     "source": "Groups claim"
   },
+  "field.clients.[].in_app_sign_in.help": {
+    "text": "アプリがブラウザーを使わず、自身の画面でサインインを行えるようにします。パスワードとコードはアプリ自身が入力を受け付けます。自社のネイティブアプリ専用で、ファーストパーティの設定が必要です。",
+    "source": "Lets the app sign people in on its own screens, without a browser: it collects their password and codes itself. Only for your own native apps; needs first party."
+  },
+  "field.clients.[].in_app_sign_in.label": {
+    "text": "アプリ内サインイン",
+    "source": "In-app sign-in"
+  },
   "field.clients.[].jwks.help": {
     "text": "private_key_jwt と self_signed_tls_client_auth 用に、アプリの公開鍵を JWK Set（JSON または YAML）として直接記述したもの。これか JWKS URL を設定します。",
     "source": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL."
@@ -870,6 +878,14 @@
   "field.clients.[].organization.label": {
     "text": "組織へのサインイン",
     "source": "Organization sign-in"
+  },
+  "field.clients.[].passkey_origins.help": {
+    "text": "アプリ自身のパスキー応答の送信元。Apple プラットフォームでは `https://` とパスキーの RP ID、Android では `android:apk-key-hash:` と署名証明書のハッシュです。空の場合、アプリ内サインインでパスキーは使えません。",
+    "source": "Where the app's own passkey answers come from: `https://` and the passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's hash for Android. Empty means no passkeys in in-app sign-in."
+  },
+  "field.clients.[].passkey_origins.label": {
+    "text": "パスキーのオリジン",
+    "source": "Passkey origins"
   },
   "field.clients.[].pkce.help": {
     "text": "アプリの認可リクエストに PKCE（S256）チャレンジを必須とするかどうか: required または optional。optional にできるのはコンフィデンシャルなアプリだけで、送られたチャレンジは引き続き検証されます。",

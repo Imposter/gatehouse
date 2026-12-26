@@ -16,10 +16,15 @@ import (
 
 func (s *Server) newWebAuthn() (*webauthn.WebAuthn, error) {
 	iu, _ := url.Parse(s.cfg().Issuer)
+	return s.webAuthnFor([]string{iu.Scheme + "://" + iu.Host})
+}
+
+// webAuthnFor takes passkey answers from these origins only.
+func (s *Server) webAuthnFor(origins []string) (*webauthn.WebAuthn, error) {
 	return webauthn.New(&webauthn.Config{
 		RPID:          s.cfg().Passkeys.RPID,
 		RPDisplayName: s.cfg().Passkeys.RPName,
-		RPOrigins:     []string{iu.Scheme + "://" + iu.Host},
+		RPOrigins:     origins,
 		Timeouts: webauthn.TimeoutsConfig{
 			Login:        webauthn.TimeoutConfig{Enforce: true, Timeout: 5 * time.Minute},
 			Registration: webauthn.TimeoutConfig{Enforce: true, Timeout: 5 * time.Minute},
@@ -83,7 +88,7 @@ func (s *Server) savePasskeyUse(ctx context.Context, cred *webauthn.Credential) 
 // passkeyLoginOptions starts a WebAuthn assertion. With user set it is a second factor for
 // that user (their credentials only); otherwise it is a usernameless passkey sign-in, which
 // requires user verification (biometrics or PIN) so the passkey alone is two factors.
-func (s *Server) passkeyLoginOptions(ctx context.Context, key string, user *store.User) (*protocol.CredentialAssertion, error) {
+func (s *Server) passkeyLoginOptions(ctx context.Context, wa *webauthn.WebAuthn, key string, user *store.User) (*protocol.CredentialAssertion, error) {
 	var opts *protocol.CredentialAssertion
 	var sess *webauthn.SessionData
 	var err error
@@ -97,9 +102,9 @@ func (s *Server) passkeyLoginOptions(ctx context.Context, key string, user *stor
 			return nil, store.ErrNotFound
 		}
 		kind = "passkey_mfa"
-		opts, sess, err = s.webauthn.BeginLogin(wu, webauthn.WithUserVerification(protocol.VerificationPreferred))
+		opts, sess, err = wa.BeginLogin(wu, webauthn.WithUserVerification(protocol.VerificationPreferred))
 	} else {
-		opts, sess, err = s.webauthn.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
+		opts, sess, err = wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	}
 	if err != nil {
 		return nil, err
@@ -116,7 +121,7 @@ func (s *Server) passkeyLoginOptions(ctx context.Context, key string, user *stor
 }
 
 // finishPasskeyLogin checks the assertion and returns the user it proves.
-func (s *Server) finishPasskeyLogin(ctx context.Context, key string, user *store.User, body []byte) (*store.User, error) {
+func (s *Server) finishPasskeyLogin(ctx context.Context, wa *webauthn.WebAuthn, key string, user *store.User, body []byte) (*store.User, error) {
 	kind := "passkey_login"
 	if user != nil {
 		kind = "passkey_mfa"
@@ -141,14 +146,14 @@ func (s *Server) finishPasskeyLogin(ctx context.Context, key string, user *store
 		if err != nil {
 			return nil, err
 		}
-		cred, err := s.webauthn.ValidateLogin(wu, sess, parsed)
+		cred, err := wa.ValidateLogin(wu, sess, parsed)
 		if err != nil {
 			return nil, err
 		}
 		return user, s.savePasskeyUse(ctx, cred)
 	}
 	var found *store.User
-	_, cred, err := s.webauthn.ValidatePasskeyLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
+	_, cred, err := wa.ValidatePasskeyLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
 		u, err := s.store.User(ctx, string(userHandle))
 		if err != nil {
 			return nil, err

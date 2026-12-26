@@ -839,6 +839,14 @@
     "text": "Claim de grupos",
     "source": "Groups claim"
   },
+  "field.clients.[].in_app_sign_in.help": {
+    "text": "Permite que o app faça o login das pessoas nas próprias telas, sem navegador: ele mesmo pede a senha e os códigos. Só para seus próprios apps nativos; precisa ser app próprio.",
+    "source": "Lets the app sign people in on its own screens, without a browser: it collects their password and codes itself. Only for your own native apps; needs first party."
+  },
+  "field.clients.[].in_app_sign_in.label": {
+    "text": "Login no app",
+    "source": "In-app sign-in"
+  },
   "field.clients.[].jwks.help": {
     "text": "As chaves públicas do app em linha, como um JWK Set (JSON ou YAML), para private_key_jwt e self_signed_tls_client_auth. Defina isto ou a URL de JWKS.",
     "source": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL."
@@ -870,6 +878,14 @@
   "field.clients.[].organization.label": {
     "text": "Login por organização",
     "source": "Organization sign-in"
+  },
+  "field.clients.[].passkey_origins.help": {
+    "text": "De onde vêm as respostas de chave de acesso do próprio app: `https://` e o RP ID das chaves de acesso para plataformas Apple, `android:apk-key-hash:` e o hash do certificado de assinatura para Android. Vazio significa sem chaves de acesso no login no app.",
+    "source": "Where the app's own passkey answers come from: `https://` and the passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's hash for Android. Empty means no passkeys in in-app sign-in."
+  },
+  "field.clients.[].passkey_origins.label": {
+    "text": "Origens das chaves de acesso",
+    "source": "Passkey origins"
   },
   "field.clients.[].pkce.help": {
     "text": "Se as solicitações de autorização do app devem trazer um desafio PKCE (S256): required ou optional. Só um app confidencial pode torná-lo opcional, e um desafio que ele envie ainda é verificado.",

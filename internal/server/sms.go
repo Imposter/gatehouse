@@ -50,14 +50,26 @@ func maskPhone(p string) string {
 // answer itself and returns false if nothing was sent. purpose names the message
 // (mail.sms.<purpose>).
 func (s *Server) sendSMSCode(w http.ResponseWriter, r *http.Request, key string, u *store.User, phone, purpose string) bool {
-	cfg := &s.cfg().SMS
-	if s.sms == nil {
-		writeJSON(w, http.StatusNotFound, apiError{Error: "not_found"})
+	if st := s.smsCodeStep(r, key, u, phone, purpose); st != nil {
+		st.writeRefusal(w)
 		return false
 	}
+	return true
+}
+
+// smsCodeStep is sendSMSCode for a caller that answers itself: the refusal, or nil when the
+// code was sent.
+func (s *Server) smsCodeStep(r *http.Request, key string, u *store.User, phone, purpose string) *signInStep {
+	refuse := func(status int, code string) *signInStep {
+		st := refuseStep(status, code)
+		return &st
+	}
+	cfg := &s.cfg().SMS
+	if s.sms == nil {
+		return refuse(http.StatusNotFound, "not_found")
+	}
 	if !config.E164.MatchString(phone) || !cfg.PhoneAllowed(phone) {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "phone_not_allowed"})
-		return false
+		return refuse(http.StatusBadRequest, "phone_not_allowed")
 	}
 	ctx := r.Context()
 	l := cfg.Limits
@@ -74,8 +86,7 @@ func (s *Server) sendSMSCode(w http.ResponseWriter, r *http.Request, key string,
 	if !s.allowSMS(ctx, hour, day) {
 		s.log.Warn("text message dropped: limit reached", "purpose", purpose)
 		s.audit(r, store.AuditEvent{Event: "sms_dropped", UserID: u.ID, Detail: map[string]any{"purpose": purpose, "to": maskPhone(phone)}})
-		writeJSON(w, http.StatusTooManyRequests, apiError{Error: "rate_limited"})
-		return false
+		return refuse(http.StatusTooManyRequests, "rate_limited")
 	}
 	code := newDigits(cfg.CodeLength)
 	hash := s.codeHash(key, code)
@@ -85,8 +96,7 @@ func (s *Server) sendSMSCode(w http.ResponseWriter, r *http.Request, key string,
 		hash, code = s.codeHash(key, newDigits(16)), ""
 	}
 	if err := s.store.PutLoginCode(ctx, &store.LoginCode{Key: key, UserID: u.ID, Target: phone, CodeHash: hash}, cfg.CodeTTL.D(), 0); err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
-		return false
+		return refuse(http.StatusInternalServerError, "server_error")
 	}
 	m := s.mailText(r, u)
 	text := m.T("mail.sms."+purpose, "code", code, "duration", m.duration(cfg.CodeTTL.D()))
@@ -96,11 +106,10 @@ func (s *Server) sendSMSCode(w http.ResponseWriter, r *http.Request, key string,
 		s.log.Warn("text message not sent", "err", err)
 		s.store.DeleteLoginCode(ctx, key)
 		s.audit(r, store.AuditEvent{Event: "sms_failed", UserID: u.ID, Detail: map[string]any{"purpose": purpose, "to": maskPhone(phone)}})
-		writeJSON(w, http.StatusBadGateway, apiError{Error: "sms_failed"})
-		return false
+		return refuse(http.StatusBadGateway, "sms_failed")
 	}
 	s.audit(r, store.AuditEvent{Event: "sms_sent", UserID: u.ID, Detail: map[string]any{"purpose": purpose, "to": maskPhone(phone)}})
-	return true
+	return nil
 }
 
 // canText reports whether u can be sent a notice by text message: sms sends Gatehouse's own

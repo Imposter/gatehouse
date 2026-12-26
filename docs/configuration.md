@@ -1190,6 +1190,7 @@ clients:
     groups_claim: names               # the groups scope: see Groups
     claims: [{claim: department, attribute: department}]   # see Claim mappers
     organization: optional            # see Organizations
+    # in_app_sign_in: true            # your own native app asks for passwords itself: see In-app sign-in
     pkce: required                    # the default; optional for a confidential app that can't send PKCE: see PKCE
 ```
 
@@ -1198,6 +1199,10 @@ clients:
 - `client_id` can't be a URL, because URL client IDs are metadata documents.
 - A configured client may leave out `resource`. Its access token's `aud` is then its own
   `client_id`.
+
+- `in_app_sign_in: true` lets one of your own native apps sign people in on its own screens,
+  without a browser. Read [In-app sign-in](in-app-sign-in.md) first: it trusts the app with
+  people's passwords.
 
 ### Client authentication
 
@@ -1700,7 +1705,7 @@ These limits are per client IP, per minute.
 | `rate_limits.token` | 120 | `/token`, `/revoke`, `/introspect`, `/device_authorization`, `/bc-authorize` |
 | `rate_limits.api` | 120 | the UI's JSON API, `/userinfo`, `/logout`, the admin API |
 | `rate_limits.register` | 10 | `/register` |
-| `rate_limits.login` | 20 | password, second factor, passkey sign-in, sign-up, email links, password change, device code entry |
+| `rate_limits.login` | 20 | password, second factor, passkey sign-in, [in-app sign-in](in-app-sign-in.md) (every request), sign-up, email links, password change, device code entry |
 | `rate_limits.scim` | 600 | the [SCIM](directory.md#scim-20-provisioning) endpoints |
 
 ## Redis

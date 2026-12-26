@@ -839,6 +839,14 @@
     "text": "Claim de grupos",
     "source": "Groups claim"
   },
+  "field.clients.[].in_app_sign_in.help": {
+    "text": "Permite que la app inicie la sesión de las personas en sus propias pantallas, sin navegador: ella misma pide la contraseña y los códigos. Solo para tus propias apps nativas; necesita que sea app propia.",
+    "source": "Lets the app sign people in on its own screens, without a browser: it collects their password and codes itself. Only for your own native apps; needs first party."
+  },
+  "field.clients.[].in_app_sign_in.label": {
+    "text": "Inicio de sesión en la app",
+    "source": "In-app sign-in"
+  },
   "field.clients.[].jwks.help": {
     "text": "Las claves públicas de la app en línea, como un JWK Set (JSON o YAML), para private_key_jwt y self_signed_tls_client_auth. Define esto o la URL de JWKS.",
     "source": "The app's public keys inline, as a JWK Set (JSON or YAML), for private_key_jwt and self_signed_tls_client_auth. Set this or the JWKS URL."
@@ -870,6 +878,14 @@
   "field.clients.[].organization.label": {
     "text": "Inicio de sesión de organización",
     "source": "Organization sign-in"
+  },
+  "field.clients.[].passkey_origins.help": {
+    "text": "De dónde vienen las respuestas de passkey de la propia app: `https://` y el RP ID de las passkeys para las plataformas de Apple, `android:apk-key-hash:` y el hash del certificado de firma para Android. Vacío significa que no hay passkeys en el inicio de sesión en la app.",
+    "source": "Where the app's own passkey answers come from: `https://` and the passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's hash for Android. Empty means no passkeys in in-app sign-in."
+  },
+  "field.clients.[].passkey_origins.label": {
+    "text": "Orígenes de las passkeys",
+    "source": "Passkey origins"
   },
   "field.clients.[].pkce.help": {
     "text": "Si las solicitudes de autorización de la aplicación deben llevar un desafío PKCE (S256): required u optional. Solo una aplicación confidencial puede hacerlo opcional, y un desafío que envíe se sigue comprobando.",
