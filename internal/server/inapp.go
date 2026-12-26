@@ -179,17 +179,12 @@ func (s *Server) handleAuthorizeChallenge(w http.ResponseWriter, r *http.Request
 	// in the browser (start); with report, whatever is found is only recorded.
 	attestation := ""
 	if cl.Attestation != nil {
-		attestation = attestationVerified
-		if aerr := s.checkAttestation(r, cl, proof.JKT); aerr != nil {
-			if cl.Attestation.Required() && (c.id != "" || !aerr.missing) {
-				aerr.write(w)
-				return
-			}
-			attestation = attestationInvalid
-			if aerr.missing {
-				attestation = attestationMissing
-			}
+		aerr := s.checkAttestation(r, cl, proof.JKT)
+		if aerr != nil && cl.Attestation.Required() && (c.id != "" || !aerr.missing) {
+			aerr.write(w)
+			return
 		}
+		attestation = attestationResult(aerr)
 	}
 	if c.id == "" {
 		c.start(proof.JKT, attestation)
@@ -205,7 +200,32 @@ func (s *Server) handleAuthorizeChallenge(w http.ResponseWriter, r *http.Request
 		c.invalidSession()
 		return
 	}
+	if !c.keepAttestation(attestation) {
+		return
+	}
 	c.step()
+}
+
+// keepAttestation records what a follow-up request's app proved. A sign-in counts as attested
+// only if every request was. It reports false once it has answered.
+func (c *challenge) keepAttestation(now string) bool {
+	was := c.ix.Params.Attestation
+	if c.cl.Attestation.Required() && was != attestationVerified {
+		// Started while nothing was required of the app: from the start, then.
+		c.s.store.CompleteInteraction(c.r.Context(), c.ix.IDHash)
+		c.invalidSession()
+		return false
+	}
+	if was != attestationVerified || now == "" || now == attestationVerified {
+		return true
+	}
+	c.ix.Params.Attestation = now
+	if err := c.s.store.SetInteractionParams(c.r.Context(), c.ix.IDHash, c.ix.Params); err != nil {
+		c.s.log.Error("record attestation", "err", err)
+		c.failed()
+		return false
+	}
+	return true
 }
 
 // inAppPasskeys takes the client's passkey answers: those from its own app, not a page's.

@@ -15,6 +15,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"math/big"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,13 +42,13 @@ type authority struct {
 	key  crypto.Signer
 }
 
-var serial = int64(0x1000)
+// serial numbers the certificates, across tests that run at once.
+var serial atomic.Int64
 
 func issue(t testing.TB, parent *authority, pub crypto.PublicKey, key crypto.Signer, edit func(*x509.Certificate)) *authority {
 	t.Helper()
-	serial++
 	tpl := &x509.Certificate{
-		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "test"},
+		SerialNumber: big.NewInt(0x1000 + serial.Add(1)), Subject: pkix.Name{CommonName: "test"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 		BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign,
 	}
@@ -244,17 +245,24 @@ type AndroidDevice struct {
 // Device is one with an attestation key provisioned over the air. expired makes that key's
 // certificate a past one.
 func (a *Android) Device(pkg, cert string, expired bool) *AndroidDevice {
-	return a.device(a.Root, pkg, cert, expired)
+	return a.device(a.Root, pkg, cert, expired, "")
 }
 
 // FactoryDevice is one with an attestation key from the factory.
 func (a *Android) FactoryDevice(pkg, cert string, expired bool) *AndroidDevice {
-	return a.device(a.Factory, pkg, cert, expired)
+	return a.device(a.Factory, pkg, cert, expired, "f92009e853b6b045")
 }
 
-func (a *Android) device(root *authority, pkg, cert string, expired bool) *AndroidDevice {
+// EarlyDevice is one whose attestation key was provisioned over the air when the RSA root
+// still signed those, before their certificates said so.
+func (a *Android) EarlyDevice(pkg, cert string, expired bool) *AndroidDevice {
+	return a.device(a.Factory, pkg, cert, expired, "")
+}
+
+func (a *Android) device(root *authority, pkg, cert string, expired bool, serialNumber string) *AndroidDevice {
 	k := NewKey(a.t)
 	batch := issue(a.t, root, &k.PublicKey, k, func(c *x509.Certificate) {
+		c.Subject.SerialNumber = serialNumber
 		if expired {
 			c.NotBefore, c.NotAfter = time.Now().Add(-48*time.Hour), time.Now().Add(-24*time.Hour)
 		}
@@ -310,4 +318,12 @@ func (d *AndroidDevice) Extend(forged *AndroidDevice, own *ecdsa.PrivateKey, vic
 	})
 	fake := issue(t, real, victimKey, nil, leaf(forged.attestation(challenge)))
 	return [][]byte{fake.cert.Raw, real.cert.Raw, d.batch.cert.Raw, d.root.cert.Raw}
+}
+
+// HugeIssuer is a certificate anyone could make up, for an RSA key far larger than any real one.
+func HugeIssuer(t testing.TB) []byte {
+	t.Helper()
+	n := new(big.Int).Lsh(big.NewInt(1), 100_000)
+	k := NewKey(t)
+	return issue(t, nil, &rsa.PublicKey{N: n.Add(n, big.NewInt(1)), E: 1<<31 - 1}, k, nil).cert.Raw
 }

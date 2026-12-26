@@ -55,6 +55,8 @@ type Android struct {
 type AndroidKey struct {
 	Package   string
 	PublicKey crypto.PublicKey
+	// Certificates are the app's signing certificates (SHA-256, lower-case hex).
+	Certificates []string
 	// Serials are its chain's, to ask later whether any was revoked since.
 	Serials []string
 }
@@ -98,11 +100,11 @@ func (a *Android) Attest(ctx context.Context, chain [][]byte, challenge []byte) 
 	if err := a.verifyChain(certs[at:]); err != nil {
 		return nil, err
 	}
-	pkg, err := a.checkKey(extension(certs[at], oidAndroidKey), challenge)
+	pkg, signers, err := a.checkKey(extension(certs[at], oidAndroidKey), challenge)
 	if err != nil {
 		return nil, err
 	}
-	out := &AndroidKey{Package: pkg, PublicKey: certs[at].PublicKey}
+	out := &AndroidKey{Package: pkg, Certificates: signers, PublicKey: certs[at].PublicKey}
 	for _, c := range certs[at:] {
 		out.Serials = append(out.Serials, c.SerialNumber.Text(16))
 	}
@@ -123,7 +125,11 @@ func (a *Android) verifyChain(certs []*x509.Certificate) error {
 	for _, r := range a.Roots {
 		// The chain ends with the root, perhaps an earlier certificate of the same key, or
 		// with one it signed.
-		if bytes.Equal(last.RawSubjectPublicKeyInfo, r.RawSubjectPublicKeyInfo) || last.CheckSignatureFrom(r) == nil {
+		if bytes.Equal(last.RawSubjectPublicKeyInfo, r.RawSubjectPublicKeyInfo) {
+			root, certs = r, certs[:len(certs)-1]
+			break
+		}
+		if last.CheckSignatureFrom(r) == nil {
 			root = r
 			break
 		}
@@ -131,16 +137,25 @@ func (a *Android) verifyChain(certs []*x509.Certificate) error {
 	if root == nil {
 		return fail("the chain doesn't end at Google's root")
 	}
-	for i := range len(certs) - 1 {
-		if err := certs[i].CheckSignatureFrom(certs[i+1]); err != nil {
+	if len(certs) == 0 {
+		return fail("send the key's whole certificate chain")
+	}
+	// From the root down, so that only keys already vouched for are used: a made-up issuer
+	// could have a key so large that one check takes a second.
+	issuer := root
+	for _, c := range slices.Backward(certs) {
+		if err := c.CheckSignatureFrom(issuer); err != nil {
 			return fail("certificate chain: %v", err)
 		}
+		issuer = c
 	}
 	// Keys from the factory stay good after their certificates expire, as Google says: only
-	// revocation ends them. Those provisioned since are short-lived on purpose. Theirs carry
-	// the provisioning extension, or end at a newer root. The attested key's own dates come
-	// from the device's clock and say nothing; the challenge says it is fresh.
-	factory := isRSA(root) && !slices.ContainsFunc(certs, func(c *x509.Certificate) bool { return extension(c, oidAndroidProvisioning) != nil })
+	// revocation ends them. Those provisioned since are short-lived on purpose. As in Google's
+	// own verifier, a factory key's chain is one whose certificate below the root is named by
+	// a serial number; the rest must be current. The attested key's own dates come from the
+	// device's clock and say nothing; the challenge says it is fresh.
+	factory := isRSA(root) && certs[len(certs)-1].Subject.SerialNumber != "" &&
+		!slices.ContainsFunc(certs, func(c *x509.Certificate) bool { return extension(c, oidAndroidProvisioning) != nil })
 	if factory {
 		return nil
 	}
@@ -158,39 +173,39 @@ func (a *Android) verifyChain(certs []*x509.Certificate) error {
 
 func isRSA(c *x509.Certificate) bool { return c.PublicKeyAlgorithm == x509.RSA }
 
-// checkKey checks the attestation itself and returns the app's package.
-func (a *Android) checkKey(ext, challenge []byte) (string, error) {
+// checkKey checks the attestation itself and returns the app's package and signing certificates.
+func (a *Android) checkKey(ext, challenge []byte) (string, []string, error) {
 	var k keyDescription
 	if err := unmarshal(ext, &k); err != nil {
-		return "", fail("unreadable key attestation")
+		return "", nil, fail("unreadable key attestation")
 	}
 	hardware := func(l asn1.Enumerated) bool { return l == securityTEE || l == securityStrongBox }
 	if !hardware(k.AttestationSecurity) || !hardware(k.KeyMintSecurity) {
-		return "", fail("the key isn't in secure hardware")
+		return "", nil, fail("the key isn't in secure hardware")
 	}
 	if subtle.ConstantTimeCompare(k.Challenge, challenge) != 1 {
-		return "", fail("made for another challenge")
+		return "", nil, fail("made for another challenge")
 	}
 	sw, err1 := authorizations(k.Software)
 	hw, err2 := authorizations(k.Hardware)
 	if err1 != nil || err2 != nil {
-		return "", fail("unreadable key attestation")
+		return "", nil, fail("unreadable key attestation")
 	}
 	if sw[tagAllApplications] != nil || hw[tagAllApplications] != nil {
-		return "", fail("any app can use the key")
+		return "", nil, fail("any app can use the key")
 	}
 	// Only what the hardware enforces counts, except the app, which Android itself names
 	// (and a verified boot vouches for Android).
 	var purposes []int
 	if hw[tagPurpose] == nil || unmarshalSet(hw[tagPurpose], &purposes) != nil || !slices.Equal(purposes, []int{purposeSign}) {
-		return "", fail("not a signing key")
+		return "", nil, fail("not a signing key")
 	}
 	origin := -1
 	if hw[tagOrigin] == nil || unmarshal(hw[tagOrigin], &origin) != nil || origin != originGenerated {
-		return "", fail("the key wasn't made in the hardware")
+		return "", nil, fail("the key wasn't made in the hardware")
 	}
 	if err := verifiedBoot(hw[tagRootOfTrust]); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	return a.app(sw[tagApplicationID])
 }
@@ -246,37 +261,39 @@ func verifiedBoot(b []byte) error {
 
 // app checks the attestation's application ID: one package, one of ours, signed with nothing
 // but our certificates.
-func (a *Android) app(b []byte) (string, error) {
+func (a *Android) app(b []byte) (string, []string, error) {
 	var der []byte
 	if b == nil || unmarshal(b, &der) != nil {
-		return "", fail("no app in the attestation")
+		return "", nil, fail("no app in the attestation")
 	}
 	id, err := sequence(der)
 	if err != nil || len(id) != 2 {
-		return "", fail("unreadable app in the attestation")
+		return "", nil, fail("unreadable app in the attestation")
 	}
 	infos, err1 := sequence(id[0].FullBytes)
 	digests, err2 := sequence(id[1].FullBytes)
 	if err1 != nil || err2 != nil || len(infos) == 0 || len(digests) == 0 {
-		return "", fail("unreadable app in the attestation")
+		return "", nil, fail("unreadable app in the attestation")
 	}
 	pkg := ""
 	for _, info := range infos { // (more than one when apps share a user ID)
 		f, err := sequence(info.FullBytes)
 		var name []byte
 		if err != nil || len(f) < 1 || unmarshal(f[0].FullBytes, &name) != nil {
-			return "", fail("unreadable app in the attestation")
+			return "", nil, fail("unreadable app in the attestation")
 		}
 		if !slices.Contains(a.Packages, string(name)) {
-			return "", fail("not one of the client's apps")
+			return "", nil, fail("not one of the client's apps")
 		}
 		pkg = string(name)
 	}
+	var signers []string
 	for _, d := range digests {
 		var sum []byte
 		if unmarshal(d.FullBytes, &sum) != nil || !slices.Contains(a.Certificates, hex.EncodeToString(sum)) {
-			return "", fail("signed with another certificate")
+			return "", nil, fail("signed with another certificate")
 		}
+		signers = append(signers, hex.EncodeToString(sum))
 	}
-	return pkg, nil
+	return pkg, signers, nil
 }

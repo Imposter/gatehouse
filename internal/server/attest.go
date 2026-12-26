@@ -41,6 +41,8 @@ import (
 const (
 	attestationHeader    = "OAuth-Client-Attestation"
 	attestationPoPHeader = "OAuth-Client-Attestation-PoP"
+	// attestationChallengeHeader hands out a challenge with an answer that asks for one (§6.1).
+	attestationChallengeHeader = "OAuth-Client-Attestation-Challenge"
 
 	attestationPath          = "/attestation"
 	attestationChallengePath = "/attestation-challenge"
@@ -178,13 +180,29 @@ func (s *Server) openAttestation(ctx context.Context, a *config.Attestation, raw
 	return nil, errors.New("signature does not verify with the attester's keys")
 }
 
-// checkGrantAttestation checks a token request for a code or grant whose app attested itself
-// at the sign-in (draft §10.3): it must go on doing so, with the same key.
-func (s *Server) checkGrantAttestation(r *http.Request, cl *client, attested bool, bind *cnf) *attestationError {
-	if !attested || !cl.Attestation.Required() {
-		return nil
+// attestationResult is what err says of an app, for the audit log.
+func attestationResult(err *attestationError) string {
+	switch {
+	case err == nil:
+		return attestationVerified
+	case err.missing:
+		return attestationMissing
 	}
-	return s.checkAttestation(r, cl, bind.dpopJKT())
+	return attestationInvalid
+}
+
+// checkGrantAttestation checks a token request for a code or grant whose app attested itself
+// at the sign-in (draft §10.3): it must go on doing so, with the same key. With report nothing
+// is refused, and the audit detail says what required would have found.
+func (s *Server) checkGrantAttestation(r *http.Request, cl *client, attested bool, bind *cnf) (map[string]any, *attestationError) {
+	if !attested || cl.Attestation == nil {
+		return nil, nil
+	}
+	err := s.checkAttestation(r, cl, bind.dpopJKT())
+	if cl.Attestation.Required() {
+		return nil, err
+	}
+	return map[string]any{"attestation": attestationResult(err)}, nil
 }
 
 // ---- Gatehouse as the attester ----------------------------------------------------------------
@@ -219,7 +237,8 @@ func (s *Server) useAttestationChallenge(ctx context.Context, c string) (bool, e
 		return false, nil
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(c)
-	if err != nil {
+	// (The decoder skips line breaks: with them, one challenge would have many spellings.)
+	if err != nil || base64.RawURLEncoding.EncodeToString(raw) != c {
 		return false, nil
 	}
 	plain, err := s.box.Open(raw, s.attestationContext())
@@ -298,6 +317,7 @@ func (s *Server) handleAttestation(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	case !ok:
+		w.Header().Set(attestationChallengeHeader, s.newAttestationChallenge(time.Now()))
 		writeOAuthError(w, http.StatusBadRequest, "use_attestation_challenge", "the challenge is unknown, used or expired: get a new one")
 		return
 	}
@@ -368,7 +388,7 @@ func (s *Server) attestApp(ctx context.Context, a *config.Attestation, clientID 
 		if err != nil {
 			return nil, err
 		}
-		inst.App, inst.PublicKey = k.AppID, k.PublicKey
+		inst.App, inst.PublicKey, inst.Development = k.AppID, k.PublicKey, k.Development
 	case body.Platform == platformAndroid && len(body.Certificates) > 0:
 		k, err := s.androidApps(a).Attest(ctx, body.Certificates, []byte(body.Challenge))
 		if err != nil {
@@ -382,7 +402,7 @@ func (s *Server) attestApp(ctx context.Context, a *config.Attestation, clientID 
 		if got, err := dpop.Thumbprint(jose.JSONWebKey{Key: pub}); err != nil || got != jkt {
 			return nil, &appattest.Error{Reason: "the attested key is not the DPoP proof's"}
 		}
-		inst.App, inst.Serials = k.Package, strings.Join(k.Serials, " ")
+		inst.App, inst.Serials, inst.Certificates = k.Package, strings.Join(k.Serials, " "), strings.Join(k.Certificates, " ")
 	default:
 		return s.attestAgain(ctx, a, clientID, body, jkt, hash)
 	}
@@ -404,7 +424,7 @@ func (s *Server) attestAgain(ctx context.Context, a *config.Attestation, clientI
 	counter := int64(0)
 	switch body.Platform {
 	case platformApple:
-		n, err := s.appleApps(a).Assert(body.Assertion, hash, &appattest.AppleKey{AppID: inst.App, PublicKey: inst.PublicKey}, uint32(inst.Counter))
+		n, err := s.appleApps(a).Assert(body.Assertion, hash, &appattest.AppleKey{AppID: inst.App, PublicKey: inst.PublicKey, Development: inst.Development}, uint32(inst.Counter))
 		if err != nil {
 			return nil, err
 		}
@@ -413,6 +433,11 @@ func (s *Server) attestAgain(ctx context.Context, a *config.Attestation, clientI
 		// The key can't have left the hardware, and the proof shows the app still has it.
 		if !slices.Contains(a.AndroidPackages, inst.App) {
 			return nil, &appattest.Error{Reason: "not one of the client's apps any more"}
+		}
+		for _, c := range strings.Fields(inst.Certificates) {
+			if !slices.Contains(a.AndroidCertificates, c) {
+				return nil, &appattest.Error{Reason: "signed with a certificate that isn't the client's any more"}
+			}
 		}
 		revoked, err := s.androidStatus.Revoked(ctx, strings.Fields(inst.Serials))
 		if err != nil {

@@ -660,16 +660,18 @@ var migrations = []*gormigrate.Migration{
 				Attested bool `gorm:"column:attested;not null;default:false"`
 			}
 			type appInstance034 struct {
-				ID        string `gorm:"column:id;primaryKey"`
-				Realm     string `gorm:"column:realm;not null"`
-				ClientID  string `gorm:"column:client_id;not null"`
-				Platform  string `gorm:"column:platform;not null"`
-				App       string `gorm:"column:app;not null"`
-				PublicKey []byte `gorm:"column:public_key"`
-				Counter   int64  `gorm:"column:counter;not null;default:0"`
-				Serials   string `gorm:"column:serials;not null;default:''"`
-				CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
-				SeenAt    int64  `gorm:"column:seen_at;not null;index:app_instances_seen"`
+				ID           string `gorm:"column:id;primaryKey"`
+				Realm        string `gorm:"column:realm;not null"`
+				ClientID     string `gorm:"column:client_id;not null"`
+				Platform     string `gorm:"column:platform;not null"`
+				App          string `gorm:"column:app;not null"`
+				PublicKey    []byte `gorm:"column:public_key"`
+				Counter      int64  `gorm:"column:counter;not null;default:0"`
+				Serials      string `gorm:"column:serials;not null;default:''"`
+				Certificates string `gorm:"column:certificates;not null;default:''"`
+				Development  bool   `gorm:"column:development;not null;default:false"`
+				CreatedAt    int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+				SeenAt       int64  `gorm:"column:seen_at;not null;index:app_instances_seen"`
 			}
 			for _, table := range []string{"auth_codes", "grants"} {
 				if m := tx.Table(table).Migrator(); !m.HasColumn(&attested034{}, "Attested") {

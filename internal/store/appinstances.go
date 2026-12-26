@@ -7,16 +7,18 @@ import "context"
 // device with the attested key (PublicKey, whose Counter only goes up), an Android one with
 // the DPoP key itself, as long as Google hasn't revoked its chain (Serials).
 type AppInstance struct {
-	ID        string `gorm:"column:id;primaryKey"` // a hash of the realm, the client and the DPoP key's thumbprint
-	Realm     string `gorm:"column:realm;not null"`
-	ClientID  string `gorm:"column:client_id;not null"`
-	Platform  string `gorm:"column:platform;not null"` // apple or android
-	App       string `gorm:"column:app;not null"`      // the app ID or package
-	PublicKey []byte `gorm:"column:public_key"`
-	Counter   int64  `gorm:"column:counter;not null;default:0"`
-	Serials   string `gorm:"column:serials;not null;default:''"` // space-separated, hex
-	CreatedAt int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
-	SeenAt    int64  `gorm:"column:seen_at;not null;index:app_instances_seen"`
+	ID           string `gorm:"column:id;primaryKey"` // a hash of the realm, the client and the DPoP key's thumbprint
+	Realm        string `gorm:"column:realm;not null"`
+	ClientID     string `gorm:"column:client_id;not null"`
+	Platform     string `gorm:"column:platform;not null"` // apple or android
+	App          string `gorm:"column:app;not null"`      // the app ID or package
+	PublicKey    []byte `gorm:"column:public_key"`
+	Counter      int64  `gorm:"column:counter;not null;default:0"`
+	Serials      string `gorm:"column:serials;not null;default:''"`        // space-separated, hex
+	Certificates string `gorm:"column:certificates;not null;default:''"`   // of the Android app: SHA-256, space-separated
+	Development  bool   `gorm:"column:development;not null;default:false"` // an Apple development key
+	CreatedAt    int64  `gorm:"column:created_at;not null;autoCreateTime:false"`
+	SeenAt       int64  `gorm:"column:seen_at;not null;index:app_instances_seen"`
 }
 
 func (AppInstance) TableName() string { return "app_instances" }
@@ -29,7 +31,7 @@ func (s *Store) appInstanceID(clientID, jkt string) string {
 // known of it.
 func (s *Store) PutAppInstance(ctx context.Context, jkt string, x AppInstance) error {
 	x.ID, x.Realm, x.CreatedAt, x.SeenAt = s.appInstanceID(x.ClientID, jkt), s.realm, now(), now()
-	return s.q(ctx).Clauses(upsert([]string{"id"}, "platform", "app", "public_key", "counter", "serials", "created_at", "seen_at")).Create(&x).Error
+	return s.q(ctx).Clauses(upsert([]string{"id"}, "platform", "app", "public_key", "counter", "serials", "certificates", "development", "created_at", "seen_at")).Create(&x).Error
 }
 
 // AppInstance is the client's attested app that holds the DPoP key jkt.

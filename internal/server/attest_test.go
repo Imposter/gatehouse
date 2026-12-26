@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,9 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/Imposter/gatehouse/internal/appattest"
 	"github.com/Imposter/gatehouse/internal/appattest/attesttest"
+	"github.com/Imposter/gatehouse/internal/config"
 	"github.com/Imposter/gatehouse/internal/keys"
 	"github.com/Imposter/gatehouse/internal/store"
 )
@@ -269,6 +272,11 @@ func TestAttestationEvidence(t *testing.T) {
 	a.attested(a.submit(req))
 	st, out := a.submit(req)
 	refused("replayed", st, out, 400, "use_attestation_challenge")
+	for _, spelling := range []string{c + "\n", "\r" + c, c + "="} {
+		req.Challenge = spelling
+		st, out = a.submit(req)
+		refused("replayed, spelled differently", st, out, 400, "use_attestation_challenge")
+	}
 
 	// Evidence made for one DPoP key is no use with another.
 	c = e.attestChallenge()
@@ -372,6 +380,103 @@ func TestAttestationRenewal(t *testing.T) {
 		t.Errorf("no status list: %d %v", st, out)
 	}
 	stranger.attested(stranger.attestApple(e.attest.apple.App(appleAppID)))
+}
+
+// What the client's settings no longer allow stops being renewed.
+func TestAttestationRenewalAfterChange(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, inAppClients(attestationYAML("required", "      apple_development: true\n")), accountsYAML)
+	cl, err := e.gh.resolveClient(e.ctx(), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	attest := func(a *config.Attestation, body *attestationRequest, jkt, challenge string) error {
+		body.Challenge = challenge
+		_, err := e.gh.attestApp(e.ctx(), a, "app", body, jkt)
+		return err
+	}
+	android, phone := newDPoPKey(t), newDPoPKey(t)
+	d, p := e.attest.android.Device(androidPkg, androidCert, false), e.attest.apple.App(appleAppID)
+	p.Environment, p.Category = "appattestdevelop", 0
+	if err := attest(cl.Attestation, &attestationRequest{Platform: "android", Certificates: d.Attest(&android.priv.PublicKey, []byte("c"))}, android.jkt(t), "c"); err != nil {
+		t.Fatal(err)
+	}
+	if err := attest(cl.Attestation, &attestationRequest{Platform: "apple", KeyID: base64.StdEncoding.EncodeToString(p.KeyID()), Attestation: p.Attest(appleHash("c", phone, t))}, phone.jkt(t), "c"); err != nil {
+		t.Fatal(err)
+	}
+	renew := func(a *config.Attestation) (error, error) {
+		return attest(a, &attestationRequest{Platform: "android"}, android.jkt(t), "d"),
+			attest(a, &attestationRequest{Platform: "apple", Assertion: p.Assert(appleHash("d", phone, t))}, phone.jkt(t), "d")
+	}
+	if err1, err2 := renew(cl.Attestation); err1 != nil || err2 != nil {
+		t.Errorf("unchanged: %v, %v", err1, err2)
+	}
+	changed := *cl.Attestation
+	changed.AndroidCertificates, changed.AppleDevelopment = []string{strings.Repeat("cd", 32)}, false
+	err1, err2 := renew(&changed)
+	var r1, r2 *appattest.Error
+	if !errors.As(err1, &r1) || !strings.Contains(r1.Reason, "certificate") || !errors.As(err2, &r2) || !strings.Contains(r2.Reason, "development") {
+		t.Errorf("changed: %v, %v", err1, err2)
+	}
+}
+
+// A sign-in is attested only if each of its requests was, and token requests are reported too.
+func TestAttestationReportFollowUps(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, inAppClients(attestationYAML("report", "")), accountsYAML)
+	e.browser().signup("eve@example.com")
+	uid := e.userID("eve@example.com")
+	pw := []string{"auth_method", "password", "username", "eve@example.com", "password", strongPW}
+	a := e.app()
+	a.attested(a.attestApple(e.attest.apple.App(appleAppID)))
+	st, out := a.start()
+	a.wants(st, out, stepSignIn, "")
+	jws := a.hdr.Get(attestationHeader)
+	a.hdr.Del(attestationHeader)
+	st, out = a.next(pw...)
+	tok := a.tokens(st, out)
+	if ev := e.lastAudit("login", uid); ev == nil || ev.Detail["attestation"] != "missing" {
+		t.Errorf("first request only: %+v", ev)
+	}
+	a.refresh(tok.RefreshToken)
+	if ev := e.lastAudit("token_refreshed", uid); ev == nil || ev.Detail["attestation"] != nil {
+		t.Errorf("a grant without one: %+v", ev)
+	}
+
+	a.hdr.Set(attestationHeader, jws)
+	b := e.app()
+	b.key, b.hdr = a.key, a.hdr
+	st, out = b.start(pw...)
+	tok = b.tokens(st, out) // (without the header)
+	if ev := e.lastAudit("grant_created", uid); ev == nil || ev.Detail["attestation"] == nil {
+		t.Errorf("code: %+v", ev)
+	}
+	if st, r := b.refresh(tok.RefreshToken); st != 200 {
+		t.Fatalf("refresh %d %+v", st, r)
+	}
+	if ev := e.lastAudit("token_refreshed", uid); ev == nil || ev.Detail["attestation"] != "missing" {
+		t.Errorf("refresh: %+v", ev)
+	}
+}
+
+// A sign-in begun unattested, before required was set, doesn't go on.
+func TestAttestationRequiredMidway(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, inAppClients(attestationYAML("required", "")), accountsYAML)
+	a := e.app()
+	a.attested(a.attestApple(e.attest.apple.App(appleAppID)))
+	st, out := a.start()
+	a.wants(st, out, stepSignIn, "")
+	ix, err := e.store.PendingInteraction(e.ctx(), out.AuthSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix.Params.Attestation = attestationMissing
+	if err := e.store.SetInteractionParams(e.ctx(), ix.IDHash, ix.Params); err != nil {
+		t.Fatal(err)
+	}
+	st, out = a.next("auth_method", "password", "username", "eve@example.com", "password", strongPW)
+	a.fails(st, out, 400, "invalid_session")
 }
 
 // report refuses nothing, and says what it found.

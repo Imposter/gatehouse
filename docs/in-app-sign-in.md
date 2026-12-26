@@ -211,10 +211,11 @@ clients:
 | `mode` | |
 |---|---|
 | `required` | The default. In-app sign-in without a valid attestation continues in the browser (`redirect_to_web`, reason `attestation`), so nobody is locked out. The app must also attest itself to redeem the code and to refresh. |
-| `report` | Nothing is refused. The `login` event in the audit log says `attestation: verified`, `missing` or `invalid`. |
+| `report` | Nothing is refused. The `login` event in the audit log says `attestation: verified`, `missing` or `invalid`: the sign-in as a whole, so one request without it is enough for `missing`. For a grant that was attested, `grant_created` and `token_refreshed` say the same of the token request. |
 
 **Start with `report`** and look at the audit log for a while: some genuine devices can't attest.
-Grants made without an attestation go on refreshing without one after you switch to `required`.
+After you switch to `required`, grants made with an attestation need one to refresh, so check that
+`token_refreshed` says `verified` too. Grants made without one go on refreshing without.
 
 It stops programs that pretend to be your app. It doesn't stop a fake app from collecting
 passwords and using them elsewhere (passkeys do), and someone who has broken into their own phone
@@ -249,7 +250,7 @@ Gatehouse's own.
 
 | Error from `/attestation` | |
 |---|---|
-| `use_attestation_challenge` | The challenge is unknown, used or expired: get a new one |
+| `use_attestation_challenge` | The challenge is unknown, used or expired: use the new one in the `OAuth-Client-Attestation-Challenge` header |
 | `use_fresh_attestation` | Gatehouse knows nothing of this key: send the evidence of a first time |
 | `invalid_client_attestation` | The evidence was refused. The reason is in the audit log (`app_attestation_failed`), not in the answer |
 | `temporarily_unavailable` (503) | Google's list of revoked keys can't be reached. Try later |
@@ -274,6 +275,8 @@ accepted. `apple_development: true` adds builds run from Xcode: use it only for 
 Macs have App Attest from macOS 27. Gatehouse accepts them with System Integrity Protection and
 full security on, as Apple asks, but this is untested: rely on it only after trying it.
 
+Turning `apple_development` off, or removing an app ID, also ends renewals for keys attested before.
+
 ### Android
 
 [Hardware key attestation](https://developer.android.com/privacy-and-security/security-key-attestation),
@@ -287,7 +290,8 @@ on devices with secure hardware, a locked bootloader and the maker's own system.
   hardware, and Gatehouse checks again that Google hasn't revoked it.
 
 `android_certificates` are SHA-256 fingerprints of your signing certificates. With Play App
-Signing, take the *app signing key certificate* from the Play Console, not the upload key's.
+Signing, take the *app signing key certificate* from the Play Console, not the upload key's. Remove
+one, and copies of the app signed with it can't renew their attestation either.
 
 Gatehouse fetches Google's list of revoked keys from `android.googleapis.com` once a day, so it
 needs to reach that host. It uses a copy up to a week old if it can't.

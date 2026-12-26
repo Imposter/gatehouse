@@ -1,6 +1,7 @@
 package appattest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ const (
 	statusFresh    = 24 * time.Hour // the list's own max-age
 	statusUsable   = 7 * 24 * time.Hour
 	statusRetry    = time.Minute
+	statusPatience = 2 * time.Second // how long a usable copy waits for a newer one
 	statusMaxBytes = 16 << 20
 )
 
@@ -31,26 +33,27 @@ type StatusList struct {
 	entries   map[string]bool
 	fetchedAt time.Time
 	triedAt   time.Time
+	fetching  chan struct{} // closed when the fetch under way ends; nil without one
+	err       error         // the last fetch's
 }
 
 // Revoked reports whether the list has any of the serial numbers. An entry may be REVOKED or
 // SUSPENDED: neither is to be trusted now.
 func (l *StatusList) Revoked(ctx context.Context, serials []string) (bool, error) {
-	l.mu.Lock() // one fetch at a time; the others wait for it
+	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := time.Now()
-	if now.Sub(l.fetchedAt) > statusFresh && now.Sub(l.triedAt) > statusRetry {
-		l.triedAt = now
-		// The fetch is for everyone who waits: it must not end with this request.
-		entries, err := l.fetch(context.WithoutCancel(ctx))
-		if err == nil {
-			l.entries, l.fetchedAt = entries, now
-		} else if now.Sub(l.fetchedAt) > statusUsable {
-			return false, fmt.Errorf("fetching Google's attestation status list: %w", err)
+	if now := time.Now(); now.Sub(l.fetchedAt) > statusFresh {
+		if l.fetching == nil && now.Sub(l.triedAt) > statusRetry {
+			// One fetch, for everyone who asks: it doesn't end with this request.
+			l.triedAt, l.fetching = now, make(chan struct{})
+			go l.refresh(context.WithoutCancel(ctx), l.fetching)
+		}
+		if l.fetching != nil {
+			l.wait(ctx, now.Sub(l.fetchedAt) <= statusUsable)
 		}
 	}
-	if l.entries == nil || now.Sub(l.fetchedAt) > statusUsable {
-		return false, errors.New("no recent copy of Google's attestation status list")
+	if l.entries == nil || time.Since(l.fetchedAt) > statusUsable {
+		return false, fmt.Errorf("no recent copy of Google's attestation status list: %w", cmp.Or(l.err, ctx.Err(), errNoList))
 	}
 	for _, s := range serials {
 		if l.entries[s] {
@@ -58,6 +61,36 @@ func (l *StatusList) Revoked(ctx context.Context, serials []string) (bool, error
 		}
 	}
 	return false, nil
+}
+
+var errNoList = errors.New("not fetched")
+
+// wait lets go of the lock until the fetch under way ends, or ctx does. With a usable copy at
+// hand it doesn't wait long.
+func (l *StatusList) wait(ctx context.Context, usable bool) {
+	done := l.fetching
+	l.mu.Unlock()
+	defer l.mu.Lock()
+	var enough <-chan time.Time
+	if usable {
+		enough = time.After(statusPatience)
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-enough:
+	}
+}
+
+func (l *StatusList) refresh(ctx context.Context, done chan struct{}) {
+	entries, err := l.fetch(ctx)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.err = err; err == nil {
+		l.entries, l.fetchedAt = entries, time.Now()
+	}
+	l.fetching = nil
+	close(done)
 }
 
 // Forget drops the kept list, so the next question fetches one.

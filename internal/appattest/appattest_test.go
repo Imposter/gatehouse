@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,6 +77,7 @@ func TestApple(t *testing.T) {
 	a := &Apple{AppIDs: []string{"TEAM123456.com.example.other", id}, Roots: service.Roots()}
 	hash := sha256.Sum256([]byte("challenge"))
 	macBlob, _ := base64.StdEncoding.DecodeString(macACL)
+	phoneBlob, _ := base64.StdEncoding.DecodeString(iosACL)
 	for name, c := range map[string]struct {
 		edit   func(*attesttest.AppleApp)
 		reason string
@@ -85,6 +87,9 @@ func TestApple(t *testing.T) {
 		"older system":        {func(p *attesttest.AppleApp) { p.Category, p.OS = 0, "" }, ""},
 		"Mac":                 {func(p *attesttest.AppleApp) { p.OS, p.ACL = "macosx", macBlob }, ""},
 		"Mac, lax":            {func(p *attesttest.AppleApp) { p.OS, p.ACL = "macosx", []byte("0C") }, "Mac"},
+		"unnamed iPhone":      {func(p *attesttest.AppleApp) { p.OS, p.ACL = "", phoneBlob }, ""},
+		"unnamed, lax":        {func(p *attesttest.AppleApp) { p.OS, p.ACL = "", []byte("0C") }, "Mac"},
+		"Mac, phone policy":   {func(p *attesttest.AppleApp) { p.OS, p.ACL = "macosx", phoneBlob }, "Mac"},
 		"Mac, no policy":      {func(p *attesttest.AppleApp) { p.OS = "macosx" }, "Mac"},
 		"development build":   {func(p *attesttest.AppleApp) { p.Category = 3 }, "development build"},
 		"development key":     {func(p *attesttest.AppleApp) { p.Environment = "appattestdevelop" }, "development key"},
@@ -113,9 +118,18 @@ func TestApple(t *testing.T) {
 	p.Environment, p.Category = "appattestdevelop", 3
 	dev := *a
 	dev.Development = true
-	if _, err := dev.Attest(p.Attest(hash[:]), hash[:], p.KeyID()); err != nil {
-		t.Errorf("development: %v", err)
+	devKey, err := dev.Attest(p.Attest(hash[:]), hash[:], p.KeyID())
+	if err != nil || !devKey.Development {
+		t.Fatalf("development: %+v %v", devKey, err)
 	}
+	// Its key stops working when development goes off, even on a system that doesn't say how
+	// the app was distributed.
+	p.Category = 0
+	if _, err := dev.Assert(p.Assert(hash[:]), hash[:], devKey, 0); err != nil {
+		t.Errorf("development assertion: %v", err)
+	}
+	_, err = a.Assert(p.Assert(hash[:]), hash[:], devKey, 0)
+	refused(t, "development key", err, "development key")
 
 	// Assertions.
 	p = service.App(id)
@@ -210,6 +224,13 @@ func TestAndroid(t *testing.T) {
 		t.Errorf("expired factory key: %v", err)
 	}
 
+	// One provisioned before certificates said so isn't taken for a factory key.
+	if _, err := a.Attest(ctx, google.EarlyDevice(pkg, cert, false).Attest(&key.PublicKey, challenge), challenge); err != nil {
+		t.Errorf("early provisioned key: %v", err)
+	}
+	_, err = a.Attest(ctx, google.EarlyDevice(pkg, cert, true).Attest(&key.PublicKey, challenge), challenge)
+	refused(t, "expired early provisioned key", err, "expired")
+
 	// Someone with an attested key of their own app signs an attestation of ours: the one
 	// nearest the root counts.
 	attacker := google.Device("com.example.copy", copyCert, false)
@@ -232,6 +253,81 @@ func TestAndroid(t *testing.T) {
 	refused(t, "revoked", err, "revoked")
 	_, err = a.Attest(ctx, [][]byte{[]byte("x"), []byte("y")}, challenge)
 	refused(t, "junk", err, "unreadable")
+}
+
+// Made-up issuers with huge RSA keys are refused without a signature check with those keys,
+// each of which would take most of a second.
+func TestHugeIssuer(t *testing.T) {
+	apple, google := attesttest.NewApple(t), attesttest.NewAndroid(t)
+	key := attesttest.NewKey(t)
+	huge := attesttest.HugeIssuer(t)
+	hash := sha256.Sum256([]byte("challenge"))
+	start := time.Now()
+	for range 10 {
+		d := google.Device("com.example.app", strings.Repeat("ab", 32), false)
+		chain := d.Attest(&key.PublicKey, []byte("challenge"))
+		and := &Android{Roots: google.Roots()}
+		_, err := and.Attest(context.Background(), [][]byte{chain[0], huge, chain[2]}, []byte("challenge"))
+		refused(t, "Android", err, "certificate chain")
+
+		p := apple.App("TEAM123456.com.example.app")
+		var o map[string]any
+		if err := cbor.Unmarshal(p.Attest(hash[:]), &o); err != nil {
+			t.Fatal(err)
+		}
+		stmt := o["attStmt"].(map[any]any)
+		stmt["x5c"] = []any{stmt["x5c"].([]any)[0], huge}
+		object, err := cbor.Marshal(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = (&Apple{Roots: apple.Roots()}).Attest(object, hash[:], p.KeyID())
+		refused(t, "Apple", err, "elliptic curve")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("took %v", d)
+	}
+}
+
+// While a new list is slow to come, a usable copy answers, and nobody waits past their own
+// request.
+func TestStatusListSlow(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		io.WriteString(w, `{"entries": {"b": {}}}`)
+	}))
+	defer srv.Close()
+	l := &StatusList{URL: srv.URL, HTTP: srv.Client()}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := l.Revoked(ctx, []string{"a"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("nothing to go by: %v", err)
+	}
+	l.mu.Lock()
+	l.entries, l.fetchedAt = map[string]bool{"a": true}, time.Now().Add(-48*time.Hour)
+	l.mu.Unlock()
+	start := time.Now()
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			if got, err := l.Revoked(context.Background(), []string{"a"}); err != nil || !got {
+				t.Errorf("old copy: %v %v", got, err)
+			}
+		})
+	}
+	wg.Wait()
+	if d := time.Since(start); d > 2*statusPatience {
+		t.Errorf("waited %v", d)
+	}
+	close(release)
+	for range 100 { // the fetch that was under way still counts
+		if got, _ := l.Revoked(context.Background(), []string{"b"}); got {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the new list never came")
 }
 
 func TestStatusList(t *testing.T) {

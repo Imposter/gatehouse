@@ -29,6 +29,8 @@ const (
 	// macACL is the access policy of an attested key on a Mac with System Integrity
 	// Protection and full security, the only one Apple says to trust there.
 	macACL = "MEAMAjExMDowCQwCb2uhAwEB/zAJDAJvYaEDAQH/MAsMBG9kZWyhAwEB/zAVDARvc2duoAYMBHJzZWMwBaYDAgEB"
+	// iosACL is the policy on an iPhone, from the same sample as appleOSNameTag.
+	iosACL = "MEMMAjExMD0wCgwDb2tkoQMBAf8wCQwCb2GhAwEB/zALDARvc2duoQMBAf8wCwwEb2RlbKEDAQH/MAoMA29ja6EDAQH/"
 	// appleOSNameTag is where the certificate names the operating system ("iphoneos"). Apple
 	// doesn't document it; it is in the sample of its validation guide.
 	appleOSNameTag = 1026
@@ -61,6 +63,8 @@ type Apple struct {
 type AppleKey struct {
 	AppID     string
 	PublicKey []byte // P-256, uncompressed
+	// Development is a key from Apple's development environment.
+	Development bool
 }
 
 type appleObject struct {
@@ -101,6 +105,11 @@ func (a *Apple) Attest(object, clientDataHash, keyID []byte) (*AppleKey, error) 
 		if err != nil {
 			return nil, fail("unreadable issuer certificate")
 		}
+		// Apple's are. Nothing vouches for this one's key yet, and checking a signature with
+		// a huge RSA key can take a second.
+		if c.PublicKeyAlgorithm != x509.ECDSA {
+			return nil, fail("an issuer without an elliptic curve key")
+		}
 		opts.Intermediates.AddCert(c)
 	}
 	if _, err := cert.Verify(opts); err != nil {
@@ -136,7 +145,8 @@ func (a *Apple) Attest(object, clientDataHash, keyID []byte) (*AppleKey, error) 
 		return nil, fail("the key was used before it was attested")
 	}
 	d = d[authHeaderLen:]
-	switch env := string(d[:16]); {
+	env := string(d[:16])
+	switch {
 	case env == "appattest\x00\x00\x00\x00\x00\x00\x00":
 	case env == "appattestdevelop" && a.Development:
 	case env == "appattestdevelop":
@@ -156,12 +166,15 @@ func (a *Apple) Attest(object, clientDataHash, keyID []byte) (*AppleKey, error) 
 	if err := a.distribution(rest); err != nil {
 		return nil, err
 	}
-	return &AppleKey{AppID: appID, PublicKey: point}, nil
+	return &AppleKey{AppID: appID, PublicKey: point, Development: env == "appattestdevelop"}, nil
 }
 
 // Assert checks a signature over clientDataHash with an attested key, and returns its
 // counter, which must be higher than the last one's (counter). The caller keeps it.
 func (a *Apple) Assert(object, clientDataHash []byte, key *AppleKey, counter uint32) (uint32, error) {
+	if key.Development && !a.Development {
+		return 0, fail("a development key (apple_development is off)")
+	}
 	var o appleAssertion
 	if err := cbor.Unmarshal(object, &o); err != nil || len(o.AuthenticatorData) < authHeaderLen {
 		return 0, fail("not an App Attest assertion")
@@ -233,25 +246,31 @@ func (a *Apple) distribution(ext []byte) error {
 
 // appleDevice checks a Mac's security settings: elsewhere the system always enforces them.
 func appleDevice(cert *x509.Certificate) error {
-	fields, err := sequence(extension(cert, oidAppleOS))
-	if err != nil {
-		return nil // not there: only Macs that name their system have App Attest
+	os := ""
+	if ext := extension(cert, oidAppleOS); ext != nil {
+		fields, err := sequence(ext)
+		if err != nil {
+			return fail("unreadable system")
+		}
+		for _, f := range fields {
+			if f.Class != asn1.ClassContextSpecific || f.Tag != appleOSNameTag {
+				continue
+			}
+			var name []byte
+			if unmarshal(f.Bytes, &name) != nil || len(name) == 0 || os != "" {
+				return fail("unreadable system name")
+			}
+			os = string(name)
+		}
 	}
-	for _, f := range fields {
-		if f.Class != asn1.ClassContextSpecific || f.Tag != appleOSNameTag {
-			continue
-		}
-		var name []byte
-		if unmarshal(f.Bytes, &name) != nil {
-			return fail("unreadable system name")
-		}
-		if string(name) == "iphoneos" {
-			return nil
-		}
-		acl, err := onlyOctets(extension(cert, oidAppleACL))
-		if err != nil || base64.StdEncoding.EncodeToString(acl) != macACL {
-			return fail("a Mac without System Integrity Protection or full security")
-		}
+	policy := extension(cert, oidAppleACL)
+	if os == "iphoneos" || os == "" && policy == nil { // (older systems send neither)
+		return nil
+	}
+	acl, err := onlyOctets(policy)
+	got := base64.StdEncoding.EncodeToString(acl)
+	if err != nil || got != macACL && (os != "" || got != iosACL) {
+		return fail("a Mac without System Integrity Protection or full security (system %q)", os)
 	}
 	return nil
 }
