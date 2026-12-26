@@ -450,6 +450,7 @@ A change waits for a restart.
 |---|---|---|---|
 | `twilio_email` | section |  | **Twilio Email**. Sends email through the Twilio Email API instead of SMTP. [More](configuration.md#twilio-email). |
 | `twilio_email.api_key_sid` | text |  | **Twilio API key SID**. An API key SID (SK...) or the account SID (AC...). Setting it turns email on. [More](configuration.md#twilio-email). |
+| `twilio_email.api_key_sid_file` | text |  | **Twilio API key SID file**. A file holding the API key SID, instead of api_key_sid. Relative paths are from the config file's folder. Example: `secrets/twilio-sid`. [More](configuration.md#twilio-email). |
 | `twilio_email.api_key_secret` | text |  | **Twilio API key secret**. The API key's secret, or the auth token with an account SID. [More](configuration.md#twilio-email). |
 | `twilio_email.api_key_secret_file` | text |  | **Twilio API key secret file**. A file holding the API key secret, instead of the secret. Relative paths are from the config file's folder. Example: `secrets/twilio-secret`. [More](configuration.md#twilio-email). |
 | `twilio_email.from` | text |  | **Sender**. The address emails come from, with a display name, on a domain verified in the Twilio Console. Plain ASCII only. Example: `Gatehouse <gatehouse@example.com>`. [More](configuration.md#twilio-email). |
@@ -561,6 +562,7 @@ A change waits for a restart.
 | `sms.twilio` | section |  | **Twilio account**. The Twilio account for the twilio and twilio_verify providers. |
 | `sms.twilio.account_sid` | text |  | **Account SID**. The Twilio account's SID, which starts with AC. |
 | `sms.twilio.api_key_sid` | text |  | **API key SID**. A Twilio API key (SK...) to sign in with instead of the auth token. Recommended: a restricted key can only send messages, and revoking it leaves the account and every other app untouched. Set it with api_key_secret, or set auth_token. |
+| `sms.twilio.api_key_sid_file` | text |  | **API key SID file**. A file holding the API key SID, instead of api_key_sid. Example: `/run/secrets/twilio-sms-sid`. |
 | `sms.twilio.api_key_secret` | text |  | **API key secret**. The API key's secret. Set it or api_key_secret_file. |
 | `sms.twilio.api_key_secret_file` | text |  | **API key secret file**. A file holding the API key secret, instead of api_key_secret. Example: `/run/secrets/twilio-sms-secret`. |
 | `sms.twilio.auth_token` | text |  | **Auth token**. The Twilio account's auth token, which can do anything on the account. Prefer api_key_sid and api_key_secret. Set it or auth_token_file. |

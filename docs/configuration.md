@@ -791,7 +791,7 @@ sms:
     daily_cap: 500             # the realm's messages per day, all numbers; default 500
   twilio:
     account_sid: AC0123...     # twilio and twilio_verify
-    api_key_sid: SK0123...     # recommended: an API key, not the account's auth token
+    api_key_sid: SK0123...     # recommended: an API key, not the account's auth token; or api_key_sid_file
     api_key_secret_file: /run/secrets/twilio-sms # or api_key_secret: ${TWILIO_SMS_API_SECRET}
     # auth_token_file: /run/secrets/twilio # the auth token instead of a key (not both)
     from: "+14155550199"       # twilio: from or messaging_service_sid
@@ -866,7 +866,7 @@ redirector. The server needs outbound HTTPS to the region's API host.
 
 ```yaml
 twilio_email:
-  api_key_sid: SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx   # an API key SID, or the account SID (AC...)
+  api_key_sid: SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx   # an API key SID, or the account SID (AC...); or api_key_sid_file
   api_key_secret: ${TWILIO_API_SECRET}               # or api_key_secret_file; the auth token with AC...
   from: "Gatehouse <gatehouse@example.com>"          # needs a display name; ASCII only
   timeout: 10s                                       # one API call; default 10s, 1s to 1m

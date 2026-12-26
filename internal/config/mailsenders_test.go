@@ -48,6 +48,10 @@ func TestTwilioEmailConfig(t *testing.T) {
 	if _, err := Parse([]byte(base+"twilio_email: {api_key_sid: "+fakeSID("AC")+", api_key_secret: tok, from: \"Gatehouse <id@example.com>\"}\n"), dir); err != nil {
 		t.Errorf("account SID: %v", err)
 	}
+	os.WriteFile(filepath.Join(dir, "tsid"), []byte(sid+"\n"), 0o600)
+	if c, err := Parse([]byte(base+"twilio_email: {api_key_sid_file: tsid, api_key_secret_file: te, from: \"Gatehouse <id@example.com>\"}\n"), dir); err != nil || c.TwilioEmail.APIKeySID != sid || !c.MailEnabled() {
+		t.Errorf("SID from a file: %v", err)
+	}
 	ok := "api_key_sid: " + sid + ", api_key_secret: s, "
 	for name, raw := range map[string]string{
 		"with smtp":     "smtp: {host: smtp.example.com, from: id@example.com}\ntwilio_email: {" + ok + "from: \"G <id@example.com>\"}\n",
@@ -56,6 +60,7 @@ func TestTwilioEmailConfig(t *testing.T) {
 		"bad sid":       "twilio_email: {api_key_sid: " + fakeSID("VA") + ", api_key_secret: s, from: \"G <id@example.com>\"}\n",
 		"no secret":     "twilio_email: {api_key_sid: " + sid + ", from: \"G <id@example.com>\"}\n",
 		"two secrets":   "twilio_email: {" + ok + "api_key_secret_file: te, from: \"G <id@example.com>\"}\n",
+		"two sids":      "twilio_email: {" + ok + "api_key_sid_file: tsid, from: \"G <id@example.com>\"}\n",
 		"no from":       "twilio_email: {" + ok + "}\n",
 		"no name":       "twilio_email: {" + ok + "from: id@example.com}\n",
 		"unicode":       "twilio_email: {" + ok + "from: \"Gâtehouse <id@example.com>\"}\n",

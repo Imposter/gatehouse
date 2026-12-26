@@ -2268,7 +2268,13 @@
     },
     "sms.twilio.api_key_sid": {
       "label": "API key SID",
-      "help": "A Twilio API key (SK...) to sign in with instead of the auth token. Recommended: a restricted key can only send messages, and revoking it leaves the account and every other app untouched. Set it with api_key_secret, or set auth_token."
+      "help": "A Twilio API key (SK...) to sign in with instead of the auth token. Recommended: a restricted key can only send messages, and revoking it leaves the account and every other app untouched. Set it with api_key_secret, or set auth_token.",
+      "file": "api_key_sid_file"
+    },
+    "sms.twilio.api_key_sid_file": {
+      "label": "API key SID file",
+      "help": "A file holding the API key SID, instead of api_key_sid.",
+      "example": "/run/secrets/twilio-sms-sid"
     },
     "sms.twilio.auth_token": {
       "label": "Auth token",
@@ -2560,6 +2566,13 @@
     "twilio_email.api_key_sid": {
       "label": "Twilio API key SID",
       "help": "An API key SID (SK...) or the account SID (AC...). Setting it turns email on.",
+      "file": "api_key_sid_file",
+      "docs": "configuration.md#twilio-email"
+    },
+    "twilio_email.api_key_sid_file": {
+      "label": "Twilio API key SID file",
+      "help": "A file holding the API key SID, instead of api_key_sid. Relative paths are from the config file's folder.",
+      "example": "secrets/twilio-sid",
       "docs": "configuration.md#twilio-email"
     },
     "twilio_email.from": {

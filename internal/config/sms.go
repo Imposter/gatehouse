@@ -78,7 +78,9 @@ type Twilio struct {
 	// API key SID: A Twilio API key (SK...) to sign in with instead of the auth token.
 	// Recommended: a restricted key can only send messages, and revoking it leaves the
 	// account and every other app untouched. Set it with api_key_secret, or set auth_token.
-	APIKeySID string `yaml:"api_key_sid"`
+	APIKeySID string `yaml:"api_key_sid" file:"api_key_sid_file"`
+	// API key SID file: A file holding the API key SID, instead of api_key_sid.
+	APIKeySIDFile string `yaml:"api_key_sid_file" example:"/run/secrets/twilio-sms-sid"`
 	// API key secret: The API key's secret. Set it or api_key_secret_file.
 	APIKeySecret string `yaml:"api_key_secret" file:"api_key_secret_file"`
 	// API key secret file: A file holding the API key secret, instead of api_key_secret.
@@ -197,6 +199,16 @@ func (c *Config) finishSMS(baseDir string) error {
 			}
 			t.AuthToken = s
 		}
+		if t.APIKeySID != "" && t.APIKeySIDFile != "" {
+			return errors.New("sms.twilio: set api_key_sid or api_key_sid_file, not both")
+		}
+		if t.APIKeySIDFile != "" {
+			s, err := readSecretFile(baseDir, t.APIKeySIDFile)
+			if err != nil {
+				return fmt.Errorf("sms.twilio.api_key_sid_file: %w", err)
+			}
+			t.APIKeySID = s
+		}
 		if t.APIKeySecret != "" && t.APIKeySecretFile != "" {
 			return errors.New("sms.twilio: set api_key_secret or api_key_secret_file, not both")
 		}
@@ -222,7 +234,7 @@ func (c *Config) finishSMS(baseDir string) error {
 				return errors.New("sms.twilio.api_key_secret is empty or not a single token")
 			}
 		case t.AuthToken == "":
-			return errors.New("sms.twilio needs api_key_sid and api_key_secret (or api_key_secret_file), or auth_token (or auth_token_file)")
+			return errors.New("sms.twilio needs api_key_sid (or api_key_sid_file) and api_key_secret (or api_key_secret_file), or auth_token (or auth_token_file)")
 		}
 		if m.Provider == SMSTwilioVerify {
 			if !twilioSIDRe.MatchString(t.VerifyServiceSID) {
