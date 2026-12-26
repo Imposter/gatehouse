@@ -115,6 +115,13 @@ export function ClientEditor({ id }: { id: string }) {
   );
 }
 
+/** The app attestation lists: the field, its add button, a placeholder and a hint. */
+const attestationLists = [
+  ["apple_app_ids", "admin.apps.add_app_id", "ABCDE12345.com.example.app", "admin.apps.client.apple_app_ids_hint"],
+  ["android_packages", "admin.apps.add_package", "com.example.app", ""],
+  ["android_certificates", "admin.apps.add_certificate", "AB:CD:…", "admin.apps.client.android_certificates_hint"],
+] as const;
+
 function Editor({
   id,
   entity,
@@ -286,7 +293,7 @@ function Editor({
             label={t("admin.apps.client.in_app")}
             description={text(problems.in_app_sign_in) ?? t("admin.apps.client.in_app_d")}
             checked={!!draft.in_app_sign_in}
-            onChange={(v) => set({ in_app_sign_in: v, passkey_origins: v ? draft.passkey_origins : undefined })}
+            onChange={(v) => set({ in_app_sign_in: v, passkey_origins: v ? draft.passkey_origins : undefined, attestation: v ? draft.attestation : undefined })}
             disabled={disabled}
           />
         )}
@@ -303,6 +310,37 @@ function Editor({
             disabled={disabled}
           />
         )}
+        {draft.in_app_sign_in && (
+          <Select
+            label={t("admin.apps.client.attestation")}
+            value={draft.attestation ? draft.attestation.mode || "required" : ""}
+            onChange={(v) => set({ attestation: v ? { ...draft.attestation, mode: v } : undefined })}
+            disabled={disabled}
+            hint={t("admin.apps.client.attestation_hint")}
+            error={text(problems.attestation)}
+            options={[
+              { value: "", label: t("admin.apps.off") },
+              { value: "report", label: t("admin.apps.client.attestation_report") },
+              { value: "required", label: t("admin.apps.client.attestation_required") },
+            ]}
+          />
+        )}
+        {draft.in_app_sign_in &&
+          draft.attestation &&
+          attestationLists.map(([field, add, placeholder, hint]) => (
+            <ListField
+              key={field}
+              label={t(`admin.apps.client.${field}`)}
+              values={draft.attestation?.[field] ?? []}
+              onChange={(v) => set({ attestation: { ...draft.attestation, [field]: v } })}
+              addLabel={t(add)}
+              placeholder={placeholder}
+              hint={hint ? t(hint) : undefined}
+              errors={rowErrors(problems, `attestation.${field}`, draft.attestation?.[field]?.length ?? 0, text)}
+              mono
+              disabled={disabled}
+            />
+          ))}
       </Panel>
 
       <Panel id="cl-signin" title={t("admin.apps.sec.signin")}>

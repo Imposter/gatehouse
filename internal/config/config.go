@@ -185,6 +185,9 @@ type Client struct {
 	// passkey RP ID for Apple platforms, `android:apk-key-hash:` and the signing certificate's
 	// hash for Android. Empty means no passkeys in in-app sign-in.
 	PasskeyOrigins []string `yaml:"passkey_origins" json:"passkey_origins,omitempty" advanced:"true" docs:"in-app-sign-in.md#passkeys"`
+	// App attestation: Asks for proof from the phone's platform that in-app sign-in is used by
+	// a genuine copy of the app, not by a script or a changed one.
+	Attestation *Attestation `yaml:"attestation" json:"attestation,omitempty" docs:"in-app-sign-in.md#app-attestation"`
 	// Theme: The theme for this app's sign-in pages, by name. Empty means the resource's
 	// theme, then `ui.theme`.
 	Theme string `yaml:"theme" json:"theme,omitempty" example:"notes" docs:"theming.md#choosing-a-theme"`

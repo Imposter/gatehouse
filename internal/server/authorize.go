@@ -75,6 +75,12 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		BackchannelUserCodeParameterSupported:  false,
 		BackchannelAuthenticationRequestAlgs:   assertionAlgs,
 	}
+	if s.cfg().AppAttestation() {
+		doc.ChallengeEndpoint = s.cfg().URL(attestationChallengePath)
+		doc.ClientAttestationAlgs = assertionAlgs
+		// Not every client, nor every sign-in, needs one.
+		doc.ClientAttestationPoPMethods = []string{"dpop_combined", "none"}
+	}
 	if s.cfg().DCR.Enabled {
 		doc.RegistrationEndpoint = s.cfg().URL("/register")
 	}
@@ -137,6 +143,11 @@ type providerMetadata struct {
 	BackchannelTokenDeliveryModes         []string `json:"backchannel_token_delivery_modes_supported"`
 	BackchannelUserCodeParameterSupported bool     `json:"backchannel_user_code_parameter_supported"`
 	BackchannelAuthenticationRequestAlgs  []string `json:"backchannel_authentication_request_signing_alg_values_supported"`
+	// Attestation-based client authentication, as an additional signal (a draft). Present only
+	// when a client has app attestation.
+	ChallengeEndpoint           string   `json:"challenge_endpoint,omitempty"`
+	ClientAttestationAlgs       []string `json:"client_attestation_signing_alg_values_supported,omitempty"`
+	ClientAttestationPoPMethods []string `json:"client_attestation_pop_methods_supported,omitempty"`
 }
 
 func (s *Server) handleJWKS(w http.ResponseWriter, r *http.Request) {
@@ -557,7 +568,7 @@ func (s *Server) newCode(r *http.Request, p *store.AuthParams, cl *client, u *st
 	code, err := s.store.CreateCode(r.Context(), &store.AuthCode{
 		ClientID: cl.ID, UserID: u.ID, SessionHash: sess.IDHash, RedirectURI: p.RedirectURI,
 		CodeChallenge: p.CodeChallenge, Scopes: p.Scopes, Resource: p.Resource, Nonce: p.Nonce, AuthTime: sess.AuthTime, AMR: sess.AMR,
-		DPoPJKT: p.DPoPJKT, OrgID: p.OrgID,
+		DPoPJKT: p.DPoPJKT, OrgID: p.OrgID, Attested: p.Attestation == attestationVerified,
 	}, s.cfg().Tokens.CodeTTL.D())
 	if err != nil {
 		return "", err

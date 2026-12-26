@@ -1703,7 +1703,7 @@ These limits are per client IP, per minute.
 | Key | Default | Covers |
 |---|---|---|
 | `rate_limits.authorize` | 60 | `/authorize`, upstream login and callback, `/resume`, `/account` |
-| `rate_limits.token` | 120 | `/token`, `/revoke`, `/introspect`, `/device_authorization`, `/bc-authorize` |
+| `rate_limits.token` | 120 | `/token`, `/revoke`, `/introspect`, `/device_authorization`, `/bc-authorize`, `/attestation`, `/attestation-challenge` |
 | `rate_limits.api` | 120 | the UI's JSON API, `/userinfo`, `/logout`, the admin API |
 | `rate_limits.register` | 10 | `/register` |
 | `rate_limits.login` | 20 | password, second factor, passkey sign-in, [in-app sign-in](in-app-sign-in.md) (every request), sign-up, email links, password change, device code entry |

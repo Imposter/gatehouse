@@ -74,7 +74,7 @@ const groupRules: [EventGroup, string[]][] = [
   ["mfa", ["mfa_", "passkey_", "recovery_code", "recovery_codes_", "phone_"]],
   ["users", ["user_", "account_", "profile_", "attributes_", "email_", "password_", "required_actions_", "identity_", "impersonation_"]],
   ["access", ["group_", "org_", "role_assigned", "role_unassigned"]],
-  ["apps", ["client_", "resource_", "role_", "grant_", "grants_", "code_", "token_", "refresh_", "consent_", "device_", "ciba_", "backchannel_"]],
+  ["apps", ["app_", "client_", "resource_", "role_", "grant_", "grants_", "code_", "token_", "refresh_", "consent_", "device_", "ciba_", "backchannel_"]],
   ["integrations", ["directory_", "scim_", "saml_", "mail_", "sms_"]],
 ];
 

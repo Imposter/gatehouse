@@ -20,6 +20,7 @@ change, and it leaves what the app sends and is told (below) to each server.
 - [The protocol](#the-protocol)
 - [Continuing in the browser](#continuing-in-the-browser)
 - [Passkeys](#passkeys)
+- [App attestation](#app-attestation)
 - [Sessions and signing out](#sessions-and-signing-out)
 - [What is and isn't protected](#what-is-and-isnt-protected)
 
@@ -33,6 +34,7 @@ clients:
     access: {any_user: true}
     first_party: true
     in_app_sign_in: true
+    # attestation: {...}                         # see App attestation
     # passkey_origins:                           # see Passkeys
     #   - https://example.com
     #   - android:apk-key-hash:...
@@ -120,6 +122,7 @@ mobile carrier. The answer to a request is one of:
 | 403 | `redirect_to_web` | [Continue in the browser](#continuing-in-the-browser). `reason` says why |
 | 400 | `invalid_session` | The `auth_session` ended (finished, expired after `tokens.interaction_ttl`, or 40 requests): start again |
 | 400 | `access_denied`, `unmet_authentication_requirements` | The account may not use the app, or can't reach the level asked for |
+| 400 | `use_fresh_attestation`, `invalid_client_attestation` | Get a new [client attestation](#app-attestation), then send the request again with it |
 | 400 | `use_dpop_nonce` | Try again with the nonce in the `DPoP-Nonce` header |
 | 400, 401 | `invalid_request`, `invalid_dpop_proof`, `unauthorized_client`, ... | A mistake in the app or its configuration |
 | 429, 503 | `temporarily_unavailable` | Wait (`Retry-After`) and try again |
@@ -160,7 +163,7 @@ The person signs in again there, even if the browser has a session (it may be so
 only with `consent`, or `no_method` before any step, does an existing session do. Gatehouse doesn't hand a half-finished sign-in to the browser,
 because a link that carries one could be sent to somebody else.
 
-`reason` is `captcha`, `provider` (the address or organization signs in with one),
+`reason` is `attestation` ([App attestation](#app-attestation)), `captcha`, `provider` (the address or organization signs in with one),
 `required_actions`, `organization` (choose one; an app that knows it sends `organization`),
 `consent` (`prompt=consent`) or `no_method` (nothing the app can do is available). Apps can also
 open the browser on their own, for "Sign in with Google", signing up or a forgotten password.
@@ -186,6 +189,130 @@ the sign-in page. The Apple one isn't: an app's answer looks the same as that of
 `https://<rp id>`, so listing it also trusts the pages there (with the default RP ID, that is the
 sign-in page itself). Without `passkey_origins`, the app isn't offered passkeys. An
 account whose only second step is a passkey then goes to the browser.
+
+## App attestation
+
+A client ID can be copied out of your app. With app attestation, the phone's platform vouches
+that a request comes from a genuine copy of the app, not from a script, a changed build or
+another app. It is off unless you set it up:
+
+```yaml
+clients:
+  - client_id: example-app
+    # ...
+    in_app_sign_in: true
+    attestation:
+      mode: report                               # then required
+      apple_app_ids: [ABCDE12345.com.example.app]
+      android_packages: [com.example.app]
+      android_certificates: ["AB:CD:..."]        # SHA-256
+```
+
+| `mode` | |
+|---|---|
+| `required` | The default. In-app sign-in without a valid attestation continues in the browser (`redirect_to_web`, reason `attestation`), so nobody is locked out. The app must also attest itself to redeem the code and to refresh. |
+| `report` | Nothing is refused. The `login` event in the audit log says `attestation: verified`, `missing` or `invalid`: the sign-in as a whole, so one request without it is enough for `missing`. For a grant that was attested, `grant_created` and `token_refreshed` say the same of the token request. |
+
+**Start with `report`** and look at the audit log for a while: some genuine devices can't attest.
+After you switch to `required`, grants made with an attestation need one to refresh, so check that
+`token_refreshed` says `verified` too. Grants made without one go on refreshing without.
+
+It stops programs that pretend to be your app. It doesn't stop a fake app from collecting
+passwords and using them elsewhere (passkeys do), and someone who has broken into their own phone
+may get around it.
+
+### How it works
+
+The app shows a *client attestation*: a signed JWT saying that a key belongs to a genuine
+instance of the client, as in [OAuth 2.0 Attestation-Based Client Authentication](https://datatracker.ietf.org/doc/draft-ietf-oauth-attestation-based-client-auth/)
+(draft 12, not an RFC yet). The key is the app's DPoP key, and the DPoP proof shows the app
+has it (the draft's `dpop_combined`).
+
+```http
+POST /authorize-challenge HTTP/1.1
+OAuth-Client-Attestation: eyJ0eXAiOiJvYXV0aC1jbGllbnQtYXR0ZXN0YXRpb24rand0Iiwi...
+DPoP: eyJ0eXAiOiJkcG9wK2p3dCIs...
+```
+
+Send both with every request to `/authorize-challenge`, and with the token requests. Discovery
+lists `challenge_endpoint` and `client_attestation_pop_methods_supported`.
+
+Gatehouse makes client attestations itself, from the platform's evidence:
+
+1. `POST <issuer>/attestation-challenge` (no body) returns `{"attestation_challenge": "..."}`. It
+   works once, for 5 minutes.
+2. Make the evidence for that challenge, as below.
+3. `POST <issuer>/attestation` with it as JSON and a `DPoP` proof from the app's key. The answer is
+   `{"client_attestation": "...", "expires_in": 3600}`.
+
+Get a new one before it expires. The draft leaves steps 1 to 3 to each server, so this part is
+Gatehouse's own.
+
+| Error from `/attestation` | |
+|---|---|
+| `use_attestation_challenge` | The challenge is unknown, used or expired: use the new one in the `OAuth-Client-Attestation-Challenge` header |
+| `use_fresh_attestation` | Gatehouse knows nothing of this key: send the evidence of a first time |
+| `invalid_client_attestation` | The evidence was refused. The reason is in the audit log (`app_attestation_failed`), not in the answer |
+| `temporarily_unavailable` (503) | Google's list of revoked keys can't be reached. Try later |
+
+### Apple
+
+[App Attest](https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity),
+on iPhone and iPad. Check `DCAppAttestService.shared.isSupported` first.
+
+`clientDataHash` is the SHA-256 of the challenge, a dot (`.`) and the DPoP key's thumbprint
+(RFC 7638, base64url), as UTF-8 text. That ties the evidence to the key.
+
+- The first time: `generateKey`, then `attestKey` with that hash. Send
+  `{"client_id", "platform": "apple", "challenge", "key_id", "attestation"}`, with the key ID as
+  Apple returns it and the attestation in base64.
+- After that: `generateAssertion` with the same key, and
+  `{"client_id", "platform": "apple", "challenge", "assertion"}`. This needs nothing from Apple.
+
+Apps from the App Store, TestFlight, enterprise and ad hoc distribution and Developer ID are
+accepted. `apple_development: true` adds builds run from Xcode: use it only for testing.
+
+Macs have App Attest from macOS 27. Gatehouse accepts them with System Integrity Protection and
+full security on, as Apple asks, but this is untested: rely on it only after trying it.
+
+Turning `apple_development` off, or removing an app ID, also ends renewals for keys attested before.
+
+### Android
+
+[Hardware key attestation](https://developer.android.com/privacy-and-security/security-key-attestation),
+on devices with secure hardware, a locked bootloader and the maker's own system.
+
+- The first time: make the app's DPoP key (P-256, for signing only) in the Android Keystore with
+  `setAttestationChallenge`, passing the challenge as UTF-8 bytes. Send
+  `{"client_id", "platform": "android", "challenge", "certificates"}`, with the key's certificate
+  chain from `getCertificateChain`, each in base64 DER, the key's own first.
+- After that: `{"client_id", "platform": "android", "challenge"}` is enough. The key can't leave the
+  hardware, and Gatehouse checks again that Google hasn't revoked it.
+
+`android_certificates` are SHA-256 fingerprints of your signing certificates. With Play App
+Signing, take the *app signing key certificate* from the Play Console, not the upload key's. Remove
+one, and copies of the app signed with it can't renew their attestation either.
+
+Gatehouse fetches Google's list of revoked keys from `android.googleapis.com` once a day, so it
+needs to reach that host. It uses a copy up to a week old if it can't.
+
+### Your own attester
+
+If a service of your own checks the app already (with Play Integrity, say), it can sign the client
+attestations. Set `jwks_uri` or `jwks` to its public keys, alone or beside the settings above. Each
+JWT needs:
+
+- `typ`: `oauth-client-attestation+jwt`, and an asymmetric signature
+- `sub`: the client ID
+- `cnf.jwk`: the app's public DPoP key
+- `iat` and `exp`. Gatehouse takes none older than 24 hours, whatever `exp` says.
+
+### Limits
+
+- Desktop apps on Windows and Linux have nothing to attest with, so they go to the browser with
+  `required`.
+- Gatehouse trusts Apple's root and Google's two from the time of its release. A new one needs an
+  update.
 
 ## Sessions and signing out
 
@@ -217,8 +344,7 @@ same answers for an address without an account.
   read, and a DPoP key proves only that the same key is being used, not whose app it is. Anyone
   can write a program that talks to this endpoint as your app. It gets nothing without someone's
   credentials, and guesses are held back as everywhere, but use a captcha in `after_failures`
-  mode. App attestation (App Attest, Play Integrity) would close most of this gap and isn't
-  supported yet.
+  mode. [App attestation](#app-attestation) closes most of this gap.
 - **Phishing gets easier.** People learn to type their password into an app, and a fake app looks
   just like the real one. Passkeys can't be phished that way: the platform gives them only to the
   app your association files name. Prefer them.

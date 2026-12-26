@@ -101,6 +101,9 @@ func (s *Server) recordLogin(r *http.Request, ix *store.Interaction, user *store
 	detail := map[string]any{"method": method, "amr": amr}
 	if ix.Kind == kindInApp {
 		detail["in_app"] = true
+		if a := ix.Params.Attestation; a != "" {
+			detail["attestation"] = a
+		}
 	}
 	s.audit(r, store.AuditEvent{Event: "login", ClientID: ix.Params.ClientID, UserID: user.ID, Detail: detail})
 }

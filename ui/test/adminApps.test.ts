@@ -33,6 +33,15 @@ test("in-app sign-in follows the server's rules", () => {
   assert.equal(k({ in_app_sign_in: false, passkey_origins: ["https://example.com"] }).in_app_sign_in, "needs_in_app");
   assert.equal(k({ passkey_origins: ["https://example.com/", "android:apk-key-hash:AA:BB"] })["passkey_origins.1"], "passkey_origin");
   assert.equal(applyKind(app, "service").in_app_sign_in, undefined);
+
+  const cert = Array(32).fill("AB").join(":");
+  assert.deepEqual(k({ attestation: { mode: "report", apple_app_ids: ["ABCDE12345.com.example.app"], android_packages: ["com.example.app"], android_certificates: [cert, cert.replaceAll(":", "").toLowerCase()] } }), {});
+  assert.deepEqual(k({ attestation: { jwks_uri: "https://a.example/jwks" } }), {});
+  assert.equal(k({ attestation: {} }).attestation, "attestation_source");
+  assert.equal(k({ attestation: { android_packages: ["com.example.app"] } }).attestation, "attestation_source");
+  assert.equal(k({ attestation: { apple_app_ids: ["com.example.app"] } })["attestation.apple_app_ids.0"], "apple_app_id");
+  assert.equal(k({ attestation: { android_packages: ["app"], android_certificates: ["AB"] } })["attestation.android_certificates.0"], "android_certificate");
+  assert.equal(k({ in_app_sign_in: false, attestation: { apple_app_ids: ["ABCDE12345.com.example.app"] } }).in_app_sign_in, "needs_in_app");
   assert.equal(applyKind(app, "device").in_app_sign_in, undefined);
 });
 

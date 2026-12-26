@@ -39,8 +39,9 @@ type client struct {
 	Resources              []string // allowed resources; empty means any configured one
 	Access                 *config.Access
 	FirstParty             bool
-	InApp                  bool     // signs people in on its own screens (in_app_sign_in; configured clients only)
-	PasskeyOrigins         []string // where its passkey answers come from, in the app
+	InApp                  bool                // signs people in on its own screens (in_app_sign_in; configured clients only)
+	PasskeyOrigins         []string            // where its passkey answers come from, in the app
+	Attestation            *config.Attestation // what its app must prove about itself, or nil
 	Theme                  string
 	SigningAlg             string // for ID tokens, and access tokens without a resource; "" = default
 	GrantTypes             []string
@@ -106,7 +107,7 @@ func (s *Server) resolveClient(ctx context.Context, id string) (*client, error) 
 			ID: c.ID, Name: c.Name, Kind: kindConfig,
 			RedirectURIs: c.RedirectURIs, PostLogoutRedirectURIs: c.PostLogoutRedirectURIs,
 			ExtraScopes: c.Scopes, Resources: c.Resources, Access: c.Access,
-			FirstParty: c.FirstParty, InApp: c.InAppSignIn, PasskeyOrigins: c.PasskeyOrigins, Theme: c.Theme, SigningAlg: c.SigningAlg,
+			FirstParty: c.FirstParty, InApp: c.InAppSignIn, PasskeyOrigins: c.PasskeyOrigins, Attestation: c.Attestation, Theme: c.Theme, SigningAlg: c.SigningAlg,
 			GrantTypes: c.GrantTypes, AuthMethods: c.AuthMethods(), JWKS: c.KeySet(), JWKSURI: c.JWKSURI,
 			BoundTokens: c.CertificateBoundTokens, Exchange: c.TokenExchange,
 			RequirePAR: c.RequirePAR, RequireACR: c.RequireACR, RequireSigned: c.RequireSignedRequestObject, DPoPBound: c.DPoPBoundAccessTokens,

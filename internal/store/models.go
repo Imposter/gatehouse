@@ -118,6 +118,9 @@ type AuthCode struct {
 	DPoPJKT string `gorm:"column:dpop_jkt;not null;default:''"`
 	// OrgID is the organization the sign-in is for, or "".
 	OrgID string `gorm:"column:org_id;not null;default:''"`
+	// Attested: the app that signed the user in proved what it is (app attestation), and
+	// must go on proving it to redeem the code and to refresh the grant's tokens.
+	Attested bool `gorm:"column:attested;not null;default:false"`
 }
 
 func (AuthCode) TableName() string { return "auth_codes" }
@@ -144,6 +147,8 @@ type Grant struct {
 	// AMR is how the user signed in for the grant (the session's amr), which its tokens'
 	// acr is worked out from, refreshed ones too.
 	AMR string `gorm:"column:amr;not null;default:''" json:"amr,omitempty"`
+	// Attested: see AuthCode.
+	Attested bool `gorm:"column:attested;not null;default:false" json:"attested,omitempty"`
 	OwnedByUser
 }
 
@@ -490,5 +495,5 @@ var models = []any{
 	&usedJTI{}, &mailOutbox{}, &DeviceCode{}, &rpSession{}, &outboxRow{}, &CIBARequest{},
 	&Group{}, &groupMember{}, &RoleAssignment{}, &UserAttribute{},
 	&Organization{}, &OrgMember{}, &OrgInvite{}, &LoginCode{}, &webhookDelivery{}, &ConfigEntity{}, &configVersion{},
-	&directoryJob{}, &directoryDisabled{}, &SCIMUser{}, &SCIMGroup{}, &Instance{}, &UpstreamRevocation{},
+	&directoryJob{}, &directoryDisabled{}, &SCIMUser{}, &SCIMGroup{}, &Instance{}, &UpstreamRevocation{}, &AppInstance{},
 }

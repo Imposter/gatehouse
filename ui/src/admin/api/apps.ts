@@ -48,6 +48,18 @@ export interface JWKSet {
 /** One public key. Its members differ by key type (RFC 7517), so they stay open-ended. */
 export type JWK = { kty: string } & Record<string, unknown>;
 
+/** What a client's app must prove about itself (config.Attestation). */
+export interface AttestationSpec {
+  /** "required" (the default) or "report". */
+  mode?: string;
+  apple_app_ids?: string[];
+  apple_development?: boolean;
+  android_packages?: string[];
+  android_certificates?: string[];
+  jwks_uri?: string;
+  jwks?: JWKSet;
+}
+
 /** A client's definition: config.Client's JSON (secret_hash and secret_file are made by the server). */
 export interface ClientSpec {
   client_id?: string;
@@ -63,6 +75,7 @@ export interface ClientSpec {
   in_app_sign_in?: boolean;
   /** Where the app's passkey answers come from, with in_app_sign_in. */
   passkey_origins?: string[];
+  attestation?: AttestationSpec;
   theme?: string;
   signing_alg?: string;
   grant_types?: string[];

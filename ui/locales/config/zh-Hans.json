@@ -679,6 +679,70 @@
     "text": "用户 ID",
     "source": "User IDs"
   },
+  "field.clients.[].attestation.android_certificates.help": {
+    "text": "Android 应用可使用的签名证书的 SHA-256 指纹（十六进制）。使用 Play 应用签名时，为 Google 的证书。",
+    "source": "The SHA-256 fingerprints (hex) of the certificates the Android app may be signed with. With Play App Signing, that is Google's."
+  },
+  "field.clients.[].attestation.android_certificates.label": {
+    "text": "Android 签名证书",
+    "source": "Android signing certificates"
+  },
+  "field.clients.[].attestation.android_packages.help": {
+    "text": "应用在 Android 上的软件包名称，通过硬件密钥证明检查。还需要签名证书。",
+    "source": "The app's package names on Android, checked with hardware key attestation. Needs the signing certificates too."
+  },
+  "field.clients.[].attestation.android_packages.label": {
+    "text": "Android 软件包",
+    "source": "Android packages"
+  },
+  "field.clients.[].attestation.apple_app_ids.help": {
+    "text": "应用在 Apple 平台上的 ID，通过 App Attest 检查：团队 ID、一个点，再加 Bundle ID。",
+    "source": "The app's IDs on Apple platforms, checked with App Attest: the team ID, a dot and the bundle ID."
+  },
+  "field.clients.[].attestation.apple_app_ids.label": {
+    "text": "Apple 应用 ID",
+    "source": "Apple app IDs"
+  },
+  "field.clients.[].attestation.apple_development.help": {
+    "text": "同时接受从 Xcode 运行的版本。仅用于测试：你团队中的任何人都能生成。",
+    "source": "Also accepts builds run from Xcode. Only for testing: anyone on your team can make one."
+  },
+  "field.clients.[].attestation.apple_development.label": {
+    "text": "允许 Apple 开发版本",
+    "source": "Allow Apple development builds"
+  },
+  "field.clients.[].attestation.help": {
+    "text": "要求手机平台证明使用应用内登录的是正版应用，而不是脚本或被修改的副本。",
+    "source": "Asks for proof from the phone's platform that in-app sign-in is used by a genuine copy of the app, not by a script or a changed one."
+  },
+  "field.clients.[].attestation.jwks.help": {
+    "text": "以内联 JWK Set（JSON 或 YAML）形式提供你自己服务的公钥，代替 URL。",
+    "source": "Your own service's public keys inline, as a JWK Set (JSON or YAML), instead of a URL."
+  },
+  "field.clients.[].attestation.jwks.label": {
+    "text": "证明方公钥",
+    "source": "Attester public keys"
+  },
+  "field.clients.[].attestation.jwks_uri.help": {
+    "text": "一个 https URL，提供你自己的服务的公钥，该服务负责检查应用并签署客户端证明。可单独使用，也可与上述平台并用。",
+    "source": "An https URL with the public keys of a service of your own that checks the app and signs its client attestations. Alone or beside the platforms above."
+  },
+  "field.clients.[].attestation.jwks_uri.label": {
+    "text": "证明方 JWKS URL",
+    "source": "Attester JWKS URL"
+  },
+  "field.clients.[].attestation.label": {
+    "text": "应用证明",
+    "source": "App attestation"
+  },
+  "field.clients.[].attestation.mode.help": {
+    "text": "没有有效证明时的处理方式：required 将登录转到浏览器，report 仅记录到审计日志。",
+    "source": "What happens without a valid attestation: required sends the sign-in to the browser, report only records it in the audit log."
+  },
+  "field.clients.[].attestation.mode.label": {
+    "text": "模式",
+    "source": "Mode"
+  },
   "field.clients.[].backchannel_client_notification_endpoint.help": {
     "text": "ping 模式的 CIBA 应用接收用户决定通知的地址。https，或环回地址上的 http。",
     "source": "Where a ping mode CIBA app is notified that the user decided. https, or http on a loopback address."
@@ -4302,6 +4366,22 @@
   "option.captcha.provider.turnstile.label": {
     "text": "Cloudflare Turnstile",
     "source": "Cloudflare Turnstile"
+  },
+  "option.clients.[].attestation.mode.report.help": {
+    "text": "不拒绝任何登录；审计日志会显示哪些登录具有有效证明。",
+    "source": "Nothing is refused; the audit log says which sign-ins had a valid one."
+  },
+  "option.clients.[].attestation.mode.report.label": {
+    "text": "仅记录",
+    "source": "Report only"
+  },
+  "option.clients.[].attestation.mode.required.help": {
+    "text": "没有有效证明的应用内登录会转到浏览器。",
+    "source": "In-app sign-in without a valid attestation goes to the browser."
+  },
+  "option.clients.[].attestation.mode.required.label": {
+    "text": "必需",
+    "source": "Required"
   },
   "option.clients.[].pkce.optional.help": {
     "text": "适用于无法发送质询的机密应用。若它仍发送了质询，仍会被校验。",

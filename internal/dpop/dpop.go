@@ -42,6 +42,8 @@ type Proof struct {
 	// JKT is the SHA-256 JWK thumbprint (RFC 7638) of the proof's key, base64url: what a
 	// bound token's cnf.jkt holds.
 	JKT string
+	// Key is the proof's public key.
+	Key jose.JSONWebKey
 	// JTI is the proof's unique ID; the caller accepts each (per key) once.
 	JTI string
 	// IssuedAt is the proof's iat.
@@ -142,7 +144,7 @@ func Check(raw string, o Options) (*Proof, error) {
 	if err != nil {
 		return nil, fail("jwk thumbprint")
 	}
-	return &Proof{JKT: jkt, JTI: c.JTI, IssuedAt: iat, Nonce: c.Nonce}, nil
+	return &Proof{JKT: jkt, Key: *k, JTI: c.JTI, IssuedAt: iat, Nonce: c.Nonce}, nil
 }
 
 // Thumbprint is a key's RFC 7638 SHA-256 thumbprint, base64url without padding.

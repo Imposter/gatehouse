@@ -679,6 +679,70 @@
     "text": "Identifiants utilisateur",
     "source": "User IDs"
   },
+  "field.clients.[].attestation.android_certificates.help": {
+    "text": "Les empreintes SHA-256 (en hexadécimal) des certificats avec lesquels l'application Android peut être signée. Avec Play App Signing, c'est celui de Google.",
+    "source": "The SHA-256 fingerprints (hex) of the certificates the Android app may be signed with. With Play App Signing, that is Google's."
+  },
+  "field.clients.[].attestation.android_certificates.label": {
+    "text": "Certificats de signature Android",
+    "source": "Android signing certificates"
+  },
+  "field.clients.[].attestation.android_packages.help": {
+    "text": "Les noms de paquet de l'application sur Android, vérifiés avec l'attestation matérielle des clés. Nécessite aussi les certificats de signature.",
+    "source": "The app's package names on Android, checked with hardware key attestation. Needs the signing certificates too."
+  },
+  "field.clients.[].attestation.android_packages.label": {
+    "text": "Paquets Android",
+    "source": "Android packages"
+  },
+  "field.clients.[].attestation.apple_app_ids.help": {
+    "text": "Les ID de l'application sur les plateformes Apple, vérifiés avec App Attest : l'ID d'équipe, un point et l'ID de bundle.",
+    "source": "The app's IDs on Apple platforms, checked with App Attest: the team ID, a dot and the bundle ID."
+  },
+  "field.clients.[].attestation.apple_app_ids.label": {
+    "text": "ID d'application Apple",
+    "source": "Apple app IDs"
+  },
+  "field.clients.[].attestation.apple_development.help": {
+    "text": "Accepte aussi les versions lancées depuis Xcode. Pour les tests seulement : n'importe qui dans votre équipe peut en créer une.",
+    "source": "Also accepts builds run from Xcode. Only for testing: anyone on your team can make one."
+  },
+  "field.clients.[].attestation.apple_development.label": {
+    "text": "Autoriser les versions de développement Apple",
+    "source": "Allow Apple development builds"
+  },
+  "field.clients.[].attestation.help": {
+    "text": "Demande à la plateforme du téléphone la preuve que la connexion dans l'application est utilisée par une copie authentique, et non par un script ou une copie modifiée.",
+    "source": "Asks for proof from the phone's platform that in-app sign-in is used by a genuine copy of the app, not by a script or a changed one."
+  },
+  "field.clients.[].attestation.jwks.help": {
+    "text": "Les clés publiques de votre propre service, en ligne sous forme de JWK Set (JSON ou YAML), au lieu d'une URL.",
+    "source": "Your own service's public keys inline, as a JWK Set (JSON or YAML), instead of a URL."
+  },
+  "field.clients.[].attestation.jwks.label": {
+    "text": "Clés publiques de l'attesteur",
+    "source": "Attester public keys"
+  },
+  "field.clients.[].attestation.jwks_uri.help": {
+    "text": "Une URL https avec les clés publiques d'un service à vous qui vérifie l'application et signe ses attestations de client. Seule ou en plus des plateformes ci-dessus.",
+    "source": "An https URL with the public keys of a service of your own that checks the app and signs its client attestations. Alone or beside the platforms above."
+  },
+  "field.clients.[].attestation.jwks_uri.label": {
+    "text": "URL JWKS de l'attesteur",
+    "source": "Attester JWKS URL"
+  },
+  "field.clients.[].attestation.label": {
+    "text": "Attestation de l'application",
+    "source": "App attestation"
+  },
+  "field.clients.[].attestation.mode.help": {
+    "text": "Ce qui se passe sans attestation valide : required envoie la connexion vers le navigateur, report le note seulement dans le journal d'audit.",
+    "source": "What happens without a valid attestation: required sends the sign-in to the browser, report only records it in the audit log."
+  },
+  "field.clients.[].attestation.mode.label": {
+    "text": "Mode",
+    "source": "Mode"
+  },
   "field.clients.[].backchannel_client_notification_endpoint.help": {
     "text": "L'URL à laquelle une application CIBA en mode ping est avertie de la décision de l'utilisateur. https, ou http sur une adresse loopback.",
     "source": "Where a ping mode CIBA app is notified that the user decided. https, or http on a loopback address."
@@ -4302,6 +4366,22 @@
   "option.captcha.provider.turnstile.label": {
     "text": "Cloudflare Turnstile",
     "source": "Cloudflare Turnstile"
+  },
+  "option.clients.[].attestation.mode.report.help": {
+    "text": "Rien n'est refusé ; le journal d'audit indique quelles connexions en avaient une valide.",
+    "source": "Nothing is refused; the audit log says which sign-ins had a valid one."
+  },
+  "option.clients.[].attestation.mode.report.label": {
+    "text": "Signaler seulement",
+    "source": "Report only"
+  },
+  "option.clients.[].attestation.mode.required.help": {
+    "text": "Une connexion dans l'application sans attestation valide passe par le navigateur.",
+    "source": "In-app sign-in without a valid attestation goes to the browser."
+  },
+  "option.clients.[].attestation.mode.required.label": {
+    "text": "Obligatoire",
+    "source": "Required"
   },
   "option.clients.[].pkce.optional.help": {
     "text": "Pour une application confidentielle qui ne peut pas envoyer de défi. Un défi qu'elle envoie quand même est toujours vérifié.",

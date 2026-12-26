@@ -31,7 +31,9 @@ const (
 	TypAccess = "at+jwt" // RFC 9068
 	TypID     = "JWT"
 	TypLogout = "logout+jwt"
-	rsaBits   = 3072
+	// TypClientAttestation: draft-ietf-oauth-attestation-based-client-auth.
+	TypClientAttestation = "oauth-client-attestation+jwt"
+	rsaBits              = 3072
 )
 
 // Supported lists every algorithm Gatehouse can sign with, strongest-supported first.
@@ -196,7 +198,7 @@ func (s *Set) addCurrent(alg jose.SignatureAlgorithm, priv crypto.Signer) error 
 	}
 	s.current[alg] = k
 	s.signers[alg] = map[string]jose.Signer{}
-	for _, typ := range []string{TypAccess, TypID, TypLogout} {
+	for _, typ := range []string{TypAccess, TypID, TypLogout, TypClientAttestation} {
 		opts := (&jose.SignerOptions{}).WithType(jose.ContentType(typ)).WithHeader("kid", k.kid)
 		sig, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: priv}, opts)
 		if err != nil {

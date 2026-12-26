@@ -679,6 +679,70 @@
     "text": "معرّفات المستخدمين",
     "source": "User IDs"
   },
+  "field.clients.[].attestation.android_certificates.help": {
+    "text": "بصمات SHA-256 (ست عشرية) للشهادات التي يجوز توقيع تطبيق Android بها. مع Play App Signing تكون شهادة Google.",
+    "source": "The SHA-256 fingerprints (hex) of the certificates the Android app may be signed with. With Play App Signing, that is Google's."
+  },
+  "field.clients.[].attestation.android_certificates.label": {
+    "text": "شهادات توقيع Android",
+    "source": "Android signing certificates"
+  },
+  "field.clients.[].attestation.android_packages.help": {
+    "text": "أسماء حزم التطبيق على Android، ويجري التحقق منها عبر تصديق المفاتيح المدعوم بالعتاد. يحتاج إلى شهادات التوقيع أيضًا.",
+    "source": "The app's package names on Android, checked with hardware key attestation. Needs the signing certificates too."
+  },
+  "field.clients.[].attestation.android_packages.label": {
+    "text": "حزم Android",
+    "source": "Android packages"
+  },
+  "field.clients.[].attestation.apple_app_ids.help": {
+    "text": "معرّفات التطبيق على منصات Apple، ويجري التحقق منها عبر App Attest: معرّف الفريق ثم نقطة ثم معرّف الحزمة.",
+    "source": "The app's IDs on Apple platforms, checked with App Attest: the team ID, a dot and the bundle ID."
+  },
+  "field.clients.[].attestation.apple_app_ids.label": {
+    "text": "معرّفات تطبيقات Apple",
+    "source": "Apple app IDs"
+  },
+  "field.clients.[].attestation.apple_development.help": {
+    "text": "يقبل أيضًا الإصدارات المشغّلة من Xcode. للاختبار فقط: يمكن لأي شخص في فريقك إنشاء واحد.",
+    "source": "Also accepts builds run from Xcode. Only for testing: anyone on your team can make one."
+  },
+  "field.clients.[].attestation.apple_development.label": {
+    "text": "السماح بإصدارات التطوير من Apple",
+    "source": "Allow Apple development builds"
+  },
+  "field.clients.[].attestation.help": {
+    "text": "يطلب من منصة الهاتف إثباتًا على أن من يستخدم تسجيل الدخول داخل التطبيق نسخة أصلية منه، لا برنامج نصي ولا نسخة معدّلة.",
+    "source": "Asks for proof from the phone's platform that in-app sign-in is used by a genuine copy of the app, not by a script or a changed one."
+  },
+  "field.clients.[].attestation.jwks.help": {
+    "text": "المفاتيح العامة لخدمتك مضمّنة كمجموعة JWK ‏(JSON أو YAML) بدلًا من عنوان.",
+    "source": "Your own service's public keys inline, as a JWK Set (JSON or YAML), instead of a URL."
+  },
+  "field.clients.[].attestation.jwks.label": {
+    "text": "المفاتيح العامة لجهة التصديق",
+    "source": "Attester public keys"
+  },
+  "field.clients.[].attestation.jwks_uri.help": {
+    "text": "عنوان https يحتوي على المفاتيح العامة لخدمة خاصة بك تتحقق من التطبيق وتوقّع تصديقات العميل. وحده أو إلى جانب المنصات أعلاه.",
+    "source": "An https URL with the public keys of a service of your own that checks the app and signs its client attestations. Alone or beside the platforms above."
+  },
+  "field.clients.[].attestation.jwks_uri.label": {
+    "text": "عنوان JWKS لجهة التصديق",
+    "source": "Attester JWKS URL"
+  },
+  "field.clients.[].attestation.label": {
+    "text": "التصديق على التطبيق",
+    "source": "App attestation"
+  },
+  "field.clients.[].attestation.mode.help": {
+    "text": "ما يحدث دون تصديق صالح: required يحوّل تسجيل الدخول إلى المتصفح، وreport يسجّل ذلك في سجل التدقيق فقط.",
+    "source": "What happens without a valid attestation: required sends the sign-in to the browser, report only records it in the audit log."
+  },
+  "field.clients.[].attestation.mode.label": {
+    "text": "الوضع",
+    "source": "Mode"
+  },
   "field.clients.[].backchannel_client_notification_endpoint.help": {
     "text": "المكان الذي يُبلَّغ فيه تطبيق CIBA بوضع ping بأن المستخدم اتخذ قراره. https، أو http على عنوان loopback.",
     "source": "Where a ping mode CIBA app is notified that the user decided. https, or http on a loopback address."
@@ -4302,6 +4366,22 @@
   "option.captcha.provider.turnstile.label": {
     "text": "Cloudflare Turnstile",
     "source": "Cloudflare Turnstile"
+  },
+  "option.clients.[].attestation.mode.report.help": {
+    "text": "لا يُرفض شيء؛ يوضح سجل التدقيق عمليات تسجيل الدخول التي كان لها تصديق صالح.",
+    "source": "Nothing is refused; the audit log says which sign-ins had a valid one."
+  },
+  "option.clients.[].attestation.mode.report.label": {
+    "text": "الإبلاغ فقط",
+    "source": "Report only"
+  },
+  "option.clients.[].attestation.mode.required.help": {
+    "text": "ينتقل تسجيل الدخول داخل التطبيق دون تصديق صالح إلى المتصفح.",
+    "source": "In-app sign-in without a valid attestation goes to the browser."
+  },
+  "option.clients.[].attestation.mode.required.label": {
+    "text": "مطلوب",
+    "source": "Required"
   },
   "option.clients.[].pkce.optional.help": {
     "text": "لتطبيق سري لا يستطيع إرسال تحدٍّ. إذا أرسل تحديًا فسيظل خاضعًا للتحقق.",

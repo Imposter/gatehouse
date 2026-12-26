@@ -459,6 +459,53 @@
       "help": "Gatehouse user IDs, or `<upstream id>:<sub>` for a provider sign-in the user has linked (`google:1098...`). A bare provider subject is refused.",
       "docs": "configuration.md#roles-and-access-rules"
     },
+    "clients.[].attestation": {
+      "label": "App attestation",
+      "help": "Asks for proof from the phone's platform that in-app sign-in is used by a genuine copy of the app, not by a script or a changed one.",
+      "docs": "in-app-sign-in.md#app-attestation"
+    },
+    "clients.[].attestation.android_certificates": {
+      "label": "Android signing certificates",
+      "help": "The SHA-256 fingerprints (hex) of the certificates the Android app may be signed with. With Play App Signing, that is Google's.",
+      "docs": "in-app-sign-in.md#android"
+    },
+    "clients.[].attestation.android_packages": {
+      "label": "Android packages",
+      "help": "The app's package names on Android, checked with hardware key attestation. Needs the signing certificates too.",
+      "example": "com.example.app",
+      "docs": "in-app-sign-in.md#android"
+    },
+    "clients.[].attestation.apple_app_ids": {
+      "label": "Apple app IDs",
+      "help": "The app's IDs on Apple platforms, checked with App Attest: the team ID, a dot and the bundle ID.",
+      "example": "ABCDE12345.com.example.app",
+      "docs": "in-app-sign-in.md#apple"
+    },
+    "clients.[].attestation.apple_development": {
+      "label": "Allow Apple development builds",
+      "help": "Also accepts builds run from Xcode. Only for testing: anyone on your team can make one.",
+      "advanced": true,
+      "docs": "in-app-sign-in.md#apple"
+    },
+    "clients.[].attestation.jwks": {
+      "label": "Attester public keys",
+      "help": "Your own service's public keys inline, as a JWK Set (JSON or YAML), instead of a URL.",
+      "advanced": true,
+      "docs": "in-app-sign-in.md#your-own-attester"
+    },
+    "clients.[].attestation.jwks_uri": {
+      "label": "Attester JWKS URL",
+      "help": "An https URL with the public keys of a service of your own that checks the app and signs its client attestations. Alone or beside the platforms above.",
+      "example": "https://apps.example.com/jwks.json",
+      "advanced": true,
+      "docs": "in-app-sign-in.md#your-own-attester"
+    },
+    "clients.[].attestation.mode": {
+      "label": "Mode",
+      "help": "What happens without a valid attestation: required sends the sign-in to the browser, report only records it in the audit log.",
+      "default": "required",
+      "docs": "in-app-sign-in.md#app-attestation"
+    },
     "clients.[].backchannel_client_notification_endpoint": {
       "label": "CIBA notification URL",
       "help": "Where a ping mode CIBA app is notified that the user decided. https, or http on a loopback address.",

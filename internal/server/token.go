@@ -298,6 +298,11 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the authorization code is bound to another DPoP key")
 		return
 	}
+	attestation, aerr := s.checkGrantAttestation(r, cl, code.Attested, bind)
+	if aerr != nil {
+		aerr.write(w)
+		return
+	}
 	user, err := s.store.User(ctx, code.UserID)
 	if err != nil || user.Disabled {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "user is not active")
@@ -325,7 +330,7 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 	if cl.Kind == kindDCR {
 		s.store.DCRClientUsed(ctx, cl.ID) // used clients are kept; unused ones are pruned
 	}
-	s.audit(r, store.AuditEvent{Event: "grant_created", ClientID: cl.ID, UserID: user.ID, Resource: grant.Resource, GrantID: grant.ID})
+	s.audit(r, store.AuditEvent{Event: "grant_created", ClientID: cl.ID, UserID: user.ID, Resource: grant.Resource, GrantID: grant.ID, Detail: attestation})
 	if slices.Contains(grant.Scopes, "openid") {
 		// The ID token names the session (sid): the client hears when it ends.
 		s.recordRPSession(ctx, cl, code.SessionHash, user.ID)
@@ -372,6 +377,11 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 	// A public client's refresh tokens are bound to the DPoP key it first used (RFC 9449 §5).
 	if g.DPoPJKT != "" && subtle.ConstantTimeCompare([]byte(g.DPoPJKT), []byte(bind.dpopJKT())) != 1 {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the refresh token is bound to another DPoP key")
+		return
+	}
+	attestation, aerr := s.checkGrantAttestation(r, cl, g.Attested, bind)
+	if aerr != nil {
+		aerr.write(w)
 		return
 	}
 	if !s.requestedResource(form, g.Resource) {
@@ -421,7 +431,7 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 	if cl.Kind == kindDCR {
 		s.store.DCRClientUsed(ctx, cl.ID) // still in use: not pruned while its grants refresh
 	}
-	s.audit(r, store.AuditEvent{Event: "token_refreshed", ClientID: cl.ID, UserID: user.ID, Resource: g.Resource, GrantID: g.ID})
+	s.audit(r, store.AuditEvent{Event: "token_refreshed", ClientID: cl.ID, UserID: user.ID, Resource: g.Resource, GrantID: g.ID, Detail: attestation})
 	s.respondTokens(w, cl, user, g, scopes, next, "", "", g.AMR, bind) // the amr of the grant's sign-in
 }
 

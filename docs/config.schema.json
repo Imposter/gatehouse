@@ -902,6 +902,81 @@
             },
             "additionalProperties": false
           },
+          "attestation": {
+            "title": "App attestation",
+            "description": "Asks for proof from the phone's platform that in-app sign-in is used by a genuine copy of the app, not by a script or a changed one. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#app-attestation.",
+            "type": "object",
+            "properties": {
+              "android_certificates": {
+                "title": "Android signing certificates",
+                "description": "The SHA-256 fingerprints (hex) of the certificates the Android app may be signed with. With Play App Signing, that is Google's. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#android.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "android_packages": {
+                "title": "Android packages",
+                "description": "The app's package names on Android, checked with hardware key attestation. Needs the signing certificates too. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#android.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "apple_app_ids": {
+                "title": "Apple app IDs",
+                "description": "The app's IDs on Apple platforms, checked with App Attest: the team ID, a dot and the bundle ID. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#apple.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "apple_development": {
+                "title": "Allow Apple development builds",
+                "description": "Also accepts builds run from Xcode. Only for testing: anyone on your team can make one. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#apple.",
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+                  }
+                ]
+              },
+              "jwks": {
+                "title": "Attester public keys",
+                "description": "Your own service's public keys inline, as a JWK Set (JSON or YAML), instead of a URL. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#your-own-attester."
+              },
+              "jwks_uri": {
+                "title": "Attester JWKS URL",
+                "description": "An https URL with the public keys of a service of your own that checks the app and signs its client attestations. Alone or beside the platforms above. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#your-own-attester.",
+                "type": "string",
+                "examples": [
+                  "https://apps.example.com/jwks.json"
+                ]
+              },
+              "mode": {
+                "title": "Mode",
+                "description": "What happens without a valid attestation: required sends the sign-in to the browser, report only records it in the audit log. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#app-attestation.",
+                "default": "required",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "required",
+                      "report"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
           "backchannel_client_notification_endpoint": {
             "title": "CIBA notification URL",
             "description": "Where a ping mode CIBA app is notified that the user decided. https, or http on a loopback address. See https://github.com/Imposter/gatehouse/blob/main/docs/configuration.md#ciba-sign-in-requests.",
@@ -3719,6 +3794,81 @@
                       "items": {
                         "type": "string"
                       }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "attestation": {
+                  "title": "App attestation",
+                  "description": "Asks for proof from the phone's platform that in-app sign-in is used by a genuine copy of the app, not by a script or a changed one. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#app-attestation.",
+                  "type": "object",
+                  "properties": {
+                    "android_certificates": {
+                      "title": "Android signing certificates",
+                      "description": "The SHA-256 fingerprints (hex) of the certificates the Android app may be signed with. With Play App Signing, that is Google's. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#android.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "android_packages": {
+                      "title": "Android packages",
+                      "description": "The app's package names on Android, checked with hardware key attestation. Needs the signing certificates too. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#android.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "apple_app_ids": {
+                      "title": "Apple app IDs",
+                      "description": "The app's IDs on Apple platforms, checked with App Attest: the team ID, a dot and the bundle ID. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#apple.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "apple_development": {
+                      "title": "Allow Apple development builds",
+                      "description": "Also accepts builds run from Xcode. Only for testing: anyone on your team can make one. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#apple.",
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+                        }
+                      ]
+                    },
+                    "jwks": {
+                      "title": "Attester public keys",
+                      "description": "Your own service's public keys inline, as a JWK Set (JSON or YAML), instead of a URL. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#your-own-attester."
+                    },
+                    "jwks_uri": {
+                      "title": "Attester JWKS URL",
+                      "description": "An https URL with the public keys of a service of your own that checks the app and signs its client attestations. Alone or beside the platforms above. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#your-own-attester.",
+                      "type": "string",
+                      "examples": [
+                        "https://apps.example.com/jwks.json"
+                      ]
+                    },
+                    "mode": {
+                      "title": "Mode",
+                      "description": "What happens without a valid attestation: required sends the sign-in to the browser, report only records it in the audit log. See https://github.com/Imposter/gatehouse/blob/main/docs/in-app-sign-in.md#app-attestation.",
+                      "default": "required",
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "required",
+                            "report"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+                        }
+                      ]
                     }
                   },
                   "additionalProperties": false

@@ -679,6 +679,70 @@
     "text": "ユーザー ID",
     "source": "User IDs"
   },
+  "field.clients.[].attestation.android_certificates.help": {
+    "text": "Android アプリの署名に使える証明書の SHA-256 フィンガープリント（16 進数）。Play アプリ署名の場合は Google の証明書です。",
+    "source": "The SHA-256 fingerprints (hex) of the certificates the Android app may be signed with. With Play App Signing, that is Google's."
+  },
+  "field.clients.[].attestation.android_certificates.label": {
+    "text": "Android 署名証明書",
+    "source": "Android signing certificates"
+  },
+  "field.clients.[].attestation.android_packages.help": {
+    "text": "Android でのアプリのパッケージ名。ハードウェアによる鍵の証明で確認します。署名証明書も必要です。",
+    "source": "The app's package names on Android, checked with hardware key attestation. Needs the signing certificates too."
+  },
+  "field.clients.[].attestation.android_packages.label": {
+    "text": "Android パッケージ",
+    "source": "Android packages"
+  },
+  "field.clients.[].attestation.apple_app_ids.help": {
+    "text": "Apple プラットフォームでのアプリの ID。App Attest で確認します。チーム ID、ドット、バンドル ID の順です。",
+    "source": "The app's IDs on Apple platforms, checked with App Attest: the team ID, a dot and the bundle ID."
+  },
+  "field.clients.[].attestation.apple_app_ids.label": {
+    "text": "Apple の App ID",
+    "source": "Apple app IDs"
+  },
+  "field.clients.[].attestation.apple_development.help": {
+    "text": "Xcode から実行したビルドも受け入れます。テスト専用です。チームの誰でも作成できます。",
+    "source": "Also accepts builds run from Xcode. Only for testing: anyone on your team can make one."
+  },
+  "field.clients.[].attestation.apple_development.label": {
+    "text": "Apple の開発ビルドを許可",
+    "source": "Allow Apple development builds"
+  },
+  "field.clients.[].attestation.help": {
+    "text": "アプリ内サインインを使っているのがスクリプトや改変版ではなく本物のアプリであることの証明を、スマートフォンのプラットフォームに求めます。",
+    "source": "Asks for proof from the phone's platform that in-app sign-in is used by a genuine copy of the app, not by a script or a changed one."
+  },
+  "field.clients.[].attestation.jwks.help": {
+    "text": "自社サービスの公開鍵を、URL の代わりに JWK Set（JSON または YAML）として直接指定します。",
+    "source": "Your own service's public keys inline, as a JWK Set (JSON or YAML), instead of a URL."
+  },
+  "field.clients.[].attestation.jwks.label": {
+    "text": "証明サービスの公開鍵",
+    "source": "Attester public keys"
+  },
+  "field.clients.[].attestation.jwks_uri.help": {
+    "text": "アプリを確認してクライアント証明に署名する自社サービスの公開鍵がある https URL。単独でも、上記のプラットフォームとの併用もできます。",
+    "source": "An https URL with the public keys of a service of your own that checks the app and signs its client attestations. Alone or beside the platforms above."
+  },
+  "field.clients.[].attestation.jwks_uri.label": {
+    "text": "証明サービスの JWKS URL",
+    "source": "Attester JWKS URL"
+  },
+  "field.clients.[].attestation.label": {
+    "text": "アプリの証明",
+    "source": "App attestation"
+  },
+  "field.clients.[].attestation.mode.help": {
+    "text": "有効な証明がない場合の動作。required はサインインをブラウザーに移し、report は監査ログに記録するだけです。",
+    "source": "What happens without a valid attestation: required sends the sign-in to the browser, report only records it in the audit log."
+  },
+  "field.clients.[].attestation.mode.label": {
+    "text": "モード",
+    "source": "Mode"
+  },
   "field.clients.[].backchannel_client_notification_endpoint.help": {
     "text": "ping モードの CIBA アプリに、ユーザーが判断したことを通知する先。https、またはループバックアドレスでの http。",
     "source": "Where a ping mode CIBA app is notified that the user decided. https, or http on a loopback address."
@@ -4302,6 +4366,22 @@
   "option.captcha.provider.turnstile.label": {
     "text": "Cloudflare Turnstile",
     "source": "Cloudflare Turnstile"
+  },
+  "option.clients.[].attestation.mode.report.help": {
+    "text": "何も拒否しません。有効な証明があったサインインは監査ログで確認できます。",
+    "source": "Nothing is refused; the audit log says which sign-ins had a valid one."
+  },
+  "option.clients.[].attestation.mode.report.label": {
+    "text": "記録のみ",
+    "source": "Report only"
+  },
+  "option.clients.[].attestation.mode.required.help": {
+    "text": "有効な証明のないアプリ内サインインはブラウザーに移ります。",
+    "source": "In-app sign-in without a valid attestation goes to the browser."
+  },
+  "option.clients.[].attestation.mode.required.label": {
+    "text": "必須",
+    "source": "Required"
   },
   "option.clients.[].pkce.optional.help": {
     "text": "チャレンジを送れないコンフィデンシャルなアプリ向けです。送られたチャレンジは引き続き検証されます。",

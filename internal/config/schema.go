@@ -123,6 +123,10 @@ var options = map[string][]Option{
 		{PKCERequired, "Required", "Every authorization request carries a PKCE (S256) challenge."},
 		{PKCEOptional, "Optional", "For a confidential app that can't send a challenge. One it does send is still checked."},
 	},
+	"clients.[].attestation.mode": {
+		{AttestationRequired, "Required", "In-app sign-in without a valid attestation goes to the browser."},
+		{AttestationReport, "Report only", "Nothing is refused; the audit log says which sign-ins had a valid one."},
+	},
 	"telemetry.otlp.protocol": {
 		{OTLPHTTP, "HTTP (protobuf)", "OTLP over HTTP, usually port 4318."},
 		{OTLPGRPC, "gRPC", "OTLP over gRPC, usually port 4317."},

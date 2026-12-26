@@ -90,6 +90,7 @@ export function applyKind(s: ClientSpec, kind: ClientKind): ClientSpec {
         first_party: undefined,
         in_app_sign_in: undefined,
         passkey_origins: undefined,
+        attestation: undefined,
         require_pushed_authorization_requests: undefined,
         pkce: undefined,
         backchannel_logout_uri: undefined,
@@ -104,6 +105,7 @@ export function applyKind(s: ClientSpec, kind: ClientKind): ClientSpec {
         post_logout_redirect_uris: undefined,
         in_app_sign_in: undefined,
         passkey_origins: undefined,
+        attestation: undefined,
         require_pushed_authorization_requests: undefined,
         pkce: undefined,
         backchannel_logout_uri: undefined,
@@ -278,7 +280,20 @@ export function clientProblems(s: ClientSpec, opts: { create?: boolean; hasSecre
     (s.passkey_origins ?? []).forEach((o, i) => {
       if (!/^(https:\/\/[a-z0-9.-]+|android:apk-key-hash:[A-Za-z0-9_-]{43})$/.test(o.trim())) out[`passkey_origins.${i}`] = p("passkey_origin");
     });
-  } else if (s.passkey_origins?.length) out.in_app_sign_in = p("needs_in_app");
+    const a = s.attestation;
+    if (a) {
+      const rows = (field: "apple_app_ids" | "android_packages" | "android_certificates", ok: RegExp, key: string) =>
+        (a[field] ?? []).forEach((v, i) => {
+          if (!ok.test(v.trim())) out[`attestation.${field}.${i}`] = p(key);
+        });
+      rows("apple_app_ids", /^[A-Z0-9]{10}\.[A-Za-z0-9][A-Za-z0-9.-]*$/, "apple_app_id");
+      rows("android_packages", /^[A-Za-z]\w*(\.[A-Za-z]\w*)+$/, "android_package");
+      rows("android_certificates", /^([0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$/, "android_certificate");
+      const some = (v?: string[]) => !!v?.some((x) => x.trim());
+      const own = !!a.jwks_uri?.trim() || !!a.jwks;
+      if (some(a.android_packages) !== some(a.android_certificates) || (!own && !some(a.apple_app_ids) && !some(a.android_packages))) out.attestation = p("attestation_source");
+    }
+  } else if (s.passkey_origins?.length || s.attestation) out.in_app_sign_in = p("needs_in_app");
 
   // Security.
   if (s.require_pushed_authorization_requests && !g(GRANT.code)) out.require_pushed_authorization_requests = p("needs_code");
@@ -388,11 +403,11 @@ const isEmpty = (v: unknown) =>
   (typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0);
 
 /** The objects whose members the form sets one by one (the rest is passed on as it is). */
-const formObjects = ["access", "token_exchange", "introspection"];
+const formObjects = ["access", "token_exchange", "introspection", "attestation"];
 
 /**
  * A definition as it is sent: blank rows of lists trimmed away, and the settings the form
- * owns (top-level ones, and those of access, token_exchange and introspection) left out
+ * owns (top-level ones, and those of access, token_exchange, introspection and attestation) left out
  * when empty (empty strings and lists, false, empty objects), as the server's own JSON
  * leaves them out. Anything deeper (a client's roles, claim constants) is kept as it is. An
  * access rule is kept even when empty, so the checks say what is missing.
@@ -487,7 +502,7 @@ export function parseSpec<T extends object>(text: string): { spec?: T; error?: s
 
 /** The client editor's sections and the fields in each (for SectionNav counts and summaries). */
 export const CLIENT_SECTIONS: Record<string, string[]> = {
-  general: ["client_id", "name", "theme", "first_party", "in_app_sign_in", "passkey_origins"],
+  general: ["client_id", "name", "theme", "first_party", "in_app_sign_in", "passkey_origins", "attestation"],
   signin: ["redirect_uris", "post_logout_redirect_uris"],
   tokens: ["grant_types", "token_endpoint_auth_method", "jwks_uri", "tls_identity", "scopes", "resources"],
   security: ["require_pushed_authorization_requests", "pkce", "require_signed_request_object", "dpop_bound_access_tokens", "tls_client_certificate_bound_access_tokens", "signing_alg", "require_acr"],
