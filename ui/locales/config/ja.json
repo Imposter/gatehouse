@@ -3223,9 +3223,41 @@
     "text": "アカウント SID",
     "source": "Account SID"
   },
+  "field.sms.twilio.api_key_secret.help": {
+    "text": "API キーのシークレット。これか api_key_secret_file を設定します。",
+    "source": "The API key's secret. Set it or api_key_secret_file."
+  },
+  "field.sms.twilio.api_key_secret.label": {
+    "text": "API キーのシークレット",
+    "source": "API key secret"
+  },
+  "field.sms.twilio.api_key_secret_file.help": {
+    "text": "api_key_secret の代わりに、API キーのシークレットを保存したファイル。",
+    "source": "A file holding the API key secret, instead of api_key_secret."
+  },
+  "field.sms.twilio.api_key_secret_file.label": {
+    "text": "API キーのシークレットファイル",
+    "source": "API key secret file"
+  },
+  "field.sms.twilio.api_key_sid.help": {
+    "text": "認証トークンの代わりにサインインに使う Twilio API キー (SK...)。推奨: 制限付きキーはメッセージの送信しかできず、取り消してもアカウントや他のアプリには影響しません。api_key_secret と一緒に設定するか、auth_token を設定します。",
+    "source": "A Twilio API key (SK...) to sign in with instead of the auth token. Recommended: a restricted key can only send messages, and revoking it leaves the account and every other app untouched. Set it with api_key_secret, or set auth_token."
+  },
+  "field.sms.twilio.api_key_sid.label": {
+    "text": "API キー SID",
+    "source": "API key SID"
+  },
+  "field.sms.twilio.api_key_sid_file.help": {
+    "text": "api_key_sid の代わりに、API キー SID を保存したファイル。",
+    "source": "A file holding the API key SID, instead of api_key_sid."
+  },
+  "field.sms.twilio.api_key_sid_file.label": {
+    "text": "API キー SID ファイル",
+    "source": "API key SID file"
+  },
   "field.sms.twilio.auth_token.help": {
-    "text": "Twilio アカウントの認証トークン。これか auth_token_file を設定します。",
-    "source": "The Twilio account's auth token. Set it or auth_token_file."
+    "text": "Twilio アカウントの認証トークン。アカウント上のあらゆる操作ができます。api_key_sid と api_key_secret を推奨します。これか auth_token_file を設定します。",
+    "source": "The Twilio account's auth token, which can do anything on the account. Prefer api_key_sid and api_key_secret. Set it or auth_token_file."
   },
   "field.sms.twilio.auth_token.label": {
     "text": "認証トークン",
@@ -3654,6 +3686,14 @@
   "field.twilio_email.api_key_sid.label": {
     "text": "Twilio API キー SID",
     "source": "Twilio API key SID"
+  },
+  "field.twilio_email.api_key_sid_file.help": {
+    "text": "api_key_sid の代わりに、API キー SID を保存したファイル。相対パスは設定ファイルのフォルダーが基準です。",
+    "source": "A file holding the API key SID, instead of api_key_sid. Relative paths are from the config file's folder."
+  },
+  "field.twilio_email.api_key_sid_file.label": {
+    "text": "Twilio API キー SID ファイル",
+    "source": "Twilio API key SID file"
   },
   "field.twilio_email.from.help": {
     "text": "メールの送信元アドレス（表示名付き）。Twilio Console で確認済みのドメインである必要があります。ASCII のみ使えます。",

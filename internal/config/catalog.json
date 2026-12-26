@@ -2256,9 +2256,29 @@
       "label": "Account SID",
       "help": "The Twilio account's SID, which starts with AC."
     },
+    "sms.twilio.api_key_secret": {
+      "label": "API key secret",
+      "help": "The API key's secret. Set it or api_key_secret_file.",
+      "file": "api_key_secret_file"
+    },
+    "sms.twilio.api_key_secret_file": {
+      "label": "API key secret file",
+      "help": "A file holding the API key secret, instead of api_key_secret.",
+      "example": "/run/secrets/twilio-sms-secret"
+    },
+    "sms.twilio.api_key_sid": {
+      "label": "API key SID",
+      "help": "A Twilio API key (SK...) to sign in with instead of the auth token. Recommended: a restricted key can only send messages, and revoking it leaves the account and every other app untouched. Set it with api_key_secret, or set auth_token.",
+      "file": "api_key_sid_file"
+    },
+    "sms.twilio.api_key_sid_file": {
+      "label": "API key SID file",
+      "help": "A file holding the API key SID, instead of api_key_sid.",
+      "example": "/run/secrets/twilio-sms-sid"
+    },
     "sms.twilio.auth_token": {
       "label": "Auth token",
-      "help": "The Twilio account's auth token. Set it or auth_token_file.",
+      "help": "The Twilio account's auth token, which can do anything on the account. Prefer api_key_sid and api_key_secret. Set it or auth_token_file.",
       "file": "auth_token_file"
     },
     "sms.twilio.auth_token_file": {
@@ -2546,6 +2566,13 @@
     "twilio_email.api_key_sid": {
       "label": "Twilio API key SID",
       "help": "An API key SID (SK...) or the account SID (AC...). Setting it turns email on.",
+      "file": "api_key_sid_file",
+      "docs": "configuration.md#twilio-email"
+    },
+    "twilio_email.api_key_sid_file": {
+      "label": "Twilio API key SID file",
+      "help": "A file holding the API key SID, instead of api_key_sid. Relative paths are from the config file's folder.",
+      "example": "secrets/twilio-sid",
       "docs": "configuration.md#twilio-email"
     },
     "twilio_email.from": {

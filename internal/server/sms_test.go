@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -340,9 +342,25 @@ func TestSMSOffByDefault(t *testing.T) {
 		"sms: {provider: webhook, allowed_prefixes: [\"+1\"], webhook: {url: \"http://sms.example.com/hook\", secret: " + smsHookSecret + "}}",
 		"sms: {provider: twilio, allowed_prefixes: [\"1\"], twilio: {account_sid: " + twilioSID + ", auth_token: x, from: \"+14155550199\"}}",
 		"sms: {provider: carrier-pigeon, allowed_prefixes: [\"+1\"]}",
+		// an API key needs its secret, an SK SID and the AC account; never with the auth token too
+		"sms: {provider: twilio, allowed_prefixes: [\"+1\"], twilio: {account_sid: " + twilioSID + ", api_key_sid: SK" + strings.Repeat("1", 32) + ", from: \"+14155550199\"}}",
+		"sms: {provider: twilio, allowed_prefixes: [\"+1\"], twilio: {account_sid: " + twilioSID + ", api_key_sid: " + twilioSID + ", api_key_secret: x, from: \"+14155550199\"}}",
+		"sms: {provider: twilio, allowed_prefixes: [\"+1\"], twilio: {account_sid: SK" + strings.Repeat("1", 32) + ", api_key_sid: SK" + strings.Repeat("1", 32) + ", api_key_secret: x, from: \"+14155550199\"}}",
+		"sms: {provider: twilio, allowed_prefixes: [\"+1\"], twilio: {account_sid: " + twilioSID + ", api_key_sid: SK" + strings.Repeat("1", 32) + ", api_key_secret: x, auth_token: x, from: \"+14155550199\"}}",
 	} {
 		if _, err := config.Parse([]byte("issuer: https://id.example.com\nlocal: {enabled: true}\n"+bad+"\n"), t.TempDir()); err == nil {
 			t.Errorf("accepted: %s", bad)
 		}
+	}
+	good := "sms: {provider: twilio, allowed_prefixes: [\"+1\"], twilio: {account_sid: " + twilioSID + ", api_key_sid: SK" + strings.Repeat("1", 32) + ", api_key_secret: x, from: \"+14155550199\"}}"
+	if _, err := config.Parse([]byte("issuer: https://id.example.com\nlocal: {enabled: true}\n"+good+"\n"), t.TempDir()); err != nil {
+		t.Errorf("API key refused: %v", err)
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "sid"), []byte("SK"+strings.Repeat("1", 32)+"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "secret"), []byte("x\n"), 0o600)
+	fromFiles := "sms: {provider: twilio, allowed_prefixes: [\"+1\"], twilio: {account_sid: " + twilioSID + ", api_key_sid_file: sid, api_key_secret_file: secret, from: \"+14155550199\"}}"
+	if c, err := config.Parse([]byte("issuer: https://id.example.com\nlocal: {enabled: true}\n"+fromFiles+"\n"), dir); err != nil || c.SMS.Twilio.APIKeySID != "SK"+strings.Repeat("1", 32) || c.SMS.Twilio.APIKeySecret != "x" {
+		t.Errorf("API key from files: %v", err)
 	}
 }

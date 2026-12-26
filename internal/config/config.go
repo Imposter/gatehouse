@@ -597,7 +597,10 @@ func (s *SendGrid) Enabled() bool { return s.APIKey != "" || s.APIKeyFile != "" 
 type TwilioEmail struct {
 	// Twilio API key SID: An API key SID (SK...) or the account SID (AC...). Setting it turns
 	// email on.
-	APIKeySID string `yaml:"api_key_sid" docs:"configuration.md#twilio-email"`
+	APIKeySID string `yaml:"api_key_sid" file:"api_key_sid_file" docs:"configuration.md#twilio-email"`
+	// Twilio API key SID file: A file holding the API key SID, instead of api_key_sid.
+	// Relative paths are from the config file's folder.
+	APIKeySIDFile string `yaml:"api_key_sid_file" example:"secrets/twilio-sid" docs:"configuration.md#twilio-email"`
 	// Twilio API key secret: The API key's secret, or the auth token with an account SID.
 	APIKeySecret string `yaml:"api_key_secret" file:"api_key_secret_file" docs:"configuration.md#twilio-email"`
 	// Twilio API key secret file: A file holding the API key secret, instead of the secret.
@@ -610,7 +613,7 @@ type TwilioEmail struct {
 	Timeout Duration `yaml:"timeout" default:"10s" min:"1s" max:"1m" advanced:"true" docs:"configuration.md#twilio-email"`
 }
 
-func (t *TwilioEmail) Enabled() bool { return t.APIKeySID != "" }
+func (t *TwilioEmail) Enabled() bool { return t.APIKeySID != "" || t.APIKeySIDFile != "" }
 
 // MailEnabled reports whether Gatehouse can send email (smtp, sendgrid or twilio_email).
 func (c *Config) MailEnabled() bool {
@@ -1012,9 +1015,6 @@ func (c *Config) finish(baseDir string) error {
 		return err
 	}
 	if err := c.finishPolicy(); err != nil {
-		return err
-	}
-	if err := c.finishSMS(baseDir); err != nil {
 		return err
 	}
 	if err := c.finishTextNotices(); err != nil {

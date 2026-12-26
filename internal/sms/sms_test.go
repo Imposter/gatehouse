@@ -48,6 +48,19 @@ func twilioCfg(provider string) *config.SMS {
 	}}
 }
 
+// An API key signs the request in place of the auth token; the account stays in the URL.
+func TestTwilioAPIKey(t *testing.T) {
+	r := newRecorder(t)
+	c := twilioCfg(config.SMSTwilio)
+	c.Twilio.AuthToken, c.Twilio.APIKeySID, c.Twilio.APIKeySecret = "", "SK"+strings.Repeat("1", 32), "key-secret"
+	if err := New(c, r.srv.URL, r.srv.Client()).Send(context.Background(), Message{To: "+15552223333", Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.path != "/2010-04-01/Accounts/"+c.Twilio.AccountSID+"/Messages.json" || r.user != c.Twilio.APIKeySID || r.pass != "key-secret" {
+		t.Errorf("request: %s as %s", r.path, r.user)
+	}
+}
+
 func TestNew(t *testing.T) {
 	if New(&config.SMS{}, "", http.DefaultClient) != nil {
 		t.Error("a provider with sms off")

@@ -146,6 +146,16 @@ func (c *Config) finishAccounts(baseDir string) error {
 		}
 	}
 	if te := &c.TwilioEmail; te.Enabled() || te.APIKeySecret != "" || te.APIKeySecretFile != "" || te.From != "" {
+		if te.APIKeySID != "" && te.APIKeySIDFile != "" {
+			return errors.New("twilio_email: set api_key_sid or api_key_sid_file, not both")
+		}
+		if te.APIKeySIDFile != "" {
+			k, err := readSecretFile(baseDir, te.APIKeySIDFile)
+			if err != nil {
+				return fmt.Errorf("twilio_email.api_key_sid_file: %w", err)
+			}
+			te.APIKeySID = k
+		}
 		if !twilioSIDRe.MatchString(te.APIKeySID) || (!strings.HasPrefix(te.APIKeySID, "SK") && !strings.HasPrefix(te.APIKeySID, "AC")) {
 			return errors.New("twilio_email.api_key_sid must be an API key SID (SK...) or the account SID (AC...)")
 		}

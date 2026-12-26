@@ -60,13 +60,17 @@ func New(c *config.SMS, baseURL string, client *http.Client) Provider {
 	return nil
 }
 
-// twilioPost posts a form with the account's credentials and decodes a JSON answer into out.
+// twilioPost posts a form with the API key, or else the account's auth token, and decodes a JSON answer into out.
 func twilioPost(ctx context.Context, client *http.Client, c *config.Twilio, endpoint string, form url.Values, out any) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return 0, err
 	}
-	req.SetBasicAuth(c.AccountSID, c.AuthToken)
+	if c.APIKeySID != "" {
+		req.SetBasicAuth(c.APIKeySID, c.APIKeySecret) // the account stays in the URL
+	} else {
+		req.SetBasicAuth(c.AccountSID, c.AuthToken)
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)

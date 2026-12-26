@@ -3223,9 +3223,41 @@
     "text": "Konto-SID",
     "source": "Account SID"
   },
+  "field.sms.twilio.api_key_secret.help": {
+    "text": "Das Geheimnis des API-Schlüssels. Setzen Sie es oder api_key_secret_file.",
+    "source": "The API key's secret. Set it or api_key_secret_file."
+  },
+  "field.sms.twilio.api_key_secret.label": {
+    "text": "Geheimnis des API-Schlüssels",
+    "source": "API key secret"
+  },
+  "field.sms.twilio.api_key_secret_file.help": {
+    "text": "Eine Datei mit dem Geheimnis des API-Schlüssels, statt api_key_secret.",
+    "source": "A file holding the API key secret, instead of api_key_secret."
+  },
+  "field.sms.twilio.api_key_secret_file.label": {
+    "text": "Geheimnisdatei des API-Schlüssels",
+    "source": "API key secret file"
+  },
+  "field.sms.twilio.api_key_sid.help": {
+    "text": "Ein Twilio-API-Schlüssel (SK...), mit dem statt des Auth-Tokens angemeldet wird. Empfohlen: Ein eingeschränkter Schlüssel kann nur Nachrichten senden, und sein Widerruf lässt das Konto und alle anderen Apps unberührt. Setzen Sie ihn zusammen mit api_key_secret, oder setzen Sie auth_token.",
+    "source": "A Twilio API key (SK...) to sign in with instead of the auth token. Recommended: a restricted key can only send messages, and revoking it leaves the account and every other app untouched. Set it with api_key_secret, or set auth_token."
+  },
+  "field.sms.twilio.api_key_sid.label": {
+    "text": "SID des API-Schlüssels",
+    "source": "API key SID"
+  },
+  "field.sms.twilio.api_key_sid_file.help": {
+    "text": "Eine Datei mit der SID des API-Schlüssels, statt api_key_sid.",
+    "source": "A file holding the API key SID, instead of api_key_sid."
+  },
+  "field.sms.twilio.api_key_sid_file.label": {
+    "text": "SID-Datei des API-Schlüssels",
+    "source": "API key SID file"
+  },
   "field.sms.twilio.auth_token.help": {
-    "text": "Das Auth-Token des Twilio-Kontos. Setzen Sie es oder auth_token_file.",
-    "source": "The Twilio account's auth token. Set it or auth_token_file."
+    "text": "Das Auth-Token des Twilio-Kontos, das alles auf dem Konto darf. Besser api_key_sid und api_key_secret. Setzen Sie es oder auth_token_file.",
+    "source": "The Twilio account's auth token, which can do anything on the account. Prefer api_key_sid and api_key_secret. Set it or auth_token_file."
   },
   "field.sms.twilio.auth_token.label": {
     "text": "Auth-Token",
@@ -3654,6 +3686,14 @@
   "field.twilio_email.api_key_sid.label": {
     "text": "SID des Twilio-API-Schlüssels",
     "source": "Twilio API key SID"
+  },
+  "field.twilio_email.api_key_sid_file.help": {
+    "text": "Eine Datei mit der SID des API-Schlüssels, statt api_key_sid. Relative Pfade gelten ab dem Ordner der Konfigurationsdatei.",
+    "source": "A file holding the API key SID, instead of api_key_sid. Relative paths are from the config file's folder."
+  },
+  "field.twilio_email.api_key_sid_file.label": {
+    "text": "SID-Datei des Twilio-API-Schlüssels",
+    "source": "Twilio API key SID file"
   },
   "field.twilio_email.from.help": {
     "text": "Die Absenderadresse der E-Mails, mit Anzeigename, unter einer in der Twilio Console bestätigten Domain. Nur reines ASCII.",
