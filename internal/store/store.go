@@ -279,6 +279,9 @@ type AuthParams struct {
 	// preferred first; with ACREssential one of them must be reached.
 	ACRValues    []string `json:"acr_values,omitempty"`
 	ACREssential bool     `json:"acr_essential,omitempty"`
+	// Attestation is what the app that signs the user in proved about itself, for kind
+	// "in_app": AttestationVerified, or why not. "" when the client doesn't ask for it.
+	Attestation string `json:"attestation,omitempty"`
 	// StepUp: the user signed in already, and only a second factor reaching ACR is left.
 	StepUp *StepUp `json:"step_up,omitempty"`
 	// SAML: for kind "saml", the SAML service provider's request being answered.
@@ -401,7 +404,7 @@ func (s *Store) Code(ctx context.Context, code string) (*AuthCode, error) {
 // dpopJKT, if set, binds the grant's refresh tokens to that DPoP key.
 func (s *Store) RedeemCode(ctx context.Context, c *AuthCode, dpopJKT string, absolute, sliding time.Duration) (*Grant, string, error) {
 	t := now()
-	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: c.ClientID, UserID: c.UserID, Resource: c.Resource, Scopes: c.Scopes, AuthTime: c.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT, OrgID: c.OrgID, AMR: c.AMR}
+	g := &Grant{ID: NewID(), Realm: s.realm, ClientID: c.ClientID, UserID: c.UserID, Resource: c.Resource, Scopes: c.Scopes, AuthTime: c.AuthTime, CreatedAt: t, LastUsedAt: t, AbsoluteExpiresAt: t + int64(absolute.Seconds()), DPoPJKT: dpopJKT, OrgID: c.OrgID, AMR: c.AMR, Attested: c.Attested}
 	refresh := NewSecret()
 	err := s.tx(ctx, func(tx *gorm.DB) error {
 		res := tx.Model(&AuthCode{}).Where("code_hash = ? AND realm = ? AND used_at IS NULL", c.CodeHash, s.realm).Updates(map[string]any{"used_at": t, "grant_id": g.ID})
@@ -603,6 +606,7 @@ const (
 	JTIAssertion = "assertion" // a client assertion, used once
 	JTIRevoked   = "revoked"   // a revoked access token that has no grant
 	JTIRequest   = "request"   // a request object (RFC 9101), used once
+	JTIAttest    = "attest"    // an app attestation challenge, used once
 	JTIDPoP      = "dpop"      // a DPoP proof (RFC 9449), used once; the "client" is the key's thumbprint
 )
 
@@ -812,6 +816,8 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) error {
 		// (webhooks removed from the config, say).
 		{&webhookDelivery{}, "created_at < ? AND status <> ?", []any{t - int64(WebhookLogKept.Seconds()), WebhookPending}},
 		{&webhookDelivery{}, "expires_at < ? AND claimed_until < ?", []any{t - int64(WebhookLogKept.Seconds()), t}},
+		// Apps on devices nobody has used them on for a year.
+		{&AppInstance{}, "seen_at < ?", []any{t - 31536000}},
 		// Instances that stopped without saying so (killed, or their host gone).
 		{&Instance{}, "seen_at < ?", []any{t - InstanceForgottenAfter}},
 	} {

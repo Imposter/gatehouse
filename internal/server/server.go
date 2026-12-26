@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -19,6 +20,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/Imposter/gatehouse/internal/appattest"
 	"github.com/Imposter/gatehouse/internal/captcha"
 	"github.com/Imposter/gatehouse/internal/cimd"
 	"github.com/Imposter/gatehouse/internal/config"
@@ -98,7 +100,14 @@ type Options struct {
 	SAMLMetadataTransport http.RoundTripper
 	// AppleURL replaces https://appleid.apple.com (for tests).
 	AppleURL string
+	// AttestRoots replace Apple's and Google's app attestation roots (for tests).
+	AttestRoots *AttestRoots
+	// AndroidStatusURL replaces Google's list of revoked attestation keys (for tests).
+	AndroidStatusURL string
 }
+
+// AttestRoots are the certificates app attestation evidence must chain to.
+type AttestRoots struct{ Apple, Android []*x509.Certificate }
 
 type Server struct {
 	// base is the realm's configuration as loaded from the file; conf is the snapshot in
@@ -154,6 +163,9 @@ type Server struct {
 	configFile   string
 	reloadConfig func() error
 	instanceID   string
+	// App attestation (attest.go).
+	attestRoots   AttestRoots
+	androidStatus *appattest.StatusList
 }
 
 // cfg is the realm's configuration in use. A request that reads it more than once may see
@@ -219,6 +231,14 @@ func New(cfg *config.Config, st *store.Store, ks *keys.Set, opts Options) (*Serv
 			bcRT = cimd.GuardedTransport(deliveryTimeout)
 		}
 		cimdRT, jwksRT, bcRT = telemetry.Transport(cimdRT, tp, "client_metadata"), telemetry.Transport(jwksRT, tp, "jwks"), telemetry.Transport(bcRT, tp, "backchannel")
+	}
+	s.attestRoots = AttestRoots{Apple: appattest.AppleRoots(), Android: appattest.AndroidRoots()}
+	if opts.AttestRoots != nil {
+		s.attestRoots = *opts.AttestRoots
+	}
+	s.androidStatus = &appattest.StatusList{URL: appattest.AndroidStatusURL, HTTP: telemetry.Client(&http.Client{Timeout: 10 * time.Second}, tp, "android_attestation")}
+	if opts.AndroidStatusURL != "" {
+		s.androidStatus.URL = opts.AndroidStatusURL
 	}
 	s.cimd = cimd.New(&cfg.CIMD, st, cimdRT)
 	s.jwks = jwks.New(jwksRT)
@@ -397,6 +417,8 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	handle(p+"/par", cors(s.limit("token", http.HandlerFunc(s.handlePAR))))
 	// Not cors: in-app sign-in is for native apps, never for pages (inapp.go).
 	handle(p+"/authorize-challenge", s.limit("login", http.HandlerFunc(s.handleAuthorizeChallenge)))
+	handle(p+attestationChallengePath, s.limit("token", http.HandlerFunc(s.handleAttestationChallenge)))
+	handle(p+attestationPath, s.limit("token", http.HandlerFunc(s.handleAttestation)))
 	handle(p+"/introspect", s.limit("token", http.HandlerFunc(s.handleIntrospect)))
 	handle(p+"/device_authorization", cors(s.limit("token", http.HandlerFunc(s.handleDeviceAuthorization))))
 	handle("GET "+p+"/device", s.limit("authorize", http.HandlerFunc(s.handleDevicePage)))

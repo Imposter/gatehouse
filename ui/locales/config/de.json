@@ -679,6 +679,70 @@
     "text": "Benutzer-IDs",
     "source": "User IDs"
   },
+  "field.clients.[].attestation.android_certificates.help": {
+    "text": "Die SHA-256-Fingerabdrücke (hexadezimal) der Zertifikate, mit denen die Android-App signiert sein darf. Bei Play App Signing ist das das von Google.",
+    "source": "The SHA-256 fingerprints (hex) of the certificates the Android app may be signed with. With Play App Signing, that is Google's."
+  },
+  "field.clients.[].attestation.android_certificates.label": {
+    "text": "Android-Signaturzertifikate",
+    "source": "Android signing certificates"
+  },
+  "field.clients.[].attestation.android_packages.help": {
+    "text": "Die Paketnamen der App unter Android, geprüft mit der hardwaregestützten Schlüsselattestierung. Benötigt auch die Signaturzertifikate.",
+    "source": "The app's package names on Android, checked with hardware key attestation. Needs the signing certificates too."
+  },
+  "field.clients.[].attestation.android_packages.label": {
+    "text": "Android-Pakete",
+    "source": "Android packages"
+  },
+  "field.clients.[].attestation.apple_app_ids.help": {
+    "text": "Die IDs der App auf Apple-Plattformen, geprüft mit App Attest: die Team-ID, ein Punkt und die Bundle-ID.",
+    "source": "The app's IDs on Apple platforms, checked with App Attest: the team ID, a dot and the bundle ID."
+  },
+  "field.clients.[].attestation.apple_app_ids.label": {
+    "text": "Apple-App-IDs",
+    "source": "Apple app IDs"
+  },
+  "field.clients.[].attestation.apple_development.help": {
+    "text": "Akzeptiert auch Builds, die aus Xcode gestartet werden. Nur zum Testen: Jeder in Ihrem Team kann einen erstellen.",
+    "source": "Also accepts builds run from Xcode. Only for testing: anyone on your team can make one."
+  },
+  "field.clients.[].attestation.apple_development.label": {
+    "text": "Apple-Entwicklungs-Builds zulassen",
+    "source": "Allow Apple development builds"
+  },
+  "field.clients.[].attestation.help": {
+    "text": "Verlangt von der Plattform des Telefons einen Nachweis, dass eine echte Kopie der App die Anmeldung in der App nutzt, kein Skript und keine veränderte.",
+    "source": "Asks for proof from the phone's platform that in-app sign-in is used by a genuine copy of the app, not by a script or a changed one."
+  },
+  "field.clients.[].attestation.jwks.help": {
+    "text": "Die öffentlichen Schlüssel des eigenen Dienstes direkt als JWK Set (JSON oder YAML), anstelle einer URL.",
+    "source": "Your own service's public keys inline, as a JWK Set (JSON or YAML), instead of a URL."
+  },
+  "field.clients.[].attestation.jwks.label": {
+    "text": "Öffentliche Schlüssel des Attestierers",
+    "source": "Attester public keys"
+  },
+  "field.clients.[].attestation.jwks_uri.help": {
+    "text": "Eine https-URL mit den öffentlichen Schlüsseln eines eigenen Dienstes, der die App prüft und ihre Client-Attestierungen signiert. Allein oder neben den Plattformen oben.",
+    "source": "An https URL with the public keys of a service of your own that checks the app and signs its client attestations. Alone or beside the platforms above."
+  },
+  "field.clients.[].attestation.jwks_uri.label": {
+    "text": "JWKS-URL des Attestierers",
+    "source": "Attester JWKS URL"
+  },
+  "field.clients.[].attestation.label": {
+    "text": "App-Attestierung",
+    "source": "App attestation"
+  },
+  "field.clients.[].attestation.mode.help": {
+    "text": "Was ohne gültige Attestierung geschieht: required schickt die Anmeldung in den Browser, report vermerkt es nur im Audit-Protokoll.",
+    "source": "What happens without a valid attestation: required sends the sign-in to the browser, report only records it in the audit log."
+  },
+  "field.clients.[].attestation.mode.label": {
+    "text": "Modus",
+    "source": "Mode"
+  },
   "field.clients.[].backchannel_client_notification_endpoint.help": {
     "text": "Wo eine CIBA-App im Ping-Modus benachrichtigt wird, dass der Benutzer entschieden hat. https oder http auf einer Loopback-Adresse.",
     "source": "Where a ping mode CIBA app is notified that the user decided. https, or http on a loopback address."
@@ -4302,6 +4366,22 @@
   "option.captcha.provider.turnstile.label": {
     "text": "Cloudflare Turnstile",
     "source": "Cloudflare Turnstile"
+  },
+  "option.clients.[].attestation.mode.report.help": {
+    "text": "Nichts wird abgelehnt; das Audit-Protokoll zeigt, welche Anmeldungen eine gültige hatten.",
+    "source": "Nothing is refused; the audit log says which sign-ins had a valid one."
+  },
+  "option.clients.[].attestation.mode.report.label": {
+    "text": "Nur melden",
+    "source": "Report only"
+  },
+  "option.clients.[].attestation.mode.required.help": {
+    "text": "Eine Anmeldung in der App ohne gültige Attestierung geht in den Browser.",
+    "source": "In-app sign-in without a valid attestation goes to the browser."
+  },
+  "option.clients.[].attestation.mode.required.label": {
+    "text": "Erforderlich",
+    "source": "Required"
   },
   "option.clients.[].pkce.optional.help": {
     "text": "Für eine vertrauliche App, die keine Challenge senden kann. Eine Challenge, die sie doch sendet, wird trotzdem geprüft.",

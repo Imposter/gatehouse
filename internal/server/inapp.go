@@ -175,8 +175,24 @@ func (s *Server) handleAuthorizeChallenge(w http.ResponseWriter, r *http.Request
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
+	// App attestation: every request carries it, like the proof. A first one without it goes on
+	// in the browser (start); with report, whatever is found is only recorded.
+	attestation := ""
+	if cl.Attestation != nil {
+		attestation = attestationVerified
+		if aerr := s.checkAttestation(r, cl, proof.JKT); aerr != nil {
+			if cl.Attestation.Required() && (c.id != "" || !aerr.missing) {
+				aerr.write(w)
+				return
+			}
+			attestation = attestationInvalid
+			if aerr.missing {
+				attestation = attestationMissing
+			}
+		}
+	}
 	if c.id == "" {
-		c.start(proof.JKT)
+		c.start(proof.JKT, attestation)
 		return
 	}
 	if c.ix.Params.ClientID != cl.ID || c.ix.Params.DPoPJKT != proof.JKT {
@@ -204,7 +220,7 @@ func (s *Server) inAppPasskeys(cl *client) (*webauthn.WebAuthn, error) {
 // start takes an authorization request (and perhaps the first step with it). Its parameters
 // are those of /authorize. redirect_uri is optional: nothing is redirected, but with it a
 // sign-in that must go on in the browser gets a request_uri to go on with.
-func (c *challenge) start(jkt string) {
+func (c *challenge) start(jkt, attestation string) {
 	s, w, r := c.s, c.w, c.r
 	refuse := func(code, desc string) { writeOAuthError(w, http.StatusBadRequest, code, desc) }
 	if c.form.Has("request") || c.form.Has("request_uri") {
@@ -234,7 +250,7 @@ func (c *challenge) start(jkt string) {
 		refuse("login_required", "there is no session to sign in with")
 		return
 	}
-	p.DPoPJKT = jkt
+	p.DPoPJKT, p.Attestation = jkt, attestation
 	// No browser has the empty cookie this hash is of, so no page can load the interaction
 	// (its kind isn't one they take either).
 	id, ix, err := s.store.CreateInteraction(r.Context(), kindInApp, *p, "", s.cfg().Tokens.InteractionTTL.D())
@@ -244,6 +260,10 @@ func (c *challenge) start(jkt string) {
 		return
 	}
 	c.id, c.ix = id, ix
+	if attestation == attestationMissing && c.cl.Attestation.Required() {
+		c.toBrowser(nil, "attestation")
+		return
+	}
 	if hasPrompt(p, "consent") {
 		c.toBrowser(nil, "consent")
 		return
@@ -469,7 +489,7 @@ func (c *challenge) toBrowser(u *store.User, reason string) {
 	}
 	out := challengeError{Error: errRedirectToWeb, Description: "continue the sign-in in the browser", Reason: reason}
 	if p := c.ix.Params; p.RedirectURI != "" {
-		p.StepUp, p.OrgID, p.PickOrg = nil, "", false
+		p.StepUp, p.OrgID, p.PickOrg, p.Attestation = nil, "", false, ""
 		if named := u != nil || reason == "captcha" || reason == "provider"; named && !hasPrompt(&p, "login") {
 			p.Prompt = strings.TrimSpace(p.Prompt + " login")
 		}

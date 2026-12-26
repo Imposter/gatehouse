@@ -63,7 +63,7 @@ passkey. Apps use it through standard OAuth 2.1 and OpenID Connect, so any OIDC 
 - **OAuth 2.1** and **OpenID Connect**, with discovery, dynamic registration and client metadata documents
 - **APIs**: resource indicators (RFC 8707), protected resource metadata (RFC 9728), **introspection** (RFC 7662)
 - **Services**: **client credentials**, **`private_key_jwt`**, **mTLS** client auth and bound tokens (RFC 8705), **token exchange** (RFC 8693)
-- **Your own native apps**: opt-in **[in-app sign-in](docs/in-app-sign-in.md)** without a browser (OAuth 2.0 for First-Party Applications, an IETF draft)
+- **Your own native apps**: opt-in **[in-app sign-in](docs/in-app-sign-in.md)** without a browser (OAuth 2.0 for First-Party Applications, an IETF draft), with **app attestation** (Apple App Attest, Android key attestation)
 - **TVs and CLIs**: **device authorization** (RFC 8628)
 - **Call centers and tills**: **CIBA** (poll and ping), approved on the account page
 - **Hardening**: **PAR** (RFC 9126), signed request objects (RFC 9101), **JARM**, **DPoP** (RFC 9449)

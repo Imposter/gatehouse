@@ -236,6 +236,8 @@ type env struct {
 	sms *fakeSMS
 	// sendgrid is the fake SendGrid API; it hands mail to mail.
 	sendgrid *fakeSendGrid
+	// attest stands in for Apple's App Attest and Google's key attestation.
+	attest *fakeAttest
 	// apple is the fake Sign in with Apple, when the YAML has {apple_key} (see appleYAML).
 	apple *fakeApple
 	// metrics are the server's (every test env records them, as a server with metrics on),
@@ -374,6 +376,8 @@ cimd: {allowed_hosts: [claude.ai], consent_skip_hosts: [claude.ai]}
 	e.sendgrid = newFakeSendGrid(t, e.mail)
 	opts := Options{UpstreamHTTPClient: e.idp.srv.Client(), CIMDTransport: e.cimd, JWKSTransport: e.jwks, BackchannelTransport: e.hooks, BreachCheckURL: e.pwned.srv.URL + "/range/", CaptchaVerifyURL: e.captcha.srv.URL + "/siteverify", SMSBaseURL: e.sms.srv.URL, SendGridBaseURL: e.sendgrid.srv.URL, TwilioEmailBaseURL: newFakeTwilioEmail(t, e.mail).URL, UI: ui, Logger: slog.New(slog.DiscardHandler)}
 	opts.AppleURL = e.apple.url()
+	e.attest = newFakeAttest(t)
+	opts.AttestRoots, opts.AndroidStatusURL = e.attest.roots(), e.attest.status.URL
 	reader, prom, err := telemetry.PrometheusReader()
 	if err != nil {
 		t.Fatal(err)

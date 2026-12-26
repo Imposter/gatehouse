@@ -30,6 +30,15 @@ func TestInAppSignIn(t *testing.T) {
 		`"http://example.com" is not`:               `first_party: true, in_app_sign_in: true, passkey_origins: ["http://example.com"]`,
 		`"android:apk-key-hash:AA:BB" is not`:       `first_party: true, in_app_sign_in: true, passkey_origins: ["android:apk-key-hash:AA:BB"]`,
 		"listed twice":                              `first_party: true, in_app_sign_in: true, passkey_origins: ["` + apk + `", "` + apk + `"]`,
+		"attestation is for clients":                `first_party: true, attestation: {apple_app_ids: [ABCDE12345.com.example.app]}`,
+		"set apple_app_ids":                         `first_party: true, in_app_sign_in: true, attestation: {}`,
+		`mode: "strict" is not`:                     `first_party: true, in_app_sign_in: true, attestation: {mode: strict, apple_app_ids: [ABCDE12345.com.example.app]}`,
+		"is not a 10-character team ID":             `first_party: true, in_app_sign_in: true, attestation: {apple_app_ids: [com.example.app]}`,
+		"apple_development needs":                   `first_party: true, in_app_sign_in: true, attestation: {apple_development: true, jwks_uri: "https://a.example.com/k"}`,
+		"go together":                               `first_party: true, in_app_sign_in: true, attestation: {android_packages: [com.example.app]}`,
+		"is not a package name":                     `first_party: true, in_app_sign_in: true, attestation: {android_packages: [app], android_certificates: [ab]}`,
+		"is not a SHA-256 fingerprint":              `first_party: true, in_app_sign_in: true, attestation: {android_packages: [com.example.app], android_certificates: [ab]}`,
+		"jwks_uri must be an https URL":             `first_party: true, in_app_sign_in: true, attestation: {jwks_uri: "http://a.example.com/k"}`,
 		"clients with the authorization_code grant": `first_party: true, in_app_sign_in: true, grant_types: ["urn:ietf:params:oauth:grant-type:device_code"]`,
 	} {
 		raw := client(more)

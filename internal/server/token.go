@@ -298,6 +298,10 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request, form url.
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the authorization code is bound to another DPoP key")
 		return
 	}
+	if aerr := s.checkGrantAttestation(r, cl, code.Attested, bind); aerr != nil {
+		aerr.write(w)
+		return
+	}
 	user, err := s.store.User(ctx, code.UserID)
 	if err != nil || user.Disabled {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "user is not active")
@@ -372,6 +376,10 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, form u
 	// A public client's refresh tokens are bound to the DPoP key it first used (RFC 9449 §5).
 	if g.DPoPJKT != "" && subtle.ConstantTimeCompare([]byte(g.DPoPJKT), []byte(bind.dpopJKT())) != 1 {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the refresh token is bound to another DPoP key")
+		return
+	}
+	if aerr := s.checkGrantAttestation(r, cl, g.Attested, bind); aerr != nil {
+		aerr.write(w)
 		return
 	}
 	if !s.requestedResource(form, g.Resource) {

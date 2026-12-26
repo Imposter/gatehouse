@@ -127,8 +127,8 @@ Without it an event names a user only by their Gatehouse ID (their `sub`).
 Not sent: token issuance and refusals (`code_issued`, `token_refreshed`, `refresh_denied`,
 ...: high volume, and [metrics](#metrics) count them), Gatehouse's own deliveries (mail,
 text messages, `email_code_sent`, back-channel notifications, provider tokens revoked), and requests whose outcome
-is an event of its own (`ciba_requested`, `email_change_requested`, `login_continued_in_browser`), and
-[refused sign-in requests](#refused-sign-ins) (`sign_in_refused`: anyone can make those up).
+is an event of its own (`ciba_requested`, `email_change_requested`, `login_continued_in_browser`, `app_attested`), and
+[refused sign-in requests](#refused-sign-ins) (`sign_in_refused`, `app_attestation_failed`: anyone can make those up).
 
 ### Verifying a message
 
