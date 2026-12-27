@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
+import { Building2 } from "lucide-react";
 import { useUI } from "../App";
-import { api, ApiError, go, type Account, type AccountOrgs, type OrgMembership, type OrgPanel } from "../api";
+import { api, ApiError, go, type Account, type AccountOrgs, type AttributeValue, type OrgMembership, type OrgPanel } from "../api";
 import { Alert, Btn, ConfirmButton, errorCode, Field, Form, Item, List, Muted, Pill, Pills, Section, SelectField, SubHeading, WhenIn } from "../ui";
-import { AttributeInputs, attributeDrafts, attributeValues } from "../attributes";
+import { AttributeInputs, attributeDrafts, attributeValues, type AttributeDrafts } from "../attributes";
+import { DialogCancel, FormDialog, Group, Row, RowBtn, rowButton, RowIcon, Rows } from "./AccountParts";
 
-/** The user's own custom attributes (those the realm lets users edit). */
+/** The user's own custom attributes (those the realm lets users edit), as a form: the required-actions page. */
 export function AccountAttributes({ data, reload }: { data: Account; reload: () => Promise<void> }) {
   const { t } = useUI();
   const [drafts, setDrafts] = useState(() => attributeDrafts(data.attributes));
@@ -28,6 +30,48 @@ export function AccountAttributes({ data, reload }: { data: Account; reload: () 
   );
 }
 
+/** The same, on the account page: each value in a row, and one dialog to change them. */
+export function AttributesGroup({ data, reload }: { data: Account; reload: () => Promise<void> }) {
+  const { t } = useUI();
+  const [drafts, setDrafts] = useState<AttributeDrafts>();
+  if (data.attributes.length === 0) return null;
+  const shown = (v: AttributeValue | undefined) => {
+    if (typeof v === "boolean") return t(v ? "account.totp_on" : "account.totp_off");
+    return (Array.isArray(v) ? v.join(", ") : String(v ?? "")) || t("account.not_set");
+  };
+  return (
+    <Group
+      title={t("account.attributes")}
+      aside={
+        <RowBtn of={t("account.attributes")} onClick={() => setDrafts(attributeDrafts(data.attributes))}>
+          {t("account.edit")}
+        </RowBtn>
+      }
+    >
+      <Rows>
+        {data.attributes.map((f) => (
+          <Row key={f.name} label={f.label} title={shown(f.value)} />
+        ))}
+      </Rows>
+      {drafts && (
+        <FormDialog title={t("account.attributes")} onClose={() => setDrafts(undefined)}>
+          <Form
+            submit={t("account.save")}
+            secondary={<DialogCancel />}
+            onSubmit={async () => {
+              await api.patch("/api/v1/account/attributes", data.csrf, { attributes: attributeValues(data.attributes, drafts) });
+              await reload();
+              setDrafts(undefined);
+            }}
+          >
+            <AttributeInputs fields={data.attributes} drafts={drafts} onChange={setDrafts} />
+          </Form>
+        </FormDialog>
+      )}
+    </Group>
+  );
+}
+
 /** A membership's roles in words: the base role, then custom ones. */
 function useRoleName() {
   const { t } = useUI();
@@ -37,19 +81,16 @@ function useRoleName() {
   };
 }
 
-/** The organization panel: memberships, invitations, and managing the ones the user runs. */
-export function Organizations({ data }: { data: Account }) {
-  const { t } = useUI();
-  const roleName = useRoleName();
-  const [orgs, setOrgs] = useState<AccountOrgs>();
+interface OrgsProps {
+  data: Account;
+  orgs?: AccountOrgs;
+  reload: () => Promise<void>;
+}
+
+/** Runs a change to the user's organizations, then loads them again. */
+function useOrgAction(reload: () => Promise<void>) {
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<string>();
-  const load = () => api.get<AccountOrgs>("/api/v1/account/organizations").then(setOrgs, (e) => setErr(errorCode(e)));
-  useEffect(() => {
-    if (data.organizations) load();
-  }, []);
-  if (!data.organizations || !orgs) return err ? <Alert code={err} /> : null;
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setErr(undefined);
@@ -59,85 +100,101 @@ export function Organizations({ data }: { data: Account }) {
       if (e instanceof ApiError && e.code === "reauth_required" && e.loginUrl) return go(e.loginUrl);
       setErr(errorCode(e));
     } finally {
-      await load();
+      await reload();
       setBusy(false);
     }
   };
-  const roles = (m: { role: string; roles: string[] }) => [m.role, ...m.roles].map(roleName);
+  return { err, busy, run };
+}
+
+/** Invitations to organizations, which wait for the user's answer. */
+export function Invitations({ data, orgs, reload }: OrgsProps) {
+  const { t } = useUI();
+  const roleName = useRoleName();
+  const { err, busy, run } = useOrgAction(reload);
+  if (!orgs || (orgs.invitations.length === 0 && !err)) return null;
   return (
-    <Section title={t("account.organizations")}>
+    <section aria-label={t("account.org_invitations")} className="gh-section flex flex-col gap-3">
       <Alert code={err} />
-      {orgs.invitations.length > 0 && (
-        <>
-          <SubHeading>{t("account.org_invitations")}</SubHeading>
-          <List>
-            {orgs.invitations.map((inv) => (
-              <Item
-                key={inv.id}
-                title={inv.organization.name}
-                pills={<Pills items={roles(inv)} />}
-                actions={
-                  <>
-                    <Btn
-                      small
-                      tone="primary"
-                      disabled={busy}
-                      onClick={() => run(() => api.post(`/api/v1/account/invitations/${encodeURIComponent(inv.id)}/accept`, data.csrf))}
-                    >
-                      {t("account.org_accept")}
-                    </Btn>
-                    <Btn small disabled={busy} onClick={() => run(() => api.del(`/api/v1/account/invitations/${encodeURIComponent(inv.id)}`, data.csrf))}>
-                      {t("account.org_decline")}
-                    </Btn>
-                  </>
-                }
-              />
-            ))}
-          </List>
-        </>
-      )}
+      {orgs.invitations.map((inv) => (
+        <div key={inv.id} className="gh-waiting flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-primary bg-card px-4 py-4 shadow-panel sm:px-5">
+          <div className="min-w-0 flex-1 basis-60">
+            <div className="gh-strong font-semibold break-words">
+              {t("account.org_invitation", { org: inv.organization.name, role: [inv.role, ...inv.roles].map(roleName).join(", ") })}
+            </div>
+            <div className="text-sm text-muted-foreground">
+              <WhenIn text={t("account.org_expires", { when: WhenIn.mark })} unix={inv.expires_at} />
+            </div>
+          </div>
+          <div className="gh-actions flex gap-2">
+            <Btn disabled={busy} onClick={() => run(() => api.del(`/api/v1/account/invitations/${encodeURIComponent(inv.id)}`, data.csrf))}>
+              {t("account.org_decline")}
+            </Btn>
+            <Btn tone="primary" disabled={busy} onClick={() => run(() => api.post(`/api/v1/account/invitations/${encodeURIComponent(inv.id)}/accept`, data.csrf))}>
+              {t("account.org_accept")}
+            </Btn>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** The user's organizations, and managing the ones they run. */
+export function Organizations({ data, orgs, reload }: OrgsProps) {
+  const { t } = useUI();
+  const roleName = useRoleName();
+  const { err, busy, run } = useOrgAction(reload);
+  const [open, setOpen] = useState<string>();
+  if (!data.organizations || !orgs) return null;
+  return (
+    <Group title={t("account.organizations")}>
+      <Alert code={err} />
+      <Invitations data={data} orgs={orgs} reload={reload} />
       {orgs.memberships.length === 0 ? (
         <Muted>{t("account.org_empty")}</Muted>
       ) : (
-        <List>
-          {orgs.memberships.map((m) => (
-            <Item
-              key={m.organization.id}
-              title={m.organization.name}
-              pills={<Pills items={roles(m)} />}
-              actions={
-                <>
-                  {m.manage && (
-                    <Btn
+        <Rows>
+          {orgs.memberships.map((m) => {
+            const { id, name } = m.organization;
+            return (
+              <Row
+                key={id}
+                icon={<RowIcon icon={Building2} />}
+                title={name}
+                meta={[m.role, ...m.roles].map(roleName).join(", ")}
+                actions={
+                  <>
+                    {m.manage && (
+                      <RowBtn of={name} aria-expanded={open === id} onClick={() => setOpen(open === id ? undefined : id)}>
+                        {t("account.org_manage")}
+                      </RowBtn>
+                    )}
+                    <ConfirmButton
+                      quiet
                       small
-                      aria-expanded={open === m.organization.id}
-                      onClick={() => setOpen(open === m.organization.id ? undefined : m.organization.id)}
-                    >
-                      {t("account.org_manage")}
-                    </Btn>
-                  )}
-                  <ConfirmButton
-                    small
-                    label={t("account.org_leave")}
-                    title={t("account.org_leave_title", { org: m.organization.name })}
-                    body={t("account.org_leave_body", { org: m.organization.name })}
-                    disabled={busy}
-                    onConfirm={() =>
-                      run(() => api.del(`/api/v1/account/organizations/${encodeURIComponent(m.organization.id)}/members/${encodeURIComponent(data.user.id)}`, data.csrf))
-                    }
-                  />
-                </>
-              }
-            />
-          ))}
-        </List>
+                      className={rowButton}
+                      ariaLabel={`${t("account.org_leave")}: ${name}`}
+                      label={t("account.org_leave")}
+                      title={t("account.org_leave_title", { org: name })}
+                      body={t("account.org_leave_body", { org: name })}
+                      disabled={busy}
+                      onConfirm={() => run(() => api.del(`/api/v1/account/organizations/${encodeURIComponent(id)}/members/${encodeURIComponent(data.user.id)}`, data.csrf))}
+                    />
+                  </>
+                }
+              >
+                {m.manage && open === id && (
+                  <div className="mt-4">
+                    <ManageOrg m={m} csrf={data.csrf} self={data.user.id} />
+                  </div>
+                )}
+              </Row>
+            );
+          })}
+        </Rows>
       )}
-      {orgs.memberships
-        .filter((m) => m.manage && m.organization.id === open)
-        .map((m) => (
-          <ManageOrg key={m.organization.id} m={m} csrf={data.csrf} self={data.user.id} />
-        ))}
-    </Section>
+    </Group>
   );
 }
 

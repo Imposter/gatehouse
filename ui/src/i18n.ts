@@ -51,7 +51,22 @@ export function formatter(locale: string) {
   const time = make({ timeStyle: "short" });
   const dayTime = make({ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const day = make({ month: "short", day: "numeric", year: "numeric" });
+  let relative: Intl.RelativeTimeFormat;
+  try {
+    relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  } catch {
+    relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  }
   return {
+    /** How long ago, in words ("2 hours ago"); past a month, the date. */
+    ago: (unix: number, now = Date.now()) => {
+      const s = Math.max(0, now / 1000 - unix);
+      if (s < 3600) return relative.format(-Math.floor(s / 60), "minute");
+      if (s < 86400) return relative.format(-Math.floor(s / 3600), "hour");
+      if (s < 14 * 86400) return relative.format(-Math.floor(s / 86400), "day");
+      if (s < 31 * 86400) return relative.format(-Math.floor(s / (7 * 86400)), "week");
+      return date.format(new Date(unix * 1000));
+    },
     dateTime: (unix: number) => dateTime.format(new Date(unix * 1000)),
     date: (unix: number) => (unix ? date.format(new Date(unix * 1000)) : "—"),
     time: (unix: number) => time.format(new Date(unix * 1000)),

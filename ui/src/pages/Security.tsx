@@ -1,16 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useUI } from "../App";
-import { languageName } from "../i18n";
 import { api, ApiError, go, type Account, type TotpSetup } from "../api";
 import { passkeyCreate, passkeysSupported, type PasskeyCreation } from "../passkey";
-import { Alert, Btn, ConfirmButton, errorCode, Field, Form, Item, List, Muted, passwordHint, Pill, Section, SelectField, WhenIn } from "../ui";
+import { Alert, Btn, ConfirmButton, errorCode, Field, Form, Item, List, Muted, passwordHint, Pill, Section, WhenIn } from "../ui";
 
-/** Profile, password, two-step verification, passkeys, linked sign-ins and account deletion. */
+/**
+ * The account's forms (name, email, password, authenticator app, phone, passkey), and each
+ * as a section of its own for the required-actions page (Actions.tsx). The account page
+ * shows them in dialogs (AccountSecurity.tsx).
+ */
 
-type Reload = () => Promise<void>;
+export type Reload = () => Promise<void>;
 
 /** Runs an account change; a stale sign-in sends the user to confirm it's them. */
-function useAction(reload: Reload) {
+export function useAction(reload: Reload) {
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<unknown>) => {
@@ -30,7 +33,7 @@ function useAction(reload: Reload) {
 }
 
 /** Rethrows reauth_required as a redirect from inside <Form>. */
-async function guarded<T>(p: Promise<T>): Promise<T> {
+export async function guarded<T>(p: Promise<T>): Promise<T> {
   try {
     return await p;
   } catch (e) {
@@ -39,119 +42,98 @@ async function guarded<T>(p: Promise<T>): Promise<T> {
   }
 }
 
-export function Profile({ data, reload }: { data: Account; reload: Reload }) {
+interface FormProps {
+  data: Account;
+  reload: Reload;
+  /** Beside the submit button. */
+  secondary?: ReactNode;
+}
+type WithCodes = { recovery_codes?: string[] };
+
+// ---- the forms ---------------------------------------------------------------------------
+
+export function NameForm({ data, reload, onDone, secondary }: FormProps & { onDone: () => void }) {
   const { t } = useUI();
   const [name, setName] = useState(data.profile.name);
-  const [email, setEmail] = useState(data.profile.email);
-  const [note, setNote] = useState<string>();
   return (
-    <Section title={t("account.profile")}>
-      <Alert code={note} kind="info" />
-      <Form
-        submit={t("account.save")}
-        onSubmit={async () => {
-          await api.patch("/api/v1/account/profile", data.csrf, { name });
-          setNote("account.saved");
-          await reload();
-        }}
-      >
-        <Field label={t("account.name")} value={name} onChange={setName} autoComplete="name" required={false} />
-      </Form>
-      {data.profile.locales.length > 1 && (
-        <SelectField
-          id="f-account-language"
-          label={t("account.language")}
-          value={data.profile.locale}
-          onChange={async (v) => {
-            await api.patch("/api/v1/account/profile", data.csrf, { locale: v });
-            window.location.reload(); // the page, in the language just chosen
-          }}
-          options={[{ value: "", label: t("account.language_auto") }, ...data.profile.locales.map((l) => ({ value: l, label: languageName(l), lang: l }))]}
-        />
-      )}
-      {data.security.features.email && (
-        <Form
-          submit={t("account.change_email")}
-          onSubmit={async () => {
-            const r = await guarded(api.post<{ pending: boolean }>("/api/v1/account/email", data.csrf, { email }));
-            setNote(r.pending ? t("account.email_pending", { email }) : "account.saved");
-            await reload();
-          }}
-        >
-          <Field
-            label={t("account.email")}
-            type="email"
-            value={email}
-            onChange={setEmail}
-            autoComplete="email"
-            hint={data.profile.email_verified ? undefined : t("account.email_unverified")}
-          />
-        </Form>
-      )}
-      {data.security.features.email && data.profile.email && !data.profile.email_verified && (
-        <Btn
-          type="button"
-          onClick={async () => {
-            await api.post("/api/v1/account/email/resend", data.csrf, {});
-            setNote("account.verify_sent");
-          }}
-        >
-          {t("account.verify_resend")}
-        </Btn>
-      )}
-    </Section>
+    <Form
+      submit={t("account.save")}
+      secondary={secondary}
+      onSubmit={async () => {
+        await api.patch("/api/v1/account/profile", data.csrf, { name });
+        await reload();
+        onDone();
+      }}
+    >
+      <Field label={t("account.name")} value={name} onChange={setName} autoComplete="name" required={false} />
+    </Form>
   );
 }
 
-export function Password({ data, reload }: { data: Account; reload: Reload }) {
+/** onDone gets the address still to be confirmed, or "" when the change is made. */
+export function EmailForm({ data, reload, onDone, secondary }: FormProps & { onDone: (pending: string) => void }) {
+  const { t } = useUI();
+  const [email, setEmail] = useState(data.profile.email);
+  return (
+    <Form
+      submit={t("account.change_email")}
+      secondary={secondary}
+      onSubmit={async () => {
+        const r = await guarded(api.post<{ pending: boolean }>("/api/v1/account/email", data.csrf, { email }));
+        await reload();
+        onDone(r.pending ? email : "");
+      }}
+    >
+      <Field
+        label={t("account.email")}
+        type="email"
+        value={email}
+        onChange={setEmail}
+        autoComplete="email"
+        hint={data.profile.email_verified ? undefined : t("account.email_unverified")}
+      />
+    </Form>
+  );
+}
+
+/** Whether the account has another way in, so its password can go. */
+export const canRemovePassword = ({ security: s }: Account) => s.has_password && (s.email_sign_in || s.identities.length > 0 || s.passkeys.length > 0);
+
+export function PasswordForm({ data, reload, onDone, secondary }: FormProps & { onDone: () => void }) {
   const { t } = useUI();
   const sec = data.security;
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
-  const [note, setNote] = useState<string>();
-  const remove = useAction(reload);
-  if (!sec.features.password) return null;
   return (
-    <Section title={t("account.password")}>
-      <Alert code={note} kind="info" />
-      <Form
-        submit={sec.has_password ? t("account.password_change") : t("account.password_set")}
-        onSubmit={async () => {
-          await guarded(api.post("/api/v1/account/password", data.csrf, { current, new: next }));
-          setCurrent("");
-          setNext("");
-          setNote("account.password_changed");
-          await reload();
-        }}
-        secondary={
-          sec.has_password &&
-          (sec.email_sign_in || sec.identities.length > 0 || sec.passkeys.length > 0) && (
-            <Btn type="button" disabled={remove.busy} onClick={() => remove.run(() => api.del("/api/v1/account/password", data.csrf))}>
-              {t("account.password_remove")}
-            </Btn>
-          )
-        }
-      >
-        <input className="gh-hidden sr-only" type="email" autoComplete="username" value={data.profile.email} readOnly tabIndex={-1} aria-hidden="true" />
-        {sec.has_password && <Field label={t("account.password_current")} type="password" value={current} onChange={setCurrent} autoComplete="current-password" />}
-        <Field
-          label={t("account.password_new")}
-          type="password"
-          value={next}
-          onChange={setNext}
-          autoComplete="new-password"
-          minLength={sec.password_policy.min_length}
-          maxLength={sec.password_policy.max_length}
-          hint={passwordHint(t, sec.password_policy)}
-        />
-      </Form>
-      <Alert code={remove.err} />
-    </Section>
+    <Form
+      submit={sec.has_password ? t("account.password_change") : t("account.password_set")}
+      secondary={secondary}
+      onSubmit={async () => {
+        await guarded(api.post("/api/v1/account/password", data.csrf, { current, new: next }));
+        setCurrent("");
+        setNext("");
+        await reload();
+        onDone();
+      }}
+    >
+      <input className="gh-hidden sr-only" type="email" autoComplete="username" value={data.profile.email} readOnly tabIndex={-1} aria-hidden="true" />
+      {sec.has_password && <Field label={t("account.password_current")} type="password" value={current} onChange={setCurrent} autoComplete="current-password" />}
+      <Field
+        label={t("account.password_new")}
+        type="password"
+        value={next}
+        onChange={setNext}
+        autoComplete="new-password"
+        minLength={sec.password_policy.min_length}
+        maxLength={sec.password_policy.max_length}
+        hint={passwordHint(t, sec.password_policy)}
+      />
+    </Form>
   );
 }
 
 /** New recovery codes, shown once. */
-function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   const { t } = useUI();
   const [copied, setCopied] = useState(false);
   return (
@@ -180,79 +162,177 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
   );
 }
 
+/** An authenticator app's code to scan, and the first code it shows. */
+export function TotpForm({ data, reload, setup, onDone, secondary }: FormProps & { setup: TotpSetup; onDone: (codes?: string[]) => void }) {
+  const { t } = useUI();
+  const [code, setCode] = useState("");
+  const [qr, setQR] = useState<string>();
+  useEffect(() => {
+    import("qrcode").then((m) => m.default.toDataURL(setup.uri, { margin: 1, width: 192 })).then(setQR, () => {});
+  }, [setup.uri]);
+  return (
+    <Form
+      submit={t("mfa.verify")}
+      secondary={secondary}
+      onSubmit={async () => {
+        const r = await guarded(api.post<WithCodes>("/api/v1/account/totp/confirm", data.csrf, { code }));
+        onDone(r.recovery_codes);
+        await reload();
+      }}
+    >
+      <Muted>{t("account.totp_scan")}</Muted>
+      {/* White behind the code, in dark mode too: scanners need the contrast. */}
+      {qr && <img className="gh-qr block size-48 rounded-lg bg-white p-2 [image-rendering:pixelated]" src={qr} alt="" width={192} height={192} />}
+      <p>
+        <code className="gh-secret font-mono text-sm tracking-[0.04em] break-all">{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
+      </p>
+      <Field label={t("mfa.code")} value={code} onChange={setCode} autoComplete="one-time-code" inputMode="numeric" autoFocus />
+    </Form>
+  );
+}
+
+/** A phone number, then the code texted to it. */
+export function PhoneForm({ data, reload, onDone, secondary, cancel }: FormProps & { onDone: (codes?: string[]) => void; cancel?: ReactNode }) {
+  const { t } = useUI();
+  const [phone, setPhone] = useState("");
+  const [sent, setSent] = useState<string>();
+  const [code, setCode] = useState("");
+  if (sent)
+    return (
+      <Form
+        key="code"
+        submit={t("mfa.verify")}
+        onSubmit={async () => {
+          const r = await guarded(api.post<WithCodes>("/api/v1/account/phone/verify", data.csrf, { code }));
+          setSent(undefined);
+          setCode("");
+          setPhone("");
+          onDone(r.recovery_codes);
+          await reload();
+        }}
+        secondary={
+          cancel ?? (
+            <Btn type="button" onClick={() => setSent(undefined)}>
+              {t("account.cancel")}
+            </Btn>
+          )
+        }
+      >
+        <Muted>{t("account.phone_sent", { phone: sent })}</Muted>
+        <Field label={t("mfa.code")} value={code} onChange={setCode} autoComplete="one-time-code" inputMode="numeric" autoFocus />
+      </Form>
+    );
+  return (
+    <Form
+      key="number"
+      submit={t(data.security.phone ? "account.phone_change" : "account.phone_add")}
+      secondary={secondary}
+      onSubmit={async () => {
+        await guarded(api.post("/api/v1/account/phone", data.csrf, { phone }));
+        setSent(phone);
+      }}
+    >
+      <Field label={t("account.phone_new")} type="tel" value={phone} onChange={setPhone} autoComplete="tel" hint={t("account.phone_hint")} />
+    </Form>
+  );
+}
+
+/** Names a passkey and makes it. */
+export function PasskeyForm({ data, reload, onDone, secondary }: FormProps & { onDone: (codes?: string[]) => void }) {
+  const { t } = useUI();
+  const [name, setName] = useState("");
+  return (
+    <Form
+      submit={t("account.passkey_add")}
+      secondary={secondary}
+      onSubmit={async () => {
+        const opts = await guarded(api.post<PasskeyCreation>("/api/v1/account/passkeys/begin", data.csrf));
+        const credential = await passkeyCreate(opts);
+        const r = await guarded(api.post<WithCodes>("/api/v1/account/passkeys/finish", data.csrf, { name, credential }));
+        setName("");
+        onDone(r.recovery_codes);
+        await reload();
+      }}
+    >
+      <Field label={t("account.passkey_name")} value={name} onChange={setName} required={false} />
+    </Form>
+  );
+}
+
+/** Whether recovery codes are of use: there is a second step to lose. */
+export const hasSecondStep = ({ security: s }: Account) => s.totp || s.passkeys.length > 0 || (s.phone_verified && s.features.sms);
+
+/** Whether a sign-in can start with a password or an emailed code, which a second step then backs up. */
+export const signsInHere = ({ security: s }: Account) => (s.features.password && s.has_password) || s.email_sign_in;
+
+// ---- sections, for the required-actions page ------------------------------------------------
+
+export function Profile({ data, reload }: { data: Account; reload: Reload }) {
+  const { t } = useUI();
+  const [note, setNote] = useState<string>();
+  return (
+    <Section title={t("account.profile")}>
+      <Alert code={note} kind="info" />
+      <NameForm data={data} reload={reload} onDone={() => setNote("account.saved")} />
+      {data.security.features.email && (
+        <EmailForm data={data} reload={reload} onDone={(email) => setNote(email ? t("account.email_pending", { email }) : "account.saved")} />
+      )}
+    </Section>
+  );
+}
+
+export function Password({ data, reload }: { data: Account; reload: Reload }) {
+  const { t } = useUI();
+  const [note, setNote] = useState<string>();
+  if (!data.security.features.password) return null;
+  return (
+    <Section title={t("account.password")}>
+      <Alert code={note} kind="info" />
+      <PasswordForm data={data} reload={reload} onDone={() => setNote("account.password_changed")} />
+    </Section>
+  );
+}
+
 export function TwoStep({ data, reload }: { data: Account; reload: Reload }) {
   const { t } = useUI();
-  const sec = data.security;
-  const [setup, setSetup] = useState<TotpSetup & { qr?: string }>();
-  const [code, setCode] = useState("");
+  const [setup, setSetup] = useState<TotpSetup>();
   const [codes, setCodes] = useState<string[]>();
   const a = useAction(reload);
-  useEffect(() => {
-    if (setup && !setup.qr)
-      import("qrcode").then((m) => m.default.toDataURL(setup.uri, { margin: 1, width: 192 })).then((qr) => setSetup({ ...setup, qr }), () => {});
-  }, [setup]);
   // An authenticator app is the second step after a password or an emailed code.
-  if (!(sec.features.password && sec.has_password) && !sec.email_sign_in) return null;
+  if (!signsInHere(data)) return null;
+  const on = data.security.totp;
   return (
     <Section title={t("mfa.title")}>
       {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(undefined)} />}
       <Alert code={a.err} />
       {setup ? (
-        <Form
-          submit={t("mfa.verify")}
-          onSubmit={async () => {
-            const r = await guarded(api.post<{ recovery_codes?: string[] }>("/api/v1/account/totp/confirm", data.csrf, { code }));
+        <TotpForm
+          data={data}
+          reload={reload}
+          setup={setup}
+          onDone={(c) => {
             setSetup(undefined);
-            setCode("");
-            if (r.recovery_codes) setCodes(r.recovery_codes);
-            await reload();
+            setCodes(c);
           }}
           secondary={
             <Btn type="button" onClick={() => setSetup(undefined)}>
               {t("account.cancel")}
             </Btn>
           }
-        >
-          <Muted>{t("account.totp_scan")}</Muted>
-          {/* White behind the code, in dark mode too: scanners need the contrast. */}
-          {setup.qr && <img className="gh-qr block size-48 rounded-lg bg-white p-2 [image-rendering:pixelated]" src={setup.qr} alt="" width={192} height={192} />}
-          <p>
-            <code className="gh-secret font-mono text-sm tracking-[0.04em] break-all">{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
-          </p>
-          <Field label={t("mfa.code")} value={code} onChange={setCode} autoComplete="one-time-code" inputMode="numeric" autoFocus />
-        </Form>
+        />
       ) : (
         <List>
           <Item
             title={t("account.totp")}
-            pills={<Pill tone={sec.totp ? "success" : "neutral"}>{t(sec.totp ? "account.totp_on" : "account.totp_off")}</Pill>}
+            pills={<Pill tone={on ? "success" : "neutral"}>{t(on ? "account.totp_on" : "account.totp_off")}</Pill>}
             actions={
-              sec.totp ? (
-                <Btn small disabled={a.busy} onClick={() => a.run(() => api.del("/api/v1/account/totp", data.csrf))}>
-                  {t("account.totp_remove")}
-                </Btn>
-              ) : (
+              !on && (
                 <Btn small tone="primary" disabled={a.busy} onClick={() => a.run(async () => setSetup(await api.post<TotpSetup>("/api/v1/account/totp", data.csrf)))}>
                   {t("account.totp_setup")}
                 </Btn>
               )
             }
           />
-          {(sec.totp || sec.passkeys.length > 0 || (sec.phone_verified && sec.features.sms)) && (
-            <Item
-              title={t("account.recovery")}
-              meta={[t("account.recovery_left", { n: String(sec.recovery_codes_left) })]}
-              actions={
-                <Btn
-                  small
-                  disabled={a.busy}
-                  onClick={() => a.run(async () => setCodes((await api.post<{ recovery_codes: string[] }>("/api/v1/account/recovery-codes", data.csrf)).recovery_codes))}
-                >
-                  {t("account.recovery_new")}
-                </Btn>
-              }
-            />
-          )}
         </List>
       )}
     </Section>
@@ -263,61 +343,21 @@ export function TwoStep({ data, reload }: { data: Account; reload: Reload }) {
 export function Phone({ data, reload }: { data: Account; reload: Reload }) {
   const { t } = useUI();
   const sec = data.security;
-  const [phone, setPhone] = useState("");
-  const [sent, setSent] = useState<string>();
-  const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[]>();
-  const a = useAction(reload);
   if (!sec.features.phone) return null;
   return (
     <Section title={t("account.phone")}>
       {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(undefined)} />}
-      <Alert code={a.err} />
-      {sec.phone && !sent && (
+      {sec.phone && (
         <List>
           <Item
             title={<span dir="ltr">{sec.phone}</span>}
             pills={<Pill tone={sec.phone_verified ? "success" : "warning"}>{t(sec.phone_verified ? "account.phone_verified" : "account.phone_unverified")}</Pill>}
             meta={[sec.phone_verified && sec.features.sms && t("account.phone_sms")]}
-            actions={
-              <Btn small disabled={a.busy} onClick={() => a.run(() => api.del("/api/v1/account/phone", data.csrf))}>
-                {t("account.phone_remove")}
-              </Btn>
-            }
           />
         </List>
       )}
-      {sent ? (
-        <Form
-          submit={t("mfa.verify")}
-          onSubmit={async () => {
-            const r = await guarded(api.post<{ recovery_codes?: string[] }>("/api/v1/account/phone/verify", data.csrf, { code }));
-            setSent(undefined);
-            setCode("");
-            setPhone("");
-            if (r.recovery_codes) setCodes(r.recovery_codes);
-            await reload();
-          }}
-          secondary={
-            <Btn type="button" onClick={() => setSent(undefined)}>
-              {t("account.cancel")}
-            </Btn>
-          }
-        >
-          <Muted>{t("account.phone_sent", { phone: sent })}</Muted>
-          <Field label={t("mfa.code")} value={code} onChange={setCode} autoComplete="one-time-code" inputMode="numeric" autoFocus />
-        </Form>
-      ) : (
-        <Form
-          submit={t(sec.phone ? "account.phone_change" : "account.phone_add")}
-          onSubmit={async () => {
-            await guarded(api.post("/api/v1/account/phone", data.csrf, { phone }));
-            setSent(phone);
-          }}
-        >
-          <Field label={t("account.phone_new")} type="tel" value={phone} onChange={setPhone} autoComplete="tel" hint={t("account.phone_hint")} />
-        </Form>
-      )}
+      <PhoneForm data={data} reload={reload} onDone={setCodes} />
     </Section>
   );
 }
@@ -325,9 +365,7 @@ export function Phone({ data, reload }: { data: Account; reload: Reload }) {
 export function Passkeys({ data, reload }: { data: Account; reload: Reload }) {
   const { t } = useUI();
   const sec = data.security;
-  const [name, setName] = useState("");
   const [codes, setCodes] = useState<string[]>();
-  const a = useAction(reload);
   if (!sec.features.passkeys) return null;
   return (
     <Section title={t("account.passkeys")}>
@@ -340,94 +378,12 @@ export function Passkeys({ data, reload }: { data: Account; reload: Reload }) {
             <Item
               key={p.id}
               title={<span title={p.name}>{p.name}</span>}
-              meta={[
-                <WhenIn text={t("account.added", { when: WhenIn.mark })} unix={p.created_at} />,
-                p.last_used_at ? <WhenIn text={t("account.app_last_used", { when: WhenIn.mark })} unix={p.last_used_at} /> : t("account.never_used"),
-              ]}
-              actions={
-                <ConfirmButton
-                  small
-                  label={t("account.passkey_remove")}
-                  title={t("account.passkey_remove_title", { name: p.name })}
-                  body={t("account.passkey_remove_body")}
-                  disabled={a.busy}
-                  onConfirm={() => a.run(() => api.del(`/api/v1/account/passkeys/${encodeURIComponent(p.id)}`, data.csrf))}
-                />
-              }
+              meta={[<WhenIn text={t("account.added", { when: WhenIn.mark })} unix={p.created_at} />]}
             />
           ))}
         </List>
       )}
-      <Alert code={a.err} />
-      {passkeysSupported() && (
-        <form
-          className="gh-form gh-inline flex flex-wrap items-end gap-2 *:[[data-slot=field]]:min-w-48 *:[[data-slot=field]]:flex-1"
-          onSubmit={(e) => {
-            e.preventDefault();
-            a.run(async () => {
-              const opts = await api.post<PasskeyCreation>("/api/v1/account/passkeys/begin", data.csrf);
-              const credential = await passkeyCreate(opts);
-              const r = await api.post<{ recovery_codes?: string[] }>("/api/v1/account/passkeys/finish", data.csrf, { name, credential });
-              setName("");
-              if (r.recovery_codes) setCodes(r.recovery_codes);
-            });
-          }}
-        >
-          <Field label={t("account.passkey_name")} value={name} onChange={setName} required={false} />
-          <Btn tone="primary" type="submit" disabled={a.busy}>
-            {t("account.passkey_add")}
-          </Btn>
-        </form>
-      )}
-    </Section>
-  );
-}
-
-export function Linked({ data, reload }: { data: Account; reload: Reload }) {
-  const { t } = useUI();
-  const sec = data.security;
-  const a = useAction(reload);
-  if (sec.identities.length === 0 && (!sec.features.link || sec.linkable.length === 0)) return null;
-  return (
-    <Section title={t("account.linked")}>
-      {sec.identities.length > 0 && (
-        <List>
-          {sec.identities.map((i) => (
-            <Item
-              key={i.id}
-              title={i.provider}
-              meta={[i.email, i.last_login_at ? <WhenIn text={t("account.last_sign_in", { when: WhenIn.mark })} unix={i.last_login_at} /> : null]}
-              actions={
-                <ConfirmButton
-                  small
-                  label={t("account.unlink")}
-                  title={t("account.unlink_title", { provider: i.provider })}
-                  body={t("account.unlink_body", { provider: i.provider })}
-                  disabled={a.busy}
-                  onConfirm={() => a.run(() => api.del(`/api/v1/account/identities/${encodeURIComponent(i.id)}`, data.csrf))}
-                />
-              }
-            />
-          ))}
-        </List>
-      )}
-      <Alert code={a.err} />
-      {sec.features.link && sec.linkable.length > 0 && (
-        <div className="gh-stack flex flex-wrap gap-2">
-          {sec.linkable.map((p) => (
-            <Btn
-              key={p.id}
-              type="button"
-              className="gh-button-provider"
-              data-provider={p.id}
-              disabled={a.busy}
-              onClick={() => a.run(async () => go((await api.post<{ redirect: string }>(`/api/v1/account/link/${encodeURIComponent(p.id)}`, data.csrf)).redirect))}
-            >
-              {t("account.link", { provider: p.name })}
-            </Btn>
-          ))}
-        </div>
-      )}
+      {passkeysSupported() && <PasskeyForm data={data} reload={reload} onDone={setCodes} />}
     </Section>
   );
 }
@@ -436,8 +392,11 @@ export function DeleteAccount({ data }: { data: Account }) {
   const { t } = useUI();
   if (!data.security.features.delete) return null;
   return (
-    <Section title={t("account.danger")}>
-      <Muted>{t("account.delete_body")}</Muted>
+    <section className="gh-section flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border pt-6">
+      <div className="min-w-0 flex-1 basis-72">
+        <h2 className="text-base font-semibold">{t("account.danger")}</h2>
+        <Muted>{t("account.delete_body")}</Muted>
+      </div>
       <ConfirmButton
         label={t("account.delete_button")}
         title={t("account.delete_title")}
@@ -448,6 +407,6 @@ export function DeleteAccount({ data }: { data: Account }) {
           go(r.redirect);
         }}
       />
-    </Section>
+    </section>
   );
 }

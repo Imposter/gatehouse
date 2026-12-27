@@ -248,33 +248,40 @@ const cardClass = (wide?: boolean) =>
     "max-[30rem]:min-h-svh max-[30rem]:rounded-none max-[30rem]:border-0 max-[30rem]:px-5 max-[30rem]:shadow-none",
   );
 
-const CardCtx = createContext({ wide: false });
-/** Whether the page's card is the wide one (the account page) or a sign-in card. */
+export const CardCtx = createContext({ wide: false });
+/** Whether the page's card is the wide one (or this is the account page) or a sign-in card. */
 export const useCard = () => useContext(CardCtx);
+
+/** The theme's logo, or its name in the brand font. `small`: in the account page's bar. */
+export function Brand({ small }: { small?: boolean }) {
+  const { theme, t } = useUI();
+  return (
+    <div className="gh-brand flex items-center">
+      {theme?.logo ? (
+        <picture>
+          {theme.logo_dark && <source srcSet={theme.logo_dark} media="(prefers-color-scheme: dark)" />}
+          <img className={cn("gh-logo block w-auto", small ? "h-8" : "h-[var(--gh-logo-height,48px)]")} src={theme.logo} alt={theme.name || t("app.name")} />
+        </picture>
+      ) : (
+        // No name until the theme is known: it may have another, or hide it.
+        <span className="gh-brand-name font-brand text-[1.375rem] font-semibold tracking-[0.01em]">{theme ? theme.name || t("app.name") : "\u00a0"}</span>
+      )}
+    </div>
+  );
+}
 
 /**
  * The page: the theme's logo (or its name, in the brand font), the page's heading and a
  * line under it, then the content. A sign-in card is narrow and centred; `wide` is the
- * account page's. On a phone the card is the page.
+ * required-actions page's. On a phone the card is the page.
  */
 export function Card({ children, wide, title, description }: { children?: ReactNode; wide?: boolean; title?: ReactNode; description?: ReactNode }) {
-  const { theme, t } = useUI();
-  return (
+    return (
     <main className={pageClass(wide)}>
       <CardCtx.Provider value={{ wide: !!wide }}>
         <CardBox className={cardClass(wide)}>
           <header className={cn("flex flex-col gap-3.5", wide ? "items-start" : "items-center text-center")}>
-            <div className="gh-brand flex items-center">
-              {theme?.logo ? (
-                <picture>
-                  {theme.logo_dark && <source srcSet={theme.logo_dark} media="(prefers-color-scheme: dark)" />}
-                  <img className="gh-logo block h-[var(--gh-logo-height,48px)] w-auto" src={theme.logo} alt={theme.name || t("app.name")} />
-                </picture>
-              ) : (
-                // No name until the theme is known: it may have another, or hide it.
-                <span className="gh-brand-name font-brand text-[1.375rem] font-semibold tracking-[0.01em]">{theme ? theme.name || t("app.name") : "\u00a0"}</span>
-              )}
-            </div>
+            <Brand />
             {title && (
               <div className={cn(wide && "mt-2")}>
                 <h1 className="font-heading text-[1.375rem] leading-tight font-semibold tracking-[-0.01em] text-balance">{title}</h1>
