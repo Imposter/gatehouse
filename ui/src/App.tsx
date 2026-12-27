@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { loadTheme, type Theme } from "./theme";
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { loadTheme, pageTheme, type Theme } from "./theme";
 import { makeStrings, type Strings } from "./strings";
 import { chooseLocale, formatter, languageName, loadCatalog, readBoot, type Boot } from "./i18n";
 import { Login } from "./pages/Login";
@@ -15,7 +15,6 @@ import { OrganizationPicker } from "./pages/Organization";
 import { EmailLogin } from "./pages/EmailLogin";
 import { ActionsPage } from "./pages/Actions";
 import { api, ApiError, go, isConsole, type Impersonation, type Interaction, type Redirect, type UIConfig } from "./api";
-import { Console } from "./admin/Console";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card as CardBox } from "@/components/ui/card";
@@ -24,6 +23,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 interface Ctx {
   theme?: Theme;
   t: Strings;
+  /** Picks the theme where the page came without one (`npm run dev`); else does nothing. */
   setTheme: (name: string) => void;
   /** The page's language, and dates and times in it. */
   locale: string;
@@ -32,6 +32,12 @@ interface Ctx {
 }
 
 const boot = readBoot();
+const served = pageTheme();
+
+// The console is a large part of the app that people signing in never need: its own file,
+// asked for at once on the console's page.
+const consoleModule = isConsole ? import("./admin/Console") : undefined;
+const Console = lazy(async () => ({ default: (await consoleModule!).Console }));
 
 // The console still uses some of base.css's older rules; they apply only under this mark.
 document.documentElement.toggleAttribute("data-gh-console", isConsole);
@@ -45,12 +51,12 @@ function page(): string {
 }
 
 export function App() {
-  const [theme, setThemeState] = useState<Theme>();
-  const [themeName, setTheme] = useState<string>();
+  const [theme, setThemeState] = useState<Theme | undefined>(served);
+  const [themeName, setTheme] = useState("default");
   // undefined: still loading; null: English, built in.
   const [catalog, setCatalog] = useState<Record<string, string> | null | undefined>(boot.locale === "en" ? null : undefined);
   useEffect(() => {
-    if (!themeName) return;
+    if (served) return;
     loadTheme(themeName).then(setThemeState, () => loadTheme("default").then(setThemeState, () => {}));
   }, [themeName]);
   useEffect(() => {
@@ -77,7 +83,9 @@ export function App() {
   return (
     <ThemeCtx.Provider value={{ theme, t, setTheme, locale, boot, fmt }}>
       {isConsole ? (
-        <Console />
+        <Suspense fallback={null}>
+          <Console />
+        </Suspense>
       ) : (
         <>
           <ImpersonationBanner />
@@ -187,7 +195,6 @@ function InteractionPage() {
         setIx(x);
       },
       (e) => {
-        setTheme("default");
         setErr(e instanceof ApiError ? e.code : "server_error");
       },
     );
@@ -209,16 +216,37 @@ function InteractionPage() {
   }
 }
 
-export function Loading() {
+/**
+ * While the page's data is on its way: the themed background, and only if it takes a moment
+ * an empty card (gh-late, index.css), so a fast page never flickers.
+ */
+export function Loading({ wide }: { wide?: boolean }) {
   const { t } = useUI();
   return (
-    <Card>
-      <p className="gh-muted text-center text-sm text-muted-foreground" aria-live="polite">
-        {t("loading")}
-      </p>
-    </Card>
+    <main className={pageClass(wide)} aria-busy="true">
+      <CardBox className={cn(cardClass(wide), "gh-late", wide ? "h-[32rem]" : "h-[24rem]")}>
+        <span className="sr-only" role="status">
+          {t("loading")}
+        </span>
+      </CardBox>
+    </main>
   );
 }
+
+const pageClass = (wide?: boolean) =>
+  cn(
+    "gh-page flex min-h-svh flex-col items-center px-4 py-12 text-[length:var(--gh-font-size,16px)] leading-normal",
+    "bg-[radial-gradient(70rem_36rem_at_50%_-12rem,var(--bg-accent),transparent_70%)] bg-fixed",
+    wide ? "justify-start" : "justify-center",
+    "max-[30rem]:items-stretch max-[30rem]:p-0",
+  );
+
+const cardClass = (wide?: boolean) =>
+  cn(
+    "gh-card w-full rounded-2xl border-border bg-card p-8 shadow-card",
+    wide ? "gh-card-wide max-w-[calc(var(--gh-card-width,26rem)*1.6)] gap-6 min-[44rem]:px-12 min-[44rem]:pt-11 min-[44rem]:pb-10" : "max-w-[var(--gh-card-width,25rem)] gap-5",
+    "max-[30rem]:min-h-svh max-[30rem]:rounded-none max-[30rem]:border-0 max-[30rem]:px-5 max-[30rem]:shadow-none",
+  );
 
 const CardCtx = createContext({ wide: false });
 /** Whether the page's card is the wide one (the account page) or a sign-in card. */
@@ -232,22 +260,9 @@ export const useCard = () => useContext(CardCtx);
 export function Card({ children, wide, title, description }: { children?: ReactNode; wide?: boolean; title?: ReactNode; description?: ReactNode }) {
   const { theme, t } = useUI();
   return (
-    <main
-      className={cn(
-        "gh-page flex min-h-svh flex-col items-center px-4 py-12 text-[length:var(--gh-font-size,16px)] leading-normal",
-        "bg-[radial-gradient(70rem_36rem_at_50%_-12rem,var(--bg-accent),transparent_70%)] bg-fixed",
-        wide ? "justify-start" : "justify-center",
-        "max-[30rem]:items-stretch max-[30rem]:p-0",
-      )}
-    >
+    <main className={pageClass(wide)}>
       <CardCtx.Provider value={{ wide: !!wide }}>
-        <CardBox
-          className={cn(
-            "gh-card w-full rounded-2xl border-border bg-card p-8 shadow-card",
-            wide ? "gh-card-wide max-w-[calc(var(--gh-card-width,26rem)*1.6)] gap-6 min-[44rem]:px-12 min-[44rem]:pt-11 min-[44rem]:pb-10" : "max-w-[var(--gh-card-width,25rem)] gap-5",
-            "max-[30rem]:min-h-svh max-[30rem]:rounded-none max-[30rem]:border-0 max-[30rem]:px-5 max-[30rem]:shadow-none",
-          )}
-        >
+        <CardBox className={cardClass(wide)}>
           <header className={cn("flex flex-col gap-3.5", wide ? "items-start" : "items-center text-center")}>
             <div className="gh-brand flex items-center">
               {theme?.logo ? (
@@ -256,7 +271,8 @@ export function Card({ children, wide, title, description }: { children?: ReactN
                   <img className="gh-logo block h-[var(--gh-logo-height,48px)] w-auto" src={theme.logo} alt={theme.name || t("app.name")} />
                 </picture>
               ) : (
-                <span className="gh-brand-name font-brand text-[1.375rem] font-semibold tracking-[0.01em]">{theme?.name || t("app.name")}</span>
+                // No name until the theme is known: it may have another, or hide it.
+                <span className="gh-brand-name font-brand text-[1.375rem] font-semibold tracking-[0.01em]">{theme ? theme.name || t("app.name") : "\u00a0"}</span>
               )}
             </div>
             {title && (

@@ -129,4 +129,18 @@
   body {
     @apply bg-background text-foreground font-sans;
   }
+  /* The page's color-scheme (index.html) would give a captcha's frame an opaque backdrop. */
+  iframe {
+    color-scheme: light;
+  }
+}
+
+/* What a page shows while still loading: it waits before it fades in. */
+.gh-late {
+  animation: gh-late 200ms ease-out 500ms both;
+}
+@keyframes gh-late {
+  from {
+    opacity: 0;
+  }
 }

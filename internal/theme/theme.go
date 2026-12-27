@@ -3,7 +3,9 @@ package theme
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -117,7 +119,9 @@ type Theme struct {
 	ID   string
 	File File
 	// CSS is its generated stylesheet.
-	CSS      []byte
+	CSS []byte
+	// Version changes when CSS does.
+	Version  string
 	fsys     fs.FS
 	cssExtra []byte
 	assets   map[string]fs.FS // file name -> folder that has it (own or inherited)
@@ -304,6 +308,8 @@ func Load(dir string) (*Set, error) {
 		}
 		t.File = merged
 		t.CSS = renderCSS(merged, append(parentCSS, extra...))
+		sum := sha256.Sum256(t.CSS)
+		t.Version = hex.EncodeToString(sum[:6])
 		t.cssExtra = append(parentCSS, extra...)
 		set.themes[name] = t
 		return t, nil

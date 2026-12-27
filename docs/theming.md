@@ -103,7 +103,13 @@ Emails are written in the recipient's language ([Localization](localization.md))
 ## Choosing a theme
 
 A sign-in uses the client's `theme` (for CIMD clients, `cimd.theme`),
-else the resource's `theme`, else `ui.theme`. The account page uses `ui.theme`.
+else the resource's `theme`, else `ui.theme`. The account page, and pages outside a sign-in
+(signed out, password reset, device code, errors), use `ui.theme`.
+
+Each page arrives with its theme: Gatehouse links the theme's stylesheet in the page's
+`<head>` and puts its name, logo and strings beside it, so nothing is drawn in the built-in
+look first. While a page waits for its data it shows the theme's background, and after half a
+second an empty card.
 
 ## Extra CSS and the page's class names
 
@@ -151,7 +157,9 @@ With `ui.dir: path/to/build`, Gatehouse serves your build instead of
 the embedded one. It needs `index.html` and `assets/`. The pages are `<issuer>/ui/<page>`
 for `login`, `signup`, `forgot`, `reset`, `verify`, `consent`, `account`, `logout`,
 `logged-out` and `error`, and they talk to the same-origin JSON API under
-`<issuer>/api/v1/`.
+`<issuer>/api/v1/`. To receive the theme with the page, put
+`<meta name="gh-theme" />` in the `<head>`: Gatehouse replaces it with the theme's
+stylesheet, icon and logo, and its data in `<script type="application/json" id="gh-theme">`.
 
 ## Building the bundled UI
 

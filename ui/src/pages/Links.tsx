@@ -8,13 +8,12 @@ import { ErrorPage } from "./ErrorPage";
 /** Pages reached from email links and the forgot-password form. */
 
 export function Forgot() {
-  const { t, setTheme } = useUI();
+  const { t } = useUI();
   const [email, setEmail] = useState("");
   const [result, setResult] = useState<"sent" | "no_email">();
   const [cfg, setCfg] = useState<UIConfig>();
   const captcha = useCaptcha(cfg?.captcha, "password_forgot");
   useEffect(() => {
-    setTheme("default");
     api.get<UIConfig>("/api/v1/config").then(setCfg, () => {});
   }, []);
   if (result)
@@ -52,14 +51,13 @@ interface LinkInfo {
 }
 
 export function Reset() {
-  const { t, setTheme } = useUI();
+  const { t } = useUI();
   const token = linkToken();
   const [info, setInfo] = useState<LinkInfo>();
   const [err, setErr] = useState<string>();
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   useEffect(() => {
-    setTheme("default");
     api.public<LinkInfo>("/api/v1/links/inspect", { token }).then(
       (i) => {
         setInfo(i);
@@ -104,14 +102,13 @@ export function Reset() {
 const pendingKey = "gh_confirm_token";
 
 export function Verify() {
-  const { t, setTheme } = useUI();
+  const { t } = useUI();
   const token = linkToken() || sessionStorage.getItem(pendingKey) || "";
   const [info, setInfo] = useState<LinkInfo & { confirm?: "session" | "password" | "login"; account?: string }>();
   const [err, setErr] = useState<string>();
   const [password, setPassword] = useState("");
   const [target, setTarget] = useState<string>();
   useEffect(() => {
-    setTheme("default");
     if (!token) return setErr("expired");
     // Only look at the link here: confirming takes a click (and, if needed, the password),
     // so a mail scanner opening the page confirms nothing.

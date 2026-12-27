@@ -16,7 +16,7 @@ interface DeviceCodeResult extends Redirect {
  * in) is the approval.
  */
 export function DeviceEntry() {
-  const { t, setTheme } = useUI();
+  const { t } = useUI();
   const q = new URLSearchParams(window.location.search);
   const prefilled = q.get("code") ?? "";
   const [code, setCode] = useState(prefilled);
@@ -25,7 +25,6 @@ export function DeviceEntry() {
   const done = q.get("done");
   const [cfg, setCfg] = useState<UIConfig>();
   const captcha = useCaptcha(cfg?.captcha, "device_code");
-  useEffect(() => setTheme("default"), []);
   useEffect(() => {
     if (done) return;
     let live = true;

@@ -31,7 +31,6 @@ export function Signup() {
         setIx(x);
       },
       (e) => {
-        setTheme("default");
         setErr(e instanceof ApiError ? e.code : "server_error");
       },
     );

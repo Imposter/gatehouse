@@ -18,6 +18,9 @@ import (
 // /ui/assets/ and /admin/assets/, since the CSP allows fonts from 'self' only).
 var fontTypes = map[string]string{".woff2": "font/woff2", ".woff": "font/woff"}
 
+// textTypes are the content types of the UI's text assets, which are sent compressed.
+var textTypes = map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+
 // The UI's pages. All are one level below /ui/ so the app can use relative asset URLs
 // whatever the issuer's path is.
 var uiPages = []string{"login", "signup", "forgot", "reset", "verify", "consent", "account", "logout", "logged-out", "error", "device", "organization", "email-login", "actions"}
@@ -60,7 +63,9 @@ func (s *Server) handleUIPageNamed(w http.ResponseWriter, r *http.Request, page 
 	}
 	nonce := styleNonce()
 	w.Header().Set("Content-Security-Policy", withStyleNonce(csp, nonce))
-	w.Write(addStyleNonce(s.localizePage(w, r, b), nonce))
+	ix := s.pageInteraction(r)
+	b, locale := s.localizePage(w, r, b, ix)
+	w.Write(addStyleNonce(s.themePage(b, s.pageTheme(r, ix), locale), nonce))
 }
 
 // styleNonce is a fresh nonce for one page's <style> elements. The UI's components add a
@@ -79,7 +84,11 @@ func withStyleNonce(csp, nonce string) string {
 
 // addStyleNonce hands the nonce to the page, which gives it to the <style> elements it adds.
 func addStyleNonce(page []byte, nonce string) []byte {
-	meta := []byte(`<meta name="gh-style-nonce" content="` + nonce + `">`)
+	return addToHead(page, []byte(`<meta name="gh-style-nonce" content="`+nonce+`">`))
+}
+
+// addToHead puts tags at the end of the page's head.
+func addToHead(page, tags []byte) []byte {
 	at := bytes.Index(page, []byte("</head>"))
 	if at < 0 {
 		// No head element: right after <html ...>, where the parser opens one.
@@ -92,7 +101,7 @@ func addStyleNonce(page []byte, nonce string) []byte {
 	if at < 0 {
 		return page
 	}
-	return slices.Concat(page[:at], meta, page[at:])
+	return slices.Concat(page[:at], tags, page[at:])
 }
 
 func (s *Server) handleUIAsset(w http.ResponseWriter, r *http.Request) {
@@ -111,8 +120,19 @@ func (s *Server) handleUIAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	// Vite puts a content hash in every asset name, so they can be cached forever.
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	ext := path.Ext(name)
+	if ct, ok := textTypes[ext]; ok {
+		b, err := fs.ReadFile(s.ui, name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", ct)
+		s.writeText(w, r, name, b)
+		return
+	}
 	// The bundled fonts: Go's built-in MIME table lacks them, and the host's may too.
-	if ct, ok := fontTypes[path.Ext(name)]; ok {
+	if ct, ok := fontTypes[ext]; ok {
 		w.Header().Set("Content-Type", ct)
 	}
 	http.ServeFileFS(w, r, s.ui, name)

@@ -51,7 +51,6 @@ export function Account() {
       },
       (e) => {
         if (e instanceof ApiError && e.code === "login_required" && e.loginUrl) return go(e.loginUrl);
-        setTheme("default");
         setErr(e instanceof ApiError ? e.code : "server_error");
       },
     );
@@ -59,7 +58,7 @@ export function Account() {
     load();
   }, []);
   if (err) return <ErrorPage code={err} />;
-  if (!data) return <Loading />;
+  if (!data) return <Loading wide />;
 
   const act = async (fn: () => Promise<unknown>) => {
     try {

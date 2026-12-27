@@ -30,7 +30,6 @@ export function ActionsPage() {
       setActs(a);
       setAcc(d);
     } catch (e) {
-      setTheme("default");
       setFatal(e instanceof ApiError ? e.code : "server_error");
     }
   };
@@ -39,7 +38,7 @@ export function ActionsPage() {
     else load();
   }, [id]);
   if (fatal) return <ErrorPage code={fatal} />;
-  if (!acts || !acc) return <Loading />;
+  if (!acts || !acc) return <Loading wide />;
   const has = (a: string) => acts.actions.includes(a);
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);

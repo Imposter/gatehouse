@@ -63,7 +63,6 @@ export function Console() {
           setSession(s);
         },
         (e) => {
-          setTheme("default");
           if (e instanceof ApiError && e.loginUrl && (e.code === "login_required" || e.code === "mfa_required")) return signIn(e.loginUrl);
           setErr(errorCode(e));
         },
@@ -103,7 +102,7 @@ export function Console() {
   }
   if (!ctx) {
     return (
-      <main className="grid min-h-svh place-items-center bg-background p-8 text-sm">
+      <main className="gh-late grid min-h-svh place-items-center bg-background p-8 text-sm">
         <Loading />
       </main>
     );
