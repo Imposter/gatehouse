@@ -346,24 +346,24 @@ export function Pills({ items, tone, mono, max = 3 }: { items: string[]; tone?: 
   );
 }
 
-/** A date on one line, short; the full date and time in its tooltip. */
-export function When({ unix }: { unix: number }) {
+/** A date on one line, short, or how long ago (`ago`); the full date and time in its tooltip. */
+export function When({ unix, ago }: { unix: number; ago?: boolean }) {
   const { fmt } = useUI();
   if (!unix) return <span className="text-muted-foreground">—</span>;
   return (
     <time className="whitespace-nowrap tabular-nums" dateTime={new Date(unix * 1000).toISOString()} title={fmt.dateTime(unix)}>
-      {fmt.short(unix)}
+      {ago ? fmt.ago(unix) : fmt.short(unix)}
     </time>
   );
 }
 
 /** A message with a date in it ("Last used {when}"): the date as <When>, wherever the language puts it. */
-export function WhenIn({ text, unix }: { text: string; unix: number }) {
+export function WhenIn({ text, unix, ago }: { text: string; unix: number; ago?: boolean }) {
   const [before, after = ""] = text.split(WhenIn.mark);
   return (
     <>
       {before}
-      <When unix={unix} />
+      <When unix={unix} ago={ago} />
       {after}
     </>
   );
@@ -442,7 +442,14 @@ export function ConfirmButton({
   small,
   confirmWord,
   children,
+  quiet,
+  ariaLabel,
+  className,
 }: {
+  /** A plain button, where red ones would crowd a list; the dialog's is still red. */
+  quiet?: boolean;
+  ariaLabel?: string;
+  className?: string;
   label: string;
   title: string;
   body: string;
@@ -482,7 +489,7 @@ export function ConfirmButton({
     >
       {/* A Trigger, so Radix hands focus back to this button when the dialog closes. */}
       <AlertDialogTrigger asChild>
-        <Btn tone="danger" small={small} disabled={disabled}>
+        <Btn tone={quiet ? "secondary" : "danger"} small={small} disabled={disabled} aria-label={ariaLabel} className={className}>
           {label}
         </Btn>
       </AlertDialogTrigger>

@@ -584,6 +584,25 @@ func (s *Server) apiAccountRevokeSession(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// apiAccountRevokeOtherSessions signs the user out everywhere but in this browser.
+func (s *Server) apiAccountRevokeOtherSessions(w http.ResponseWriter, r *http.Request) {
+	sess, user, ok := s.accountSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.checkCSRF(r, sess.CSRF) {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "csrf"})
+		return
+	}
+	if err := s.store.RevokeOtherSessions(r.Context(), user.ID, sess.IDHash); err != nil {
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "server_error"})
+		return
+	}
+	s.deliveries.poke()
+	s.audit(r, store.AuditEvent{Event: "session_revoked", UserID: user.ID, Detail: map[string]any{"others": true}})
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) apiAccountLogout(w http.ResponseWriter, r *http.Request) {
 	sess, user, ok := s.accountSession(w, r)
 	if !ok {

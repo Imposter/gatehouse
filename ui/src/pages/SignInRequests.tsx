@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useUI } from "../App";
 import { api, ApiError, go, type CIBARequest, type CIBARequests } from "../api";
-import { Alert, Btn, errorCode, Item, List, Muted, Pills, scopeLabel, Section } from "../ui";
+import { Alert, Btn, errorCode, Item, List, Muted, Pills, scopeLabel } from "../ui";
 
 /**
  * Sign-in requests (OpenID Connect CIBA): apps that asked to sign the user in from
@@ -40,52 +40,51 @@ export function SignInRequests({ csrf }: { csrf: string }) {
   };
 
   return (
-    <div id="sign-in-requests" className="rounded-xl border border-border bg-muted px-5 py-1">
-      <Section title={t("account.ciba")}>
-        <Muted>{t("account.ciba_body")}</Muted>
-        <Alert code={err} />
-        <List>
-          {data.requests.map((r) => {
-            const scopes = r.scopes.filter((s) => s !== "openid").map((s) => scopeLabel(t, s));
-            return (
-              <Item
-                key={r.id}
-                title={t("account.ciba_from", { client: r.client.name })}
-                meta={[r.resource?.name, <span className="whitespace-nowrap">{t("account.ciba_expires", { when: fmt.time(r.expires_at) })}</span>]}
-                actions={
-                  <>
-                    {r.needs ? (
-                      <Btn small tone="primary" disabled={busy} onClick={() => go(data.reauth_url)}>
-                        {t("account.reauth_button")}
-                      </Btn>
-                    ) : (
-                      <Btn small tone="primary" disabled={busy} onClick={() => decide(r, "allow")}>
-                        {t("account.ciba_allow")}
-                      </Btn>
-                    )}
-                    <Btn small disabled={busy} onClick={() => decide(r, "deny")}>
-                      {t("account.ciba_deny")}
+    <section id="sign-in-requests" className="gh-section gh-waiting flex flex-col gap-4 rounded-xl border border-primary bg-card px-4 py-5 shadow-panel sm:px-5">
+      <h2 className="text-lg leading-snug font-semibold tracking-[-0.01em]">{t("account.ciba")}</h2>
+      <Muted>{t("account.ciba_body")}</Muted>
+      <Alert code={err} />
+      <List>
+        {data.requests.map((r) => {
+          const scopes = r.scopes.filter((s) => s !== "openid").map((s) => scopeLabel(t, s));
+          return (
+            <Item
+              key={r.id}
+              title={t("account.ciba_from", { client: r.client.name })}
+              meta={[r.resource?.name, <span className="whitespace-nowrap">{t("account.ciba_expires", { when: fmt.time(r.expires_at) })}</span>]}
+              actions={
+                <>
+                  {r.needs ? (
+                    <Btn small tone="primary" disabled={busy} onClick={() => go(data.reauth_url)}>
+                      {t("account.reauth_button")}
                     </Btn>
-                  </>
-                }
-              >
-                {r.binding_message && (
-                  <div className="mt-1 text-sm">
-                    {t("account.ciba_code")} <code className="gh-secret rounded-md bg-card px-1.5 py-0.5 font-mono tracking-[0.04em]">{r.binding_message}</code>
-                  </div>
-                )}
-                {scopes.length > 0 && (
-                  <div className="mt-1.5">
-                    <Pills items={scopes} max={4} />
-                  </div>
-                )}
-                {r.needs === "mfa" && <Muted className="mt-1">{t("account.ciba_needs_mfa")}</Muted>}
-                {r.needs === "reauth" && <Muted className="mt-1">{t("account.ciba_needs_reauth")}</Muted>}
-              </Item>
-            );
-          })}
-        </List>
-      </Section>
-    </div>
+                  ) : (
+                    <Btn small tone="primary" disabled={busy} onClick={() => decide(r, "allow")}>
+                      {t("account.ciba_allow")}
+                    </Btn>
+                  )}
+                  <Btn small disabled={busy} onClick={() => decide(r, "deny")}>
+                    {t("account.ciba_deny")}
+                  </Btn>
+                </>
+              }
+            >
+              {r.binding_message && (
+                <div className="mt-1 text-sm">
+                  {t("account.ciba_code")} <code className="gh-secret rounded-md bg-muted px-1.5 py-0.5 font-mono tracking-[0.04em]">{r.binding_message}</code>
+                </div>
+              )}
+              {scopes.length > 0 && (
+                <div className="mt-1.5">
+                  <Pills items={scopes} max={4} />
+                </div>
+              )}
+              {r.needs === "mfa" && <Muted className="mt-1">{t("account.ciba_needs_mfa")}</Muted>}
+              {r.needs === "reauth" && <Muted className="mt-1">{t("account.ciba_needs_reauth")}</Muted>}
+            </Item>
+          );
+        })}
+      </List>
+    </section>
   );
 }

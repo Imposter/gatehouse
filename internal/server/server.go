@@ -454,6 +454,7 @@ func (s *Server) routes(m *http.ServeMux, host string) {
 	api("POST "+p+"/api/v1/interactions/{id}/device", s.apiDeviceDecision)
 	api("GET "+p+"/api/v1/account", s.apiAccount)
 	api("DELETE "+p+"/api/v1/account/grants/{id}", s.apiAccountRevokeGrant)
+	api("DELETE "+p+"/api/v1/account/sessions", s.apiAccountRevokeOtherSessions)
 	api("DELETE "+p+"/api/v1/account/sessions/{id}", s.apiAccountRevokeSession)
 	api("POST "+p+"/api/v1/account/logout", s.apiAccountLogout)
 	api("GET "+p+"/api/v1/account/ciba", s.apiAccountCIBA)

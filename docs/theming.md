@@ -58,7 +58,7 @@ Colours are pairs that pass WCAG AA (4.5:1) in the default theme, light and dark
 | `color-bg` | `#f5f6f4` / `#0e1110` | The page behind cards and panels |
 | `color-bg-accent` | `#e9f0eb` / `#132620` | The soft glow at the top of the sign-in pages |
 | `color-surface` | `#ffffff` / `#151a18` | Cards, panels, the console's sidebar and top bar |
-| `color-surface-sunken` | `#f8f9f7` / `#111513` | Table headers, read-only inputs, dialog footers |
+| `color-surface-sunken` | `#f8f9f7` / `#111513` | The account page behind its cards, table headers, read-only inputs, dialog footers |
 | `color-input` | `#ffffff` / `#111513` | Input backgrounds |
 | `color-text` | `#161a18` / `#e8eae6` | Text |
 | `color-text-soft` | `#3a403c` / `#c5cbc7` | Navigation and secondary text |
@@ -124,7 +124,7 @@ cascade layer, and a theme's stylesheet is not, so a plain rule such as
 | Class | Element |
 | --- | --- |
 | `gh-page` | The page behind the card |
-| `gh-card`, `gh-card-wide` | The card; `gh-card-wide` on the account and required-actions pages |
+| `gh-card`, `gh-card-wide` | The card; `gh-card-wide` on the required-actions page. The account page has none |
 | `gh-brand`, `gh-logo`, `gh-brand-name` | The card's header: the logo, or the theme's name when it has none |
 | `gh-subtitle` | The line under the page's heading |
 | `gh-form`, `gh-field`, `gh-input`, `gh-select`, `gh-check` | Forms, a labelled field, inputs, selects, a checkbox with its label |
@@ -138,7 +138,10 @@ cascade layer, and a theme's stylesheet is not, so a plain rule such as
 | `gh-section`, `gh-section-body` | An account section and its content |
 | `gh-list`, `gh-strong` | A list of things (sessions, passkeys, apps), and a row's name |
 | `gh-badge`, `gh-badge-<tone>` | Pills; the tone is `neutral`, `success`, `warning`, `danger`, `info` or `primary` |
-| `gh-tabs`, `gh-user`, `gh-avatar`, `gh-roles` | The account page's tabs, the signed-in user, their initials, their roles |
+| `gh-account`, `gh-account-bar`, `gh-account-nav` | The account page (beside `gh-page`), its top bar, its menu (at the side, or at the bottom of a phone) |
+| `gh-user`, `gh-avatar`, `gh-roles` | On the account page: the signed-in user, their initials, their roles |
+| `gh-protection`, `gh-waiting` | On the account page: how well the account is protected, and a card that waits for an answer (an invitation, a sign-in request) |
+| `gh-row-icon` | The icon at the start of a row on the account page |
 | `gh-panel`, `gh-codes`, `gh-secret`, `gh-qr` | Recovery codes, a secret, the authenticator QR code |
 | `gh-language`, `gh-captcha`, `gh-impersonation` | The language picker, a captcha widget, the support-session banner |
 
