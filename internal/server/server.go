@@ -122,6 +122,7 @@ type Server struct {
 	log        *slog.Logger
 	ui         fs.FS
 	themes     *theme.Set
+	zips       sync.Map // of *zipped, by name: compress.go
 	upHTTP     *http.Client
 	upMu       sync.Mutex
 	upstreams  map[string]upstream.Provider

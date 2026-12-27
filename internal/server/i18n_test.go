@@ -429,13 +429,13 @@ func TestThemeLocaleStringsRejected(t *testing.T) {
 	}
 }
 
-// The built UI's index.html has what localizePage rewrites.
+// The built UI's index.html has what localizePage and themePage rewrite.
 func TestBuiltPageHasLanguageMarkers(t *testing.T) {
 	b, err := fs.ReadFile(ui.FS(), "index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, marker := range []string{`<html lang="en">`, "<noscript>This page needs JavaScript.</noscript>"} {
+	for _, marker := range []string{`<html lang="en">`, "<noscript>This page needs JavaScript.</noscript>", themeMarker, "<title>Sign in</title>"} {
 		if !strings.Contains(string(b), marker) {
 			t.Errorf("ui/dist/index.html lacks %s", marker)
 		}

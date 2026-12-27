@@ -137,19 +137,18 @@ func cleanUILocales(v string) string {
 // ---- the page --------------------------------------------------------------------------
 
 // localizePage writes the page's language into the UI's index.html: <html lang dir> and
-// the catalog's address as data attributes, and the noscript text.
-func (s *Server) localizePage(w http.ResponseWriter, r *http.Request, page []byte) []byte {
+// the catalog's address as data attributes, and the noscript text. It returns the language
+// too. ix is the page's interaction, or nil.
+func (s *Server) localizePage(w http.ResponseWriter, r *http.Request, page []byte, ix *store.Interaction) ([]byte, string) {
 	uiLocales := r.URL.Query().Get("ui_locales")
-	if id := r.URL.Query().Get("i"); id != "" {
-		if ix, err := s.store.PendingInteraction(r.Context(), id); err == nil && ix.BrowserHash == store.Hash(s.cookieValue(r, cookieBrowser)) {
-			uiLocales = ix.Params.UILocales
-		}
+	if ix != nil {
+		uiLocales = ix.Params.UILocales
 	}
 	_, u := s.currentSession(r)
 	tag, source := s.negotiateLocale(r, uiLocales, u)
 	cat := i18n.Get(tag)
 	if cat == nil {
-		return page
+		return page, tag
 	}
 	w.Header().Set("Content-Language", tag)
 	attrs := `<html lang="` + html.EscapeString(tag) + `" dir="` + cat.Dir + `"` +
@@ -162,7 +161,7 @@ func (s *Server) localizePage(w http.ResponseWriter, r *http.Request, page []byt
 	}
 	page = bytes.Replace(page, []byte(`<html lang="en">`), []byte(attrs+">"), 1)
 	noscript := html.EscapeString(cat.T("page.noscript", nil))
-	return bytes.Replace(page, []byte("<noscript>This page needs JavaScript.</noscript>"), []byte("<noscript>"+noscript+"</noscript>"), 1)
+	return bytes.Replace(page, []byte("<noscript>This page needs JavaScript.</noscript>"), []byte("<noscript>"+noscript+"</noscript>"), 1), tag
 }
 
 // ---- the catalog the UI loads ----------------------------------------------------------
@@ -214,7 +213,7 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=300")
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(b.body)
+	s.writeText(w, r, "locale/"+tag, b.body)
 }
 
 // apiSetLocale is the language picker: it remembers the choice in a cookie ("" forgets it).

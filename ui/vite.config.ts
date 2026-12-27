@@ -14,6 +14,9 @@ export default defineConfig({
     emptyOutDir: true,
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
+    // One stylesheet, linked from the page before the theme's: a second, loaded with the
+    // console's code, would come after the theme's and override it.
+    cssCodeSplit: false,
   },
   server: {
     proxy: {

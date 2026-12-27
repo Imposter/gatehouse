@@ -13,6 +13,24 @@ export interface Theme {
   locale_strings?: Record<string, Record<string, string>>;
 }
 
+/**
+ * The theme Gatehouse put in the page: its stylesheet is already in the head, so the page
+ * never shows without it. Absent under `npm run dev`, where the page is Vite's.
+ */
+export function pageTheme(): Theme | undefined {
+  const text = document.getElementById("gh-theme")?.textContent;
+  if (!text) return undefined;
+  const t = JSON.parse(text) as Theme;
+  document.documentElement.dataset.theme = t.id;
+  settled();
+  return t;
+}
+
+/** Colour transitions wait until the theme has painted, so a load doesn't animate. */
+function settled() {
+  requestAnimationFrame(() => requestAnimationFrame(() => (document.documentElement.dataset.ghReady = "")));
+}
+
 const loaded = new Map<string, Promise<Theme>>();
 
 /** Loads a theme: its stylesheet (CSS variables + extra CSS), favicon, and strings. */
@@ -43,12 +61,10 @@ function apply(t: Theme) {
     link.dataset.ghTheme = "";
     head.appendChild(link);
   }
-  // Colour transitions wait until the theme has painted, so a load doesn't animate from the
-  // fallback colours to the theme's.
   const root = document.documentElement;
   if (link.getAttribute("href") !== t.stylesheet) {
     delete root.dataset.ghReady;
-    link.onload = () => requestAnimationFrame(() => requestAnimationFrame(() => (root.dataset.ghReady = "")));
+    link.onload = settled;
     link.href = t.stylesheet;
   }
   if (t.favicon) {

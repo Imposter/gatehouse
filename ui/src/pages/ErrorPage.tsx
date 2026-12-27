@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { Card, useUI } from "../App";
 
 export const known = new Set([
@@ -9,10 +8,7 @@ export const known = new Set([
 ]);
 
 export function ErrorPage({ code }: { code: string }) {
-  const { t, theme, setTheme } = useUI();
-  useEffect(() => {
-    if (!theme) setTheme("default");
-  }, []);
+  const { t } = useUI();
   const c = known.has(code) ? code : "server_error";
   return (
     <Card title={t("error.title")} description={<span role="alert">{t(`error.${c}`)}</span>} />

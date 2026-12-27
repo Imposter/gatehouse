@@ -9,11 +9,10 @@ import { ErrorPage } from "./ErrorPage";
  * anyone in to their session).
  */
 export function EmailLogin() {
-  const { t, setTheme } = useUI();
+  const { t } = useUI();
   const [state, setState] = useState<"busy" | "other_browser">("busy");
   const [err, setErr] = useState<string>();
   useEffect(() => {
-    setTheme("default");
     const token = linkToken();
     if (!token) {
       setErr("expired");
