@@ -3,6 +3,7 @@
 [← Back to the README](../README.md)
 
 A server-side web app uses Gatehouse as a normal OpenID Connect provider.
+For a website that doesn't support OpenID Connect, see [Protecting sites](protect-sites.md).
 
 1. Create a secret with `gatehouse secret`. Give the secret to the app and put the hash in
    the config:

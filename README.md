@@ -275,6 +275,7 @@ There is a [Python example](examples/resource-server-python/check_token.py) too,
 | [Resource servers](docs/resource-servers.md) | Discovery URLs, the token checks, claims, introspection, protected resource metadata |
 | [In-app sign-in](docs/in-app-sign-in.md) | Signing people in on your own native app's screens, without a browser: setup, protocol, passkeys and trade-offs |
 | [Web apps](docs/web-apps.md) | Connecting an app with any OpenID Connect library, client authentication, services, logout, revocation |
+| [Protecting sites](docs/protect-sites.md) | Signing people in to websites that have no OpenID Connect support, with Traefik, nginx, Caddy or gatehouse-proxy alone |
 | [Administration](docs/admin.md) | The CLI, the admin API and the admin console: users, groups, roles, attributes, organizations, webhooks, runtime clients and resources, impersonation |
 | [Observability](docs/observability.md) | Webhooks (events, signatures, retries, verifying them), metrics (Prometheus, OTLP), tracing and what it never records, health and readiness |
 | [Development](docs/development.md) | Tests, the UI dev server, migrations, CI and images |
